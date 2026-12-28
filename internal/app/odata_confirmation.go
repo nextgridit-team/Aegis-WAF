@@ -151,7 +151,7 @@ func normalizeODataConfirmation(value string) (string, error) {
 		return "on", nil
 	}
 	if !slices.Contains([]string{"on", "off"}, value) {
-		return value, invalid("OData confirmation must be on or off")
+		return value, refused("OData confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.odata_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return value, nil
 }

@@ -107,11 +107,11 @@ code{font-family:ui-monospace,monospace;font-size:.875rem;word-break:break-all}
 // together with every other control rune.
 func validateBlockPageText(field, value string, maxChars int) error {
 	if len(value) > maxChars {
-		return invalid(field + " must be at most " + strconv.Itoa(maxChars) + " bytes")
+		return refused(field+" must be at most "+strconv.Itoa(maxChars)+" bytes", refusalProblem{Code: codeTooLarge, Field: field, Received: len(value), Limit: maxLimit(maxChars, "bytes"), Hint: "shorten " + field + " to at most " + strconv.Itoa(maxChars) + " bytes"})
 	}
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			return invalid(field + " must be plain text without control characters")
+			return refused(field+" must be plain text without control characters", refusalProblem{Code: codeInvalidValue, Field: field, Hint: "remove control characters from " + field})
 		}
 	}
 	return nil

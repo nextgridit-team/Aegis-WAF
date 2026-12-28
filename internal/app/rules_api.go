@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -36,7 +37,7 @@ func readRule(ctx context.Context, q rowQuerier, id int64, lock bool) (ruleRecor
 	}
 	e := q.QueryRow(ctx, query, id).Scan(&record.ID, &data, &record.Enabled, &record.ExpiresAt, &record.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return record, apiError{404, "rule not found"}
+		return record, refusedAt(404, "rule not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rules to find a current rule id"})
 	}
 	if e != nil {
 		return record, e
@@ -54,14 +55,14 @@ func checkRuleSite(ctx context.Context, tx pgx.Tx, site, id int64) error {
 		return e
 	}
 	if !exists {
-		return invalid("scope.site_id does not identify an existing site")
+		return refused("scope.site_id does not identify an existing site", refusalProblem{Code: codeNotFound, Field: "scope.site_id", Received: site, Hint: "set scope.site_id to an existing application id from GET /api/sites"})
 	}
 	var count, total int
 	if e := tx.QueryRow(ctx, "SELECT count(*) FILTER(WHERE site_id=$1 AND id<>$2),count(*) FILTER(WHERE id<>$2) FROM rules", site, id).Scan(&count, &total); e != nil {
 		return e
 	}
 	if count >= maxRulesPerSite || total >= maxRulesTotal {
-		return apiError{409, "rule capacity reached (100 per site, 1000 total)"}
+		return refusedAt(409, "rule capacity reached (100 per site, 1000 total)", refusalProblem{Code: codeTooMany, Field: "scope.site_id", Received: site, Limit: maxLimit(maxRulesPerSite, "rules per application"), Hint: "delete a rule or use another application; at most 100 rules per application and 1000 in total"})
 	}
 	return nil
 }
@@ -71,7 +72,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 		return e
 	}
 	if _, e := compileRule(spec); e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	var id int64
 	var e error
@@ -109,7 +110,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 					return e
 				}
 				if attached {
-					return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+					return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application", refusalProblem{Code: codeConflict, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "cancel the emergency rule or keep the rule on its current application"})
 				}
 			}
 			if e := a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
@@ -155,7 +156,7 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			// inside the same transaction as the activation.
 			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
 				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
-				return invalid("tighten-only keys must activate blocking rules for 60–3600 seconds")
+				return refused("tighten-only keys must activate blocking rules for 60–3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "activate the blocking rule with ttl_seconds between 60 and 3600"})
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
 				return e
@@ -164,7 +165,7 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		record.Spec.Action = body.Action
 		record.Spec.TTLSeconds = body.TTLSeconds
 		if _, e = compileRule(record.Spec); e != nil {
-			return invalid(e.Error())
+			return e
 		}
 		if e = ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
@@ -258,7 +259,7 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		var expires *time.Time
 		e = tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
 		if errors.Is(e, pgx.ErrNoRows) {
-			return apiError{409, "no previous rule revision exists"}
+			return refusedAt(409, "no previous rule revision exists", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "edit the rule to create a revision before rolling back"})
 		}
 		if e != nil {
 			return e
@@ -268,13 +269,13 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 			return e
 		}
 		if _, e = compileRule(spec); e != nil {
-			return invalid("previous revision is not valid")
+			return refused("previous revision is not valid", refusalProblem{Code: codeInvalidValue, Field: "id", Received: id, Hint: "roll back to a valid revision or edit the rule directly"})
 		}
 		if i.TightenOnly && current.Spec.Action == "block" && spec.Action != "block" {
 			// #224: rolling a blocking rule back to a weaker action is a
 			// loosening change.
 			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
-			return invalid("tighten-only keys cannot roll a blocking rule back to a weaker action")
+			return refused("tighten-only keys cannot roll a blocking rule back to a weaker action", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "roll back to a revision that keeps the blocking action"})
 		}
 		if spec.Scope.SiteID != current.Spec.Scope.SiteID {
 			attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
@@ -282,7 +283,7 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 				return e
 			}
 			if attached {
-				return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+				return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application", refusalProblem{Code: codeConflict, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "cancel the emergency rule or keep the rule on its current application"})
 			}
 		}
 		if e = checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
@@ -315,14 +316,14 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 			return e
 		}
 		if attached {
-			return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before deleting the rule"}
+			return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before deleting the rule", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "cancel the emergency rule before deleting this rule"})
 		}
 		tag, e := tx.Exec(ctx, "DELETE FROM rules WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
-			return apiError{404, "rule not found"}
+			return refusedAt(404, "rule not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rules to find a current rule id"})
 		}
 		return audit(ctx, tx, i.Username, "rule.deleted", strconv.FormatInt(id, 10))
 	})
@@ -464,15 +465,15 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 	}
 	compiled, e := compileRule(body.Rule)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if len(body.EventIDs) < 1 || len(body.EventIDs) > 200 {
-		return invalid("select 1–200 event IDs")
+		return refused("select 1–200 event IDs", refusalProblem{Code: codeOutOfRange, Field: "event_ids", Received: len(body.EventIDs), Limit: rangeLimit(1, 200), Hint: "select between 1 and 200 event ids"})
 	}
 	seen := map[string]bool{}
-	for _, id := range body.EventIDs {
+	for n, id := range body.EventIDs {
 		if len(id) < 1 || len(id) > 128 {
-			return invalid("invalid event ID")
+			return refused("invalid event ID", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("event_ids[%d]", n), Limit: rangeLimit(1, 128), Hint: "use event ids of 1–128 bytes"})
 		}
 		seen[id] = true
 	}
@@ -505,7 +506,7 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 		return e
 	}
 	if len(results) != len(seen) {
-		return invalid("one or more events are expired, unavailable, or outside this site")
+		return refused("one or more events are expired, unavailable, or outside this site", refusalProblem{Code: codeNotFound, Field: "event_ids", Hint: "read GET /api/traffic-events for this application and use retained event ids"})
 	}
 	respond(w, 200, map[string]any{"counts": counts, "results": results, "live_requests_sent": 0})
 	return nil
@@ -616,7 +617,7 @@ func validateRuleEvidence(ctx context.Context, tx pgx.Tx, spec RuleSpec) error {
 		seen[id] = true
 	}
 	if n != len(seen) {
-		return invalid("one or more evidence IDs are unavailable for this site")
+		return refused("one or more evidence IDs are unavailable for this site", refusalProblem{Code: codeNotFound, Field: "evidence_ids", Hint: "use evidence ids returned by GET /api/traffic-events for this application"})
 	}
 	return nil
 }
@@ -629,11 +630,11 @@ func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleS
 	}
 	if prior.Action == "block" && next.Action != "block" {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
-		return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+		return refused("tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: next.Action, Hint: "keep action block or save this rule as a key without tighten_only"})
 	}
 	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
-		return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+		return refused("tighten-only keys must keep blocking rules between 60 and 3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: next.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "keep blocking rules between 60 and 3600 seconds"})
 	}
 	return nil
 }
@@ -667,7 +668,7 @@ func (a *App) updateRuleTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSp
 		return prior, e
 	}
 	if spec.Scope.SiteID != prior.Spec.Scope.SiteID {
-		return prior, invalid("rule_updates cannot move a rule to another application; scope.site_id must stay " + strconv.FormatInt(prior.Spec.Scope.SiteID, 10))
+		return prior, refused("rule_updates cannot move a rule to another application; scope.site_id must stay "+strconv.FormatInt(prior.Spec.Scope.SiteID, 10), refusalProblem{Code: codeInvalidValue, Field: "rule_updates", Received: spec.Scope.SiteID, Hint: "keep scope.site_id on the rule's current application"})
 	}
 	if e = a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
 		return prior, e

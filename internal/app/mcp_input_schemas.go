@@ -124,13 +124,21 @@ func decodeListApplicationsInput(input json.RawMessage) (listApplicationsInput, 
 	if len(input) == 0 {
 		return body, nil
 	}
+	allowed := []string{"detail", "technology"}
+	if unknown := unknownObjectFields(input, stringSet(allowed)); len(unknown) > 0 {
+		problems := make([]refusalProblem, 0, len(unknown))
+		for _, field := range unknown {
+			problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: allowed, Hint: "remove the unknown field; accepted fields: " + strings.Join(allowed, ", ")})
+		}
+		return body, refused("invalid list_applications input: "+unknownFieldMessage(unknown), problems...)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.DisallowUnknownFields()
 	if e := decoder.Decode(&body); e != nil {
-		return body, invalid("invalid list_applications input: provide only detail and technology")
+		return body, refused("invalid list_applications input: provide only detail and technology", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide an input object with detail and technology"})
 	}
 	if e := decoder.Decode(new(any)); e != io.EOF {
-		return body, invalid("invalid list_applications input: provide one object")
+		return body, refused("invalid list_applications input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
 	}
 	return body, nil
 }
@@ -142,7 +150,7 @@ func applyListApplicationsDetail(detail string, values url.Values) error {
 		values.Set("summary", "true")
 	case "full":
 	default:
-		return invalid("detail must be summary or full")
+		return refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
 	}
 	return nil
 }
@@ -151,7 +159,7 @@ func applyListApplicationsDetail(detail string, values url.Values) error {
 func applyListApplicationsTechnology(value string, values url.Values) error {
 	label := strings.TrimSpace(value)
 	if len(label) < 1 || len(label) > maxTechnologyLabelBytes {
-		return invalid("technology labels must be 1-64 bytes")
+		return refused("technology labels must be 1-64 bytes", refusalProblem{Code: codeOutOfRange, Field: "input.technology", Received: len(label), Limit: rangeLimit(1, maxTechnologyLabelBytes), Hint: "pass one technology label of 1-64 bytes"})
 	}
 	values.Set("technology", label)
 	return nil
@@ -178,13 +186,20 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 		Detail string `json:"detail"`
 	}
 	if len(input) > 0 {
+		if unknown := unknownObjectFields(input, stringSet([]string{"detail"})); len(unknown) > 0 {
+			problems := make([]refusalProblem, 0, len(unknown))
+			for _, field := range unknown {
+				problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: []string{"detail"}, Hint: "remove the unknown field; pass only detail as summary or full"})
+			}
+			return "", refused("invalid "+tool+" input: "+unknownFieldMessage(unknown), problems...)
+		}
 		decoder := json.NewDecoder(bytes.NewReader(input))
 		decoder.DisallowUnknownFields()
 		if e := decoder.Decode(&body); e != nil {
-			return "", invalid("invalid " + tool + " input: provide only detail as summary or full")
+			return "", refused("invalid "+tool+" input: provide only detail as summary or full", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide {\"detail\":\"summary\"} or {\"detail\":\"full\"}"})
 		}
 		if e := decoder.Decode(new(any)); e != io.EOF {
-			return "", invalid("invalid " + tool + " input: provide one object")
+			return "", refused("invalid "+tool+" input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
 		}
 	}
 	switch body.Detail {
@@ -193,7 +208,7 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 	case "full":
 		return "", nil
 	}
-	return "", invalid("detail must be summary or full")
+	return "", refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: body.Detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
 }
 
 // agentInputAccepted reports whether one body tool's raw input is

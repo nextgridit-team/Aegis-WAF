@@ -49,7 +49,7 @@ func normalizeHeaders(s HeaderSettings) (HeaderSettings, error) {
 	out := HeaderSettings{ForwardedHeaders: s.ForwardedHeaders, RequestSet: map[string]string{}, ResponseSet: map[string]string{}, RequestRemove: []string{}, ResponseRemove: []string{}}
 	if s.HSTS != nil {
 		if s.HSTS.MaxAgeSeconds < 0 || s.HSTS.MaxAgeSeconds > 63072000 {
-			return out, invalid("HSTS max age must be 0–63072000 seconds")
+			return out, refused("HSTS max age must be 0–63072000 seconds", refusalProblem{Code: codeOutOfRange, Field: "hsts.max_age_seconds", Received: s.HSTS.MaxAgeSeconds, Limit: rangeLimit(0, 63072000), Hint: "set hsts.max_age_seconds between 0 and 63072000"})
 		}
 		value := *s.HSTS
 		out.HSTS = &value
@@ -58,65 +58,66 @@ func normalizeHeaders(s HeaderSettings) (HeaderSettings, error) {
 		out.ForwardedHeaders = "standard"
 	}
 	if out.ForwardedHeaders != "standard" && out.ForwardedHeaders != "off" {
-		return out, invalid("forwarded_headers must be standard or off")
+		return out, refused("forwarded_headers must be standard or off", refusalProblem{Code: codeInvalidValue, Field: "forwarded_headers", Received: out.ForwardedHeaders, Allowed: []string{"standard", "off"}, Hint: "set forwarded_headers to standard or off"})
 	}
 	for _, side := range []struct {
 		set       map[string]string
 		remove    []string
 		setOut    map[string]string
 		removeOut *[]string
-	}{{s.RequestSet, s.RequestRemove, out.RequestSet, &out.RequestRemove}, {s.ResponseSet, s.ResponseRemove, out.ResponseSet, &out.ResponseRemove}} {
+		prefix    string
+	}{{s.RequestSet, s.RequestRemove, out.RequestSet, &out.RequestRemove, "request"}, {s.ResponseSet, s.ResponseRemove, out.ResponseSet, &out.ResponseRemove, "response"}} {
 		if len(side.set)+len(side.remove) > 32 {
-			return out, invalid("at most 32 header operations per direction")
+			return out, refused("at most 32 header operations per direction", refusalProblem{Code: codeTooMany, Field: side.prefix + "_set", Received: len(side.set) + len(side.remove), Limit: maxLimit(32, "operations"), Hint: "keep at most 32 set and remove operations per direction"})
 		}
 		seen := map[string]bool{}
 		size := 0
-		name := func(raw string) (string, error) {
+		name := func(raw, field string) (string, error) {
 			if raw != strings.TrimSpace(raw) || len(raw) > 128 || !httpguts.ValidHeaderFieldName(raw) {
-				return "", invalid("invalid header name")
+				return "", refused("invalid header name", refusalProblem{Code: codeInvalidValue, Field: field, Received: raw, Limit: maxLimit(128, "bytes"), Hint: "use a valid HTTP header name of at most 128 bytes without surrounding spaces"})
 			}
 			n := http.CanonicalHeaderKey(raw)
 			if reservedHeader(n) {
-				return "", invalid("forwarding and protocol headers are gateway-managed; use forwarding and Host settings")
+				return "", refused("forwarding and protocol headers are gateway-managed; use forwarding and Host settings", refusalProblem{Code: codeInvalidValue, Field: field, Received: n, Hint: "remove forwarding and protocol headers from header operations"})
 			}
 			if seen[n] {
-				return "", invalid("duplicate or conflicting header operations")
+				return "", refused("duplicate or conflicting header operations", refusalProblem{Code: codeDuplicate, Field: field, Received: n, Hint: "operate on each header name once per direction"})
 			}
 			seen[n] = true
 			return n, nil
 		}
 		for raw, value := range side.set {
-			n, e := name(raw)
+			n, e := name(raw, side.prefix+"_set")
 			if e != nil {
 				return out, e
 			}
 			if sensitiveKey(n) {
-				return out, invalid("static credential and cookie headers are not supported")
+				return out, refused("static credential and cookie headers are not supported", refusalProblem{Code: codeInvalidValue, Field: side.prefix + "_set", Received: n, Hint: "remove credential and cookie headers from " + side.prefix + "_set"})
 			}
 			if len(value) > 4096 || !httpguts.ValidHeaderFieldValue(value) {
-				return out, invalid("header values must be valid HTTP values of at most 4096 bytes")
+				return out, refused("header values must be valid HTTP values of at most 4096 bytes", refusalProblem{Code: codeInvalidValue, Field: side.prefix + "_set", Received: n, Limit: maxLimit(4096, "bytes"), Hint: "use a valid HTTP header value of at most 4096 bytes"})
 			}
 			size += len(n) + len(value)
 			side.setOut[n] = value
 		}
 		for _, raw := range side.remove {
-			n, e := name(raw)
+			n, e := name(raw, side.prefix+"_remove")
 			if e != nil {
 				return out, e
 			}
 			*side.removeOut = append(*side.removeOut, n)
 		}
 		if size > 32768 {
-			return out, invalid("custom headers exceed 32 KiB per direction")
+			return out, refused("custom headers exceed 32 KiB per direction", refusalProblem{Code: codeTooLarge, Field: side.prefix + "_set", Received: size, Limit: maxLimit(32768, "bytes"), Hint: "reduce the combined header names and values to at most 32 KiB per direction"})
 		}
 	}
 	if out.HSTS != nil && out.HSTS.Enabled {
 		if _, ok := out.ResponseSet["Strict-Transport-Security"]; ok {
-			return out, invalid("use the HSTS control instead of a conflicting response header")
+			return out, refused("use the HSTS control instead of a conflicting response header", refusalProblem{Code: codeConflict, Field: "response_set", Received: "Strict-Transport-Security", Hint: "remove the Strict-Transport-Security entry and use hsts instead"})
 		}
 		for _, name := range out.ResponseRemove {
 			if name == "Strict-Transport-Security" {
-				return out, invalid("use the HSTS control instead of a conflicting response header")
+				return out, refused("use the HSTS control instead of a conflicting response header", refusalProblem{Code: codeConflict, Field: "response_remove", Received: "Strict-Transport-Security", Hint: "remove Strict-Transport-Security from response_remove and use hsts instead"})
 			}
 		}
 	}
