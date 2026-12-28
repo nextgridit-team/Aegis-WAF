@@ -798,9 +798,6 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 		literals = append(literals, operations...)
 		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
 	}
-	if len(literals) == 0 {
-		return false, 0
-	}
 	sort.Strings(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
 }
