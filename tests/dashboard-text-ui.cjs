@@ -215,6 +215,202 @@ const auditRows = [
   { id: 90, at: now, actor: "operator", action: "policy.saved", resource: "policy:7 revision 12" },
 ];
 
+/* Live view fixture: the summary and event tail shapes documented in
+   docs/management-api/08-dashboards.md, so the walk audits rendered live
+   figures, lists and log rows rather than only the view shell. */
+const liveCounts = (requests, allowed, blocked, observed) => ({ requests, allowed, blocked, observed });
+const liveTrend = (last) => Array.from({ length: 30 }, (_, index) => (index === 29 ? last : 0));
+const liveCountries = [
+  {
+    country: "NL",
+    name: "Netherlands",
+    allowed: 20,
+    blocked: 12,
+    observed: 1,
+    map_point: { latitude: 52.1, longitude: 5.1 },
+  },
+  {
+    country: "US",
+    name: "United States",
+    allowed: 84,
+    blocked: 2,
+    observed: 1,
+    map_point: { latitude: 40, longitude: -100 },
+  },
+];
+const liveAdvice = {
+  code: "monitor_scanner",
+  text: "Scanner probes are common on a public address. Keep the applications up to date.",
+};
+const liveTotals = {
+  requests: 120,
+  allowed: 104,
+  blocked: 14,
+  observed: 2,
+  internet: liveCounts(118, 102, 14, 2),
+  lan: liveCounts(2, 2, 0, 0),
+};
+const liveSummary = {
+  minutes: 30,
+  filters: {},
+  status: {
+    state: "raised",
+    code: "above_usual",
+    headline: "More blocked requests than usual",
+    message:
+      "6 attempts in the last minute, mostly from Netherlands. 2 requests from the same addresses got in.",
+    got_through: 2,
+    advice: liveAdvice,
+  },
+  incidents: {
+    items: [
+      {
+        kind: "scanner_probes",
+        kind_name: "Scanner probes",
+        level: "raised",
+        count: 14,
+        per_minute: 6,
+        applications: [{ site_id: 1, name: "Portal" }],
+        applications_omitted: 0,
+        sources: [{ country: "NL", name: "Netherlands", count: 8 }],
+        sources_omitted: 0,
+        main_address: { address: "203.0.113.44", names: ["Office VPN"], lan: false, blocked: 8 },
+        first_seen: "2026-12-22T14:50:00Z",
+        last_seen: now,
+        got_through: 2,
+        got_through_observed: 0,
+        advice: liveAdvice,
+      },
+    ],
+    omitted: 0,
+  },
+  totals: liveTotals,
+  applications: {
+    items: [
+      {
+        site_id: 1,
+        name: "Portal",
+        status: "above_usual",
+        usual: 1.5,
+        requests: 120,
+        allowed: 104,
+        blocked: 14,
+        observed: 2,
+        internet: liveTotals.internet,
+        lan: liveTotals.lan,
+        trend_blocked: liveTrend(6),
+        trend_lan_blocked: liveTrend(0),
+        trend_requests: liveTrend(8),
+      },
+    ],
+    omitted: 0,
+    idle: [],
+    idle_omitted: 0,
+  },
+  sources: {
+    gateway: {
+      public_ip: "198.51.100.10",
+      country: "US",
+      region: "Oregon",
+      map_point: { latitude: 44, longitude: -120.5 },
+    },
+    countries: liveCountries,
+    omitted: 0,
+    lan: liveTotals.lan,
+    unknown: liveCounts(0, 0, 0, 0),
+  },
+  timeline: {
+    step_seconds: 30,
+    from: "2026-12-22T14:34:00Z",
+    to: now,
+    allowed: [18, 20, 22, 22, 22],
+    blocked: [2, 3, 3, 3, 3],
+    observed: [0, 1, 0, 1, 0],
+  },
+  top: {
+    kinds: [{ kind: "scanner_probes", name: "Scanner probes", blocked: 14, observed: 0 }],
+    kinds_omitted: 0,
+    stopped_addresses: [
+      { address: "203.0.113.44", names: ["Office VPN"], lan: false, blocked: 12, observed: 1 },
+    ],
+    stopped_addresses_omitted: 0,
+    rules: [{ rule_id: 942100, blocked: 12, observed: 2 }],
+    rules_omitted: 0,
+    countries: liveCountries,
+    countries_omitted: 0,
+  },
+  coverage: {
+    at: now,
+    from: "2026-12-22T14:34:00Z",
+    to: now,
+    complete: true,
+    lost_events: 0,
+    lost_by_cause: { queue_full: 0, database_unavailable: 0, crash_recovery: 0 },
+    retained_hours: 24,
+    retention_limited: false,
+    truncated: false,
+  },
+};
+const liveGateway = liveSummary.sources.gateway;
+const liveEvents = [
+  {
+    id: 501,
+    at: "2026-12-22T15:03:55Z",
+    site_id: 1,
+    site_name: "Portal",
+    method: "POST",
+    status: 403,
+    blocked: true,
+    peer: "203.0.113.44",
+    country: "NL",
+    region_code: "NH",
+    region_name: "North Holland",
+    path_class: "/login",
+    kind: "scanner_probes",
+    kind_name: "Scanner probes",
+    rule_ids: ["942100"],
+    result: "blocked",
+    observed: false,
+    client_objects: ["Office VPN"],
+    response_source: "waf",
+    location_source: "geoip",
+    source_network: "internet",
+    map_point: { latitude: 52.1, longitude: 5.1 },
+  },
+  {
+    id: 500,
+    at: "2026-12-22T15:03:50Z",
+    site_id: 1,
+    site_name: "Portal",
+    method: "GET",
+    status: 200,
+    blocked: false,
+    peer: "203.0.112.20",
+    country: "US",
+    region_code: "OR",
+    region_name: "Oregon",
+    path_class: "/api/items/{id}",
+    kind: "",
+    kind_name: "",
+    rule_ids: [],
+    result: "allowed",
+    observed: false,
+    client_objects: [],
+    response_source: "upstream",
+    location_source: "geoip",
+    source_network: "internet",
+    map_point: { latitude: 40, longitude: -100 },
+  },
+];
+const liveFeed = {
+  at: now,
+  limit: 200,
+  window_seconds: 60,
+  refresh_seconds: 1,
+  gateway_location: liveGateway,
+  events: liveEvents,
+};
+
 const fixtures = {
   "/api/setup": { setup_required: false },
   "/api/login/sso": { enabled: false },
@@ -276,6 +472,8 @@ const fixtures = {
     },
   ],
   "/api/signature-sets/catalogue": [],
+  "/api/live-traffic/summary": liveSummary,
+  "/api/live-traffic": liveFeed,
   "/api/policy-capacity": {
     limit: 8,
     distinct: 1,
@@ -506,7 +704,28 @@ function auditSubtree(rootSelector) {
       }, href);
       await page.getByRole("heading", { name: label, exact: true }).waitFor();
       await page.waitForFunction(() => !document.querySelector("#view .loading"));
+      if (href === "#live-map") {
+        await page.locator("#live-vh").filter({ hasText: /.+/ }).waitFor();
+        await page.locator("#live-map-summary").filter({ hasText: /.+/ }).waitFor();
+        await page.locator("#live-tbody tr.live-e").first().waitFor();
+      }
       await page.waitForTimeout(30);
+      if (href === "#live-map") {
+        const live = await page.evaluate(() => ({
+          connected: document.querySelector("#live-conn")?.hidden === true,
+          rows: document.querySelectorAll("#live-tbody tr.live-e").length,
+          tops: document.querySelectorAll("#live-tops .live-t").length,
+          chips: document.querySelectorAll("#live-va button").length,
+          summary: (document.querySelector("#live-map-summary")?.textContent || "").trim(),
+          message: (document.querySelector("#live-vp")?.textContent || "").trim(),
+        }));
+        assert.equal(live.connected, true, `live view is connected at ${where}`);
+        assert.ok(live.rows >= 1, `live request log rows render at ${where}`);
+        assert.ok(live.tops >= 1, `live top lists render at ${where}`);
+        assert.ok(live.chips >= 1, `live verdict chips render at ${where}`);
+        assert.match(live.summary, /countries in/, `live map summary renders at ${where}`);
+        assert.ok(live.message.length > 0, `live verdict message renders at ${where}`);
+      }
       const result = await page.evaluate(auditSubtree);
       auditedPages++;
       auditedText += result.textCount;
