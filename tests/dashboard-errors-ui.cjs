@@ -431,6 +431,20 @@ const rawException =
     await logsFailure.getByRole("button", { name: /Retry/ }).click();
     await page.getByText("Logging status", { exact: true }).waitFor();
     await noSectionError();
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Prometheus metrics", exact: true })
+        .count(),
+      1,
+      "the System page renders the Prometheus metrics panel once",
+    );
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Deployment stays simple", exact: true })
+        .count(),
+      1,
+      "the System page renders the deployment panel once",
+    );
 
     faults.set("/api/rate-state", { mode: "status", status: 500 });
     await open("#system");
@@ -532,6 +546,318 @@ const rawException =
     await assertNoRawText("activity internal fault");
     assert.equal(await headerText(), "Gateway connected");
     faults.clear();
+
+    // 7. Application access page sections.
+    faults.set("/api/identity-providers", { mode: "abort" });
+    await open("#application-access");
+    await page
+      .getByRole("heading", { name: "Application access", exact: true })
+      .waitFor();
+    const providersFailure = sectionError("gateway", "Identity providers").first();
+    await providersFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "2. Application assignments", exact: true })
+      .waitFor();
+    await page
+      .getByRole("heading", { name: "3. Active sessions", exact: true })
+      .waitFor();
+    await assertNoRawText("application access providers abort");
+    faults.delete("/api/identity-providers");
+    await providersFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Connect your identity provider", exact: true })
+      .waitFor();
+    await noSectionError();
+
+    faults.set("/api/application-sessions", {
+      mode: "status",
+      status: 403,
+      error: "Forbidden",
+    });
+    await open("#application-access");
+    await sectionError("data", "Active sessions").first().waitFor();
+    await page
+      .getByRole("heading", { name: "1. Identity providers", exact: true })
+      .waitFor();
+    assert.equal(await headerText(), "Gateway connected");
+    await assertNoRawText("application access sessions refusal");
+    faults.clear();
+
+    // 8. Address objects page sections.
+    faults.set("/api/address-groups", { mode: "status", status: 500 });
+    await open("#address-objects");
+    await page
+      .getByRole("heading", { name: "Address objects", exact: true })
+      .waitFor();
+    const addressGroupsFailure = sectionError("gateway", "Address groups").first();
+    await addressGroupsFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "Local network location", exact: true })
+      .waitFor();
+    await page.getByRole("heading", { name: "Objects", exact: true }).waitFor();
+    await assertNoRawText("address objects groups 500");
+    faults.delete("/api/address-groups");
+    await addressGroupsFailure.getByRole("button", { name: /Retry/ }).click();
+    await page.getByRole("heading", { name: "Groups", exact: true }).waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 9. Signature sets page sections.
+    faults.set("/api/signature-sets", { mode: "abort" });
+    await open("#signature-sets");
+    await page.getByRole("heading", { name: "Rules", exact: true }).first().waitFor();
+    const setsFailure = sectionError("gateway", "Loaded signature sets").first();
+    await setsFailure.waitFor();
+    await page
+      .getByRole("region", { name: "Available signature sets" })
+      .waitFor();
+    await assertNoRawText("signature sets abort");
+    faults.delete("/api/signature-sets");
+    await setsFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Loaded signature sets", exact: true })
+      .waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 10. Rules page section.
+    faults.set("/api/rules", {
+      mode: "status",
+      status: 403,
+      error: "Forbidden",
+    });
+    await open("#rules");
+    const rulesFailure = sectionError("data", "Rules").first();
+    await rulesFailure.waitFor();
+    await page
+      .getByRole("button", { name: "Import JSON", exact: true })
+      .waitFor();
+    assert.equal(await headerText(), "Gateway connected");
+    await assertNoRawText("rules refusal");
+    faults.delete("/api/rules");
+    await rulesFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "No rules yet", exact: true })
+      .waitFor();
+    await noSectionError();
+
+    faults.set("/api/rules", { mode: "shape", body: {} });
+    await open("#rules");
+    await sectionError("internal", "Rules").first().waitFor();
+    await page
+      .getByRole("button", { name: "Import JSON", exact: true })
+      .waitFor();
+    await assertNoRawText("rules internal fault");
+    assert.equal(await headerText(), "Gateway connected");
+    faults.clear();
+
+    // 11. Traffic page sections.
+    faults.set("/api/traffic-events", { mode: "abort" });
+    await open("#traffic");
+    await page.getByRole("heading", { name: "Traffic", exact: true }).waitFor();
+    const evidenceFailure = sectionError("gateway", "Recent evidence").first();
+    await evidenceFailure.waitFor();
+    await page
+      .getByRole("region", { name: "Traffic capture settings" })
+      .waitFor();
+    await assertNoRawText("traffic abort");
+    faults.delete("/api/traffic-events");
+    await evidenceFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Recent evidence", exact: true })
+      .waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 12. Policies page sections, including temporary blocks and emergency rules.
+    faults.set("/api/policies", {
+      mode: "status",
+      status: 403,
+      error: "Forbidden",
+    });
+    await open("#policies");
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    const policiesFailure = sectionError("data", "Protection policies").first();
+    await policiesFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .waitFor();
+    await page
+      .getByRole("heading", { name: "Emergency rules", exact: true })
+      .waitFor();
+    assert.equal(await headerText(), "Gateway connected");
+    await assertNoRawText("policies refusal");
+    faults.delete("/api/policies");
+    await policiesFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "No policies yet", exact: true })
+      .waitFor();
+    await noSectionError();
+
+    faults.set("/api/temporary-blocks", { mode: "abort" });
+    await open("#policies");
+    const tempBlocksFailure = sectionError(
+      "gateway",
+      "Temporary blocks",
+    ).first();
+    await tempBlocksFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .waitFor();
+    await page
+      .getByRole("heading", { name: "Emergency rules", exact: true })
+      .waitFor();
+    await assertNoRawText("temporary blocks abort");
+    faults.delete("/api/temporary-blocks");
+    await tempBlocksFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Temporary blocks", exact: true })
+      .waitFor();
+    await noSectionError();
+
+    faults.set("/api/emergency-rules", { mode: "status", status: 500 });
+    await open("#policies");
+    const emergencyFailure = sectionError(
+      "gateway",
+      "Emergency rules",
+    ).first();
+    await emergencyFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "Temporary blocks", exact: true })
+      .waitFor();
+    await page
+      .getByRole("heading", { name: "No policies yet", exact: true })
+      .waitFor();
+    await assertNoRawText("emergency rules 500");
+    faults.clear();
+
+    // 13. Proposals page section.
+    faults.set("/api/agent-proposals", {
+      mode: "status",
+      status: 403,
+      error: "Forbidden",
+    });
+    await open("#proposals");
+    const proposalsFailure = sectionError("data", "Proposals").first();
+    await proposalsFailure.waitFor();
+    await page
+      .getByRole("heading", { name: "Proposals", exact: true })
+      .first()
+      .waitFor();
+    assert.equal(await headerText(), "Gateway connected");
+    await assertNoRawText("proposals refusal");
+    faults.delete("/api/agent-proposals");
+    await proposalsFailure.getByRole("button", { name: /Retry/ }).click();
+    await page.getByText(/No change proposals yet/).waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 14. Applications detail sections.
+    faults.set("/api/application-declarations/2", {
+      mode: "status",
+      status: 500,
+    });
+    await open("#applications/2");
+    await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
+    const declarationsFailure = page.locator(
+      '#application-declarations [data-section-state="error"]',
+    );
+    await declarationsFailure.waitFor();
+    await declarationsFailure
+      .getByRole("button", { name: /Retry/ })
+      .waitFor();
+    await page
+      .getByRole("heading", { name: "Routing & TLS", exact: true })
+      .waitFor();
+    await assertNoRawText("application declarations 500");
+    faults.delete("/api/application-declarations/2");
+    await declarationsFailure.getByRole("button", { name: /Retry/ }).click();
+    await page.getByText(/No fields declared/).waitFor();
+    await noSectionError();
+
+    faults.set("/api/policies", { mode: "abort" });
+    await open("#applications/2");
+    await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
+    const assignedFailure = page.locator(
+      '#application-protection [data-section-state="error"]',
+    );
+    await assignedFailure.waitFor();
+    await assignedFailure.getByRole("button", { name: /Retry/ }).waitFor();
+    await page
+      .getByRole("heading", { name: "Field declarations", exact: true })
+      .waitFor();
+    await assertNoRawText("application policies abort");
+    faults.delete("/api/policies");
+    await assignedFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Local application settings", exact: true })
+      .waitFor();
+    await noSectionError();
+
+    faults.set("/api/dashboard", { mode: "status", status: 500 });
+    await open("#applications/2");
+    await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
+    const appTrafficFailure = page.locator(
+      '#application-traffic [data-section-state="error"]',
+    );
+    await appTrafficFailure.waitFor();
+    await appTrafficFailure.getByRole("button", { name: /Retry/ }).waitFor();
+    await page
+      .getByRole("heading", { name: "Protection status", exact: true })
+      .waitFor();
+    assert.equal(await headerText(), "Gateway unreachable");
+    await assertNoRawText("application traffic 500");
+    faults.delete("/api/dashboard");
+    await appTrafficFailure.getByRole("button", { name: /Retry/ }).click();
+    await page
+      .getByRole("heading", { name: "Recent traffic", exact: true })
+      .waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 15. Rule feeds page section.
+    faults.set("/api/rule-feeds", { mode: "status", status: 500 });
+    await open("#rule-feeds");
+    const feedsFailure = sectionError("gateway", "Rule sources").first();
+    await feedsFailure.waitFor();
+    await page
+      .getByRole("heading", {
+        name: "Aegis community mitigation feed",
+        exact: true,
+      })
+      .waitFor();
+    await assertNoRawText("rule feeds 500");
+    faults.delete("/api/rule-feeds");
+    await feedsFailure.getByRole("button", { name: /Retry/ }).click();
+    await page.getByText(/No rule sources yet/).waitFor();
+    await noSectionError();
+    faults.clear();
+
+    // 16. Sign-in screen copy follows the failure class.
+    faults.set("/api/setup", {
+      mode: "status",
+      status: 403,
+      error: "Forbidden",
+    });
+    await open("#dashboard");
+    await page
+      .getByRole("heading", { name: "Section unavailable", exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Gateway unavailable", exact: true })
+        .count(),
+      0,
+      "a section refusal on the sign-in screen must not claim the gateway is unreachable",
+    );
+    await assertNoRawText("sign-in refusal");
+    faults.clear();
+    await page
+      .getByRole("button", { name: "Retry connection", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Dashboard", exact: true })
+      .waitFor();
 
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log(
