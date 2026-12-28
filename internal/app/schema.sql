@@ -903,3 +903,10 @@ INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 -- certificate migration (#912) claimed 64 on the default branch.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
