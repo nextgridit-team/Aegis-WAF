@@ -328,10 +328,10 @@ const topics = require("../web/src/help-topics.json");
     // through the neighbouring tab so the Traffic page renders once.
     await page
       .locator("nav.group-tabs")
-      .getByRole("link", { name: "Activity", exact: true })
+      .getByRole("link", { name: "Audit & requests", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "Activity", exact: true })
+      .getByRole("heading", { name: "Audit & requests", exact: true })
       .waitFor();
     await page
       .locator("nav.group-tabs")

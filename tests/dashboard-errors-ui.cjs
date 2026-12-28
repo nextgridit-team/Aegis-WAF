@@ -506,7 +506,7 @@ const rawException =
 
     faults.set("/api/audit", { mode: "abort" });
     await open("#activity");
-    await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Audit & requests", exact: true }).waitFor();
     const auditFailure = sectionError("gateway", "Administrative audit").first();
     await auditFailure.waitFor();
     await page
@@ -681,7 +681,7 @@ const rawException =
     const policiesFailure = sectionError("data", "Protection policies").first();
     await policiesFailure.waitFor();
     await page
-      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .getByRole("heading", { name: "Who gets which policy", exact: true })
       .waitFor();
     await page
       .getByRole("heading", { name: "Emergency rules", exact: true })
@@ -703,7 +703,7 @@ const rawException =
     ).first();
     await tempBlocksFailure.waitFor();
     await page
-      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .getByRole("heading", { name: "Who gets which policy", exact: true })
       .waitFor();
     await page
       .getByRole("heading", { name: "Emergency rules", exact: true })

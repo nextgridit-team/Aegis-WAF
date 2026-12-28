@@ -268,8 +268,8 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
     const inactive =
       w.comparison === "inactive"
         ? w.comparison_reason === "pending_revision_inspects_nothing"
-          ? " The comparison is inactive: the newer set inspects no managed signatures."
-          : " The comparison is inactive: the current policy inspects no managed signatures."
+          ? " The comparison is inactive: the newer set inspects no detection rules."
+          : " The comparison is inactive: the current policy inspects no detection rules."
         : "";
     const dropped =
       latest.dropped > 0
@@ -409,7 +409,7 @@ export function makePoliciesPage(c: C) {
       rollbackNotices +
       watchNotices +
       policiesSection +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
+      `<section class="section"><h2>Who gets which policy</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and the bypass list remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
       (await tempBlocks.renderSection()) +
       (await emergencyRules.renderSection())
     );

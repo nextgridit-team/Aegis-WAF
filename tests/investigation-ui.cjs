@@ -382,10 +382,10 @@ const assert = require("node:assert/strict"),
     assert.equal(
       await page
         .locator("nav.group-tabs")
-        .getByRole("link", { name: "Activity", exact: true })
+        .getByRole("link", { name: "Audit & requests", exact: true })
         .getAttribute("aria-current"),
       "page",
-      "request details marks the Activity tab current",
+      "request details marks the Audit & requests tab current",
     );
     assert.equal(
       await page.locator("dialog[open]").count(),

@@ -369,7 +369,7 @@ export function makeActivityPage(c: Context) {
   function viewMarkup(): string {
     return (
       heading(
-        "Activity",
+        "Audit & requests",
         "Administrative changes and requests to your applications, filtered by the investigation view.",
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) +
@@ -474,7 +474,7 @@ export function makeActivityPage(c: Context) {
     const target = currentView;
     target.innerHTML =
       heading(
-        "Activity",
+        "Audit & requests",
         "Administrative changes and requests to your applications.",
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) + '<div class="loading">Loading activity…</div>';

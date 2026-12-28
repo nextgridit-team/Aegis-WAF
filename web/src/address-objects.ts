@@ -117,7 +117,7 @@ export function makeAddressObjects(c: C) {
       localPanel +
       objectsPanel +
       groupsPanel +
-      `<div class="info-panel"><p>Select objects or groups on an application for trusted proxies and component exemptions, or in a policy for block/allow lists. An object carries no allow/block action by itself. Edits apply to every reference within two seconds. Referenced entries cannot be deleted.</p></div>`
+      `<div class="info-panel"><p>Select objects or groups on an application for trusted proxies and the bypass list, or in a policy for block/allow lists. An object carries no allow/block action by itself. Edits apply to every reference within two seconds. Referenced entries cannot be deleted.</p></div>`
     );
   }
   async function handle(action: string | undefined, id: number) {

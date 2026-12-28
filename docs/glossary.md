@@ -6,7 +6,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 
 - [Protection policy](#policy)
 - [Off, Observe and Block](#observe-block)
-- [Managed signatures and OWASP CRS](#signatures)
+- [Detection rules and OWASP CRS](#signatures)
 - [Signature sensitivity](#sensitivity)
 - [CRS paranoia level](#paranoia)
 - [Anomaly score threshold](#anomaly-score)
@@ -25,7 +25,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [IP addresses, CIDRs and subnets](#cidr)
 - [IP address objects and groups](#address-object)
 - [Allow-list bypass](#allow-bypass)
-- [Component protection exemptions](#component-exemptions)
+- [Bypass list](#component-exemptions)
 - [Geo blocking](#geo)
 - [Trusted proxies and client identity](#trusted-proxy)
 - [Forwarded headers](#forwarded-headers)
@@ -93,11 +93,11 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 <a id="signatures"></a>
 
-## Managed signatures and OWASP CRS
+## Detection rules and OWASP CRS
 
-Signatures look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
+Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded managed set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
 
 [Configuration guide](managed-signatures.md)
 
@@ -283,11 +283,11 @@ CIDR block entries take precedence over overlapping allow entries. Geo-only bypa
 
 <a id="component-exemptions"></a>
 
-## Component protection exemptions
+## Bypass list
 
-Exemptions apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
+Bypass list entries apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
 
-IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. These exemptions do not grant Geo-only or full WAF allow-list bypass.
+IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. Bypass list entries do not grant Geo-only or full WAF allow-list bypass.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -377,7 +377,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and WebSocket frames are not response-body inspected.
+Website profiles add browser challenges and browser-header scoring; API and SSE profiles return JSON denials without browser challenges. API responses use optional bounded inspection; SSE forwards chunks immediately and an inspection can stop future output, not recall bytes already sent. SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and WebSocket frames are not body-inspected.
 
 [Configuration guide](body-inspection.md)
 
