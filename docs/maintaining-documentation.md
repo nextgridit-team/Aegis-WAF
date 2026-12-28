@@ -1,6 +1,6 @@
 # Maintaining project documentation
 
-The root README is the landing page: explain who Aegis helps, what works, what it looks like and how to start. Keep operational reference material in linked guides. Screenshots, measured performance and clear limitations support the product description.
+The root README is the landing page: explain who Aegis helps, what works, what it looks like and how to start. Write it for someone who has never used a firewall: short sentences, everyday words, and a picture instead of a table. Keep technical and operational reference material in linked guides, starting with [Features and technical overview](features.md). Screenshots, measured performance and clear limitations support the product description.
 
 ## Before every release: one person reads the whole set and retakes the screenshots
 
@@ -24,7 +24,7 @@ One person reads the README and every guide in `docs/` from start to end as one 
    node web/scripts/build-help.mjs --check
    ```
 
-4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history. The README's results picture, its alternative text and the accuracy and speed tables must always show the same figures; change them together, and regenerate the picture with `docs/graphics/source/readme-graphics.py` after editing its numbers.
+4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history. The README's accuracy and speed pictures, their alternative text and [README results](benchmarks.md#readme-results) must always show the same figures; change them together, and regenerate the pictures with `docs/graphics/source/readme-graphics.py` after editing its numbers.
 5. Confirm `docs/README.md` still lists every guide, separates current guides from history or proposals, and that every picture under `docs/` is linked from a documentation page.
 
 ## Editorial basis

@@ -860,11 +860,31 @@ BEGIN
 END $$;
 INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
 
--- Version 63: rule retirement metadata and curated default selection (#67).
+-- Version 63: field-declaration learning review decisions (#326, stage 3).
+-- One row per proposed declaration an operator or agent accepted, edited or
+-- rejected, recording the proposed declaration, the declaration written (nil
+-- for a rejection), who decided it, why and when. A draft is identified by a
+-- hash of its canonical declaration, so the same proposal keeps its identity
+-- across listings; the row is bounded by the observed field inventory.
+CREATE TABLE IF NOT EXISTS field_declaration_decisions(
+  site_id bigint NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  draft_id text NOT NULL,
+  action text NOT NULL CHECK(action IN ('accepted','edited','rejected')),
+  proposed jsonb NOT NULL,
+  declaration jsonb,
+  actor text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(site_id, draft_id)
+);
+CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+
+-- Version 64: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
--- no existing row is rewritten. Numbered 63 because the ACME Renewal
--- Information migration (#872) claimed 62 on the default branch.
+-- no existing row is rewritten. Numbered 64 because the field-declaration
+-- review migration (#326) claimed 63 on the default branch.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
