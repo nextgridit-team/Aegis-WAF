@@ -25,12 +25,12 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For production, use a version tag instead: it changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
+The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For most deployments, set `AEGIS_IMAGE` to `stable`, which follows the newest finished release; a version tag changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
 
-To use a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
 ```
 
 For the strictest form, use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:

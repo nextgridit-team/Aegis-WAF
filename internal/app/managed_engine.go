@@ -41,11 +41,6 @@ type managedEngineKeyStruct struct {
 	TextMediaTypes     string `json:"text_media_types,omitempty"`
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
-	LiteralsInspection bool   `json:"literals_inspection"`
-	// XMLDocumentInspection: the literal engine also inspects the element
-	// text and attribute values of a confirmed XML document (issue #664), so
-	// the derived literal engine follows that confirmation switch as well.
-	XMLDocumentInspection bool `json:"xml_document_inspection"`
 	// BrowserMediaTypes: the plain-text body-selection rules (issue #296)
 	// compile into the request engine only when text media types are
 	// accepted and no per-transaction allowed-content-types override
@@ -77,17 +72,17 @@ func managedEngineKey(options managedSignatureOptions) string {
 		TextMediaTypes:     options.TextMediaTypes,
 		ResponseInspection: options.ResponseMode != "off",
 		DecodeInspection:   options.DecodeInspection == "on",
-		// The literal engine exists to waive GraphQL grammar weight and
-		// inspect the string literals those documents carry, the names of
-		// confirmed uploads (issue #252) and OData query literals (issue
-		// #297), so it follows those confirmation switches. Curated sets
-		// without CRS's inbound evaluation rule compile no literal engine
-		// either way; keying on the switches is conservative and never
-		// shares across them.
-		LiteralsInspection:    options.GraphQLConfirmation == "on" || options.UploadNames == "on" || options.ODataConfirmation == "on",
-		XMLDocumentInspection: options.XMLDocumentConfirmation == "on",
-		BrowserMediaTypes:     options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
-		DetectionPack:         options.DetectionPack,
+		// The literal engine exists to inspect the GraphQL string
+		// literals of the documents the reader reads (issue #863),
+		// whatever the graphql_confirmation setting decided about the
+		// waiver, beside the names of confirmed uploads (issue #252),
+		// OData query literals (issue #297) and XML document values
+		// (issue #664); it compiles whenever the set carries the inbound
+		// blocking evaluation the literal pass hangs from, so the
+		// confirmation switches are per-transaction tuning and do not
+		// fork the key.
+		BrowserMediaTypes: options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
+		DetectionPack:     options.DetectionPack,
 	}
 	raw, e := json.Marshal(key)
 	if e != nil {
@@ -117,18 +112,6 @@ func normalizeEngineKeyOptions(o managedSignatureOptions) managedSignatureOption
 	}
 	if o.TextMediaTypes == "" {
 		o.TextMediaTypes = "on"
-	}
-	if o.GraphQLConfirmation == "" {
-		o.GraphQLConfirmation = "on"
-	}
-	if o.UploadNames == "" {
-		o.UploadNames = "on"
-	}
-	if o.ODataConfirmation == "" {
-		o.ODataConfirmation = "on"
-	}
-	if o.XMLDocumentConfirmation == "" {
-		o.XMLDocumentConfirmation = "on"
 	}
 	return o
 }

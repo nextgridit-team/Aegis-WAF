@@ -27,6 +27,8 @@ import urllib.error
 import urllib.request
 from typing import Callable, NoReturn
 
+import dashboard_assets
+
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_BODY = b"arm verified upstream"
 SITE_HOST = "arm.example.com"
@@ -240,6 +242,22 @@ def check_architecture(stack: ComposeStack, container: str) -> str:
     return f"{platform} ({machine})"
 
 
+def check_dashboard(stack: ComposeStack) -> None:
+    """Verify the management console serves the built dashboard and the binary embeds no placeholder."""
+    dashboard_assets.check_served_dashboard(stack.port("app", 9090))
+    scan = subprocess.run(
+        (
+            "docker", "exec", stack.container("app"), "grep", "-q",
+            dashboard_assets.PLACEHOLDER_MARKER, "/usr/local/bin/aegis-waf",
+        ),
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    if scan.returncode == 0:
+        raise AssertionError("the release image embeds the dashboard placeholder")
+    if scan.returncode != 1:
+        raise RuntimeError(f"could not scan the image binary for the dashboard placeholder: {scan.stderr}")
+
+
 def check_health(stack: ComposeStack, client: Management) -> None:
     """Check the built-in healthcheck, liveness and readiness."""
     container = stack.container("app")
@@ -335,6 +353,8 @@ def run_checks(image: str) -> int:
             platform = check_architecture(stack, container)
             print(f"PASS: running image is {platform}", flush=True)
             client = Management(stack.port("app", 9090))
+            check_dashboard(stack)
+            print("PASS: management console serves the built dashboard and the image contains no placeholder", flush=True)
             check_health(stack, client)
             print("PASS: built-in healthcheck, /livez and /readyz are healthy", flush=True)
             bootstrap_secret = (stack.secret_dir / "bootstrap_secret").read_text().strip()
