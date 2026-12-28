@@ -218,7 +218,7 @@ No firewall catches everything. Keep your apps up to date and use strong passwor
 
 Aegis is young and under active development. The current versions are **release candidates** for version 1.0: ready to try, but expect changes.
 
-- **For something you rely on**, [choose a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
+- **For something you rely on**, [choose `stable` or a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
 - **Before you update**, [make a backup](docs/deployment.md#backups-and-recovery) and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases). Aegis never updates itself.
 
 [What changed](CHANGELOG.md) · [What is left for 1.0](https://github.com/nextgridit-team/Aegis-WAF/milestone/1)
