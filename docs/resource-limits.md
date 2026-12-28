@@ -69,6 +69,7 @@ is in [body inspection controls](body-inspection.md).
 | Header value inspection | 64 values, 16 KiB per value | fixed |
 | Path inspection | 32 segments, 4 KiB per segment | fixed |
 | GraphQL document parsing | 64 KiB, 20,000 tokens, depth 64, 256 literals, 16 documents per request | fixed |
+| GraphQL escaped literals in refused values | the request body limit for one linear read; the literal envelope (sixteen batches) | fixed |
 | SAML XML parsing | 8,192 tokens, depth 32, 256 values | fixed |
 
 ## Rules, policies and compiled engines
@@ -117,7 +118,7 @@ with attacker-chosen cardinality.
 | --- | --- | --- |
 | Client-risk records | 100,000 per limiter; further clients are admitted unscored and tagged `risk_capacity_exceeded`; TTL is ten half-lives bounded to 1–72 h | fixed; [client risk scoring](client-risk-scoring.md) settings: mode, weights 0–100, half-life 300–86,400 s (default 1,800), thresholds 1–100,000 (log 10, challenge 25, block 50, long block 100), block minutes 1–1,440 (default 10), escalation factor 1–10 (default 2) |
 | Client-risk list reads | 100 rows per page, 256-row window, 5,120-row scan cap | fixed |
-| Field-learning inventory | 256 applications, 256 endpoints per application, 64 fields per endpoint, 128 distinct clients per field, 32 captured fields per request, 128-byte names, 4,096-byte value prefix, 16 shape buckets per field, 24 h TTL | policy `field_learning` mode (off/observe) and thresholds (min_samples 1–100000, min_clients 2–128, window_seconds 60–86400) |
+| Field-learning inventory | 256 applications, 256 endpoints per application, 64 fields per endpoint, 128 distinct clients per field, 32 captured fields per request, 128-byte names, 4,096-byte value prefix, 16 shape buckets per field, 24 h TTL; one review decision per proposed draft id, bounded by the observed field inventory | policy `field_learning` mode (off/observe) and thresholds (min_samples 1–100000, min_clients 2–128, window_seconds 60–86400) |
 | Path-class inventory | 256 classes per application, 256 applications, 256-byte class text, 64-byte segment prefix; overflow folds into `other` | fixed |
 | Request metric series | 4,096 status/rule pairs plus up to 501 overflow series | fixed |
 | Canary evaluation queue | 256 records | fixed |

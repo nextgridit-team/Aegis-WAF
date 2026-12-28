@@ -33,15 +33,28 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 		s.VerifiedCrawlerMode = "off"
 	case "off", "allow", "signal":
 	default:
-		return s, invalid("verified_crawler_mode must be off, allow or signal")
+		return s, refused("verified_crawler_mode must be off, allow or signal", refusalProblem{Code: codeInvalidValue, Field: "spec.bot_challenge.verified_crawler_mode", Received: s.VerifiedCrawlerMode, Allowed: []string{"off", "allow", "signal"}, Hint: "set verified_crawler_mode to off, allow or signal"})
 	}
 	return s, nil
 }
 
 // validateBotChallengeBounds checks the numeric fields after defaults.
 func validateBotChallengeBounds(s botChallengeSettings) error {
-	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
-		return invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	problems := []refusalProblem{}
+	if s.Threshold < 1 || s.Threshold > 100 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.score_threshold", Received: s.Threshold, Limit: rangeLimit(1, 100), Hint: "use 1–100"})
+	}
+	if s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.clearance_minutes", Received: s.ClearanceMinutes, Limit: rangeLimit(1, 120), Hint: "use 1–120 minutes"})
+	}
+	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.risk_requests_per_second", Received: s.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use 1–100000 requests per second"})
+	}
+	if s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.risk_burst", Received: s.Burst, Limit: rangeLimit(s.RequestsPerSecond, 1000000), Hint: "set risk_burst at least risk_requests_per_second and at most 1000000"})
+	}
+	if len(problems) > 0 {
+		return refused("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate", problems...)
 	}
 	return nil
 }

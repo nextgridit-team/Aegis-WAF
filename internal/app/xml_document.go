@@ -488,7 +488,7 @@ func normalizeXMLDocumentConfirmation(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("XML document confirmation must be on or off")
+	return value, refused("XML document confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.xml_document_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // xml document confirmation options: the option struct is taken by pointer

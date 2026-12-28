@@ -151,7 +151,7 @@ func normalizeTemplateConfirmation(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("template confirmation must be on or off")
+	return value, refused("template confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.template_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // template confirmation options (#405: moved from normalizeManagedSignatures;

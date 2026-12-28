@@ -283,7 +283,7 @@ func normalizeStructuredText(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("prose confirmation of structured text must be on or off")
+	return value, refused("prose confirmation of structured text must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.prose_confirmation_structured", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // structuredText reports whether structured text confirmation is active: it

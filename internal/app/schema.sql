@@ -859,8 +859,27 @@ BEGIN
   END IF;
 END $$;
 INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+-- Version 63: field-declaration learning review decisions (#326, stage 3).
+-- One row per proposed declaration an operator or agent accepted, edited or
+-- rejected, recording the proposed declaration, the declaration written (nil
+-- for a rejection), who decided it, why and when. A draft is identified by a
+-- hash of its canonical declaration, so the same proposal keeps its identity
+-- across listings; the row is bounded by the observed field inventory.
+CREATE TABLE IF NOT EXISTS field_declaration_decisions(
+  site_id bigint NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  draft_id text NOT NULL,
+  action text NOT NULL CHECK(action IN ('accepted','edited','rejected')),
+  proposed jsonb NOT NULL,
+  declaration jsonb,
+  actor text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(site_id, draft_id)
+);
+CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
 
--- Version 63: per-socket WebSocket close summaries (#900): duration, message
+-- Version 64: per-socket WebSocket close summaries (#900): duration, message
 -- and byte counts and the close reason, with no message content.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
-INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;

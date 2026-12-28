@@ -16,7 +16,7 @@ func normalizeCommunityUpdateMode(mode string) (string, error) {
 		mode = "pinned"
 	}
 	if mode != "pinned" && mode != "follow" {
-		return "", invalid("community update_mode must be pinned or follow")
+		return "", refused("community update_mode must be pinned or follow", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.update_mode", Received: mode, Allowed: []string{"pinned", "follow"}, Hint: "set update_mode to pinned or follow"})
 	}
 	return mode, nil
 }
