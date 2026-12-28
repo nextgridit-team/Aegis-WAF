@@ -216,8 +216,14 @@ type waiverModes struct {
 	// xmlDocuments: a request argument that is one complete, well-formed XML
 	// document (issue #664).
 	xmlDocuments bool
-	uploads      bool
-	images       bool
+	// xmlDocumentLiterals: the confirmed XML documents are read for the
+	// literal pass whatever the xml_document_confirmation setting decided
+	// about the waiver, because a document's element text is decoded by
+	// no other pass; the read runs whenever the runtime carries the
+	// inbound blocking evaluation the literal pass hangs from.
+	xmlDocumentLiterals bool
+	uploads             bool
+	images              bool
 	// templates: the ${name} text waiver (#305).
 	templates bool
 	// odata bounds the literals of OData confirmation; 0 is off.
@@ -302,14 +308,14 @@ type waiverContext struct {
 	expressions expressionArguments
 	markup      waiverFamily
 	arguments   markupArguments
-	// xmlDocuments and xmlDocumentKeys: the confirmed XML documents of the
-	// request (issue #664) and the arguments whose weight was waived.
-	xmlDocument     waiverFamily
-	xmlDocuments    map[string]*xmlDocument
-	xmlDocumentKeys map[string]bool
-	operators       operatorVariables
-	uploads         uploadNames
-	quoted          waiverFamily
+	// xmlDocuments: the confirmed XML documents of the request (issue
+	// #664), read for the literal pass whatever the setting decided about
+	// the waiver.
+	xmlDocument  waiverFamily
+	xmlDocuments map[string]*xmlDocument
+	operators    operatorVariables
+	uploads      uploadNames
+	quoted       waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
@@ -538,7 +544,13 @@ func inboundAnomalyScore(tx types.Transaction) (int, bool) {
 // returned for that pass, which inspects the literals of every document
 // with or without a waiver), HTML-tag
 // weight on inert markup when markup
-// confirmation is set (issue #231), 920120 weight on ordinary upload file
+// confirmation is set (issue #231), the HTML-shape rules' weight on
+// arguments that are one confirmed XML document when XML document
+// confirmation is set (issue #664; the documents are read for every
+// request the literal pass runs on, whatever the setting decided about
+// the waiver, and returned for that pass, which inspects the element
+// text and attribute values of every document with or without a waiver),
+// 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
 // image data URLs (issue #296), SQL weight on OData query options (issue #297;
 // their strings are returned for the detectors), 920440 weight on paths that end
@@ -556,6 +568,15 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	var confirmed map[string]*graphqlDocument
 	if modes.graphqlLiterals {
 		outcome.documents, confirmed = graphqlArguments(tx)
+	}
+	// The XML documents are read before the decision's early returns as
+	// well: their element text is inspected on its own (#952), whether or
+	// not the threshold was reached and weight waived, so the parse happens
+	// exactly once per request, here.
+	var confirmedDocuments map[string]*xmlDocument
+	if modes.xmlDocumentLiterals {
+		confirmedDocuments = xmlDocumentArguments(tx)
+		outcome.xmlDocumentValues = xmlDocumentCandidates(confirmedDocuments)
 	}
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
@@ -603,8 +624,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if modes.graphqlLiterals {
 		ctx.documents = confirmed
 	}
-	if modes.xmlDocuments {
-		ctx.xmlDocuments = xmlDocumentArguments(tx)
+	if modes.xmlDocumentLiterals {
+		ctx.xmlDocuments = confirmedDocuments
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
@@ -624,7 +645,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		declarationWaivers: declarationWaiverEvidence(ctx.declarationRules),
 		markupWaived:       ctx.markup.ids,
 		xmlDocumentWaived:  ctx.xmlDocument.ids,
-		xmlDocumentValues:  xmlDocumentCandidates(ctx.xmlDocuments, ctx.xmlDocumentKeys),
+		xmlDocumentValues:  outcome.xmlDocumentValues,
 		uploadNames:        ctx.uploads.confirmed,
 		quotedWaived:       ctx.quoted.ids,
 		templateWaived:     ctx.template.ids,

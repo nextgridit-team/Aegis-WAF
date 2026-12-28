@@ -1,0 +1,97 @@
+export type AppRoute = {
+  page: string;
+  requestID?: number;
+  policyID?: number | null;
+  applicationID?: number;
+  query: URLSearchParams;
+  raw: string;
+};
+
+const aliases: Record<string, string> = {
+  overview: "dashboard",
+  sites: "applications",
+  "proxy-hosts": "applications",
+  acme: "authorities",
+};
+
+const pages = [
+  "alerts",
+  "system",
+  "address-objects",
+  "policies",
+  "ai",
+  "proposals",
+  "rule-feeds",
+  "signature-sets",
+  "live-map",
+  "dashboard",
+  "certificates",
+  "applications",
+  "application-access",
+  "authorities",
+  "activity",
+  "rules",
+  "traffic",
+  "account",
+];
+
+const labels: Record<string, string> = {
+  "live-map": "Live traffic",
+  "address-objects": "Address objects",
+  "rule-feeds": "Rules",
+  "signature-sets": "Rules",
+  policies: "Policies",
+  alerts: "Alerts",
+  system: "System",
+  ai: "Agent access",
+  proposals: "Proposals",
+  dashboard: "Dashboard",
+  certificates: "Certificates",
+  applications: "Applications",
+  "application-access": "Application access",
+  authorities: "Certificate authorities",
+  activity: "Activity",
+  rules: "Rules",
+  traffic: "Traffic",
+  account: "Account",
+};
+
+// parseRoute resolves a location hash into the page that renders it and the
+// identifiers a routed detail view needs. Unknown addresses fall back to the
+// Dashboard.
+export function parseRoute(hash: string): AppRoute {
+  const raw = hash.replace(/^#/, "");
+  const [path, queryString = ""] = raw.split("?");
+  const query = new URLSearchParams(queryString);
+  const request = /^requests\/(\d+)$/.exec(path);
+  if (request)
+    return { page: "requests", requestID: Number(request[1]), query, raw };
+  const policy = /^policies\/(\d+)\/edit$/.exec(path);
+  if (policy)
+    return { page: "policy-editor", policyID: Number(policy[1]), query, raw };
+  if (path === "policies/new" || path === "policies/new/edit")
+    return { page: "policy-editor", policyID: null, query, raw };
+  const application = /^applications\/(\d+)$/.exec(path);
+  if (application)
+    return {
+      page: "applications",
+      applicationID: Number(application[1]),
+      query,
+      raw,
+    };
+  const page = aliases[path] || (pages.includes(path) ? path : "dashboard");
+  return { page, query, raw: raw || "dashboard" };
+}
+
+export function routeTitle(route: AppRoute): string {
+  if (route.page === "requests") return `Request #${route.requestID}`;
+  if (route.page === "policy-editor")
+    return route.policyID === null ? "Create policy" : "Edit policy";
+  return labels[route.page] || labels.dashboard;
+}
+
+export function routeLabel(route: AppRoute): string {
+  if (route.page === "requests") return "Request details";
+  if (route.page === "policy-editor") return "Policy editor";
+  return routeTitle(route);
+}

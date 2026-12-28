@@ -429,10 +429,10 @@ func xmlArgumentName(name string) bool {
 
 // waiveXMLDocument removes the weight of one matched value when XML document
 // confirmation claims it. The argument must be a confirmed document and the
-// rule one whose match comes from the raw markup shape; the argument is
-// remembered so its text and attribute values are inspected on their own. A
-// value the operator declared with a content type keeps that declaration's
-// waiver first.
+// rule one whose match comes from the raw markup shape. A value the operator
+// declared with a content type keeps that declaration's waiver first. The
+// document's own values are inspected by the literal pass whatever this
+// waiver decided.
 func (w *waiverContext) waiveXMLDocument(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
 	if !w.modes.xmlDocuments || !xmlDocumentRules[id] || !xmlArgumentName(data.Variable().Name()) {
 		return false
@@ -445,23 +445,20 @@ func (w *waiverContext) waiveXMLDocument(state plugintypes.TransactionState, id 
 	}
 	w.removed += weight
 	w.xmlDocument.add(id)
-	if w.xmlDocumentKeys == nil {
-		w.xmlDocumentKeys = map[string]bool{}
-	}
-	w.xmlDocumentKeys[data.Key()] = true
 	return true
 }
 
-// xmlDocumentCandidates turns the confirmed documents whose weight was waived
-// into detector candidates: every element text run and every non-namespace
-// attribute value, inspected on its own like a GraphQL string literal. The
-// names are sorted so the batch order never depends on the argument order.
-func xmlDocumentCandidates(documents map[string]*xmlDocument, keys map[string]bool) []decodeCandidate {
-	if len(keys) == 0 {
+// xmlDocumentCandidates turns the confirmed documents into detector
+// candidates: every element text run and every non-namespace attribute
+// value, inspected on its own like a GraphQL string literal, whatever the
+// threshold decided about the waiver. The names are sorted so the batch
+// order never depends on the argument order.
+func xmlDocumentCandidates(documents map[string]*xmlDocument) []decodeCandidate {
+	if len(documents) == 0 {
 		return nil
 	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
+	ordered := make([]string, 0, len(documents))
+	for key := range documents {
 		ordered = append(ordered, key)
 	}
 	sort.Strings(ordered)
