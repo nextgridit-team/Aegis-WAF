@@ -21,7 +21,7 @@ import (
 func (a *App) apiContractImport(w http.ResponseWriter, r *http.Request, i identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	var input struct {
 		Document any `json:"document"`
@@ -105,7 +105,7 @@ func contractRequireSite(ctx context.Context, tx pgx.Tx, site int64) error {
 		return e
 	}
 	if !exists {
-		return apiError{404, "site not found"}
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: site, Hint: "list applications and use a current application id"})
 	}
 	return nil
 }
@@ -167,7 +167,7 @@ func contractParamList(parameters []contractParam) []contractParam {
 func (a *App) apiContractCurrent(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	var current struct {
 		ID        int64     `json:"id"`
@@ -191,7 +191,7 @@ func (a *App) apiContractCurrent(w http.ResponseWriter, r *http.Request, _ ident
 func (a *App) apiContractEndpoints(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	endpoints, e := a.contractInventory(r.Context(), site)
 	if e != nil {

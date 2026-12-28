@@ -1,0 +1,6 @@
+---
+category: Security
+title: The joined-text inspection reads XML documents in UTF-16 as well
+---
+- **The text an application joins from an XML document is now read from documents in UTF-16 too.** The joined-element-text inspection of #738, #747, #755 and #756 reads a request value the way a DOM reader does: a document behind a UTF-16 byte-order mark, or written with NUL high bytes, is transcoded before the walk derives its joined element text, in every position the walk covers — argument, cookie, header and path values, the content of multipart file parts, an unparsed raw body, and the values the decode pass unwrapped from Base64. A value the decode pass unwraps from Base64 is likewise read as text with its byte-order mark applied, so the decoded text itself reaches the attack detectors in that form, with the decoding chain in the evidence. The tight-join rule, the nesting bound and the root-join carry-over of the walk apply unchanged.
+- **Upgrade note.** This is on by default for every policy with managed signatures, including existing ones, and follows the `decode_inspection` switch together with the walk it extends: setting it to `off` restores the previous behavior for a policy. A request whose joined element text trips a detector the raw value did not is now blocked too.

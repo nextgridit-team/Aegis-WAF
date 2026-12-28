@@ -50,7 +50,7 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		markManagedReportable(reportable, rule)
 	}))
 	if e != nil {
-		return nil, options, invalid("managed signature configuration could not compile")
+		return nil, options, refused("managed signature configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures", Hint: "check the managed signature settings and signature set files"})
 	}
 	// Set-derived confirmation patterns ride the shared runtime: their
 	// extraction depends on the set (and its mounted detection pack) alone,
@@ -101,15 +101,15 @@ func attachFamilyEngines(runtime *managedSignatureRuntime, stages managedCompile
 // the set and returns the set's known rule ids.
 func managedExclusionKnowledge(set signatureSet, options managedSignatureOptions) (map[int]bool, error) {
 	known := signatureIDs(set.Files)
-	for _, id := range options.Exclusions {
+	for n, id := range options.Exclusions {
 		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return nil, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.excluded_rule_ids[%d]", n), id, "excluded")
 		}
 	}
-	for _, exception := range options.ScopedExclusions {
-		for _, id := range exception.RuleIDs {
+	for n, exception := range options.ScopedExclusions {
+		for j, id := range exception.RuleIDs {
 			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
+				return nil, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].rule_ids[%d]", n, j), id, "scoped")
 			}
 		}
 	}
@@ -205,7 +205,7 @@ func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOption
 	}
 	literalWAF, e = compileDecodeWAF(base, "")
 	if e != nil {
-		return nil, nil, invalid("decode inspection configuration could not compile")
+		return nil, nil, refused("decode inspection configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.decode_inspection", Hint: "check the decode inspection setting"})
 	}
 	if options.DecodeInspection == "on" {
 		decodeWAF = literalWAF
@@ -223,7 +223,7 @@ func compileStreamEngine(base coraza.WAFConfig, options managedSignatureOptions)
 	stream := base.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf").WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	streamWAF, e := coraza.NewWAF(stream)
 	if e != nil {
-		return nil, invalid("streaming signature configuration could not compile")
+		return nil, refused("streaming signature configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.stream_window_bytes", Hint: "check the streaming window setting"})
 	}
 	return streamWAF, nil
 }

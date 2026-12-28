@@ -134,6 +134,10 @@ Include representative valid and attack cases: a passing test harness is not a p
 Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion.
 Removed-host tests can therefore check an intentional routing deletion.
 If all facts are unknown/no tests can be evaluated, or an expected assertion fails, no receipt is issued.
+The result then carries `receipt_withheld` with `code` `no_evaluable_evidence` or `failed_tests` and the `failed_test_indexes` that did not pass.
+`expires_at` is omitted when no receipt was issued.
+The result also reports `judged_requests` and `judged_share` (the share of sampled requests it could decide), `unknown_reasons` with counts, and a low-coverage warning when more than half the sample was unknown and no tests were sent.
+Refusals from the simulation, policy save and policy edit endpoints return a stable `code` beside the sentence, the offending `field`, the value `received`, the `limit` or allowed values and a `hint`; several problems arrive together in `problems`, and unknown tool arguments say when a field belongs inside `input`.
 A policy stores frozen rule snapshots, so a rule edit alone does not change what a referencing policy enforces: the rule-edit result still shows the policy's earlier outcome and its warnings name the policy and that refresh (or `rule_updates` carried inline in the policy save, which edits the rule and refreshes its snapshot as one candidate).
 
 ```json

@@ -89,22 +89,22 @@ func normalizeRateState(s rateStateSettings) (rateStateSettings, error) {
 		s.TimeoutMS = 100
 	}
 	if s.Backend != "memory" && s.Backend != "redis" {
-		return s, invalid("backend must be memory or redis (Redis/Dragonfly compatible)")
+		return s, refused("backend must be memory or redis (Redis/Dragonfly compatible)", refusalProblem{Code: codeInvalidValue, Field: "backend", Received: s.Backend, Allowed: []string{"memory", "redis"}, Hint: "set backend to memory or redis"})
 	}
 	if s.TimeoutMS < 20 || s.TimeoutMS > 250 {
-		return s, invalid("rate-state timeout must be 20–250 ms")
+		return s, refused("rate-state timeout must be 20–250 ms", refusalProblem{Code: codeOutOfRange, Field: "timeout_ms", Received: s.TimeoutMS, Limit: rangeLimit(20, 250), Hint: "set timeout_ms between 20 and 250"})
 	}
 	if len(s.Username) > 128 || strings.ContainsAny(s.Username, "\r\n\x00") {
-		return s, invalid("invalid rate-state username")
+		return s, refused("invalid rate-state username", refusalProblem{Code: codeInvalidValue, Field: "username", Limit: maxLimit(128, "bytes"), Hint: "use a username of at most 128 bytes without control characters"})
 	}
 	if len(s.Address) > 300 || strings.ContainsAny(s.Address, "\r\n\x00") {
-		return s, invalid("invalid rate-state address")
+		return s, refused("invalid rate-state address", refusalProblem{Code: codeInvalidValue, Field: "address", Limit: maxLimit(300, "bytes"), Hint: "use an address of at most 300 bytes without control characters"})
 	}
 	if s.Backend == "redis" {
 		host, port, e := net.SplitHostPort(s.Address)
 		number, pe := strconv.Atoi(port)
 		if e != nil || host == "" || pe != nil || number < 1 || number > 65535 || len(s.Address) > 300 || strings.ContainsAny(host, " /\\@\r\n\x00") {
-			return s, invalid("provide a Redis/Dragonfly host:port address without credentials or URL scheme")
+			return s, refused("provide a Redis/Dragonfly host:port address without credentials or URL scheme", refusalProblem{Code: codeInvalidValue, Field: "address", Received: s.Address, Hint: "use host:port without credentials or a URL scheme"})
 		}
 	}
 	return s, nil

@@ -26,14 +26,14 @@ type upstreamTLSSettings struct {
 func upstreamTLSConfig(s upstreamTLSSettings) (*tls.Config, error) {
 	_, ipErr := netip.ParseAddr(s.ServerName)
 	if s.ServerName != "" && ipErr != nil && (len(s.ServerName) > 253 || strings.ContainsAny(s.ServerName, " /\\\r\n\t:@?#*%[]") || strings.HasPrefix(s.ServerName, ".")) {
-		return nil, invalid("upstream TLS server name must be a hostname or IP without a port")
+		return nil, refused("upstream TLS server name must be a hostname or IP without a port", refusalProblem{Code: codeInvalidValue, Field: "server_name", Received: s.ServerName, Hint: "use an upstream TLS server name that is a hostname or IP without a port"})
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: s.ServerName}
 	if s.TrustedCertsPEM == "" {
 		return cfg, nil
 	}
 	if len(s.TrustedCertsPEM) > 64<<10 {
-		return nil, invalid("trusted upstream certificates must fit 64 KiB")
+		return nil, refused("trusted upstream certificates must fit 64 KiB", refusalProblem{Code: codeTooLarge, Field: "trusted_certificates_pem", Received: len(s.TrustedCertsPEM), Limit: maxLimit(64<<10, "bytes"), Hint: "list at most 64 KiB of trusted upstream certificates"})
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil {
@@ -44,25 +44,25 @@ func upstreamTLSConfig(s upstreamTLSSettings) (*tls.Config, error) {
 	for len(strings.TrimSpace(string(rest))) > 0 {
 		rest = []byte(strings.TrimSpace(string(rest)))
 		if !strings.HasPrefix(string(rest), "-----BEGIN CERTIFICATE-----") {
-			return nil, invalid("upstream trust accepts PEM certificates only, never private keys")
+			return nil, refused("upstream trust accepts PEM certificates only, never private keys", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "provide PEM certificates only, never private keys"})
 		}
 		block, tail := pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 {
-			return nil, invalid("invalid trusted upstream certificate PEM")
+			return nil, refused("invalid trusted upstream certificate PEM", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "fix the PEM certificate block"})
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, invalid("invalid trusted upstream certificate")
+			return nil, refused("invalid trusted upstream certificate", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "provide a parseable X.509 certificate"})
 		}
 		pool.AddCert(cert)
 		rest = tail
 		count++
 		if count > 16 {
-			return nil, invalid("at most 16 trusted upstream certificates")
+			return nil, refused("at most 16 trusted upstream certificates", refusalProblem{Code: codeTooMany, Field: "trusted_certificates_pem", Received: count, Limit: maxLimit(16, "certificates"), Hint: "trust at most 16 upstream certificates"})
 		}
 	}
 	if count == 0 {
-		return nil, invalid("provide at least one trusted upstream certificate")
+		return nil, refused("provide at least one trusted upstream certificate", refusalProblem{Code: codeMissingField, Field: "trusted_certificates_pem", Hint: "provide at least one PEM certificate or clear trusted_certificates_pem"})
 	}
 	cfg.RootCAs = pool
 	return cfg, nil
@@ -305,10 +305,10 @@ func (a *App) testUpstream(w http.ResponseWriter, r *http.Request, actor identit
 		return err
 	}
 	if err := validateUpstream(input.Upstream); err != nil {
-		return invalid(err.Error())
+		return err
 	}
 	if _, err := upstreamTLSConfig(input.TLS); err != nil {
-		return err
+		return prefixedRefusal(err, "upstream_tls")
 	}
 	if input.Host != "" {
 		u, err := url.Parse("http://" + input.Host)

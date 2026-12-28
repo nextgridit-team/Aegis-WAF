@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -14,7 +16,8 @@ import (
 // given, preserving the documented synthetic-state behavior; the read-only
 // explanation call names those live counters unknown instead.
 func simulatePayloadExplanation(ctx context.Context, app *App, snapshot *snapshot, payload simulationPayload) (requestExplanation, error) {
-	if e := normaliseSimulationPayload(&payload); e != nil {
+	normaliseSimulationPayload(&payload)
+	if e := validateSimulationPayloadBounds(payload, ""); e != nil {
 		return requestExplanation{}, e
 	}
 	host := requestHost(payload.Host)
@@ -23,11 +26,11 @@ func simulatePayloadExplanation(ctx context.Context, app *App, snapshot *snapsho
 		return evaluateRequestDecision(ctx, requestEvaluation{snapshot: snapshot, app: app, mode: stateSynthetic, route: nil, host: host})
 	}
 	if payload.Identity != nil && !boundedApplicationIdentity(*payload.Identity) {
-		return requestExplanation{}, invalid("invalid synthetic identity")
+		return requestExplanation{}, refused("invalid synthetic identity", refusalProblem{Code: codeInvalidValue, Field: "identity", Hint: "provide a non-empty subject and bounded username, email and group values"})
 	}
 	ip, e := netip.ParseAddr(payload.ClientIP)
 	if e != nil {
-		return requestExplanation{}, invalid("invalid test client IP")
+		return requestExplanation{}, refused("invalid test client IP", refusalProblem{Code: codeInvalidValue, Field: "client_ip", Hint: "provide one IPv4 or IPv6 address"})
 	}
 	request, e := simulationPayloadRequest(ctx, payload, host)
 	if e != nil {
@@ -45,7 +48,7 @@ func simulatePayloadExplanation(ctx context.Context, app *App, snapshot *snapsho
 	return evaluateRequestDecision(ctx, ev)
 }
 
-func normaliseSimulationPayload(payload *simulationPayload) error {
+func normaliseSimulationPayload(payload *simulationPayload) {
 	if payload.Method == "" {
 		payload.Method = http.MethodGet
 	}
@@ -55,28 +58,138 @@ func normaliseSimulationPayload(payload *simulationPayload) error {
 	if payload.ClientIP == "" {
 		payload.ClientIP = "198.51.100.1"
 	}
-	return validateSimulationPayloadBounds(*payload)
 }
 
-func validateSimulationPayloadBounds(payload simulationPayload) error {
-	if len(payload.Body) > maxInspectionBytes || len(payload.Path) > 2048 || len(payload.Headers) > 32 {
-		return invalid("bound test bodies to 64 KiB, paths to 2048 bytes and headers to 32")
+// simulationPayloadProblems lists every problem of one test payload, with
+// prefix naming its position in test_payloads when called from the tool
+// (#873). Callers send the defaults through normaliseSimulationPayload first.
+func simulationPayloadProblems(payload simulationPayload, prefix string) []refusalProblem {
+	field := func(name string) string {
+		if prefix == "" {
+			return name
+		}
+		return prefix + "." + name
 	}
+	problems := simulationPayloadBoundProblems(payload, field)
+	return append(problems, simulationPayloadValueProblems(payload, field)...)
+}
+
+// simulationPayloadBoundProblems checks the synthetic request's size bounds:
+// body, path length and header count and size.
+func simulationPayloadBoundProblems(payload simulationPayload, field func(string) string) []refusalProblem {
+	problems := []refusalProblem{}
+	if len(payload.Body) > maxInspectionBytes {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("body"), Received: len(payload.Body), Limit: maxLimit(maxInspectionBytes, "bytes"), Hint: "shorten the synthetic request body"})
+	}
+	if len(payload.Path) > 2048 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("path"), Received: len(payload.Path), Limit: maxLimit(2048, "bytes"), Hint: "shorten the synthetic request path"})
+	}
+	if len(payload.Headers) > 32 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: field("headers"), Received: len(payload.Headers), Limit: maxLimit(32, "headers"), Hint: "send at most 32 request headers"})
+	}
+	keys := make([]string, 0, len(payload.Headers))
+	for name := range payload.Headers {
+		keys = append(keys, name)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		if len(name) > 128 {
+			problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("headers"), Received: len(name), Limit: maxLimit(128, "bytes"), Hint: "shorten the request header name"})
+		}
+		if len(payload.Headers[name]) > 4096 {
+			problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("headers") + "." + name, Received: len(payload.Headers[name]), Limit: maxLimit(4096, "bytes"), Hint: "shorten the request header value"})
+		}
+	}
+	return problems
+}
+
+// simulationPayloadValueProblems checks the payload's path, client address,
+// identity and expected verdict values.
+func simulationPayloadValueProblems(payload simulationPayload, field func(string) string) []refusalProblem {
+	problems := []refusalProblem{}
+	for _, check := range []func(simulationPayload, func(string) string) *refusalProblem{
+		simulationPayloadPathProblem,
+		simulationPayloadClientProblem,
+		simulationPayloadIdentityProblem,
+		simulationPayloadExpectedProblem,
+	} {
+		if problem := check(payload, field); problem != nil {
+			problems = append(problems, *problem)
+		}
+	}
+	return problems
+}
+
+// simulationPayloadPathProblem checks the synthetic request path is relative.
+func simulationPayloadPathProblem(payload simulationPayload, field func(string) string) *refusalProblem {
 	parsed, e := url.ParseRequestURI(payload.Path)
 	if e != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(payload.Path, "/") {
-		return invalid("provide a relative test request path")
+		return &refusalProblem{Code: codeInvalidValue, Field: field("path"), Hint: "provide a relative test request path starting with /"}
 	}
 	return nil
+}
+
+// simulationPayloadClientProblem checks the synthetic client address parses.
+func simulationPayloadClientProblem(payload simulationPayload, field func(string) string) *refusalProblem {
+	if payload.ClientIP == "" {
+		return nil
+	}
+	if _, e := netip.ParseAddr(payload.ClientIP); e != nil {
+		return &refusalProblem{Code: codeInvalidValue, Field: field("client_ip"), Received: payload.ClientIP, Hint: "provide one IPv4 or IPv6 address"}
+	}
+	return nil
+}
+
+// simulationPayloadIdentityProblem checks the optional synthetic identity
+// bounds.
+func simulationPayloadIdentityProblem(payload simulationPayload, field func(string) string) *refusalProblem {
+	if payload.Identity != nil && !boundedApplicationIdentity(*payload.Identity) {
+		return &refusalProblem{Code: codeInvalidValue, Field: field("identity"), Hint: "provide a non-empty subject and bounded username, email and group values"}
+	}
+	return nil
+}
+
+// simulationPayloadExpectedProblem checks the optional expected verdict is one
+// of the four documented outcomes.
+func simulationPayloadExpectedProblem(payload simulationPayload, field func(string) string) *refusalProblem {
+	switch payload.Expected {
+	case "", "allow", "block", "challenge", "unroutable":
+		return nil
+	}
+	return &refusalProblem{Code: codeInvalidValue, Field: field("expected"), Received: payload.Expected, Allowed: []string{"allow", "block", "challenge", "unroutable"}, Hint: "set expected to allow, block, challenge or unroutable"}
+}
+
+// simulationPayloadProblemsAcross lists every problem of every test payload
+// before the simulation starts, so one refusal reports all of them (#873).
+func simulationPayloadProblemsAcross(payloads []simulationPayload) []refusalProblem {
+	problems := []refusalProblem{}
+	for i := range payloads {
+		payload := payloads[i]
+		normaliseSimulationPayload(&payload)
+		problems = append(problems, simulationPayloadProblems(payload, fmt.Sprintf("test_payloads[%d]", i))...)
+	}
+	return problems
+}
+
+// validateSimulationPayloadBounds checks one payload, naming its fields with
+// prefix when it has one.
+func validateSimulationPayloadBounds(payload simulationPayload, prefix string) error {
+	problems := simulationPayloadProblems(payload, prefix)
+	if len(problems) == 0 {
+		return nil
+	}
+	base := "bound test bodies to 64 KiB, paths to 2048 bytes and headers to 32"
+	return refused(refusalDetailMessage(base, problems), problems...)
 }
 
 func simulationPayloadRequest(ctx context.Context, payload simulationPayload, host string) (*http.Request, error) {
 	request, e := http.NewRequestWithContext(ctx, payload.Method, "https://"+host+payload.Path, strings.NewReader(payload.Body))
 	if e != nil {
-		return nil, invalid("invalid test request")
+		return nil, refused("invalid test request", refusalProblem{Code: codeInvalidValue, Field: "method", Hint: "provide an uppercase HTTP method name and a relative path"})
 	}
 	for k, v := range payload.Headers {
 		if len(k) > 128 || len(v) > 4096 {
-			return nil, invalid("test header too large")
+			return nil, refused("test header too large", refusalProblem{Code: codeTooLarge, Field: "headers." + k, Hint: "keep header names within 128 bytes and values within 4096 bytes"})
 		}
 		request.Header.Set(k, v)
 	}
