@@ -318,7 +318,13 @@ const topics = require("../web/src/help-topics.json");
     );
     await upload.getByRole("button", { name: "Cancel", exact: true }).click();
     // The renamed Application captions keep the proxy-host help trigger.
+    // The fixture changes outside the app: a fresh page load starts an empty
+    // shared read store, so the next navigation reads the new response.
     showSite = true;
+    await page.reload();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .waitFor();
     await page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Investigate", exact: true })
