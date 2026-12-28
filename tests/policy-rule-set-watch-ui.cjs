@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "rule-set-watch"} */
 /* Rule set watch fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/policy-rule-set-watch-ui.cjs */
 const { chromium } = require("playwright");

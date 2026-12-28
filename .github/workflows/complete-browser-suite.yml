@@ -1,0 +1,112 @@
+name: Complete browser suite before merge
+# Runs the full certificate-to-proxy browser suite (tests/acme-browser.py) once
+# per merge-queue entry when the change touches the dashboard (web/) or the two
+# files that drive that suite, tests/browser.cjs and tests/acme-browser.py.
+# Pull requests and changes outside those paths report the complete browser
+# suite job as skipped, which GitHub counts as passed; a failed or cancelled
+# run does not pass. The nightly browser workflow stays as it is.
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  scope:
+    name: Classify the changed files
+    # The suite runs once on the merged result in the merge queue, never on
+    # the pull request itself.
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      browser-needed: ${{ steps.classify.outputs.browser-needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the changed files
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          # Run the classifier from the base commit, never from the change under
+          # test: a change could otherwise rewrite the rule that decides whether
+          # its own browser run is skipped.
+          if ! git cat-file -e "${BASE_SHA}:scripts/browser-scope.py" 2>/dev/null; then
+            echo "::warning::the base commit does not carry scripts/browser-scope.py; running the complete browser suite"
+            echo "browser-needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          classifier="$RUNNER_TEMP/browser-scope.py"
+          if ! git show "${BASE_SHA}:scripts/browser-scope.py" > "$classifier"; then
+            echo "::warning::the base commit classifier could not be read; running the complete browser suite"
+            echo "browser-needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          answer="$RUNNER_TEMP/browser-needed.out"
+          if ! python3 "$classifier" --base "$BASE_SHA" --head "$HEAD_SHA" --root . > "$answer"; then
+            echo "::warning::the changed-file classification failed; running the complete browser suite"
+            echo "browser-needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! grep -Eq '^browser-needed=(true|false)$' "$answer"; then
+            echo "::warning::the changed-file classification returned no usable answer; running the complete browser suite"
+            echo "browser-needed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$answer" >> "$GITHUB_OUTPUT"
+  complete-browser-suite:
+    name: Complete browser suite
+    needs: scope
+    # A skipped job counts as passed; the suite runs on an explicit true, or
+    # when the classifier produced no explicit false (a failure runs the suite).
+    if: ${{ always() && github.event_name == 'merge_group' && needs.scope.outputs.browser-needed != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BROWSER_ARTIFACT_DIR: /tmp/aegis-ui-review
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - name: Install browser suite dependencies and Playwright chromium
+        run: |
+          npm --prefix tests ci
+          tests/node_modules/.bin/playwright install --with-deps chromium
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the application image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          pull: true
+          platforms: linux/amd64
+          tags: aegis-waf:ui-verification
+          labels: |
+            org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run the full browser suite
+        run: |
+          set -euo pipefail
+          mkdir -p "$BROWSER_ARTIFACT_DIR"
+          python3 tests/acme-browser.py aegis-waf:ui-verification 2>&1 | tee "$BROWSER_ARTIFACT_DIR/run.log"
+      - name: Keep screenshots and logs for seven days
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-queue-browser-suite
+          path: /tmp/aegis-ui-review
+          retention-days: 7
+          if-no-files-found: warn

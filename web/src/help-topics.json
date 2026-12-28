@@ -869,5 +869,23 @@
       "Change proposals",
       "Who can decide"
     ]
+  },
+  {
+    "id": "cloudflare-edge",
+    "title": "Cloudflare edge connection",
+    "summary": "Connect a Cloudflare API token so Aegis can later enforce its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted and lets you choose proxied applications.",
+    "detail": "Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Aegis creates nothing at Cloudflare in this step: it reads zones, DNS records and permissions only, and Disconnect removes only the stored token and selection. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.",
+    "guide": "cloudflare-edge.md",
+    "labels": [
+      "Cloudflare edge connection",
+      "Required permissions",
+      "Connect the edge token",
+      "Cloudflare edge token",
+      "New Cloudflare edge token",
+      "Token permissions",
+      "Connection",
+      "Applications taking part",
+      "Replace API token"
+    ]
   }
 ]

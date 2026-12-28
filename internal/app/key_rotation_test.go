@@ -116,6 +116,10 @@ func seedSealedRows(t *testing.T, a *App, key []byte, dnsRows int) {
 	if _, e := a.db.Exec(ctx, "INSERT INTO ai_provider(id,base_url,key_cipher,key_id,model,models) VALUES(true,'https://ai.example.com',$1,$2,'gpt-test','[]'::jsonb) ON CONFLICT (id) DO UPDATE SET key_cipher=excluded.key_cipher,key_id=excluded.key_id", ai, kid); e != nil {
 		t.Fatal(e)
 	}
+	cloudflare := mustSeal(t, key, kid+cloudflareSealContext, "cloudflare-edge-token")
+	if _, e := a.db.Exec(ctx, "INSERT INTO cloudflare_connections(id,token_cipher,key_id,account_id,account_name,token_status,verified_at,revision) VALUES(true,$1,$2,'account-1','Example account','active',now(),1) ON CONFLICT (id) DO UPDATE SET token_cipher=excluded.token_cipher,key_id=excluded.key_id", cloudflare, kid); e != nil {
+		t.Fatal(e)
+	}
 }
 
 func countKid(t *testing.T, a *App, sql string) map[string]int64 {
@@ -152,6 +156,7 @@ func drained(t *testing.T, a *App) bool {
 		"SELECT key_id,count(*) FROM bot_challenges GROUP BY key_id",
 		"SELECT key_id,count(*) FROM rate_state WHERE password_cipher IS NOT NULL GROUP BY key_id",
 		"SELECT key_id,count(*) FROM ai_provider WHERE key_cipher IS NOT NULL GROUP BY key_id",
+		"SELECT key_id,count(*) FROM cloudflare_connections GROUP BY key_id",
 	} {
 		for kid := range countKid(t, a, sql) {
 			if kid != a.cfg.KeyID {

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "status-colours"} */
 /* Status colours: one meaning on every page, over the production bundle with
    stubbed API fixtures. Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/status-colours-ui.cjs */
 const { chromium } = require("playwright");
@@ -499,6 +500,12 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
     const rulesTable = page.getByRole("region", { name: "Rules", exact: true });
     const ruleModes = rulesTable.locator("tbody tr td:nth-child(3) .status--mode");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[role="region"][aria-label="Rules"] tbody tr td:nth-child(3) .status--mode',
+        ).length === 2,
+    );
     assert.equal(await ruleModes.count(), 2, "rule Observe and Block statuses use the shared mode component");
     const ruleModeByKey = {};
     for (let index = 0; index < 2; index++) {
