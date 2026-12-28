@@ -16,13 +16,19 @@ import (
 // counts because domain-to-ASCII runs with UseSTD3ASCIIRules=false —
 // whose mapping target is made only of ASCII letters, or only of
 // ASCII digits. The rule's character classes carry covering ranges
-// merged across the small reserved gaps of those blocks; this test
-// compares the compiled rule with the exact list, so a code point the
-// classes have lost fails the test. Regenerate both from the mapping
-// table when the rule moves to a newer Unicode version. The rule
-// itself, not the list, is the source of truth for what folds: the
-// values are host spellings, never inputs to a client here, and every
-// host is made up.
+// that merge across a small gap only when the Unicode assignment
+// data beside the mapping table marks every code point inside it
+// unassigned, so an assigned code point the client does not fold
+// never sits inside a range; this test compares the compiled rule
+// with the exact list in both directions, so a code point the
+// classes have lost fails it and so does a matched code point
+// outside the list that is not one of the recorded unassigned gap
+// fillers. Regenerate the derived lists, the gap fillers and the
+// rule from the mapping table and the assignment data when the rule
+// moves to a newer Unicode version. The rule itself, not the list,
+// is the source of truth for what folds: the values are host
+// spellings, never inputs to a client here, and every host is made
+// up.
 
 // homoglyphFoldedLetterRanges: every code point IDNA host processing
 // maps to ASCII letters.
@@ -156,6 +162,36 @@ var homoglyphFoldedColons = []rune{0xFE13, 0xFE55, 0xFF1A}
 
 var homoglyphFoldedSlashes = []rune{0xFF0F}
 
+// homoglyphHostUnassignedGapFillers lists the code points the rule's
+// covering ranges cover that are not in the derived lists above: the
+// unassigned code points of the small gaps the ranges merge across,
+// derived from the Unicode assignment data beside the IDNA mapping
+// table (UnicodeData.txt version 18.0.0,
+// https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt). A
+// merged gap holds at most two of them and no assigned code point.
+// Regenerate this list alongside the derived lists when the rule
+// moves to a newer Unicode version.
+var homoglyphHostUnassignedGapFillers = []rune{
+	0x2072, 0x2073,
+	0x1D455,
+	0x1D49D,
+	0x1D4A0, 0x1D4A1,
+	0x1D4A3, 0x1D4A4,
+	0x1D4A7, 0x1D4A8,
+	0x1D4AD,
+	0x1D4BA,
+	0x1D4BC,
+	0x1D4C4,
+	0x1D506,
+	0x1D50B, 0x1D50C,
+	0x1D515,
+	0x1D51D,
+	0x1D53A,
+	0x1D53F,
+	0x1D545,
+	0x1D551,
+}
+
 // bundledHomoglyphHostPattern reads the homoglyph-host rule's pattern
 // from the bundled detection pack and compiles it.
 func bundledHomoglyphHostPattern(t *testing.T) *regexp.Regexp {
@@ -257,9 +293,82 @@ func TestHomoglyphHostPatternCoversEveryIDNAFoldedCodePoint(t *testing.T) {
 	}
 }
 
+// TestHomoglyphHostPatternMatchesNoAssignedNonFoldedCodePoint: every
+// code point between the first and the last of the derived lists that
+// is outside them — an assigned character a URL client does not fold
+// in a host — does not match in an evidence role, in every shape the
+// rule reads: behind the standard scheme, behind a widened spelling,
+// behind a label dot and as a bare dotted host, letter-led or
+// digit-led. The unassigned gap fillers the covering ranges merge
+// across are the only code points outside the derived lists allowed
+// to match.
+func TestHomoglyphHostPatternMatchesNoAssignedNonFoldedCodePoint(t *testing.T) {
+	t.Parallel()
+	pattern := bundledHomoglyphHostPattern(t)
+	derived := map[rune]bool{}
+	for _, rg := range homoglyphFoldedLetterRanges {
+		for cp := rg[0]; cp <= rg[1]; cp++ {
+			derived[cp] = true
+		}
+	}
+	for _, rg := range homoglyphFoldedDigitRanges {
+		for cp := rg[0]; cp <= rg[1]; cp++ {
+			derived[cp] = true
+		}
+	}
+	for _, cp := range homoglyphFoldedDots {
+		derived[cp] = true
+	}
+	derived[0xFF0E] = true // fullwidth full stop, read beside the mapped dots
+	for _, cp := range homoglyphFoldedColons {
+		derived[cp] = true
+	}
+	for _, cp := range homoglyphFoldedSlashes {
+		derived[cp] = true
+	}
+	filler := map[rune]bool{}
+	for _, cp := range homoglyphHostUnassignedGapFillers {
+		filler[cp] = true
+	}
+	upper := rune(0)
+	for cp := range derived {
+		if cp > upper {
+			upper = cp
+		}
+	}
+	for _, cp := range homoglyphHostUnassignedGapFillers {
+		if cp > upper {
+			upper = cp
+		}
+	}
+	for cp := rune(0xAA); cp <= upper; cp++ {
+		if derived[cp] || filler[cp] {
+			continue
+		}
+		if cp >= 0xD800 && cp <= 0xDFFF {
+			continue // surrogates do not form a rune
+		}
+		ch := string(cp)
+		for _, value := range []string{
+			"http://x" + ch + "y.example.com/f",
+			"//" + ch + ".example.com/f",
+			"http://x." + ch + "y.example.com/f",
+			ch + "ample.example.com",
+			ch + ".example.com",
+		} {
+			if pattern.MatchString(strings.ToLower(value)) {
+				t.Errorf("code point U+%04X outside the derived list matches: %q", cp, value)
+			}
+		}
+	}
+}
+
 // folded constructs a string from code points, so the exotic
 // characters cannot drift in editing.
 func folded(cps ...rune) string { return string(cps) }
+
+var foldedNonFoldedPlanck = folded(0x210F)
+var foldedNonFoldedSquaredMicro = folded(0x3382)
 
 var foldedCircledOne = folded(0x2460)
 var foldedCircledZero = folded(0x24EA)
@@ -357,6 +466,32 @@ func TestHomoglyphHostFoldedCharactersOrdinaryTextPasses(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	for _, value := range homoglyphHostFoldedCharacterOrdinaryText {
+		for _, request := range homoglyphMixedHostRequests(t, value) {
+			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
+			if blocked || slices.Contains(result.RuleIDs, homoglyphHostRule) {
+				t.Errorf("%q, %s: blocked=%v rules=%v", value, request.name, blocked, result.RuleIDs)
+			}
+		}
+	}
+}
+
+// homoglyphHostNonFoldedSymbolHosts are host values written with
+// assigned Unicode symbols outside the IDNA-mapped families: a URL
+// client does not fold them in a host, so they are not homoglyph
+// evidence.
+var homoglyphHostNonFoldedSymbolHosts = []string{
+	"http://x" + foldedNonFoldedPlanck + "y.example.com/fetch",
+	"//" + foldedNonFoldedSquaredMicro + ".example.com/fetch",
+	foldedNonFoldedPlanck + "ample.example.com",
+}
+
+// TestHomoglyphHostNonFoldedSymbolHostsPass: a host whose homoglyph-like
+// characters are assigned symbols a URL client does not fold keeps its
+// request in every placement, without the detection pack rule.
+func TestHomoglyphHostNonFoldedSymbolHostsPass(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range homoglyphHostNonFoldedSymbolHosts {
 		for _, request := range homoglyphMixedHostRequests(t, value) {
 			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
 			if blocked || slices.Contains(result.RuleIDs, homoglyphHostRule) {
