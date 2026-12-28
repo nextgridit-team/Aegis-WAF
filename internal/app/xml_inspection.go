@@ -100,6 +100,19 @@ func utf8Text(data []byte) []byte {
 	return out
 }
 
+// bomText strips a UTF-8 byte-order mark and transcodes UTF-16 that carries
+// one, leaving every other byte sequence as it is: a mark is what names the
+// encoding, and a value without one keeps the bytes a reader must guess at.
+func bomText(data []byte) []byte {
+	if bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
+		return data[3:]
+	}
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
+		return utf8Text(data)
+	}
+	return data
+}
+
 // scanXML returns the first finding kind in an XML document, "" when there
 // is none, or "limit" when a bound was hit before the scan could conclude.
 // public_dtd is returned only if nothing that blocks follows it. When strict
