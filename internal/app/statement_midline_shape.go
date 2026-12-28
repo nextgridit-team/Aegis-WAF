@@ -12,6 +12,12 @@ import (
 // that a database would accept, and nothing but a further clause of that
 // statement, a semicolon, a comment or the end of the value follows. A verb
 // with an object word alone, as in "create table members", is not complete.
+// A table name may be qualified, as in "db.members", and a select list of
+// plain words counts when the clause behind it carries its operand or names
+// a set (issue #777); a bare alias behind DELETE FROM, SELECT FROM or MERGE
+// INTO counts only where a clause with its operand follows, so ordinary text
+// such as "select a card from the deck where the ace is hidden" stays
+// unread as a source with an alias.
 //
 // The parser is deliberately small and conservative: where it cannot tell an
 // ordinary phrase from a statement, the text stays accepted and the weight
@@ -390,6 +396,19 @@ func isTableName(t stmtToken) bool {
 	return isIdent(t) || isVariable(t)
 }
 
+// tableNameEnd returns the index behind an optionally qualified name at i,
+// such as members or db.members (issue #777), or -1 when no name is there.
+func tableNameEnd(tokens []stmtToken, i int) int {
+	if i >= len(tokens) || !isTableName(tokens[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isTableName(tokens[i+1]) {
+		i += 2
+	}
+	return i
+}
+
 // statementEnds reports whether only an allowed clause, a semicolon, a comma
 // when allowed, or the end of the value follows the statement.
 func statementEnds(tokens []stmtToken, i int, clauses map[string]bool, comma bool) bool {
@@ -464,10 +483,11 @@ func createTarget(tokens []stmtToken) (int, string, bool) {
 	}
 	object := tokens[i].lower
 	i++
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
 		return 0, "", false
 	}
-	return i + 1, object, true
+	return end, object, true
 }
 
 func createTableComplete(tokens []stmtToken, i int) bool {
@@ -618,10 +638,11 @@ func alterComplete(tokens []stmtToken) bool {
 	if len(tokens) < 5 || tokens[1].kind != stmtWord || !midlineObjectTypes[tokens[1].lower] {
 		return false
 	}
-	if !isIdent(tokens[2]) || tokens[3].kind != stmtWord || !alterActions[tokens[3].lower] {
+	i := tableNameEnd(tokens, 2)
+	if i < 0 || i >= len(tokens) || tokens[i].kind != stmtWord || !alterActions[tokens[i].lower] {
 		return false
 	}
-	return len(tokens) > 4
+	return len(tokens) > i
 }
 
 func dropComplete(tokens []stmtToken) bool {
@@ -638,10 +659,11 @@ func dropComplete(tokens []stmtToken) bool {
 	} else if dropNeedsIfExists(object) {
 		return false
 	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	i = tableNameEnd(tokens, i)
+	if i < 0 {
 		return false
 	}
-	return statementEnds(tokens, i+1, dropClauses, true)
+	return statementEnds(tokens, i, dropClauses, true)
 }
 
 func dropObjectAllowed(object string) bool {
@@ -660,20 +682,44 @@ func dropIfExists(tokens []stmtToken, i int) (int, bool) {
 }
 
 func truncateComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "table") {
 		return false
 	}
-	return statementEnds(tokens, 3, nil, false)
+	i := tableNameEnd(tokens, 2)
+	if i < 0 {
+		return false
+	}
+	return statementEnds(tokens, i, nil, false)
 }
 
 func deleteComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") || !isIdent(tokens[2]) {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") {
 		return false
 	}
-	if hasWordAt(tokens, 3, "where") {
-		return conditionComplete(tokens, 4)
+	i := deleteSourceEnd(tokens, 2)
+	if i < 0 {
+		return false
 	}
-	return statementEnds(tokens, 3, deleteClauses, false)
+	if hasWordAt(tokens, i, "where") {
+		return conditionComplete(tokens, i+1)
+	}
+	return statementEnds(tokens, i, deleteClauses, false)
+}
+
+// deleteSourceEnd returns the index behind the name behind FROM and its
+// optional alias, or -1 when no name is there. A bare alias counts only in
+// front of WHERE with a comparison operand (issue #777), so ordinary text
+// such as "delete from the shelf where the label is missing" does not read
+// as a table with an alias.
+func deleteSourceEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "where") && tailConditionComplete(tokens, end+2) {
+		return end + 1
+	}
+	return end
 }
 
 // conditionComplete reports whether a WHERE or ON clause behind its keyword
@@ -721,10 +767,10 @@ func insertComplete(tokens []stmtToken) bool {
 	if hasWordAt(tokens, i, "into") {
 		i++
 	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	i = tableNameEnd(tokens, i)
+	if i < 0 {
 		return false
 	}
-	i++
 	if i < len(tokens) && tokens[i].kind == stmtPunct && tokens[i].text == "(" {
 		end, ok := skipParen(tokens, i)
 		if !ok {
@@ -775,9 +821,12 @@ func updateComplete(tokens []stmtToken) bool {
 
 // updateTargetEnd returns the index of SET behind the table and its optional
 // alias, or -1 when SET is missing. SQL accepts `table alias SET` and
-// `table AS alias SET`.
+// `table AS alias SET`, and the table name may be qualified (issue #777).
 func updateTargetEnd(tokens []stmtToken) int {
-	i := 2
+	i := tableNameEnd(tokens, 1)
+	if i < 0 {
+		return -1
+	}
 	if hasWordAt(tokens, i, "set") {
 		return i
 	}
@@ -840,14 +889,56 @@ func selectNoFromComplete(list []stmtToken) bool {
 // selectNoFromListComplete reports whether a select list without FROM is
 // complete: comma-separated literals, variables, dotted names or function calls,
 // with at least one item that marks the list as SQL rather than ordinary words,
-// and a clause behind it only with its operand. A function call must have its
-// parenthesis attached to the name, as a database reads a built-in function.
+// and a clause behind it only with its operand. A list of plain words also
+// counts when the clause behind it carries a comparison operand or names a
+// set clause (issue #777): the clause, not an item, then marks the text as
+// SQL. A function call must have its parenthesis attached to the name, as a
+// database reads a built-in function.
 func selectNoFromListComplete(list []stmtToken) bool {
 	ok, marked, end := selectNoFromListScan(list)
-	if !ok || !marked {
+	if !ok {
 		return false
 	}
-	return end == len(list) || selectNoFromTailComplete(list, end)
+	if end == len(list) {
+		return marked
+	}
+	if marked {
+		return selectNoFromTailComplete(list, end)
+	}
+	return selectNoFromPlainTailComplete(list, end)
+}
+
+// selectPlainTailChecks validates the clause word behind a select list of
+// plain words without FROM: only a clause that carries its operand or names
+// a set counts. An AS alias or INTO tail does not, because those clauses
+// read like ordinary sentences.
+var selectPlainTailChecks map[string]func([]stmtToken, int) bool
+
+func init() {
+	selectPlainTailChecks = map[string]func([]stmtToken, int) bool{
+		"where":     tailConditionAfter,
+		"having":    tailConditionAfter,
+		"order":     selectOrderByAfter,
+		"group":     selectOrderByAfter,
+		"limit":     selectLimitAfter,
+		"offset":    selectLimitAfter,
+		"for":       selectForAfter,
+		"union":     selectSetAfter,
+		"intersect": selectSetAfter,
+		"except":    selectSetAfter,
+	}
+}
+
+// selectNoFromPlainTailComplete reports whether the clause behind a select
+// list of plain words carries its operand or names a set, so a clause word
+// alone, an alias or an ordinary word behind the list does not count.
+func selectNoFromPlainTailComplete(list []stmtToken, at int) bool {
+	t := list[at]
+	if t.kind != stmtWord {
+		return false
+	}
+	check := selectPlainTailChecks[t.lower]
+	return check != nil && check(list, at)
 }
 
 // selectNoFromListPlain reports whether a select list without FROM is valid
@@ -1163,14 +1254,30 @@ func selectCallArgsValid(args []stmtToken) bool {
 }
 
 func selectSourceEnds(tokens []stmtToken, i int) bool {
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	end := selectSourceEnd(tokens, i)
+	if end < 0 {
 		return false
 	}
-	i++
-	if hasWordAt(tokens, i, "where") {
-		return conditionComplete(tokens, i+1)
+	if hasWordAt(tokens, end, "where") {
+		return conditionComplete(tokens, end+1)
 	}
-	return statementEnds(tokens, i, selectClauses, false)
+	return statementEnds(tokens, end, selectClauses, false)
+}
+
+// selectSourceEnd returns the index behind the source name behind FROM and
+// its optional alias, or -1 when no name is there. A bare alias counts only
+// in front of WHERE with a comparison operand (issue #777), so ordinary text
+// such as "select a card from the deck where the ace is hidden" does not
+// read as a source with an alias.
+func selectSourceEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "where") && tailConditionComplete(tokens, end+2) {
+		return end + 1
+	}
+	return end
 }
 
 func selectListValid(list []stmtToken) bool {
@@ -1732,24 +1839,41 @@ func mergeComplete(tokens []stmtToken) bool {
 	if hasWordAt(tokens, i, "into") {
 		i++
 	}
-	if i >= len(tokens) || !isTableName(tokens[i]) || !hasWordAt(tokens, i+1, "using") {
+	i = mergeTargetEnd(tokens, i)
+	if i < 0 || !hasWordAt(tokens, i, "using") || i+2 >= len(tokens) {
 		return false
 	}
-	if i+2 >= len(tokens) {
-		return false
+	on := topLevelWord(tokens, i+2, "on")
+	return on > i+1 && on+1 < len(tokens) && conditionComplete(tokens, on+1)
+}
+
+// mergeTargetEnd returns the index behind the MERGE target and its optional
+// alias, or -1 when no name is there. A bare alias counts only in front of
+// USING (issue #777), so ordinary text such as "merge into lane 2 using
+// your mirrors" does not read as a target with an alias.
+func mergeTargetEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
 	}
-	on := topLevelWord(tokens, i+3, "on")
-	return on > i+2 && on+1 < len(tokens) && conditionComplete(tokens, on+1)
+	if hasWordAt(tokens, end, "as") && end+1 < len(tokens) && isIdent(tokens[end+1]) {
+		return end + 2
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "using") {
+		return end + 1
+	}
+	return end
 }
 
 func backupComplete(tokens []stmtToken) bool {
 	if len(tokens) < 5 || !hasWordAt(tokens, 1, "database") && !hasWordAt(tokens, 1, "log") {
 		return false
 	}
-	if !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") {
+	i := tableNameEnd(tokens, 2)
+	if i < 0 || !hasWordAt(tokens, i, "to") {
 		return false
 	}
-	return len(tokens) > 4
+	return len(tokens) > i
 }
 
 func loadComplete(tokens []stmtToken) bool {
@@ -1767,10 +1891,18 @@ func loadComplete(tokens []stmtToken) bool {
 }
 
 func renameComplete(tokens []stmtToken) bool {
-	if len(tokens) < 5 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") || !isIdent(tokens[4]) {
+	if len(tokens) < 5 || !hasWordAt(tokens, 1, "table") {
 		return false
 	}
-	return statementEnds(tokens, 5, nil, true)
+	from := tableNameEnd(tokens, 2)
+	if from < 0 || !hasWordAt(tokens, from, "to") {
+		return false
+	}
+	to := tableNameEnd(tokens, from+1)
+	if to < 0 {
+		return false
+	}
+	return statementEnds(tokens, to, nil, true)
 }
 
 func useComplete(tokens []stmtToken) bool {

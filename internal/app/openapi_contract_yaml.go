@@ -22,10 +22,10 @@ import (
 func contractRejectYAMLAliases(text string) error {
 	file, e := parser.ParseBytes([]byte(text), 0)
 	if e != nil {
-		return invalid("document is not valid YAML")
+		return contractDocumentRefusal("document is not valid YAML")
 	}
 	if len(ast.FilterFile(ast.AnchorType, file)) > 0 || len(ast.FilterFile(ast.AliasType, file)) > 0 {
-		return invalid("the document must not use YAML anchors or aliases; express reuse with $ref")
+		return contractDocumentRefusal("the document must not use YAML anchors or aliases; express reuse with $ref")
 	}
 	return nil
 }

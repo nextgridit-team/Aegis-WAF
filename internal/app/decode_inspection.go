@@ -467,7 +467,7 @@ func normalizeDecodeOptions(o *managedSignatureOptions) error {
 		o.DecodeInspection = "on"
 	}
 	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
-		return invalid("decode inspection must be on or off")
+		return refused("decode inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "decode_inspection", Received: o.DecodeInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

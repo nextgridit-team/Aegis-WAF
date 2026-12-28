@@ -47,13 +47,16 @@ func normalizeBotIntelligence(in *botIntelligenceSettings) (*botIntelligenceSett
 		return nil, nil
 	}
 	out := *in
-	for _, field := range []*string{&out.SessionBehaviour, &out.EndpointSequences, &out.Reputation} {
-		switch *field {
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"session_behaviour", &out.SessionBehaviour}, {"endpoint_sequences", &out.EndpointSequences}, {"reputation", &out.Reputation}} {
+		switch *field.value {
 		case "":
-			*field = "off"
+			*field.value = "off"
 		case "off", "signal":
 		default:
-			return nil, invalid("bot_intelligence modes must be off or signal")
+			return nil, refused("bot_intelligence modes must be off or signal", refusalProblem{Code: codeInvalidValue, Field: "spec.bot_intelligence." + field.name, Received: *field.value, Allowed: []string{"off", "signal"}, Hint: "set the mode to off or signal"})
 		}
 	}
 	return &out, nil

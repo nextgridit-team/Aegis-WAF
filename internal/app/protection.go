@@ -65,13 +65,44 @@ type protectionPolicy struct {
 func defaultProtection() ProtectionSettings {
 	return ProtectionSettings{Mode: "off", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, BotMode: "off", TrustedProxies: []string{}, ClientIPHeader: "x-forwarded-for", FloodExemptCIDRs: []string{}, BotExemptCIDRs: []string{}}
 }
-func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
-	validMode := func(m string) bool { return m == "off" || m == "observe" || m == "block" }
-	if !validMode(s.Mode) || !validMode(s.BotMode) {
-		return nil, invalid("mode must be off, observe or block")
+
+// protectionModeProblems names every invalid protection mode in one refusal.
+func protectionModeProblems(s ProtectionSettings) []refusalProblem {
+	problems := []refusalProblem{}
+	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "mode", Received: s.Mode, Allowed: []string{"off", "observe", "block"}, Hint: "set mode to off, observe or block"})
 	}
-	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 || s.SiteRequestsPerSecond < 1 || s.SiteRequestsPerSecond > 1000000 || s.SiteBurst < s.SiteRequestsPerSecond || s.SiteBurst > 2000000 {
-		return nil, invalid("provide positive limits and bursts at least as large as the requests per second limit")
+	if s.BotMode != "off" && s.BotMode != "observe" && s.BotMode != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "bot_mode", Received: s.BotMode, Allowed: []string{"off", "observe", "block"}, Hint: "set bot_mode to off, observe or block"})
+	}
+	return problems
+}
+
+// protectionBudgetProblems names every out-of-range rate or burst in one
+// refusal.
+func protectionBudgetProblems(s ProtectionSettings) []refusalProblem {
+	problems := []refusalProblem{}
+	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "requests_per_second", Received: s.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use 1–100000"})
+	}
+	if s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "burst", Received: s.Burst, Limit: rangeLimit(s.RequestsPerSecond, 1000000), Hint: "set burst at least requests_per_second and at most 1000000"})
+	}
+	if s.SiteRequestsPerSecond < 1 || s.SiteRequestsPerSecond > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "site_requests_per_second", Received: s.SiteRequestsPerSecond, Limit: rangeLimit(1, 1000000), Hint: "use 1–1000000"})
+	}
+	if s.SiteBurst < s.SiteRequestsPerSecond || s.SiteBurst > 2000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "site_burst", Received: s.SiteBurst, Limit: rangeLimit(s.SiteRequestsPerSecond, 2000000), Hint: "set site_burst at least site_requests_per_second and at most 2000000"})
+	}
+	return problems
+}
+
+func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
+	if problems := protectionModeProblems(s); len(problems) > 0 {
+		return nil, refused("mode must be off, observe or block", problems...)
+	}
+	if problems := protectionBudgetProblems(s); len(problems) > 0 {
+		return nil, refused("provide positive limits and bursts at least as large as the requests per second limit", problems...)
 	}
 	s.ClientIPHeader = strings.ToLower(strings.TrimSpace(s.ClientIPHeader))
 	if s.ClientIPHeader == "" {
@@ -80,7 +111,7 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 	switch s.ClientIPHeader {
 	case "x-forwarded-for", "x-real-ip", "cf-connecting-ip":
 	default:
-		return nil, invalid("client_ip_header must be x-forwarded-for, x-real-ip or cf-connecting-ip")
+		return nil, refused("client_ip_header must be x-forwarded-for, x-real-ip or cf-connecting-ip", refusalProblem{Code: codeInvalidValue, Field: "client_ip_header", Received: s.ClientIPHeader, Allowed: []string{"x-forwarded-for", "x-real-ip", "cf-connecting-ip"}, Hint: "choose one supported client address header, or clear trusted proxies"})
 	}
 	var err error
 	s.BotChallenge, err = normalizeBotChallenge(s.BotChallenge)
@@ -105,13 +136,14 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 		normalized *[]string
 		limit      int
 		label      string
+		field      string
 	}{
-		{s.TrustedProxies, &p.trusted, &p.TrustedProxies, 32, "trusted proxies"},
-		{s.FloodExemptCIDRs, &p.floodExempt, &p.FloodExemptCIDRs, 128, "HTTP flood exemptions"},
-		{s.BotExemptCIDRs, &p.botExempt, &p.BotExemptCIDRs, 128, "bot exemptions"},
+		{s.TrustedProxies, &p.trusted, &p.TrustedProxies, 32, "trusted proxies", "trusted_proxies"},
+		{s.FloodExemptCIDRs, &p.floodExempt, &p.FloodExemptCIDRs, 128, "HTTP flood exemptions", "flood_exempt_cidrs"},
+		{s.BotExemptCIDRs, &p.botExempt, &p.BotExemptCIDRs, 128, "bot exemptions", "bot_exempt_cidrs"},
 	} {
 		if len(list.raw) > list.limit {
-			return nil, invalid(list.label + " exceeds its entry limit")
+			return nil, refused(list.label+" exceeds its entry limit", refusalProblem{Code: codeTooMany, Field: list.field, Received: len(list.raw), Limit: maxLimit(list.limit, "entries"), Hint: "list at most " + strconv.Itoa(list.limit) + " entries"})
 		}
 		*list.normalized = []string{}
 		seen := map[netip.Prefix]bool{}
@@ -120,19 +152,19 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 			if e != nil {
 				ip, err := netip.ParseAddr(strings.TrimSpace(raw))
 				if err != nil || ip.Zone() != "" {
-					return nil, invalid(list.label + " requires valid IP addresses or CIDRs")
+					return nil, refused(list.label+" requires valid IP addresses or CIDRs", refusalProblem{Code: codeInvalidValue, Field: list.field, Received: raw, Hint: "use valid IP addresses or CIDRs without zones"})
 				}
 				ip = ip.Unmap()
 				prefix = netip.PrefixFrom(ip, ip.BitLen())
 			}
 			if prefix.Addr().Is4In6() {
 				if prefix.Bits() < 96 {
-					return nil, invalid("mapped IPv4 CIDRs require at least a /96 prefix")
+					return nil, refused("mapped IPv4 CIDRs require at least a /96 prefix", refusalProblem{Code: codeOutOfRange, Field: list.field, Received: raw, Limit: rangeLimit(96, 128), Hint: "use an unmapped IPv4 CIDR or at least a /96"})
 				}
 				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 			}
 			if prefix.Bits() == 0 {
-				return nil, invalid(list.label + " cannot include all addresses; use Off to disable a component")
+				return nil, refused(list.label+" cannot include all addresses; use Off to disable a component", refusalProblem{Code: codeInvalidValue, Field: list.field, Received: raw, Hint: "remove the all-address /0 entry and use Off to disable the component"})
 			}
 			prefix = prefix.Masked()
 			if seen[prefix] {
@@ -517,7 +549,7 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 			return e
 		}
 		if !exists {
-			return apiError{404, "application not found"}
+			return refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
 		if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
 			return e
