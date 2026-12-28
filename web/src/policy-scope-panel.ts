@@ -66,7 +66,7 @@ function components(policy: Policy) {
       label: "Request signatures",
       mode: signatures,
       note: m?.set_id
-        ? `Paranoia ${m.paranoia_level} · threshold ${m.inbound_threshold}${exceptions ? ` · ${exceptions} exclusions` : ""}`
+        ? `Paranoia ${m.paranoia_level} · threshold ${m.inbound_threshold}${exceptions ? ` · ${exceptions} exclusion${exceptions === 1 ? "" : "s"}` : ""}`
         : "No signature set selected",
     },
     {
