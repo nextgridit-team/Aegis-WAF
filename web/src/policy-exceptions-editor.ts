@@ -257,7 +257,9 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
       updateCount();
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Invalid exception JSON.";
+        error instanceof UserError
+          ? error.message
+          : "Invalid exception JSON.";
       raw.setCustomValidity(message);
       status.textContent = message;
       add.disabled = true;
