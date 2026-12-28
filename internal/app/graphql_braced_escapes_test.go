@@ -3,6 +3,7 @@ package app
 import (
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,26 +52,40 @@ func TestGraphQLBracedEscapesReadAtAnyDigitCount(t *testing.T) {
 
 // TestGraphQLBracedEscapeReadIsBounded pins the work bound of the braced
 // escape read: the scan stops at the first byte that is no digit, so a
-// value of unclosed escapes is read in one pass over its bytes. The guard
-// is that work bound, not a clock figure: this size reads in well under a
-// tenth of a second when the pass is linear, while a read that searched the
-// rest of the value for a closing brace at every escape would need orders
-// of magnitude longer than the deadline.
+// value of unclosed escapes is read in one pass over its bytes. The proof is
+// a ratio of two sizes rather than a clock figure, so it holds at any machine
+// speed: a one-pass read takes about ten times longer for ten times the
+// escapes, while a read that searched the rest of the value for a closing
+// brace at every escape would take about a hundred times. The bound sits
+// between the two. The collector's backlog from earlier tests is collected
+// first, each size gets one untimed warm read, and the two sizes are then
+// read in alternation with the fastest of seven kept for each, so a busy
+// stretch of the machine slows both sizes alike and cannot inflate one
+// measurement against the other.
 func TestGraphQLBracedEscapeReadIsBounded(t *testing.T) {
-	value := `{ f(text: "` + strings.Repeat(`\u{`, 1400*1024) + `") }`
-	done := make(chan []string, 1)
-	start := time.Now()
-	go func() { done <- escapedLiterals(value) }()
-	select {
-	case literals := <-done:
-		if len(literals) != 1 {
-			t.Fatalf("an unterminated string holds one literal: %d", len(literals))
+	// Marking the backlog an earlier test left would follow the bytes the
+	// reads below allocate, so collect before anything is timed.
+	runtime.GC()
+	smallCount, largeCount := 10_000, 100_000
+	smallValue := `{ f(text: "` + strings.Repeat(`\u{`, smallCount) + `") }`
+	largeValue := `{ f(text: "` + strings.Repeat(`\u{`, largeCount) + `") }`
+	_ = escapedLiterals(smallValue) // untimed: warm both values' pages
+	_ = escapedLiterals(largeValue)
+	small, large := time.Hour, time.Hour
+	for range 7 {
+		start := time.Now()
+		if n := len(escapedLiterals(smallValue)); n != 1 {
+			t.Fatalf("an unterminated string holds one literal: %d", n)
 		}
-		if elapsed := time.Since(start); elapsed > 2*time.Second {
-			t.Errorf("reading %d bytes of unclosed braced escapes took %v; the read must be one pass over the bytes", len(value), elapsed)
+		small = min(small, time.Since(start))
+		start = time.Now()
+		if n := len(escapedLiterals(largeValue)); n != 1 {
+			t.Fatalf("an unterminated string holds one literal: %d", n)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("reading %d bytes of unclosed braced escapes did not finish; the read must be one pass over the bytes", len(value))
+		large = min(large, time.Since(start))
+	}
+	if large > 40*small {
+		t.Fatalf("10x the escapes (%d against %d) took %v against %v; the read must be one pass over the bytes", largeCount, smallCount, large, small)
 	}
 	// A closed escape with more digits than a code point holds decodes to
 	// its value, and shapes the grammar refuses are refused.
