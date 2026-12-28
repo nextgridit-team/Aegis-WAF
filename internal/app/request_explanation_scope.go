@@ -97,7 +97,7 @@ func explainHostSite(ctx context.Context, q rowQuerierAgent, host string) (int64
 func (a *App) agentCheckExplainRequest(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	input, ok := decodeExplainScopeInput(payload)
 	if !ok {
-		return nil, "", invalid("input must be an object with id or request")
+		return nil, "", refused("input must be an object with id or request", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass {id} for a recorded request or {request:{...}} for a described one"})
 	}
 	if e := validateExplainInput(input); e != nil {
 		return nil, "", e
@@ -111,20 +111,20 @@ func (a *App) agentCheckExplainRequest(ctx context.Context, p agentPrincipal, to
 func (a *App) agentCheckExplainApplicationScope(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage, request *explainRequestSpec) (json.RawMessage, string, error) {
 	if request.SiteID > 0 {
 		if !scopeCovers(p.ApplicationScope, []int64{request.SiteID}) {
-			return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+			return a.agentRefuseScope(ctx, p, tool, "input.request.site_id", "application is outside this key's application scope")
 		}
 		return payload, "", nil
 	}
 	host := requestHost(request.Host)
 	if host == "" {
-		return nil, "", invalid("input must name an application")
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.request.site_id", Hint: "set request.site_id or request.host"})
 	}
 	site, found, e := explainHostSite(ctx, a.db, host)
 	if e != nil {
 		return nil, "", e
 	}
 	if found && !scopeCovers(p.ApplicationScope, []int64{site}) {
-		return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "input.request.site_id", "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }

@@ -34,6 +34,8 @@ flowchart LR
    evidence behind each finding, then promotes the issue to `status:ready`, closes it, or marks
    it `needs-owner`. New features, changes to defaults, new dependencies and parity features with
    other WAFs always need an owner decision.
+   A feature request must also fit [what Aegis is](../CONTRIBUTING.md#scope). When
+   it does not, say why in a comment and mark it `needs-owner`; only the owner declines a feature.
 3. **Claim.** The person picking the work comments "Work started" with a short plan; the issue gets
    `status:in-progress` while it is being worked on. One issue at a time per change.
 4. **Pull request.** Branch from `main` and open a **draft** pull request early. The body says

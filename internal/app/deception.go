@@ -103,7 +103,7 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 		if e := json.Unmarshal(probe.Spec.Deception, &settings); e == nil {
 			for _, key := range sortedKeys(settings) {
 				if !deceptionKeys[key] {
-					return invalid(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response and decoy_content", key))
+					return refused(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response and decoy_content", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception." + key, Allowed: []string{"traps", "decoy_response", "decoy_content"}, Hint: "remove the unknown key; allowed keys are traps, decoy_response and decoy_content"})
 				}
 			}
 			var traps []map[string]json.RawMessage
@@ -111,7 +111,7 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 				for n, trap := range traps {
 					for _, key := range sortedKeys(trap) {
 						if !trapKeys[key] {
-							return invalid(fmt.Sprintf("deception trap %d has unknown key %q; allowed keys are method, path_pattern and match", n+1, key))
+							return refused(fmt.Sprintf("deception trap %d has unknown key %q; allowed keys are method, path_pattern and match", n+1, key), refusalProblem{Code: codeUnknownField, Field: fmt.Sprintf("spec.deception.traps[%d].%s", n, key), Allowed: []string{"method", "path_pattern", "match"}, Hint: "remove the unknown trap key"})
 						}
 					}
 				}
@@ -143,10 +143,10 @@ func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) 
 		return nil, nil
 	}
 	if len(in.Traps) == 0 {
-		return nil, invalid("deception requires at least one trap")
+		return nil, refused("deception requires at least one trap", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, or omit the deception object"})
 	}
 	if len(in.Traps) > maxTrapRules {
-		return nil, invalid(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules))
+		return nil, refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(in.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
 	}
 	response := in.DecoyResponse
 	if response == "" {
@@ -181,13 +181,13 @@ func normalizeTrapList(in []trapRuleInput) ([]trapRule, error) {
 func normalizeTrapRule(method, pattern, match string) (string, string, string, error) {
 	method = strings.TrimSpace(method)
 	if method != "" && !methodName.MatchString(method) {
-		return "", "", "", invalid(fmt.Sprintf("deception trap method %q is not an HTTP method", method))
+		return "", "", "", refused(fmt.Sprintf("deception trap method %q is not an HTTP method", method), refusalProblem{Code: codeInvalidValue, Field: "spec.deception.traps.method", Received: method, Hint: "use an HTTP method name or leave it empty"})
 	}
 	if match == "" {
 		match = "prefix"
 	}
 	if match != "prefix" && match != "exact" {
-		return "", "", "", invalid("deception trap match must be prefix or exact")
+		return "", "", "", refused("deception trap match must be prefix or exact", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.traps.match", Received: match, Allowed: []string{"prefix", "exact"}, Hint: "set match to prefix or exact"})
 	}
 	normalized, e := normalizeTrapPattern(pattern)
 	return method, normalized, match, e
@@ -197,11 +197,11 @@ func normalizeTrapRule(method, pattern, match string) (string, string, string, e
 // normalized spelling (see matchPath).
 func normalizeTrapPattern(pattern string) (string, error) {
 	if pattern == "" || len(pattern) > maxTrapPattern || !strings.HasPrefix(pattern, "/") || strings.ContainsRune(pattern, 0) {
-		return "", invalid("deception trap path_pattern must start with / and be at most 1024 bytes")
+		return "", refused("deception trap path_pattern must start with / and be at most 1024 bytes", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.traps.path_pattern", Limit: maxLimit(maxTrapPattern, "bytes"), Hint: "start path_pattern with / and fit 1024 bytes"})
 	}
 	normalized := matchPath(pattern)
 	if normalized == "/" {
-		return "", invalid("deception trap path_pattern must not match every path")
+		return "", refused("deception trap path_pattern must not match every path", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.traps.path_pattern", Received: pattern, Hint: "use a path pattern more specific than /"})
 	}
 	return normalized, nil
 }
@@ -210,7 +210,7 @@ func normalizeTrapPattern(pattern string) (string, error) {
 // only travels with the content mode.
 func compileDecoyResponse(response, content string) (compiledDecoy, error) {
 	if content != "" && response != decoyModeContent {
-		return compiledDecoy{}, invalid("deception decoy_content is only used when decoy_response is content")
+		return compiledDecoy{}, refused("deception decoy_content is only used when decoy_response is content", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.decoy_content", Hint: "set decoy_response to content or remove decoy_content"})
 	}
 	switch response {
 	case "", decoyModeNotFound:
@@ -219,14 +219,14 @@ func compileDecoyResponse(response, content string) (compiledDecoy, error) {
 		return compiledDecoy{Status: http.StatusOK}, nil
 	case decoyModeContent:
 		if content == "" || len(content) > maxDecoyContent {
-			return compiledDecoy{}, invalid(fmt.Sprintf("deception decoy_content must be 1-%d bytes when decoy_response is content", maxDecoyContent))
+			return compiledDecoy{}, refused(fmt.Sprintf("deception decoy_content must be 1-%d bytes when decoy_response is content", maxDecoyContent), refusalProblem{Code: codeOutOfRange, Field: "spec.deception.decoy_content", Received: len(content), Limit: rangeLimit(1, maxDecoyContent), Hint: "set decoy_content of 1 to maxDecoyContent bytes"})
 		}
 		if strings.ContainsRune(content, 0) {
-			return compiledDecoy{}, invalid("deception decoy_content must not contain NUL")
+			return compiledDecoy{}, refused("deception decoy_content must not contain NUL", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.decoy_content", Hint: "remove NUL bytes from decoy_content"})
 		}
 		return compiledDecoy{Status: http.StatusOK, Body: content, HTML: true}, nil
 	}
-	return compiledDecoy{}, invalid("deception decoy_response must be not_found, ok or content")
+	return compiledDecoy{}, refused("deception decoy_response must be not_found, ok or content", refusalProblem{Code: codeInvalidValue, Field: "spec.deception.decoy_response", Received: response, Allowed: []string{"not_found", "ok", "content"}, Hint: "set decoy_response to not_found, ok or content"})
 }
 
 // compileDeception validates the stored deception settings and compiles the
@@ -242,10 +242,10 @@ func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, erro
 		return nil, compiledDecoy{}, e
 	}
 	if len(s.Traps) > maxTrapRules {
-		return nil, compiledDecoy{}, invalid(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules))
+		return nil, compiledDecoy{}, refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(s.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
 	}
 	if len(s.Traps) == 0 {
-		return nil, compiledDecoy{}, invalid("deception requires at least one trap")
+		return nil, compiledDecoy{}, refused("deception requires at least one trap", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, or omit the deception object"})
 	}
 	traps := make([]compiledTrap, 0, len(s.Traps))
 	for _, trap := range s.Traps {
@@ -291,14 +291,14 @@ func (p *protectionPolicy) matchTrap(method, path string) (compiledDecoy, bool) 
 // forged decoy response.
 func validateCachedTraps(traps []compiledTrap) ([]compiledTrap, error) {
 	if len(traps) > maxTrapRules {
-		return nil, invalid("at most 32 deception traps")
+		return nil, refused("at most 32 deception traps", refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(traps), Limit: maxLimit(32, "traps"), Hint: "keep at most 32 traps"})
 	}
 	for _, trap := range traps {
 		if trap.Pattern == "" || len(trap.Pattern) > maxTrapPattern || !strings.HasPrefix(trap.Pattern, "/") || trap.Pattern == "/" {
-			return nil, invalid("cached deception trap is invalid")
+			return nil, refused("cached deception trap is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.traps", Hint: "re-save the policy deception settings"})
 		}
 		if trap.Method != "" && !methodName.MatchString(trap.Method) {
-			return nil, invalid("cached deception trap method is invalid")
+			return nil, refused("cached deception trap method is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.traps", Hint: "re-save the policy deception settings"})
 		}
 	}
 	return traps, nil
@@ -314,13 +314,13 @@ func validateCachedDecoy(decoy compiledDecoy) (compiledDecoy, error) {
 		return compiledDecoy{Status: http.StatusNotFound}, nil
 	}
 	if decoy.Status != http.StatusNotFound && decoy.Status != http.StatusOK {
-		return compiledDecoy{}, invalid("cached deception decoy is invalid")
+		return compiledDecoy{}, refused("cached deception decoy is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.decoy_response", Hint: "re-save the policy deception settings"})
 	}
 	if len(decoy.Body) > maxDecoyContent || strings.ContainsRune(decoy.Body, 0) {
-		return compiledDecoy{}, invalid("cached deception decoy content is invalid")
+		return compiledDecoy{}, refused("cached deception decoy content is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.decoy_content", Hint: "re-save the policy deception settings"})
 	}
 	if decoy.HTML != (decoy.Status == http.StatusOK && decoy.Body != "") || (!decoy.HTML && decoy.Body != "") {
-		return compiledDecoy{}, invalid("cached deception decoy content is invalid")
+		return compiledDecoy{}, refused("cached deception decoy content is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.decoy_content", Hint: "re-save the policy deception settings"})
 	}
 	return decoy, nil
 }
@@ -348,7 +348,7 @@ func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 		return nil, nil
 	}
 	if len(composed.Traps) > maxTrapRules {
-		return nil, invalid(fmt.Sprintf("stacked deception traps exceed the %d-trap cap; remove traps from a contributing policy", maxTrapRules))
+		return nil, refused(fmt.Sprintf("stacked deception traps exceed the %d-trap cap; remove traps from a contributing policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove traps from a contributing policy"})
 	}
 	return &composed, nil
 }

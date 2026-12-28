@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -33,12 +34,12 @@ func normalizeAddressValue(raw string) (string, error) {
 	if p, e := netip.ParsePrefix(raw); e == nil {
 		if p.Addr().Is4In6() {
 			if p.Bits() < 96 {
-				return "", invalid("mapped IPv4 subnet is too broad")
+				return "", refused("mapped IPv4 subnet is too broad", refusalProblem{Code: codeOutOfRange, Field: "value", Received: raw, Limit: rangeLimit(96, 128), Hint: "use an unmapped IPv4 subnet or at least a /96 mapped prefix"})
 			}
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		if p.Bits() == 0 {
-			return "", invalid("all-address /0 objects are not supported")
+			return "", refused("all-address /0 objects are not supported", refusalProblem{Code: codeInvalidValue, Field: "value", Received: raw, Hint: "use a specific IPv4 or IPv6 address or subnet"})
 		}
 		return p.Masked().String(), nil
 	}
@@ -53,7 +54,7 @@ func normalizeAddressValue(raw string) (string, error) {
 			}
 		}
 	}
-	return "", invalid("provide one IPv4/IPv6 address, CIDR, or IPv4 subnet with a contiguous dotted mask")
+	return "", refused("provide one IPv4/IPv6 address, CIDR, or IPv4 subnet with a contiguous dotted mask", refusalProblem{Code: codeInvalidValue, Field: "value", Received: raw, Hint: "provide one IPv4/IPv6 address, CIDR, or IPv4 subnet with a contiguous dotted mask"})
 }
 func loadAddressCatalog(ctx context.Context, tx pgx.Tx) (addressCatalog, error) {
 	c := addressCatalog{objects: map[int64]string{}, groups: map[int64][]int64{}}
@@ -92,9 +93,9 @@ func loadAddressCatalog(ctx context.Context, tx pgx.Tx) (addressCatalog, error) 
 	rows.Close()
 	return c, e
 }
-func (c addressCatalog) expand(s addressSelection) ([]string, error) {
+func (c addressCatalog) expand(s addressSelection, field string) ([]string, error) {
 	if len(s.ObjectIDs)+len(s.GroupIDs) > 128 {
-		return nil, invalid("select at most 128 address objects and groups")
+		return nil, refused("select at most 128 address objects and groups", refusalProblem{Code: codeTooMany, Field: field, Received: len(s.ObjectIDs) + len(s.GroupIDs), Limit: maxLimit(128, "entries"), Hint: "select at most 128 address objects and groups"})
 	}
 	ids := map[int64]bool{}
 	for _, id := range s.ObjectIDs {
@@ -103,7 +104,7 @@ func (c addressCatalog) expand(s addressSelection) ([]string, error) {
 	for _, id := range s.GroupIDs {
 		members, ok := c.groups[id]
 		if !ok {
-			return nil, invalid("selected address group does not exist")
+			return nil, refused("selected address group does not exist", refusalProblem{Code: codeNotFound, Field: field + ".group_ids", Received: id, Hint: "list address groups and select an existing id"})
 		}
 		for _, member := range members {
 			ids[member] = true
@@ -113,7 +114,7 @@ func (c addressCatalog) expand(s addressSelection) ([]string, error) {
 	for id := range ids {
 		v, ok := c.objects[id]
 		if !ok {
-			return nil, invalid("selected address object does not exist")
+			return nil, refused("selected address object does not exist", refusalProblem{Code: codeNotFound, Field: field + ".object_ids", Received: id, Hint: "list address objects and select an existing id"})
 		}
 		values[v] = true
 	}
@@ -126,10 +127,11 @@ func (c addressCatalog) expand(s addressSelection) ([]string, error) {
 }
 func (c addressCatalog) protection(p ProtectionSettings) (ProtectionSettings, error) {
 	for _, item := range []struct {
-		s   addressSelection
-		dst *[]string
-	}{{p.TrustedAddresses, &p.TrustedProxies}, {p.FloodExemptAddresses, &p.FloodExemptCIDRs}, {p.BotExemptAddresses, &p.BotExemptCIDRs}} {
-		values, e := c.expand(item.s)
+		s     addressSelection
+		dst   *[]string
+		field string
+	}{{p.TrustedAddresses, &p.TrustedProxies, "trusted_addresses"}, {p.FloodExemptAddresses, &p.FloodExemptCIDRs, "flood_exempt_addresses"}, {p.BotExemptAddresses, &p.BotExemptCIDRs, "bot_exempt_addresses"}} {
+		values, e := c.expand(item.s, item.field)
 		if e != nil {
 			return p, e
 		}
@@ -139,10 +141,11 @@ func (c addressCatalog) protection(p ProtectionSettings) (ProtectionSettings, er
 }
 func (c addressCatalog) network(n networkAccessSettings) (networkAccessSettings, error) {
 	for _, item := range []struct {
-		s   addressSelection
-		dst *[]string
-	}{{n.BlockAddresses, &n.BlockCIDRs}, {n.AllowAddresses, &n.AllowCIDRs}} {
-		values, e := c.expand(item.s)
+		s     addressSelection
+		dst   *[]string
+		field string
+	}{{n.BlockAddresses, &n.BlockCIDRs, "block_addresses"}, {n.AllowAddresses, &n.AllowCIDRs, "allow_addresses"}} {
+		values, e := c.expand(item.s, item.field)
 		if e != nil {
 			return n, e
 		}
@@ -163,11 +166,11 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 	}
 	for _, ids := range c.groups {
 		if len(ids) == 0 || len(ids) > 128 {
-			return invalid("groups require 1–128 objects")
+			return refused("groups require 1–128 objects", refusalProblem{Code: codeInvalidValue, Field: "object_ids", Received: len(ids), Limit: rangeLimit(1, 128), Hint: "keep 1–128 address objects in each group"})
 		}
 		for _, id := range ids {
 			if _, ok := c.objects[id]; !ok {
-				return apiError{409, "address object is used by a group; remove it from the group first"}
+				return refusedAt(409, "address object is used by a group; remove it from the group first", refusalProblem{Code: codeConflict, Field: "object_ids", Received: id, Hint: "remove the object from its groups before deleting it"})
 			}
 		}
 	}
@@ -189,7 +192,7 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 		}
 		if e != nil {
 			rows.Close()
-			return apiError{409, "address change would invalidate an application: " + e.Error()}
+			return refusedAt(409, "address change would invalidate an application: "+e.Error(), refusalProblem{Code: codeConflict, Hint: "adjust the application's settings or keep the current address value: " + e.Error()})
 		}
 	}
 	e = rows.Err()
@@ -215,7 +218,7 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 		}
 		if e != nil {
 			rows.Close()
-			return apiError{409, "address change would invalidate a policy: " + e.Error()}
+			return refusedAt(409, "address change would invalidate a policy: "+e.Error(), refusalProblem{Code: codeConflict, Hint: "adjust the policy's network access settings or keep the current address value: " + e.Error()})
 		}
 	}
 	e = rows.Err()
@@ -255,7 +258,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 					}
 					in.Name = strings.TrimSpace(in.Name)
 					if in.Name == "" || len(in.Name) > 120 || len(in.Description) > 2000 {
-						return invalid("provide a name of 1–120 bytes and description up to 2000 bytes")
+						return refused("provide a name of 1–120 bytes and description up to 2000 bytes", addressEntryProblems(in.Name, in.Description)...)
 					}
 					if kind == "objects" {
 						in.Value, e = normalizeAddressValue(in.Value)
@@ -264,12 +267,12 @@ func addressAPI(a *App, m *http.ServeMux) {
 						}
 					} else {
 						if len(in.ObjectIDs) == 0 || len(in.ObjectIDs) > 128 {
-							return invalid("groups require 1–128 objects")
+							return refused("groups require 1–128 objects", refusalProblem{Code: codeInvalidValue, Field: "object_ids", Received: len(in.ObjectIDs), Limit: rangeLimit(1, 128), Hint: "keep 1–128 address objects in a group"})
 						}
 						seen := map[int64]bool{}
-						for _, v := range in.ObjectIDs {
+						for n, v := range in.ObjectIDs {
 							if v < 1 || seen[v] {
-								return invalid("select each valid address object once")
+								return refused("select each valid address object once", refusalProblem{Code: codeDuplicate, Field: fmt.Sprintf("object_ids[%d]", n), Received: v, Hint: "select each existing address object id once"})
 							}
 							seen[v] = true
 						}
@@ -282,7 +285,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 							return err
 						}
 						if tag.RowsAffected() == 0 {
-							return apiError{404, "address entry not found"}
+							return refusedAt(404, "address entry not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list address entries to find a current id"})
 						}
 					} else {
 						var duplicate bool
@@ -290,7 +293,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 							return e
 						}
 						if duplicate {
-							return apiError{409, "this name is already in use"}
+							return refusedAt(409, "this name is already in use", refusalProblem{Code: codeConflict, Field: "name", Received: in.Name, Hint: "choose a different name"})
 						}
 						column := "value"
 						var value any = in.Value
@@ -308,7 +311,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 								limit = 128
 							}
 							if count >= limit {
-								return invalid("address inventory capacity reached")
+								return refused("address inventory capacity reached", refusalProblem{Code: codeTooMany, Received: count, Limit: maxLimit(limit, "entries"), Hint: "delete an unused address entry before adding another"})
 							}
 							if e := tx.QueryRow(r.Context(), "INSERT INTO "+table+"(name,description,"+column+") VALUES($1,$2,$3) RETURNING id", in.Name, in.Description, value).Scan(&id); e != nil {
 								return e
@@ -319,7 +322,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 								return e
 							}
 							if tag.RowsAffected() == 0 {
-								return apiError{404, "address entry not found"}
+								return refusedAt(404, "address entry not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list address entries to find a current id"})
 							}
 						}
 					}
@@ -341,4 +344,19 @@ func addressAPI(a *App, m *http.ServeMux) {
 			}))
 		}
 	}
+}
+
+// addressEntryProblems lists the name and description bounds one address
+// save breaks, so one refusal reports both (#873).
+func addressEntryProblems(name, description string) []refusalProblem {
+	problems := []refusalProblem{}
+	if name == "" {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: "name", Hint: "give the entry a name of 1–120 bytes"})
+	} else if len(name) > 120 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "name", Received: len(name), Limit: maxLimit(120, "bytes"), Hint: "shorten the name to at most 120 bytes"})
+	}
+	if len(description) > 2000 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "description", Received: len(description), Limit: maxLimit(2000, "bytes"), Hint: "shorten the description to at most 2000 bytes"})
+	}
+	return problems
 }
