@@ -276,6 +276,7 @@ func (a *App) Management() http.Handler {
 	alertAPI(a, m)
 	changesAPI(a, m)
 	rateStateAPI(a, m)
+	fieldLearningRoutes(a, m)
 	clientRiskAPI(a, m)
 	canaryAPI(a, m)
 	logSettingsAPI(a, m)

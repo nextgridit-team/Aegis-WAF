@@ -29,7 +29,8 @@ func (f *requestFlow) observeFieldLearning() {
 	if f.managedResult.LearningFields == nil || f.requestTeachesNothing() {
 		return
 	}
-	f.app.learning().observe(f.rt.site.ID, f.r.Method, normalizePathClass(f.path), f.app.learningClientKey(f.rt.site.ID, f.clientIP), f.managedResult.LearningFields)
+	window := time.Duration(policy.FieldLearning.WindowSeconds) * time.Second
+	f.app.learning().observe(learningObservation{site: f.rt.site.ID, method: f.r.Method, path: normalizePathClass(f.path), client: f.app.learningClientKey(f.rt.site.ID, f.clientIP), fields: f.managedResult.LearningFields, window: window})
 	// The captured values are consumed: the store keeps shapes and counts
 	// only, and the transient snapshot does not outlive the fold.
 	f.managedResult.LearningFields = nil
