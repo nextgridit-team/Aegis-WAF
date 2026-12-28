@@ -242,7 +242,7 @@ class RepositoryWiring(unittest.TestCase):
             self.skipTest("git checkout not available")
         result = subprocess.run(
             ["git", "-C", str(ROOT), "ls-files", "--", "internal/app/assets"],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, check=False, timeout=30,
         )
         if result.returncode:
             self.skipTest("git index not readable")
@@ -283,7 +283,7 @@ class RepositoryWiring(unittest.TestCase):
         build = text.index("npm --prefix web run build")
         self.assertLess(install, build)
         self.assertLess(build, text.index("node web/scripts/build-help.mjs --check"))
-        self.assertLess(build, text.index("for suite in onboarding"))
+        self.assertLess(build, text.index("python3 tests/browser_suites.py run"))
         self.assertIn("web/scripts/build-help.mjs --check", text)
 
     def test_pr_integration_builds_the_dashboard_before_go_tests(self) -> None:
