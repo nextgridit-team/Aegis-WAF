@@ -1436,7 +1436,7 @@ const { execFileSync } = require("node:child_process");
     let detectionCalls=0;
     await page.route("**/api/geolocation/local/detect",async route=>{
       detectionCalls++;
-      await route.fulfill(detectionCalls===1?{json:{public_ip:"8.8.8.8",source:"replica_egress",provider:"ipify"}}:{status:503,json:{error:"Public IP detection unavailable. Enter the address manually or try again."}});
+      await route.fulfill(detectionCalls===1?{json:{public_ip:"8.8.8.8",source:"replica_egress",provider:"ipify"}}:{status:503,json:{error:"Public IP detection unavailable. Enter the address manually or try again.",operator_message:true}});
     });
     await dialog().getByRole("button",{name:"Detect public IP",exact:true}).click();
     await dialog().getByText("Detected outbound IP. Review the address, then save to apply.",{exact:true}).waitFor();

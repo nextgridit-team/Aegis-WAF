@@ -668,10 +668,13 @@ const path = require("node:path");
       .getByRole("heading", { name: "Customer portal", exact: true })
       .waitFor();
     // Historical matches must never draft against a different current set or create a replacement policy.
+    // The fixture changes outside the app; a fresh page load starts an empty
+    // shared read store so the policy guard reads the changed set.
+    policies[0].spec.managed_signatures.set_id = "replacement-set";
+    await page.reload();
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
-    policies[0].spec.managed_signatures.set_id = "replacement-set";
     await page
       .getByRole("button", { name: "View details", exact: true })
       .click();
@@ -690,8 +693,14 @@ const path = require("node:path");
       "#requests/51",
       "a refused draft stays on the request page",
     );
+    // The policy list changes outside the app; reload for a fresh read store
+    // so the request page reads the policy that is gone.
     policies[0].spec.managed_signatures.set_id = "crs-fixture";
     const removed = policies.shift();
+    await page.reload();
+    await page
+      .getByRole("heading", { name: "Request #51", exact: true })
+      .waitFor();
     await page
       .getByRole("button", { name: "Review current policy", exact: true })
       .click();
@@ -789,6 +798,12 @@ const path = require("node:path");
       .waitFor();
     failPolicies = true;
     await go("applications");
+    // The fault is injected outside the app: reload for a fresh read store so
+    // the Applications detail requests the policy list again.
+    await page.reload();
+    await page
+      .getByRole("heading", { name: "Applications", exact: true })
+      .waitFor();
     await page.waitForFunction(() =>
       /Partly protected/.test(
         document.querySelector("#application-list")?.innerText || "",
@@ -1423,7 +1438,10 @@ const path = require("node:path");
               : tabletFixture(count);
         for (const width of [720, 820, 900, 1024]) {
           await page.setViewportSize({ width, height: 1050 });
-          await go("applications");
+          await page.goto(url + "#applications");
+          // The fixture changes outside the app; reload for a fresh read store.
+          await page.reload();
+          await page.locator("#view h1").waitFor();
           assert.equal(
             await page.evaluate(() => document.documentElement.dataset.theme),
             theme,
@@ -1588,7 +1606,9 @@ const path = require("node:path");
     sites = tabletSites;
     await page.evaluate(() => localStorage.setItem("aegis-theme", "light"));
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await go("applications/1");
+    // The fixture changes outside the app; reload for a fresh read store.
+    await page.goto(url + "#applications/1");
+    await page.reload();
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
@@ -1617,7 +1637,9 @@ const path = require("node:path");
       countries: null,
     };
     policies[0].spec.managed_signatures.excluded_rule_ids = null;
-    await go("applications");
+    // The fixture changes outside the app; reload for a fresh read store.
+    await page.goto(url + "#applications");
+    await page.reload();
     await page.waitForFunction(() =>
       /Customer portal[\s\S]*Partly protected/.test(
         document.querySelector("#application-list")?.innerText || "",
@@ -1635,7 +1657,9 @@ const path = require("node:path");
     policies[0].spec.network_access = savedNetwork;
     policies[0].spec.managed_signatures.excluded_rule_ids = savedExcluded;
     sites = [];
-    await go("applications");
+    // The fixture changes outside the app; reload for a fresh read store.
+    await page.goto(url + "#applications");
+    await page.reload();
     await page
       .getByRole("heading", {
         name: "Connect it. Choose protection. Verify traffic.",
