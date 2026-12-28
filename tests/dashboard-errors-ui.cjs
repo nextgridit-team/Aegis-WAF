@@ -241,7 +241,10 @@ const rawException =
         if (fault.mode === "status")
           return route.fulfill({
             status: fault.status,
-            json: { error: fault.error || "Refused" },
+            json: {
+              error: fault.error || "Refused",
+              ...(fault.operator === true ? { operator_message: true } : {}),
+            },
           });
         if (fault.mode === "shape") return route.fulfill({ json: fault.body });
       }
@@ -601,6 +604,74 @@ const rawException =
     await addressGroupsFailure.getByRole("button", { name: /Retry/ }).click();
     await page.getByRole("heading", { name: "Groups", exact: true }).waitFor();
     await noSectionError();
+    faults.clear();
+
+    // 8b. A 5xx sentence Aegis wrote for the operator reaches the page; an
+    // unmarked 5xx from a proxy or internal fault keeps the general copy.
+    await open("#address-objects");
+    await page
+      .getByRole("button", { name: "Set local network location", exact: true })
+      .click();
+    const locationDialog = page.locator("#editor");
+    const detectStatus = locationDialog.locator("[data-detect-status]");
+    const operatorDetection =
+      "Public IP detection unavailable. Enter the address manually or try again.";
+    faults.set("/api/geolocation/local/detect", {
+      mode: "status",
+      status: 503,
+      error: operatorDetection,
+      operator: true,
+    });
+    await locationDialog
+      .getByRole("button", { name: "Detect public IP", exact: true })
+      .click();
+    await detectStatus.getByText(operatorDetection, { exact: true }).waitFor();
+    const proxyText = "Internal upstream message that must stay hidden";
+    faults.set("/api/geolocation/local/detect", {
+      mode: "status",
+      status: 503,
+      error: proxyText,
+    });
+    await locationDialog
+      .getByRole("button", { name: "Detect public IP", exact: true })
+      .click();
+    await detectStatus
+      .getByText("The gateway could not be reached. Try again.", { exact: true })
+      .waitFor();
+    assert.equal(
+      await locationDialog.getByText(proxyText).count(),
+      0,
+      "unmarked 5xx text must not reach the form",
+    );
+    faults.set("/api/geolocation/local", {
+      mode: "status",
+      status: 503,
+      error: proxyText,
+    });
+    await locationDialog
+      .getByLabel("Gateway public IP", { exact: true })
+      .fill("203.0.113.10");
+    await locationDialog.getByRole("button", { name: "Save local location", exact: true }).click();
+    await locationDialog
+      .getByText(
+        "The gateway could not be reached. Check that it is running and try again.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(
+      await locationDialog.getByText(proxyText).count(),
+      0,
+      "unmarked 5xx text must not reach the notice",
+    );
+    const operatorSave = "Local location could not be saved; try again.";
+    faults.set("/api/geolocation/local", {
+      mode: "status",
+      status: 503,
+      error: operatorSave,
+      operator: true,
+    });
+    await locationDialog.locator("button[type=submit]").click();
+    await locationDialog.getByText(operatorSave, { exact: true }).waitFor();
     faults.clear();
 
     // 9. Signature sets page sections.
