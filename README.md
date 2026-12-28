@@ -59,6 +59,9 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 
 ## Getting started
 
+> [!NOTE]
+> This page describes the newest build, `latest`, which has features that are not in v1.0.0. For the finished release, read [the v1.0.0 page](https://github.com/nextgridit-team/Aegis-WAF/blob/v1.0.0/README.md#quickstart).
+
 You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
 
 ```sh
