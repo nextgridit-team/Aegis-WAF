@@ -880,11 +880,26 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
 INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
 
--- Version 64: rule retirement metadata and curated default selection (#67).
+-- Version 64: self-signed management TLS certificate for MANAGEMENT_TLS=auto
+-- (#912). One row holds the public chain and the sealed private key so the
+-- certificate survives restarts, is shared by replicas and is renewed before
+-- it expires.
+CREATE TABLE IF NOT EXISTS management_auto_certificate(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  chain_pem text NOT NULL,
+  key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
+-- Version 65: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
--- no existing row is rewritten. Numbered 64 because the field-declaration
--- review migration (#326) claimed 63 on the default branch.
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
