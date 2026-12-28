@@ -1,0 +1,18 @@
+# Aegis on OKD or OpenShift: the Kubernetes files without the fixed database
+# user, because the default "restricted-v2" rules assign one per project.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aegis-waf
+resources:
+  - ../kubernetes
+patches:
+  - target:
+      kind: StatefulSet
+      name: aegis-waf-db
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/securityContext/runAsUser
+      - op: remove
+        path: /spec/template/spec/securityContext/runAsGroup
+      - op: remove
+        path: /spec/template/spec/securityContext/fsGroup
