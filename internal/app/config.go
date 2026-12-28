@@ -65,7 +65,11 @@ func ParseManagementTLS(value string) (ManagementTLSMode, error) {
 type Config struct {
 	SnapshotCacheFile   string
 	SnapshotCacheMaxAge time.Duration
-	ManagementTLS       ManagementTLSMode
+	// ConfigDir is the writable /config directory when it exists. A missing
+	// encryption key or setup code is generated there on first start; an
+	// operator-supplied environment value always wins over its files.
+	ConfigDir     string
+	ManagementTLS ManagementTLSMode
 	// ProxyProtocol makes the public HTTP and HTTPS listeners require a PROXY
 	// protocol header on every connection (deployments behind a TCP load
 	// balancer). Off by default: a deployment without such a balancer would
@@ -117,96 +121,200 @@ func env(name, fallback string) string {
 	}
 	return fallback
 }
+
+// LoadConfig reads the deployment configuration from the environment and
+// /config. When /config exists, a missing encryption key or setup code is
+// left pending for PrepareStartupSecrets to generate safely.
 func LoadConfig() (Config, error) {
+	return loadConfig(defaultConfigDir)
+}
+
+func loadConfig(configDir string) (Config, error) {
 	var c Config
+	c.ConfigDir = existingDir(configDir)
+	if e := loadRequiredSecrets(&c); e != nil {
+		return c, e
+	}
+	if e := loadRuntimeSettings(&c); e != nil {
+		return c, e
+	}
+	c.Refresh = 2 * time.Second
+	return c, nil
+}
+
+func loadRequiredSecrets(c *Config) error {
 	var e error
-	if c.DatabaseURL, e = secret("DATABASE_URL"); e != nil {
-		return c, e
+	if c.DatabaseURL, e = loadDatabaseURL(); e != nil {
+		return e
 	}
-	if c.DatabaseURL == "" {
-		return c, errors.New("DATABASE_URL is required")
+	if e = loadBootstrapSecret(c); e != nil {
+		return e
 	}
-	if c.BootstrapSecret, e = secret("BOOTSTRAP_SECRET"); e != nil {
-		return c, e
-	}
-	if len(c.BootstrapSecret) < 32 {
-		return c, errors.New("BOOTSTRAP_SECRET must contain at least 32 characters")
-	}
-	k, e := secret("ENCRYPTION_KEY")
-	if e != nil {
-		return c, e
-	}
-	c.Key, e = base64.StdEncoding.DecodeString(k)
-	if e != nil || len(c.Key) != 32 {
-		return c, errors.New("ENCRYPTION_KEY must be a base64-encoded 32-byte key")
+	if e = loadEncryptionKey(c); e != nil {
+		return e
 	}
 	c.KeyID = env("ENCRYPTION_KEY_ID", "primary")
 	previous, e := secret("ENCRYPTION_KEY_PREVIOUS")
 	if e != nil {
-		return c, e
+		return e
 	}
-	if c.PreviousKeys, e = parsePreviousKeys(previous, c.KeyID); e != nil {
-		return c, e
+	c.PreviousKeys, e = parsePreviousKeys(previous, c.KeyID)
+	return e
+}
+
+func loadBootstrapSecret(c *Config) error {
+	value, e := loadConfigSecret("BOOTSTRAP_SECRET", c.ConfigDir, configBootstrapSecretFile)
+	if e != nil {
+		return e
 	}
+	if value == "" {
+		if c.ConfigDir == "" {
+			return errors.New("BOOTSTRAP_SECRET must contain at least 32 characters")
+		}
+		c.BootstrapSecret = ""
+		return nil
+	}
+	if len(value) < 32 {
+		return errors.New("BOOTSTRAP_SECRET must contain at least 32 characters")
+	}
+	c.BootstrapSecret = value
+	return nil
+}
+
+func loadEncryptionKey(c *Config) error {
+	value, e := loadConfigSecret("ENCRYPTION_KEY", c.ConfigDir, configEncryptionKeyFile)
+	if e != nil {
+		return e
+	}
+	if value == "" {
+		if c.ConfigDir == "" {
+			return errors.New("ENCRYPTION_KEY must be a base64-encoded 32-byte key")
+		}
+		return nil
+	}
+	c.Key, e = decodeEncryptionKey(value)
+	return e
+}
+
+func loadRuntimeSettings(c *Config) error {
+	for _, load := range []func(*Config) error{
+		loadListenerSettings,
+		loadEngineBudget,
+		loadCatalogueBudget,
+		loadAccessSpoolSettings,
+		loadPathSettings,
+	} {
+		if e := load(c); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func loadListenerSettings(c *Config) error {
+	var e error
 	c.HTTPAddr = env("HTTP_ADDR", ":8080")
 	c.HTTPSAddr = env("HTTPS_ADDR", ":8443")
 	c.ManagementAddr = env("MANAGEMENT_ADDR", ":9090")
 	c.ManagementTLS, e = ParseManagementTLS(env("MANAGEMENT_TLS", "false"))
 	if e != nil {
-		return c, e
+		return e
 	}
 	c.ProxyProtocol, e = strconv.ParseBool(env("PROXY_PROTOCOL", "false"))
 	if e != nil {
-		return c, errors.New("PROXY_PROTOCOL must be true or false")
+		return errors.New("PROXY_PROTOCOL must be true or false")
 	}
-	c.ManagedEngineMemory, e = strconv.ParseInt(env("MANAGED_ENGINE_MEMORY", strconv.FormatInt(defaultManagedEngineMemory, 10)), 10, 64)
-	if e != nil || c.ManagedEngineMemory < minManagedEngineMemory || c.ManagedEngineMemory > maxManagedEngineMemory {
-		return c, fmt.Errorf("MANAGED_ENGINE_MEMORY must be between %d and %d bytes", minManagedEngineMemory, maxManagedEngineMemory)
+	return nil
+}
+
+func loadEngineBudget(c *Config) error {
+	value, e := strconv.ParseInt(env("MANAGED_ENGINE_MEMORY", strconv.FormatInt(defaultManagedEngineMemory, 10)), 10, 64)
+	if e != nil || value < minManagedEngineMemory || value > maxManagedEngineMemory {
+		return fmt.Errorf("MANAGED_ENGINE_MEMORY must be between %d and %d bytes", minManagedEngineMemory, maxManagedEngineMemory)
 	}
-	c.FeedSourceRuleLimit, e = strconv.Atoi(env("RULE_FEED_SOURCE_LIMIT", strconv.Itoa(defaultFeedSourceRuleLimit)))
-	if e != nil || c.FeedSourceRuleLimit < 1 || c.FeedSourceRuleLimit > maxPackedCatalogueRules {
-		return c, fmt.Errorf("RULE_FEED_SOURCE_LIMIT must be between 1 and %d", maxPackedCatalogueRules)
+	c.ManagedEngineMemory = value
+	return nil
+}
+
+func loadCatalogueBudget(c *Config) error {
+	limit, e := strconv.Atoi(env("RULE_FEED_SOURCE_LIMIT", strconv.Itoa(defaultFeedSourceRuleLimit)))
+	if e != nil || limit < 1 || limit > maxPackedCatalogueRules {
+		return fmt.Errorf("RULE_FEED_SOURCE_LIMIT must be between 1 and %d", maxPackedCatalogueRules)
 	}
-	c.CommunityRuleBudget, e = strconv.Atoi(env("COMMUNITY_RULE_BUDGET", strconv.Itoa(defaultCommunityRuleBudget)))
-	if e != nil || c.CommunityRuleBudget < 1 || c.CommunityRuleBudget > maxCommunityRuleBudget {
-		return c, fmt.Errorf("COMMUNITY_RULE_BUDGET must be between 1 and %d", maxCommunityRuleBudget)
+	c.FeedSourceRuleLimit = limit
+	budget, e := strconv.Atoi(env("COMMUNITY_RULE_BUDGET", strconv.Itoa(defaultCommunityRuleBudget)))
+	if e != nil || budget < 1 || budget > maxCommunityRuleBudget {
+		return fmt.Errorf("COMMUNITY_RULE_BUDGET must be between 1 and %d", maxCommunityRuleBudget)
 	}
+	c.CommunityRuleBudget = budget
+	return nil
+}
+
+func loadAccessSpoolSettings(c *Config) error {
+	var e error
 	c.AccessSpoolDir = env("ACCESS_SPOOL_DIR", "")
 	c.AccessSpoolMaxBytes, e = strconv.ParseInt(env("ACCESS_SPOOL_MAX_BYTES", strconv.FormatInt(64<<20, 10)), 10, 64)
 	if e != nil || c.AccessSpoolMaxBytes < 1<<20 || c.AccessSpoolMaxBytes > 1<<30 {
-		return c, errors.New("ACCESS_SPOOL_MAX_BYTES must be between 1048576 and 1073741824 bytes")
+		return errors.New("ACCESS_SPOOL_MAX_BYTES must be between 1048576 and 1073741824 bytes")
 	}
 	c.AccessSpoolMaxAge, e = time.ParseDuration(env("ACCESS_SPOOL_MAX_AGE", "24h"))
 	if e != nil || c.AccessSpoolMaxAge < time.Minute || c.AccessSpoolMaxAge > 7*24*time.Hour {
-		return c, errors.New("ACCESS_SPOOL_MAX_AGE must be between 1m and 168h")
+		return errors.New("ACCESS_SPOOL_MAX_AGE must be between 1m and 168h")
 	}
 	if c.AccessSpoolDir != "" && !filepath.IsAbs(c.AccessSpoolDir) {
-		return c, errors.New("ACCESS_SPOOL_DIR must be an absolute path")
+		return errors.New("ACCESS_SPOOL_DIR must be an absolute path")
 	}
+	return nil
+}
+
+func loadPathSettings(c *Config) error {
+	var e error
 	c.DatabaseVolumePath = env("DATABASE_VOLUME_PATH", "")
 	if c.DatabaseVolumePath != "" && !filepath.IsAbs(c.DatabaseVolumePath) {
-		return c, errors.New("DATABASE_VOLUME_PATH must be an absolute path")
+		return errors.New("DATABASE_VOLUME_PATH must be an absolute path")
 	}
 	c.SnapshotCacheFile = env("SNAPSHOT_CACHE_FILE", "")
 	c.SnapshotCacheMaxAge, e = time.ParseDuration(env("SNAPSHOT_CACHE_MAX_AGE", "24h"))
 	if e != nil || c.SnapshotCacheMaxAge <= 0 || c.SnapshotCacheMaxAge > 7*24*time.Hour {
-		return c, errors.New("SNAPSHOT_CACHE_MAX_AGE must be positive and at most 168h")
+		return errors.New("SNAPSHOT_CACHE_MAX_AGE must be positive and at most 168h")
 	}
 	if c.SnapshotCacheFile != "" && !filepath.IsAbs(c.SnapshotCacheFile) {
-		return c, errors.New("SNAPSHOT_CACHE_FILE must be an absolute path")
+		return errors.New("SNAPSHOT_CACHE_FILE must be an absolute path")
 	}
-	if c.SnapshotCacheFile != "" {
-		for _, name := range []string{"DATABASE_URL_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
-			if source := os.Getenv(name); source != "" {
-				absolute, _ := filepath.Abs(source)
-				if filepath.Clean(absolute) == filepath.Clean(c.SnapshotCacheFile) {
-					return c, errors.New("snapshot cache must not overwrite bootstrap secret files")
-				}
-			}
+	if c.SnapshotCacheFile == "" {
+		return nil
+	}
+	return checkCacheFileCollisions(c.SnapshotCacheFile, c.ConfigDir)
+}
+
+func checkCacheFileCollisions(cacheFile, configDir string) error {
+	cleanCache := filepath.Clean(cacheFile)
+	for _, name := range []string{"DATABASE_URL_FILE", "DATABASE_PASSWORD_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
+		source := os.Getenv(name)
+		if source == "" {
+			continue
+		}
+		absolute, e := filepath.Abs(source)
+		if e != nil {
+			return fmt.Errorf("resolve %s: %w", name, e)
+		}
+		if filepath.Clean(absolute) == cleanCache {
+			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}
-	c.Refresh = 2 * time.Second
-	return c, nil
+	if configDir == "" {
+		return nil
+	}
+	for _, fileName := range []string{configEncryptionKeyFile, configBootstrapSecretFile} {
+		absolute, e := filepath.Abs(filepath.Join(configDir, fileName))
+		if e != nil {
+			return fmt.Errorf("resolve %s: %w", fileName, e)
+		}
+		if filepath.Clean(absolute) == cleanCache {
+			return errors.New("snapshot cache must not overwrite bootstrap secret files")
+		}
+	}
+	return nil
 }
 
 // ManagementPlaintextNonLoopback reports whether the management plane serves
