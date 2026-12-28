@@ -239,34 +239,34 @@ func normalizeApplicationAccess(s applicationAccessSettings) (applicationAccessS
 		s.SessionMinutes = 30
 	}
 	if s.SessionMinutes < 5 || s.SessionMinutes > 1440 {
-		return s, invalid("session_minutes must be between 5 and 1440")
+		return s, refused("session_minutes must be between 5 and 1440", refusalProblem{Code: codeOutOfRange, Field: "session_minutes", Received: s.SessionMinutes, Limit: rangeLimit(5, 1440), Hint: "set session_minutes between 5 and 1440"})
 	}
 	if s.AllowedGroups == nil {
 		s.AllowedGroups = []string{}
 	}
 	if len(s.AllowedGroups) > 100 {
-		return s, invalid("at most 100 allowed groups")
+		return s, refused("at most 100 allowed groups", refusalProblem{Code: codeTooMany, Field: "allowed_groups", Received: len(s.AllowedGroups), Limit: maxLimit(100, "groups"), Hint: "list at most 100 allowed groups"})
 	}
 	seen := map[string]bool{}
 	for _, g := range s.AllowedGroups {
 		if g == "" || len(g) > 2048 || strings.TrimSpace(g) != g || seen[g] {
-			return s, invalid("provide distinct nonempty group identifiers")
+			return s, refused("provide distinct nonempty group identifiers", refusalProblem{Code: codeInvalidValue, Field: "allowed_groups", Received: g, Limit: maxLimit(2048, "bytes"), Hint: "list distinct nonempty group identifiers without surrounding spaces, each at most 2048 bytes"})
 		}
 		seen[g] = true
 	}
 	if s.AllowAnyAuthenticated && len(s.AllowedGroups) > 0 {
-		return s, invalid("choose groups or allow all authenticated users, not both")
+		return s, refused("choose groups or allow all authenticated users, not both", refusalProblem{Code: codeInvalidValue, Field: "allow_any_authenticated", Received: s.AllowAnyAuthenticated, Hint: "clear allowed_groups or disable allow_any_authenticated"})
 	}
 	if s.Enabled && (s.ProviderID < 1 || (!s.AllowAnyAuthenticated && len(s.AllowedGroups) == 0)) {
-		return s, invalid("choose a provider and allowed groups, or explicitly allow all authenticated users")
+		return s, refused("choose a provider and allowed groups, or explicitly allow all authenticated users", refusalProblem{Code: codeMissingField, Field: "provider_id", Received: s.ProviderID, Hint: "set a provider_id and allowed_groups, or set allow_any_authenticated"})
 	}
 	if s.PublicOrigin != "" || s.Enabled {
 		u, e := providerURL(s.PublicOrigin, false)
 		if e != nil {
-			return s, e
+			return s, refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: s.PublicOrigin, Hint: "use an HTTPS origin without credentials, query or fragment"})
 		}
 		if u.Path != "" && u.Path != "/" {
-			return s, invalid("public_origin must be an HTTPS origin without a path")
+			return s, refused("public_origin must be an HTTPS origin without a path", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: s.PublicOrigin, Hint: "use an HTTPS origin without a path"})
 		}
 		if u.Port() == "443" {
 			u.Host = u.Hostname()

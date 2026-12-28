@@ -48,3 +48,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `27-ai-provider.md` | Legacy AI provider configuration and model discovery routes |
 | `28-declarative-rules.md` | Declarative rule lifecycle, traffic capture settings and replay |
 | `29-protection-settings.md` | Application protection settings |
+| `30-refusals.md` | Refusal response shape, stable codes, field/limit detail and multi-problem reports |

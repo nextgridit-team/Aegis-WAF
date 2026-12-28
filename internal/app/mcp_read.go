@@ -76,18 +76,18 @@ func (t agentOperationTool) call(ctx context.Context, _ *mcp.CallToolRequest, in
 		return agentError("permission denied"), nil, nil
 	}
 	if t.readOnly && input.Method != "GET" {
-		return agentError("management_read only performs GET operations"), nil, nil
+		return agentRefusalResult(newRefusal("management_read only performs GET operations", refusalProblem{Code: codeNotPermitted, Field: "method", Received: input.Method, Allowed: []string{"GET"}, Hint: "use management_operation for changes"})), nil, nil
 	}
 	r, u, payload, e := buildAgentOperation(ctx, input)
 	if e != nil {
-		return agentError(e.Error()), nil, nil
+		return agentRefusalError(e), nil, nil
 	}
 	pattern, scope, e := resolveAgentOperation(t.mux, t.allowed, current, r, u)
 	if e != nil {
 		if msg := t.interactingRefusal(r); msg != "" {
-			return agentError(msg), nil, nil
+			return agentRefusalResult(newRefusal(msg, refusalProblem{Code: codeNotPermitted, Field: "path", Hint: "call this GET with management_operation instead of management_read"})), nil, nil
 		}
-		return agentError(e.Error()), nil, nil
+		return agentRefusalError(e), nil, nil
 	}
 	actor := fmt.Sprintf("agent-key:%d", current.ID)
 	if _, e = t.app.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.management_called',$2)", actor, pattern); e != nil {
@@ -95,7 +95,7 @@ func (t agentOperationTool) call(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	candidate, e := simulationCandidateHash(input.Method, input.Path, payload)
 	if e != nil {
-		return nil, nil, errors.New("invalid operation candidate")
+		return agentRefusalError(e), nil, nil
 	}
 	r = r.WithContext(context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: current, Pattern: pattern, Scope: scope, SimulationID: input.SimulationID, CandidateHash: candidate}))
 	output := &agentOutput{header: http.Header{}, status: 200}
