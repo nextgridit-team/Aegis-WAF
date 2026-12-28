@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { drawSection, loadArray, sectionFailure } from "./failure";
 type Source = {
   id: number;
   name: string;
@@ -67,7 +68,41 @@ export function makeFeedsUI(c: Context) {
       ? `<span class="badge ${s.error || !s.last_success ? "warning" : "success"}">${s.error ? "Official · sync needs attention" : s.last_success ? "Official · signature-verified" : "Official · not yet synced"}</span>`
       : '<span class="badge warning">Custom · untrusted source</span>';
   async function render() {
-    sources = await api<Source[]>("/rule-feeds");
+    const result = await loadArray("Rule sources", () =>
+      api<Source[]>("/rule-feeds"),
+    );
+    sources = result.ok ? result.value : [];
+    const sourcesMarkup = result.ok
+      ? drawSection(
+          "Rule sources",
+          sources,
+          () =>
+            `${
+              (sources.length
+                ? c.table(
+                    ["Source", "Scope", "Sync status", "Rules", ""],
+                    sources.map((s) => [
+                      `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
+                      esc(
+                        !s.site_id
+                          ? "Workspace catalogue"
+                          : c.sites().find((site) => site.id === s.site_id)
+                              ?.name || s.site_id,
+                      ),
+                      `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
+                      `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
+                      `<div class="row-actions">${button("sync-feed", "Sync now", s.id)}${button("review-feed", "Review", s.id)}${button("remove-feed", "Remove", s.id)}</div>`,
+                    ]),
+                    "Rule sources",
+                  )
+                : '<section class="empty-state"><h2>No rule sources yet</h2><p>Add a public HTTPS manifest to share independently versioned rules across policies.</p></section>') +
+              (sources.some((s) => s.error)
+                ? `<div class="notice error" role="alert"><span><strong>Rule feed problems.</strong> Feeds marked as needing attention keep retrying every 12 hours and protection stays on the last synced rules. <a href="#alerts">Create a feed-stale alert rule</a> to be notified instead of checking here.</span></div>`
+                : "")
+            }`,
+          "section",
+        )
+      : sectionFailure(result.kind, "Rule sources", "section");
     return (
       c.heading(
         "Rules",
@@ -76,27 +111,7 @@ export function makeFeedsUI(c: Context) {
       ) +
       ruleTabs(true) +
       `<div class="info-panel"><h3>Automatic and pinned protection</h3><p>Sync updates the shared catalogue. Policies following the official feed automatically adopt its new and revised rules; pinned selections need review in Policies. Legacy application feeds import disabled drafts. Disabled and Observe policy settings are preserved. Official releases are signature-verified by Aegis; custom sources are marked untrusted and never inherit official trust.</p></div>` +
-      (sources.length
-        ? c.table(
-            ["Source", "Scope", "Sync status", "Rules", ""],
-            sources.map((s) => [
-              `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
-              esc(
-                !s.site_id
-                  ? "Workspace catalogue"
-                  : c.sites().find((site) => site.id === s.site_id)?.name ||
-                      s.site_id,
-              ),
-              `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
-              `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
-              `<div class="row-actions">${button("sync-feed", "Sync now", s.id)}${button("review-feed", "Review", s.id)}${button("remove-feed", "Remove", s.id)}</div>`,
-            ]),
-            "Rule sources",
-          )
-        : '<section class="empty-state"><h2>No rule sources yet</h2><p>Add a public HTTPS manifest to share independently versioned rules across policies.</p></section>') +
-      (sources.some((s) => s.error)
-        ? `<div class="notice error" role="alert"><span><strong>Rule feed problems.</strong> Feeds marked as needing attention keep retrying every 12 hours and protection stays on the last synced rules. <a href="#alerts">Create a feed-stale alert rule</a> to be notified instead of checking here.</span></div>`
-        : "") +
+      sourcesMarkup +
       `<section class="section"><h2>Aegis community mitigation feed</h2><p class="muted">Independent CVE-labelled rules with checksums, revisions, regression cases and explicit partial-mitigation limits. Select only rules compatible with each application.</p>${button("community-feed", "Use Aegis community feed")}<p><a href="${community}" target="_blank" rel="noreferrer">View release metadata</a></p></section>`
     );
   }

@@ -1,4 +1,5 @@
 import { esc, heading, field, check, table, dateTime } from "./ui";
+import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
   id: number;
   name: string;
@@ -95,18 +96,50 @@ export function makeAlertsPage(c: Context) {
     tab = "inbox";
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    const [channels, rules, alerts, deliveries, sites, setup] = await Promise.all([
-      c.api<Channel[]>("/notification-channels"),
-      c.api<Rule[]>("/alert-rules"),
-      c.api<Alert[]>("/alerts"),
-      c.api<Delivery[]>("/alert-deliveries"),
-      c.api<{ id: number; name: string }[]>("/sites"),
-      c.api<AlertSetup>("/alert-setup"),
+    const [
+      channelsResult,
+      rulesResult,
+      alertsResult,
+      deliveriesResult,
+      sitesResult,
+      setupResult,
+    ] = await Promise.all([
+      loadArray("Notification destinations", () =>
+        c.api<Channel[]>("/notification-channels"),
+      ),
+      loadArray("Trigger rules", () => c.api<Rule[]>("/alert-rules")),
+      loadArray("Alert inbox", () => c.api<Alert[]>("/alerts")),
+      loadArray("Delivery history", () =>
+        c.api<Delivery[]>("/alert-deliveries"),
+      ),
+      loadArray("Applications", () =>
+        c.api<{ id: number; name: string }[]>("/sites"),
+      ),
+      loadSection("Alert setup", () => c.api<AlertSetup>("/alert-setup")),
     ]);
     if (stamp !== serial || !view.isConnected) return;
+    const channels = channelsResult.ok ? channelsResult.value : [];
+    const rules = rulesResult.ok ? rulesResult.value : [];
+    const alerts = alertsResult.ok ? alertsResult.value : [];
+    const deliveries = deliveriesResult.ok ? deliveriesResult.value : [];
+    const sites = sitesResult.ok ? sitesResult.value : [];
+    const setupValue = setupResult.ok ? setupResult.value : null;
+    const setupValid = Boolean(
+      setupValue &&
+        typeof setupValue === "object" &&
+        setupValue.default_rule &&
+        typeof setupValue.default_rule === "object",
+    );
+    const setup = setupValid ? setupValue : null;
+    const setupFailure = setupResult.ok
+      ? setupValid
+        ? null
+        : "internal"
+      : setupResult.kind;
     const siteName = (id: number) =>
       id
-        ? sites.find((s) => s.id === id)?.name || `Removed application #${id}`
+        ? sites.find((s) => s.id === id)?.name ||
+          (sitesResult.ok ? `Removed application #${id}` : `Application #${id}`)
         : "All applications";
     const buttons = (kind: string, id: number) =>
       `<button class="secondary compact" data-alert-edit="${kind}" data-id="${id}">Edit</button> <button class="danger compact" data-alert-delete="${kind}" data-id="${id}">Delete</button>`;
@@ -179,9 +212,30 @@ export function makeAlertsPage(c: Context) {
         ]),
         "Notification deliveries",
       )}</section>`;
-    const offer = setup.default_rule_offer
-      ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
-      : "";
+    const offer = setup
+      ? setup.default_rule_offer
+        ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
+        : ""
+      : sectionFailure(setupFailure ?? "internal", "Alert setup", "section");
+    if (tab === "inbox" && !alertsResult.ok)
+      content = sectionFailure(alertsResult.kind, "Alert inbox");
+    if (tab === "rules" && !rulesResult.ok)
+      content = sectionFailure(rulesResult.kind, "Trigger rules");
+    if (
+      tab === "destinations" &&
+      (!channelsResult.ok || !deliveriesResult.ok)
+    ) {
+      const split =
+        '<section class="dashboard-panel"><h2>Delivery history</h2>';
+      const at = content.indexOf(split);
+      content =
+        (channelsResult.ok
+          ? content.slice(0, at)
+          : sectionFailure(channelsResult.kind, "Notification destinations")) +
+        (deliveriesResult.ok
+          ? content.slice(at)
+          : sectionFailure(deliveriesResult.kind, "Delivery history"));
+    }
     view.innerHTML =
       heading(
         "Alerts",
@@ -201,7 +255,7 @@ export function makeAlertsPage(c: Context) {
         )
         .join(
           "",
-        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with one cautious rule (${setup.default_rule.threshold} blocked requests in ${setup.default_rule.window_minutes} minutes) and no destinations. Existing installations get an offer to add that rule. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
+        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with one cautious rule${setup ? ` (${setup.default_rule.threshold} blocked requests in ${setup.default_rule.window_minutes} minutes)` : ""} and no destinations. Existing installations get an offer to add that rule. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;
@@ -304,7 +358,7 @@ export function makeAlertsPage(c: Context) {
       c.formHandler("alert-channel-form", async (f) => {
         const url = String(f.get("url") || "").trim();
         if (!url && (String(f.get("secret") || "") || f.has("allow_private")))
-          throw new Error(
+          throw new UserError(
             "Supply the destination URL when replacing its settings.",
           );
         await c.api(
@@ -346,8 +400,9 @@ export function makeAlertsPage(c: Context) {
       );
       if (!rule) {
         const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
-        const threshold =
-          document.querySelector<HTMLInputElement>("#alert-rule-form [name=threshold]");
+        const threshold = document.querySelector<HTMLInputElement>(
+          "#alert-rule-form [name=threshold]",
+        );
         if (kind && threshold) {
           kind.addEventListener("change", () => {
             threshold.value =

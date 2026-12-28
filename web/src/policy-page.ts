@@ -1,4 +1,5 @@
 import { mountPolicyForm } from "./policy-sections/form";
+import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
 import basics from "./policy-sections/basics";
@@ -64,8 +65,19 @@ type RuleSetExclusionDrop = {
 type RuleSetPreview = {
   policy_id: number;
   revision: number;
-  current: { set_id: string; name: string; version: string; source_version?: string; curated: boolean };
-  available: { set_id: string; name: string; version: string; curated: boolean };
+  current: {
+    set_id: string;
+    name: string;
+    version: string;
+    source_version?: string;
+    curated: boolean;
+  };
+  available: {
+    set_id: string;
+    name: string;
+    version: string;
+    curated: boolean;
+  };
   notice: boolean;
   security_fixes: boolean;
   switch_available: boolean;
@@ -138,7 +150,10 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
-    policies = await api<Policy[]>("/policies");
+    const result = await loadArray("Protection policies", () =>
+      api<Policy[]>("/policies"),
+    );
+    policies = result.ok ? result.value : [];
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -186,6 +201,27 @@ export function makePoliciesPage(c: C) {
         return `<div class="notice rule-set-rollback-notice" role="status" data-rule-set-rollback-notice="${p.id}"><div><strong>${esc(p.spec.name)} · switched from ${esc(r.from_version)} to ${esc(r.to_version)}</strong><p>Return to the previous set and settings in one step.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="rollback-rule-set" data-id="${p.id}">Return to ${esc(r.from_version)}</button></div></div></div>`;
       })
       .join("");
+    const policiesSection = result.ok
+      ? drawSection(
+          "Protection policies",
+          policies,
+          () =>
+            policies.length
+              ? c.table(
+                  ["Policy", "Mode", "Groups / rules", "Applications", ""],
+                  policies.map((p) => [
+                    `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
+                    esc(p.spec.mode),
+                    `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${esc(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                    `<span>${p.applications.length} assigned</span>`,
+                    `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
+                  ]),
+                  "Protection policies",
+                )
+              : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>',
+          "section",
+        )
+      : sectionFailure(result.kind, "Protection policies", "section");
     return (
       c.heading(
         "Policies",
@@ -196,19 +232,7 @@ export function makePoliciesPage(c: C) {
       clientRiskNotices +
       ruleSetNotices +
       rollbackNotices +
-      (policies.length
-        ? c.table(
-            ["Policy", "Mode", "Groups / rules", "Applications", ""],
-            policies.map((p) => [
-              `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
-              esc(p.spec.mode),
-              `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${esc(p.spec.managed_signatures.mode)}</small>` : ""}`,
-              `<span>${p.applications.length} assigned</span>`,
-              `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
-            ]),
-            "Protection policies",
-          )
-        : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
+      policiesSection +
       `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
       (await tempBlocks.renderSection()) +
       (await emergencyRules.renderSection())
@@ -227,7 +251,7 @@ export function makePoliciesPage(c: C) {
       content = dialog?.firstElementChild;
     const p = policies.find((p) => p.id === id);
     if (id !== undefined && !p)
-      throw new Error(
+      throw new UserError(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
     const [
@@ -299,11 +323,11 @@ export function makePoliciesPage(c: C) {
       : savedManaged;
     if (exceptionDraft) {
       if (storedSetID(managed.set_id) !== storedSetID(exceptionDraft.setID))
-        throw new Error(
+        throw new UserError(
           "The policy now uses a different signature set. Review its current rules before adding an exception.",
         );
       if ((managed.scoped_exclusions?.length || 0) >= 32)
-        throw new Error(
+        throw new UserError(
           "This policy already has 32 scoped exceptions. Review existing exceptions before adding another.",
         );
       managed.scoped_exclusions = [
@@ -415,7 +439,9 @@ export function makePoliciesPage(c: C) {
     const p = policies.find((item) => item.id === id);
     if (!p || !p.rule_set_update) return;
     const u: RuleSetUpdate = p.rule_set_update;
-    const preview = await api<RuleSetPreview>(`/policies/${id}/rule-set-update`);
+    const preview = await api<RuleSetPreview>(
+      `/policies/${id}/rule-set-update`,
+    );
     const drops = preview.incompatible_exclusions.length
       ? `<div class="notice warning" role="status"><div><strong>Exclusions that no longer fit ${esc(preview.available.version)}</strong><p>${preview.incompatible_exclusions
           .map(

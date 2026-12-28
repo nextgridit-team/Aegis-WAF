@@ -1,3 +1,4 @@
+import { inlineCopy, logFailure, UserError } from "../failure";
 import {
   clearSignatureBrowser,
   mountSignatureBrowser,
@@ -50,7 +51,7 @@ export function mount(form: HTMLFormElement, c: PolicyFormContext) {
           "/signature-sets/catalogue",
         );
         if (!available.length)
-          throw new Error("No bundled signature sets available");
+          throw new UserError("No bundled signature sets available");
         const loaded = await api<SignatureSet>("/signature-sets", "POST", {
           id: available[0].set.id,
         });
@@ -67,13 +68,9 @@ export function mount(form: HTMLFormElement, c: PolicyFormContext) {
         button.textContent = "Signature set loaded";
         updateBrowse();
       } catch (error) {
+        logFailure("Signature set load", error);
         button.disabled = false;
-        c.notice(
-          error instanceof Error
-            ? error.message
-            : "Could not load signature set",
-          true,
-        );
+        c.notice(inlineCopy(error, "Could not load signature set"), true);
       }
     });
   const browser = form.querySelector<HTMLElement>(
@@ -111,10 +108,8 @@ export function mount(form: HTMLFormElement, c: PolicyFormContext) {
       }
       browser.scrollIntoView({ block: "nearest" });
     } catch (error) {
-      c.notice(
-        error instanceof Error ? error.message : "Could not load signatures",
-        true,
-      );
+      logFailure("Signature browser", error);
+      c.notice(inlineCopy(error, "Could not load signatures"), true);
     } finally {
       updateBrowse();
     }

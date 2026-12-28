@@ -1,3 +1,4 @@
+import { loadSection, sectionFailure } from "./failure";
 type Provider = {
   configured: boolean;
   base_url: string;
@@ -21,8 +22,19 @@ export function makeAIPage(c: C) {
   let serial = 0;
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    current = await api<Provider>("/ai/provider");
+    const result = await loadSection("AI backend", () =>
+      api<Provider>("/ai/provider"),
+    );
     if (stamp !== serial || !view.isConnected) return;
+    if (!result.ok) {
+      view.innerHTML =
+        c.heading(
+          "AI backend",
+          "Connect an OpenAI-compatible provider and choose a model.",
+        ) + sectionFailure(result.kind, "AI backend", "section");
+      return;
+    }
+    current = result.value;
     mounted = view;
     view.innerHTML =
       c.heading(
