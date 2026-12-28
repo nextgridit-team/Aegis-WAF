@@ -494,9 +494,9 @@ func buildSuggestionSiteFacts(in suggestionFactInput) suggestionSiteFacts {
 		if e != nil || !suggestionAddressEligible(addr) || in.cfg.exclusions.contains(addr) {
 			continue
 		}
-		site.Peers = append(site.Peers, suggestionPeerFacts{Address: addr.Unmap().String(), Blocked: row.blocked, FirstSeen: row.first, LastSeen: row.last})
-		if len(site.Peers) >= suggestionListedPeers {
-			break
+		site.HeavyPeers++
+		if len(site.Peers) < suggestionListedPeers {
+			site.Peers = append(site.Peers, suggestionPeerFacts{Address: addr.Unmap().String(), Blocked: row.blocked, FirstSeen: row.first, LastSeen: row.last})
 		}
 	}
 	return site

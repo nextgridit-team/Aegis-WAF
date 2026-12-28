@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -110,6 +111,34 @@ func TestSuggestionBlockAtFirewall(t *testing.T) {
 	}
 	if !c.FirstSeen.Equal(at.Add(-14*time.Minute)) || !c.LastSeen.Equal(at.Add(-time.Minute)) {
 		t.Fatalf("evidence bounds wrong: %v %v", c.FirstSeen, c.LastSeen)
+	}
+}
+
+// More eligible heavy addresses than one suggestion lists are a spray: six
+// at-threshold addresses with 100 or more blocked requests ask for something
+// in front instead of listing five, while five stay a firewall list.
+func TestSuggestionSprayFromSixHeavyPeers(t *testing.T) {
+	t.Parallel()
+	at := suggestionTestTime()
+	spec := json.RawMessage(`{"name":"Baseline","mode":"block","flood_enabled":true}`)
+	policy := &suggestionPolicyFacts{ID: 7, Name: "Baseline", Revision: 1, Mode: "block", FloodEnabled: true, FloodEnforced: true, Spec: spec, Applications: json.RawMessage(`[]`)}
+	cfg := &suggestionSiteConfig{id: 2, name: "Portal", protection: defaultProtection(), policy: policy}
+	peers := make([]suggestionPeerRow, 0, 8)
+	for n := 1; n <= 8; n++ {
+		peers = append(peers, suggestionPeerRow{address: fmt.Sprintf("203.0.113.%d", n), blocked: 20, first: at.Add(-14 * time.Minute), last: at.Add(-time.Minute)})
+	}
+	site := buildSuggestionSiteFacts(suggestionFactInput{cfg: cfg, agg: suggestionSiteAggregate{siteID: 2, blocked: 160, blockedPeers: 8}, peers: peers})
+	if len(site.Peers) != suggestionListedPeers || site.HeavyPeers != 8 {
+		t.Fatalf("listed peers = %d, heavy peers = %d; want %d listed of 8", len(site.Peers), site.HeavyPeers, suggestionListedPeers)
+	}
+	got := suggestionCandidates(suggestionEvaluation{At: at, Ports: []int{443}, Sites: []suggestionSiteFacts{site}})
+	if len(got) != 1 || got[0].Type != suggestionTypePutInFront || got[0].Cause != "http_flood" {
+		t.Fatalf("eight heavy addresses did not produce put_in_front: %+v", got)
+	}
+	five := buildSuggestionSiteFacts(suggestionFactInput{cfg: cfg, agg: suggestionSiteAggregate{siteID: 2, blocked: 100, blockedPeers: 5}, peers: peers[:5]})
+	got = suggestionCandidates(suggestionEvaluation{At: at, Ports: []int{443}, Sites: []suggestionSiteFacts{five}})
+	if len(got) != 1 || got[0].Type != suggestionTypeBlockAtFirewall || len(five.Peers) != suggestionListedPeers {
+		t.Fatalf("five heavy addresses should stay a firewall list: %+v", got)
 	}
 }
 
@@ -285,6 +314,9 @@ func TestSuggestionSiteFactsDropExcludedAddresses(t *testing.T) {
 	site := buildSuggestionSiteFacts(in)
 	if len(site.Peers) != suggestionListedPeers {
 		t.Fatalf("listed peers = %d, want %d", len(site.Peers), suggestionListedPeers)
+	}
+	if site.HeavyPeers != 6 {
+		t.Fatalf("heavy peers = %d, want 6 eligible at-threshold addresses", site.HeavyPeers)
 	}
 	for _, peer := range site.Peers {
 		if peer.Address == "203.0.113.7" || strings.HasPrefix(peer.Address, "198.51.100.") || peer.Address == "10.0.0.5" {

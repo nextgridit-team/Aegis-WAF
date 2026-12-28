@@ -84,6 +84,7 @@ type suggestionSiteFacts struct {
 	FloodCapacityExceeded        int64
 	DirectVisits                 int64
 	TopBlockKind                 string
+	HeavyPeers                   int64 // eligible addresses at or above the listing threshold, before the listing cap
 	Peers                        []suggestionPeerFacts
 	Policy                       *suggestionPolicyFacts
 	ProtectionMode               string
@@ -229,7 +230,7 @@ func suggestionSpray(site suggestionSiteFacts) bool {
 	if site.FloodCapacityExceeded >= suggestionFloodCapacity || site.BlockedPeers >= suggestionSprayPeers {
 		return true
 	}
-	return site.Blocked >= suggestionSprayBlocked && int64(len(site.Peers)) >= suggestionSprayHeavyPeers
+	return site.Blocked >= suggestionSprayBlocked && site.HeavyPeers >= suggestionSprayHeavyPeers
 }
 
 // policyFloodEnforced reports whether the assigned policies enforce HTTP flood
