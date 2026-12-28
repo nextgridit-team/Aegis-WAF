@@ -35,9 +35,10 @@ import (
 // at all.
 //
 // One read contributes at most the policy's argument limit values — the
-// same per-value bound the document confirmation reader follows — so a
-// document with many distinct text runs keeps the values read so far and
-// the request keeps flowing.
+// same per-value bound the document confirmation reader follows — beside
+// the top-level element's join, which is always kept; a document with many
+// distinct text runs keeps the values read so far and the request keeps
+// flowing.
 
 // xmlJoinedTextChain names the transformation from a raw request value to
 // its joined element text in the decoded evidence.
@@ -126,8 +127,9 @@ func xmlFilePartValues(read aegisXMLRead) []string {
 // values extra selects from the same read. The value is transcoded from a
 // byte-order mark or UTF-16 first — the same text a DOM reader parses — and
 // the parse reads the transcoded bytes. The read follows the walk's
-// per-read value bound: a document past it keeps the values read so far,
-// and only the depth bound below records an incomplete inspection.
+// per-read value bound: a document past it keeps the values read so far —
+// the top-level element's join among them, which is always kept — and only
+// the depth bound below records an incomplete inspection.
 func (w *xmlTextWalk) document(name, field, value string, chain []string, extra func(aegisXMLRead) []string) {
 	data := utf8Text([]byte(value))
 	if !xmlTextCandidate(data) {
@@ -167,7 +169,8 @@ func (w *xmlTextWalk) document(name, field, value string, chain []string, extra 
 // application can read through a DOM like any other). The reference-spelled
 // element text and attribute values of every value are contributed as well,
 // and a file part's document contributes every text run. Each read
-// contributes at most valueLimit values, the policy's argument limit.
+// contributes at most valueLimit values, the policy's argument limit,
+// beside the top-level element's join, which is always kept.
 // limit is true when a bound was hit before the values could be read
 // completely.
 func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decoded []decodeCandidate, valueLimit int) (out []decodeCandidate, limit bool) {

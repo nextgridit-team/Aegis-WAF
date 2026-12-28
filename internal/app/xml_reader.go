@@ -73,7 +73,8 @@ type aegisXMLRead struct {
 // space — the same tight rule an element's own text follows — because that is
 // the shape a word cut by any markup reassembles into under such a reader. The
 // joins of nested elements are bounded below the root element's join, which
-// is always kept (within the value limit): every nested join is a part of it.
+// is always kept: every nested join is a part of it, so it is the one value
+// that carries text cut tightly across runs anywhere in the document.
 const (
 	xmlJoinTrackDepth = 256     // open elements that track their joined text
 	xmlJoinMaxValues  = 64      // nested-element joins kept per document
@@ -216,16 +217,16 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 	// No AutoClose: HTML auto-close rejects balanced XML such as an RSS
 	// link element with text content as "unexpected end element".
 	dec.Entity = xml.HTMLEntity
+	// The scan runs to the end of the document even past the value limit:
+	// no further value is kept there — every keep asks room() first — but
+	// the top-level element's join, made of every text run of the document,
+	// is appended when the root closes. Only the start-tag guard ends the
+	// input early, inside a start tag that holds more attributes than the
+	// budget allows.
 	for {
-		if d.truncated {
-			return nil
-		}
 		d.tokStart = dec.InputOffset()
 		token, err := d.nextToken(dec)
 		d.tokEnd = dec.InputOffset()
-		if d.truncated {
-			return nil
-		}
 		if aegisXMLTokenError(err, d.limits) {
 			return err
 		}
@@ -259,7 +260,7 @@ func (d *aegisXMLDecoder) tokenReference() bool {
 // body holds more values than the limit.
 func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
 	if d.guard != nil {
-		d.guard.begin(dec.InputOffset(), d.limits.valueLimit-len(d.attrs)-len(d.content))
+		d.guard.begin(dec.InputOffset(), d.tokenRoom())
 	}
 	token, err := dec.Token()
 	if token == nil && d.guard != nil && d.guard.cut {
@@ -267,6 +268,19 @@ func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
 		return nil, nil
 	}
 	return token, err
+}
+
+// tokenRoom is the value budget the start-tag guard enforces for the token
+// the decoder is about to read. While values are still kept it is the room
+// left under the per-read bound; once the bound is passed no further value
+// is kept, but the scan continues to the root element's close, so the guard
+// then bounds the attribute list of one start tag to what a whole read may
+// keep instead of to the spent room.
+func (d *aegisXMLDecoder) tokenRoom() int {
+	if d.truncated {
+		return d.limits.valueLimit
+	}
+	return d.limits.valueLimit - len(d.attrs) - len(d.content)
 }
 
 // aegisXMLTokenError reports a decoder error that ends the read: an early end
@@ -413,9 +427,12 @@ func (d *aegisXMLDecoder) trackJoinedText(tok xml.CharData) {
 }
 
 // closeJoinedText keeps the joined text of the element that just closed. A
-// top-level element's join is always kept within the value limit, because
-// every nested element's join is part of it; nested joins are bounded below
-// it and dropped past their bound, which the root join covers.
+// top-level element's join is always kept, past the nested-join caps and the
+// per-read value bound alike: every nested element's join is part of it, so
+// it is the one value that carries text cut tightly across runs anywhere in
+// the document, and the narrower values the bound drops are substrings of
+// it. Nested joins are bounded below it and dropped past their bound, which
+// the root join covers.
 func (d *aegisXMLDecoder) closeJoinedText() {
 	n := len(d.joinStack)
 	if n == 0 {
@@ -430,10 +447,7 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 	if joined == "" || slices.Contains(d.joined, joined) {
 		return
 	}
-	if n > 1 && (len(d.joined) >= xmlJoinMaxValues || d.joinBytes+len(joined) > xmlJoinMaxBytes) {
-		return
-	}
-	if !d.room() {
+	if n > 1 && (len(d.joined) >= xmlJoinMaxValues || d.joinBytes+len(joined) > xmlJoinMaxBytes || !d.room()) {
 		return
 	}
 	if n > 1 {
