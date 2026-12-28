@@ -404,6 +404,15 @@ check_tools() {
     done
 }
 
+docker_cluster_hint() {
+    # Prints the cluster alternative, for appending to a Docker failure
+    # message; prints nothing when no cluster is reachable.
+    if detect_reachable_cluster; then
+        printf ', or install Aegis into the reachable %s cluster in context "%s" by running this command again with %s' \
+            "$AEGIS_HINT_KIND" "$AEGIS_HINT_CONTEXT" "$AEGIS_HINT_OPTION"
+    fi
+}
+
 check_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         die "Docker is not installed. Install Docker from https://docs.docker.com/get-started/get-docker/ and run this command again."
@@ -412,13 +421,13 @@ check_docker() {
     if ! docker_output=$(docker info 2>&1); then
         case "$docker_output" in
             *ermission\ denied* | *"permission"*)
-                die "Your user cannot use Docker. Add your user to the docker group, sign in again, then run this command again."
+                die "Your user cannot use Docker. Add your user to the docker group, sign in again, then run this command again$(docker_cluster_hint)."
                 ;;
             *)
                 if [ "$AEGIS_OS" = "Darwin" ]; then
-                    die "Docker is installed but not running. Start Docker Desktop, OrbStack or Colima, then run this command again."
+                    die "Docker is installed but not running. Start Docker Desktop, OrbStack or Colima, then run this command again$(docker_cluster_hint)."
                 fi
-                die "Docker is not running. Start Docker, then run this command again."
+                die "Docker is not running. Start Docker, then run this command again$(docker_cluster_hint)."
                 ;;
         esac
     fi
@@ -1146,9 +1155,14 @@ cluster_select_cli() {
     case "$AEGIS_PLATFORM" in
         kubernetes)
             AEGIS_CLUSTER_LABEL="Kubernetes"
-            AEGIS_CLUSTER_CLI="kubectl"
-            if ! command -v kubectl >/dev/null 2>&1; then
-                die "kubectl is not installed, and Kubernetes needs it to install Aegis. Install kubectl and run this command again."
+            if command -v kubectl >/dev/null 2>&1; then
+                AEGIS_CLUSTER_CLI="kubectl"
+            elif command -v oc >/dev/null 2>&1; then
+                # oc speaks the kubectl command set, so it can install into a
+                # plain Kubernetes cluster as well.
+                AEGIS_CLUSTER_CLI="oc"
+            else
+                die "Neither kubectl nor oc is installed, and Kubernetes needs one of them to install Aegis. Install kubectl and run this command again."
             fi
             ;;
         okd)
