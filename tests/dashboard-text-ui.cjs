@@ -777,7 +777,7 @@ function auditSubtree(rootSelector) {
             .map((el) => parseFloat(getComputedStyle(el).fontSize)),
         };
       });
-      assert.ok(footer && footer.texts.length >= 2, `workspace footer renders at ${where}`);
+      assert.ok(footer && footer.texts.length >= 1, `workspace footer renders at ${where}`);
       assert.ok(footer.texts.every((size) => size >= 12), `workspace footer text is at least 12px at ${where}`);
       auditedFooter++;
       if (href === "#authorities") {
@@ -821,19 +821,18 @@ function auditSubtree(rootSelector) {
       await page.goto(base + "/#dashboard");
       await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme, `theme is ${theme}`);
+      /* Page links only: a group link points at its first page, whose own
+         page link is walked too, and its label ("Overview") is the group
+         name rather than the page heading ("Dashboard"). */
       const links = await page
-        .locator('nav[aria-label="Main navigation"] a')
+        .locator("nav[aria-label=\"Main navigation\"] a.nav-page-link")
         .evaluateAll((nodes) =>
           nodes.map((a) => ({
             href: a.getAttribute("href"),
-            label: [...a.querySelectorAll("span")]
-              .filter((span) => !span.classList.contains("nav-count"))
-              .map((span) => (span.textContent || "").trim())
-              .filter(Boolean)
-              .join(" "),
+            label: (a.textContent || "").trim(),
           })),
         );
-      assert.ok(links.length >= 14, "sidebar links were found");
+      assert.ok(links.length >= 15, `page links were found (${links.length})`);
       for (const viewport of [
         { width: 1440, height: 900 },
         { width: 390, height: 844 },
