@@ -327,9 +327,10 @@ def _peak_cores(samples: list[tuple[float, dict[str, float]]], pre: dict[str, fl
 
 
 def resource_summary(pre: dict[str, float], pre_time: float, post: dict[str, float],
-                     post_time: float, samples: list[tuple[float, dict[str, float]]],
+                     post_time: float, metric_sampler: lib.MetricSampler,
                      connection_sampler: lib.ConnectionSampler, flood_seconds: float) -> dict:
     """Summarise peak memory, CPU, goroutines, file descriptors and open connections."""
+    samples = metric_sampler.samples
     window = [metrics for stamp, metrics in samples if pre_time - 0.4 <= stamp <= post_time + 0.4]
     merged = [pre] + window + [post]
 
@@ -356,6 +357,8 @@ def resource_summary(pre: dict[str, float], pre_time: float, post: dict[str, flo
         "peak_open_sockets": connection_sampler.peak_open,
         "open_connection_samples": connection_sampler.samples,
         "open_connection_error": connection_sampler.error,
+        "metric_samples": len(samples),
+        "metric_error": metric_sampler.error,
     }
 
 
@@ -385,6 +388,17 @@ def _logs_summary(before: dict[str, float], after: dict[str, float]) -> dict:
     }
 
 
+def _metric_sampling_goal(observation: dict, findings: list[str]) -> bool:
+    """Record a goal finding when the metric sampler stopped early with an error."""
+    resources = observation["resources"]
+    if not resources.get("metric_error"):
+        return False
+    findings.append(
+        f"metrics sampling stopped early after {resources.get('metric_samples', 0)} "
+        f"samples: {resources['metric_error']}")
+    return True
+
+
 def grade_scenario(scenario: Scenario, observation: dict) -> dict:
     """Apply the capacity goals and return the observation with verdict and findings."""
     findings: list[str] = []
@@ -408,6 +422,7 @@ def grade_scenario(scenario: Scenario, observation: dict) -> dict:
         findings.append(
             f"peak RSS {observation['resources']['peak_rss_mb']} MiB approached the "
             f"{APP_MEMORY_LIMIT_MB:.0f} MiB container limit")
+    goal_failed = _metric_sampling_goal(observation, findings)
     goal_failed, findings = _visitor_goals(scenario, observation["visitors"], findings, goal_failed)
     goal_failed, findings = _control_and_log_goals(scenario, observation, findings, goal_failed)
     observation.update({"hard_failure": hard, "goal_failed": goal_failed, "findings": findings,
@@ -594,7 +609,7 @@ def _observation(scenario: Scenario, measured: dict) -> dict:
                     "oom_killed": state["oom_killed"], "exit_code": state["exit_code"]},
         "resources": resource_summary(measured["pre_flood"], measured["pre_time"],
                                       measured["post_flood"], measured["post_time"],
-                                      sampler.samples, connections, flood_seconds),
+                                      sampler, connections, flood_seconds),
         "database": _database_summary(measured["before_db"], measured["after_db"]),
         "logs": _logs_summary(measured["before_metrics"], measured["after_metrics"]),
     }

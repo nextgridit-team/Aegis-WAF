@@ -77,7 +77,8 @@ Every scenario records:
 
 - visitors of both applications that got through and their wait times;
 - attack attempts, achieved rate and response statuses;
-- peak memory, CPU, goroutines, file descriptors and open TCP connections;
+- peak memory, CPU, goroutines, file descriptors and open TCP connections,
+  with the metric sample count and any scrape error;
 - database size and access-log row growth, plus lost access-log entries;
 - recovery time after the flood ends (three consecutive 200 answers);
 - dashboard, API and MCP failures and wait times;

@@ -569,6 +569,7 @@ class MetricSampler(threading.Thread):
         self.service = service
         self.interval = interval
         self.samples: list[tuple[float, dict[str, float]]] = []
+        self.error = ""
         self._stop = threading.Event()
         self._done = threading.Event()
 
@@ -578,7 +579,9 @@ class MetricSampler(threading.Thread):
             while not self._stop.wait(self.interval):
                 try:
                     self.samples.append((time.monotonic(), self.api.metrics(self.service)))
-                except (OSError, urllib.error.URLError, AssertionError, http.client.HTTPException):
+                except (OSError, urllib.error.URLError, AssertionError,
+                        http.client.HTTPException) as error:
+                    self.error = str(error)[:160]
                     break
         finally:
             self._done.set()

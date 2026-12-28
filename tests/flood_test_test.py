@@ -35,7 +35,8 @@ def passing_observation(scenario: cases.Scenario) -> dict:
         "replica": {"running": True, "restarts": 0, "oom_killed": False, "exit_code": 0},
         "canary_leaked": 0,
         "canary": {"attempts": 10, "statuses": {"403": 10}, "errors": 0, "leaked_status_200": 0},
-        "resources": {"peak_rss_mb": 240.0, "restart_detected": False},
+        "resources": {"peak_rss_mb": 240.0, "restart_detected": False,
+                      "metric_samples": 8, "metric_error": ""},
         "visitors": {
             "attacked": {"ok": 50, "requests": 50, "ok_ratio": 1.0, "statuses": {"200": 50},
                          "errors": 0, "p95_ms": 12.0},
@@ -74,7 +75,8 @@ def full_row(scenario: cases.Scenario) -> dict:
            "logs": observation["logs"]}
     row["resources"].update({"rss_before_mb": 200.0, "rss_after_mb": 240.0, "cpu_seconds": 2.0,
                             "peak_open_sockets": 30, "open_connection_samples": 8,
-                            "open_connection_error": ""})
+                            "open_connection_error": "", "metric_samples": 8,
+                            "metric_error": ""})
     row["visitors"] = observation["visitors"]
     row.update({"verdict": observation["verdict"], "findings": observation["findings"],
                 "hard_failure": observation["hard_failure"], "goal_failed": observation["goal_failed"]})
@@ -210,6 +212,41 @@ class HelperTests(unittest.TestCase):
         v6 = ipv6.take(2)
         self.assertEqual(v6, ["2001:db8:1::1", "2001:db8:1::2"])
 
+    def test_metric_sampler_records_scrape_error_and_sample_count(self):
+        called = threading.Event()
+
+        class WorkingAPI:
+            def metrics(self, service: str) -> dict[str, float]:
+                called.set()
+                return {"process_resident_memory_bytes": 1048576.0}
+
+        class FailingAPI:
+            def metrics(self, service: str) -> dict[str, float]:
+                raise OSError("connection refused")
+
+        working = lib.MetricSampler(WorkingAPI(), interval=0.01)
+        working.start()
+        self.assertTrue(called.wait(timeout=5))
+        working.stop()
+        self.assertGreaterEqual(len(working.samples), 1)
+        self.assertEqual(working.error, "")
+
+        failing = lib.MetricSampler(FailingAPI(), interval=0.01)
+        failing.start()
+        failing.join(timeout=5)
+        failing.stop()
+        self.assertEqual(failing.samples, [])
+        self.assertEqual(failing.error, "connection refused")
+
+    def test_resource_summary_surfaces_metric_samples_and_error(self):
+        sampler = lib.MetricSampler(object())
+        sampler.samples = [(1.0, {"process_resident_memory_bytes": 1048576.0})]
+        sampler.error = "connection refused"
+        connections = lib.ConnectionSampler(None)
+        summary = cases.resource_summary({}, 0.0, {}, 2.0, sampler, connections, 2.0)
+        self.assertEqual(summary["metric_samples"], 1)
+        self.assertEqual(summary["metric_error"], "connection refused")
+
     def test_stop_flood_stops_visitor_lists_and_monitor_threads(self):
         class StopProbe:
             def __init__(self) -> None:
@@ -317,6 +354,17 @@ class GradingTests(unittest.TestCase):
         graded = cases.grade_scenario(self.single, observation)
         self.assertTrue(graded["hard_failure"])
         self.assertTrue(any("canary probe produced no samples" in item
+                            for item in graded["findings"]))
+
+    def test_metric_scrape_failure_is_a_goal_finding(self):
+        observation = passing_observation(self.single)
+        observation["resources"].update({"metric_samples": 2,
+                                         "metric_error": "connection refused"})
+        graded = cases.grade_scenario(self.single, observation)
+        self.assertTrue(graded["goal_failed"])
+        self.assertFalse(graded["hard_failure"])
+        self.assertEqual(graded["verdict"], "finding")
+        self.assertTrue(any("metrics sampling stopped early after 2 samples" in item
                             for item in graded["findings"]))
 
 
