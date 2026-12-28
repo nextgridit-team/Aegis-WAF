@@ -1,0 +1,600 @@
+/* Dashboard text and form-control fixture: production bundle, stubbed API.
+   Walks every page in the main navigation at 1440 and 390 px in light and
+   dark, and fails when any rendered text is below 12 px, when an input,
+   select or text area is not normal weight at 14 px or more, when a
+   placeholder is not lighter than the value beside it or misses 4.5:1, or
+   when monospace is used outside addresses, IDs, paths and code. The audit
+   covers the whole document, including the shared footer and authority
+   cards, not only the page container.
+   Run: BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/dashboard-text-ui.cjs */
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const now = "2026-12-22T15:04:00Z";
+const report = {
+  minutes: 15,
+  site_id: 0,
+  at: now,
+  connections: 3,
+  inflight: 1,
+  reporting_replicas: 1,
+  geo_updated_at: now,
+  dropped_logs: 0,
+  totals: {
+    requests: 120,
+    blocked: 4,
+    flagged: 2,
+    exempt: 0,
+    errors: 0,
+    rps: 1.5,
+    clients: 12,
+    mean_duration_ms: 18,
+  },
+  series: [],
+  countries: [],
+  statuses: [],
+  response_statuses: [],
+  signals: [],
+  recent: [],
+  systems: [],
+};
+
+const policySpec = {
+  name: "External traffic baseline",
+  description: "Shared protection for public applications",
+  mode: "block",
+  flood_enabled: true,
+  bot_enabled: true,
+  block_empty_user_agent: false,
+  requests_per_second: 20,
+  burst: 60,
+  site_requests_per_second: 200,
+  site_burst: 600,
+  endpoint_rates: [{ path_pattern: "/login", requests_per_second: 5, burst: 9 }],
+  deception: {
+    traps: [{ path_pattern: "/.env" }],
+    decoy_response: "not_found",
+    decoy_content: "",
+  },
+  bot_challenge: {
+    enabled: true,
+    score_threshold: 65,
+    clearance_minutes: 30,
+    risk_requests_per_second: 30,
+    risk_burst: 90,
+  },
+  client_risk: {
+    mode: "observe",
+    weights: {
+      managed_rule_hit: 4,
+      scanner_path: 2,
+      upstream_4xx: 1,
+      challenge_failure: 9,
+      rate_denial: 3,
+      trap_path: 8,
+      canary_trip: 100,
+    },
+    half_life_s: 3600,
+    thresholds: { log: 12, challenge: 30, block: 60, long_block: 120 },
+    block_minutes: 20,
+    escalation_factor: 3,
+  },
+  managed_signatures: {
+    set_id: "crs-fixture",
+    mode: "block",
+    paranoia_level: 2,
+    inbound_threshold: 7,
+    outbound_threshold: 6,
+    body_limit_bytes: 65600,
+    body_limit_action: "process_partial",
+    argument_limit: 1000,
+    response_mode: "off",
+    response_body_limit_bytes: 50000,
+    response_body_limit_action: "process_partial",
+    excluded_rule_ids: [],
+    application_presets: [],
+    detection_pack: true,
+    scoped_exclusions: [],
+  },
+  network_access: {
+    block_addresses: { object_ids: [], group_ids: [] },
+    allow_addresses: { object_ids: [1], group_ids: [] },
+    block_cidrs: ["198.51.100.0/24"],
+    allow_cidrs: [],
+    allow_scope: "geo",
+    geo_mode: "off",
+    geo_strategy: "block_selected",
+    countries: [],
+    unknown_country: "allow",
+  },
+  community_mitigations: {
+    enabled: true,
+    mode: "block",
+    update_mode: "follow_official",
+    rules: [],
+  },
+  groups: [{ name: "Legacy export guard", path_prefix: "/legacy", methods: ["GET", "POST"], rules: [] }],
+};
+
+const protection = {
+  mode: "observe",
+  bot_mode: "observe",
+  requests_per_second: 20,
+  burst: 60,
+  site_requests_per_second: 1000,
+  site_burst: 2000,
+  trusted_proxies: [],
+  flood_exempt_cidrs: [],
+  bot_exempt_cidrs: [],
+};
+const sites = [
+  {
+    id: 1,
+    name: "Portal",
+    hostnames: ["portal.example.com"],
+    upstream: "http://10.0.0.10:8080",
+    enabled: true,
+    certificate_id: 1,
+    redirect_https: true,
+    preserve_host: true,
+    protection,
+    traffic_profile: "web",
+    policies: [],
+    headers: { response_set: {}, response_remove: [], request_set: {} },
+    protection_status: {
+      state: "protected",
+      reason: "Request inspection blocks attacks.",
+      scopes: [
+        {
+          addresses: [],
+          level: "protected",
+          reason: "Request inspection blocks attacks.",
+          policies: [{ id: 7, name: "External traffic baseline", revision: 12, mode: "block", priority: 10000 }],
+        },
+      ],
+    },
+  },
+];
+const certs = [
+  {
+    id: 1,
+    name: "Portal certificate",
+    origin: "acme",
+    domains: ["portal.example.com"],
+    issuer: "Let's Encrypt",
+    not_before: "2020-01-01T00:00:00Z",
+    not_after: "2099-01-01T00:00:00Z",
+    validity: "valid",
+    assigned_sites: [{ id: 1, name: "Portal" }],
+  },
+];
+const accounts = [
+  {
+    id: 1,
+    directory: "https://acme-v02.api.letsencrypt.org/directory",
+    email: "ops@example.com",
+    tos_accepted_at: "2026-12-01T00:00:00Z",
+  },
+];
+const policies = [
+  {
+    id: 7,
+    revision: 12,
+    spec: policySpec,
+    applications: [{ site_id: 1, source_cidrs: [], priority: 10000 }],
+  },
+];
+const accessRows = [
+  {
+    id: 31,
+    at: now,
+    site_id: 1,
+    method: "POST",
+    status: 403,
+    duration_ms: 6,
+    peer: "203.0.113.44",
+    blocked: true,
+    path: "/search",
+    request_id: "req-31",
+    policy_id: 7,
+    policy_name: "External traffic baseline",
+    policy_revision: 12,
+    country: "BR",
+    region_name: "São Paulo",
+    client_fingerprint: "fp-2a91",
+    client_objects: ["Office VPN"],
+    signals: ["managed_signature"],
+    rule_results: [],
+  },
+];
+const auditRows = [
+  { id: 90, at: now, actor: "operator", action: "policy.saved", resource: "policy:7 revision 12" },
+];
+
+const fixtures = {
+  "/api/setup": { setup_required: false },
+  "/api/login/sso": { enabled: false },
+  "/api/me": { username: "text-test", csrf: "test-csrf", role: "owner", mfa_enabled: false },
+  "/api/status": {
+    configuration_version: 1,
+    database_available: true,
+    propagation_seconds: 2,
+    dropped_access_logs: 0,
+    management_plaintext_non_loopback: false,
+  },
+  "/api/sites": sites,
+  "/api/certificates": certs,
+  "/api/acme/accounts": accounts,
+  "/api/acme/jobs": [],
+  "/api/dns/credentials": [],
+  "/api/address-objects": [
+    { id: 1, name: "Office VPN", value: "192.0.2.0/24" },
+    { id: 2, name: "Remote team", value: "203.0.113.0/24" },
+  ],
+  "/api/address-groups": [{ id: 1, name: "Trusted internal", object_ids: [1, 2] }],
+  "/api/geolocation/local": { public_ip: "", country: "", region: "" },
+  "/api/saved-searches": [],
+  "/api/audit": { rows: auditRows, next_cursor: "" },
+  "/api/access-logs": { rows: accessRows, next_cursor: "" },
+  "/api/notification-channels": [],
+  "/api/alert-rules": [],
+  "/api/alert-setup": {
+    default_rule_offer: false,
+    default_rule: {
+      name: "Unusual blocked requests",
+      enabled: true,
+      kind: "blocked_volume",
+      site_id: 0,
+      threshold: 4,
+      window_minutes: 5,
+      cooldown_minutes: 15,
+      channel_ids: [],
+    },
+  },
+  "/api/alerts": [],
+  "/api/alert-deliveries": [],
+  "/api/identity-providers": [],
+  "/api/identity-providers/presets": [],
+  "/api/application-access": [],
+  "/api/application-sessions": [],
+  "/api/application-presets": [],
+  "/api/policies": policies,
+  "/api/rules": [],
+  "/api/rule-catalog": [],
+  "/api/rule-feeds": [],
+  "/api/signature-sets": [
+    {
+      id: "crs-fixture",
+      name: "OWASP CRS",
+      version: "4.30.0",
+      rule_count: 627,
+      digest: "a".repeat(64),
+    },
+  ],
+  "/api/signature-sets/catalogue": [],
+  "/api/policy-capacity": {
+    limit: 8,
+    distinct: 1,
+    remaining: 7,
+    community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 },
+    configurations: [],
+  },
+  "/api/traffic-settings": [],
+  "/api/traffic-events": [],
+  "/api/agent-access": { enabled: false },
+  "/api/agent-keys": [],
+  "/api/rate-state": {
+    settings: { backend: "memory", address: "redis:6379", username: "", tls: false, timeout_ms: 120 },
+    revision: 1,
+    loaded_revision: 1,
+    has_password: false,
+    backend_failures: 0,
+  },
+  "/api/log-settings": {
+    retention_hours: 336,
+    audit_retention_hours: 720,
+    revision: 1,
+    last_cleanup_at: null,
+    last_export_at: null,
+    cleanup_error: "",
+    export_error: "",
+    access_deleted: 0,
+    audit_deleted: 0,
+    evidence_deleted: 0,
+    pending_access_export: false,
+    pending_audit_export: false,
+    unexported_access_logs: 0,
+    unexported_audit_events: 0,
+    log_storage_bytes: 0,
+    dropped_stdout_logs: 0,
+    dropped_database_logs: 0,
+  },
+  "/api/sessions": [],
+  "/api/administrators": [],
+  "/api/dashboard": report,
+  "/api/protection-settings": [],
+};
+
+/* Audit one subtree of the rendered page. Returns the number of text and
+   control elements inspected plus every rule violation found. */
+function auditSubtree(rootSelector) {
+  const root = rootSelector ? document.querySelector(rootSelector) : document.body;
+  if (!root) return { missing: rootSelector, violations: [], textCount: 0, controlCount: 0 };
+  const violations = [];
+  const describe = (element) => {
+    const id = element.id ? `#${element.id}` : "";
+    const cls = typeof element.className === "string" && element.className.trim()
+      ? "." + element.className.trim().split(/\s+/).join(".")
+      : "";
+    const name = element.getAttribute("name") ? `[name=${element.getAttribute("name")}]` : "";
+    const type = element.getAttribute("type") ? `[type=${element.getAttribute("type")}]` : "";
+    return `${element.tagName.toLowerCase()}${id}${cls}${name}${type}`;
+  };
+  const parse = (value) => {
+    const match = String(value).match(/rgba?\(([^)]+)\)/);
+    if (!match) return null;
+    const parts = match[1].split(/[ ,/]+/).map(Number);
+    return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+  };
+  const channel = (v) => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (color) => 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+  const ratio = (one, two) =>
+    (Math.max(luminance(one), luminance(two)) + 0.05) / (Math.min(luminance(one), luminance(two)) + 0.05);
+  const blend = (front, back) => ({
+    r: back.r * (1 - front.a) + front.r * front.a,
+    g: back.g * (1 - front.a) + front.g * front.a,
+    b: back.b * (1 - front.a) + front.b * front.a,
+    a: 1,
+  });
+  const background = (element) => {
+    const layers = [];
+    for (let node = element; node; node = node.parentElement) {
+      const color = parse(getComputedStyle(node).backgroundColor);
+      if (color && color.a > 0) {
+        layers.push(color);
+        if (color.a >= 1) break;
+      }
+    }
+    let base = { r: 255, g: 255, b: 255, a: 1 };
+    for (const color of layers.reverse()) base = { ...blend(color, base), a: 1 };
+    return base;
+  };
+  const visible = (element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return false;
+    const style = getComputedStyle(element);
+    if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) return false;
+    const closed = element.closest("details:not([open])");
+    if (closed && !element.closest("summary")) return false;
+    return true;
+  };
+  const monospaceSelector = ".domain, .mono, .json-view, .json-editor, code";
+  let textCount = 0;
+  let monospaceCount = 0;
+  const sizes = new Set();
+  for (const element of root.querySelectorAll("*")) {
+    if (["SCRIPT", "STYLE", "NOSCRIPT", "OPTION"].includes(element.tagName)) continue;
+    if (!visible(element)) continue;
+    const text = [...element.childNodes]
+      .filter((node) => node.nodeType === 3)
+      .map((node) => node.textContent.trim())
+      .filter(Boolean)
+      .join(" ");
+    if (!text) continue;
+    textCount++;
+    const style = getComputedStyle(element);
+    const size = parseFloat(style.fontSize);
+    sizes.add(size);
+    if (!Number.isFinite(size) || size < 12) {
+      violations.push({ kind: "text-size", element: describe(element), size, text: text.slice(0, 40) });
+    }
+    const family = style.fontFamily || "";
+    if (/monospace|ui-monospace|menlo|consolas|courier/i.test(family)) {
+      monospaceCount++;
+      if (!element.closest(monospaceSelector)) {
+        violations.push({ kind: "monospace", element: describe(element), family, text: text.slice(0, 40) });
+      }
+    }
+  }
+  const excludedTypes = new Set(["checkbox", "radio", "hidden", "submit", "button", "reset", "file", "range", "color", "image"]);
+  let controlCount = 0;
+  let placeholderCount = 0;
+  for (const element of root.querySelectorAll("input, select, textarea")) {
+    if (element.tagName === "INPUT" && excludedTypes.has((element.getAttribute("type") || "text").toLowerCase())) continue;
+    if (!visible(element)) continue;
+    controlCount++;
+    const style = getComputedStyle(element);
+    const size = parseFloat(style.fontSize);
+    if (!Number.isFinite(size) || size < 14) {
+      violations.push({ kind: "control-size", element: describe(element), size });
+    }
+    const weight = Number(style.fontWeight);
+    if (weight !== 400) {
+      violations.push({ kind: "control-weight", element: describe(element), weight });
+    }
+    const placeholder = element.getAttribute("placeholder") || "";
+    if (placeholder && element.tagName !== "SELECT") {
+      placeholderCount++;
+      const placeholderStyle = getComputedStyle(element, "::placeholder");
+      const color = parse(placeholderStyle.color);
+      const valueColor = parse(style.color);
+      const bg = background(element);
+      if (!color || !valueColor) {
+        violations.push({ kind: "placeholder-color", element: describe(element), color: placeholderStyle.color });
+      } else {
+        const opacity = Number(placeholderStyle.opacity || "1");
+        const effective = blend({ ...color, a: color.a * Math.min(1, Math.max(0, opacity)) }, bg);
+        const placeholderRatio = ratio(effective, bg);
+        const valueRatio = ratio(valueColor, bg);
+        if (placeholderRatio < 4.5) {
+          violations.push({
+            kind: "placeholder-contrast",
+            element: describe(element),
+            contrast: Math.round(placeholderRatio * 100) / 100,
+          });
+        }
+        if (valueRatio <= placeholderRatio) {
+          violations.push({
+            kind: "placeholder-lighter",
+            element: describe(element),
+            valueContrast: Math.round(valueRatio * 100) / 100,
+            placeholderContrast: Math.round(placeholderRatio * 100) / 100,
+          });
+        }
+      }
+    }
+  }
+  return { violations, textCount, controlCount, placeholderCount, monospaceCount, sizes: [...sizes] };
+}
+
+(async () => {
+  const server = http.createServer((req, res) => {
+    const file = req.url === "/" ? "index.html" : path.basename(req.url.split("?")[0]);
+    const target = path.join(__dirname, "../internal/app/assets", file);
+    if (!fs.existsSync(target)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      file.endsWith(".js") ? "application/javascript" : file.endsWith(".css") ? "text/css" : "text/html",
+    );
+    res.end(fs.readFileSync(target));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({
+    executablePath: process.env.BROWSER_EXECUTABLE,
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/api/**", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      await route.fulfill({ json: fixtures[pathname] ?? [] });
+    });
+
+    let auditedPages = 0;
+    let auditedText = 0;
+    let auditedControls = 0;
+    let auditedPlaceholders = 0;
+    let auditedMonospace = 0;
+    let auditedFooter = 0;
+    let auditedAuthorityDomains = 0;
+    const renderedSizes = new Set();
+    for (const theme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(base + "/#dashboard");
+      await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme, `theme is ${theme}`);
+      const links = await page
+        .locator('nav[aria-label="Main navigation"] a')
+        .evaluateAll((nodes) =>
+          nodes.map((a) => ({
+            href: a.getAttribute("href"),
+            label: [...a.querySelectorAll("span")]
+              .filter((span) => !span.classList.contains("nav-count"))
+              .map((span) => (span.textContent || "").trim())
+              .filter(Boolean)
+              .join(" "),
+          })),
+        );
+      assert.ok(links.length >= 14, "sidebar links were found");
+      for (const viewport of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(viewport);
+        for (const { href, label } of links) {
+          await page.evaluate((target) => {
+            location.hash = target;
+          }, href);
+          await page.getByRole("heading", { name: label, exact: true }).waitFor();
+          await page.waitForFunction(() => !document.querySelector("#view .loading"));
+          await page.waitForTimeout(30);
+          const where = `${theme} ${viewport.width}px ${href}`;
+          const result = await page.evaluate(auditSubtree);
+          auditedPages++;
+          auditedText += result.textCount;
+          auditedControls += result.controlCount;
+          auditedPlaceholders += result.placeholderCount;
+          auditedMonospace += result.monospaceCount;
+          for (const size of result.sizes) renderedSizes.add(size);
+          assert.deepEqual(result.violations, [], `text and control rules on ${where}`);
+          const footer = await page.evaluate(() => {
+            const node = document.querySelector(".workspace-footer");
+            if (!node) return null;
+            return {
+              texts: [...node.querySelectorAll("*")]
+                .filter((el) => [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()))
+                .map((el) => parseFloat(getComputedStyle(el).fontSize)),
+            };
+          });
+          assert.ok(footer && footer.texts.length >= 2, `workspace footer renders at ${where}`);
+          assert.ok(footer.texts.every((size) => size >= 12), `workspace footer text is at least 12px at ${where}`);
+          auditedFooter++;
+          if (href === "#authorities") {
+            const domain = await page.evaluate(() => {
+              const node = document.querySelector(".authority-card .domain");
+              return node ? parseFloat(getComputedStyle(node).fontSize) : null;
+            });
+            assert.ok(domain !== null, `authority card domain renders at ${where}`);
+            assert.ok(domain >= 12, `authority card domain is ${domain}px at ${where}`);
+            auditedAuthorityDomains++;
+          }
+          if (href === "#policies") {
+            await page.locator('[data-action="edit-policy"]').first().click();
+            await page.locator("#editor[open] #policy-form").waitFor();
+            await page.waitForTimeout(30);
+            const dialog = await page.evaluate(auditSubtree, "#editor");
+            auditedText += dialog.textCount;
+            auditedControls += dialog.controlCount;
+            auditedPlaceholders += dialog.placeholderCount;
+            auditedMonospace += dialog.monospaceCount;
+            for (const size of dialog.sizes) renderedSizes.add(size);
+            assert.deepEqual(dialog.violations, [], `policy editor controls on ${where}`);
+            const description = await page.evaluate(() => {
+              const area = document.querySelector('#editor textarea[name="description"]');
+              if (!area) return null;
+              const style = getComputedStyle(area);
+              return { family: style.fontFamily, size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
+            });
+            assert.ok(description, `policy description textarea renders at ${where}`);
+            assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
+            assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
+            assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => !document.querySelector("#editor")?.hasAttribute("open"));
+          }
+        }
+      }
+    }
+    assert.ok(auditedPages >= 60, `every page was walked in both themes and viewports (${auditedPages})`);
+    assert.ok(auditedControls > 0, "form controls were audited");
+    assert.ok(auditedPlaceholders > 0, "placeholders were audited");
+    assert.ok(auditedMonospace > 0, "monospace text was present and allowed only in its places");
+    assert.equal(auditedFooter, auditedPages, "the shared footer was audited on every page");
+    assert.ok(auditedAuthorityDomains >= 4, "authority cards were audited in both themes and viewports");
+    const offScale = [...renderedSizes].filter((size) => ![12, 13, 15, 18, 22, 28].includes(size));
+    assert.deepEqual(offScale, [], `every rendered text size is on the type scale: ${[...renderedSizes].sort((a, b) => a - b).join(", ")}`);
+    assert.deepEqual(errors, [], "no page errors");
+    console.log(
+      `PASS: walked ${auditedPages} page views, checking ${auditedText} text elements, ${auditedControls} controls and ${auditedPlaceholders} placeholders; every rendered size is on the type scale with none under 12px, controls at normal weight 14px or more, placeholders lighter at 4.5:1, monospace only in its places, footer and authority domains included.`,
+    );
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
