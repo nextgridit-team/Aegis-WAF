@@ -1998,9 +1998,7 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .policy-editor-nav button[aria-current="true"] { color:var(--accent);border-left-color:var(--accent);background:var(--accent-tint);font-weight:650; }
 .policy-editor-nav button:focus-visible,.policy-mode-options button:focus-visible { outline:var(--focus-ring);outline-offset:var(--space-1); }
 .policy-live-summary { display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-5);padding:var(--space-4) 0 var(--space-5);margin-bottom:var(--space-4);border-bottom:1px solid var(--line);font-size:var(--text-xs);color:var(--text-muted); }
-.policy-preview-mode { font-weight:650;color:var(--text-primary); }
-.policy-live-summary[data-mode="observe"] .policy-preview-mode { color:var(--accent); }
-.policy-live-summary[data-mode="block"] .policy-preview-mode { color:var(--danger); }
+.policy-preview-mode { display:inline-flex;align-items:center;gap:var(--space-2);font-weight:650;color:var(--text-primary); }
 .policy-editor-section { padding-bottom:var(--space-6);margin-bottom:var(--space-6);border-bottom:1px solid var(--line);scroll-margin-top:100px;min-width:0; }
 .policy-editor-section:focus { outline:none; }
 .policy-section-heading { display:flex;gap:var(--space-3);align-items:baseline;margin-bottom:var(--space-5); }
@@ -2211,8 +2209,11 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
 .recovery-codes code { font-size: var(--text-lg); letter-spacing: 2px; padding: var(--space-2) var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md); user-select: all; text-align: center; }
 
-/* Protection status: one shared component for lists, detail and dashboard. */
-.protection-status {
+/* Status component: one look and one meaning for every status on every page.
+   Colours, icons and text are defined in web/src/status.ts and documented in
+   docs/design.md under "Status meanings". Mode chips are neutral and square so
+   a policy mode never looks like a request outcome. */
+.status {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -2227,35 +2228,74 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   line-height: var(--leading-normal);
   white-space: nowrap;
 }
-.protection-status svg {
+.status svg {
   flex-shrink: 0;
   width: 16px;
   height: 16px;
 }
-.protection-status--protected {
+.live-page .status {
+  font-size: var(--text-sm);
+}
+.status--success {
   color: var(--success);
   background: var(--success-tint);
   border-color: var(--success-line);
 }
-.protection-status--watching,
-.protection-status--partial {
+.status--warning {
   color: var(--warning);
   background: var(--warning-tint);
   border-color: var(--warning-line);
 }
-.protection-status--partial {
-  border-style: dashed;
-}
-.protection-status--unprotected {
+.status--danger {
   color: var(--danger);
   background: var(--danger-tint);
   border-color: var(--danger-line);
+}
+.status--info {
+  color: var(--info);
+  background: var(--info-tint);
+  border-color: var(--info-line);
+}
+.status--neutral {
+  color: var(--text-secondary);
+  background: var(--surface-sunken);
+  border-color: var(--line);
+}
+.status--mode {
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+.status.protection-status--partial {
+  border-style: dashed;
+}
+.status.protection-status--unprotected {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
 }
 @media (forced-colors: active) {
-  .protection-status { border-color: CanvasText; }
-  .protection-status--partial { border-style: dashed; }
-  .protection-status--unprotected { box-shadow: none; }
+  .status { border-color: CanvasText; }
+  .status.protection-status--partial { border-style: dashed; }
+  .status.protection-status--unprotected { box-shadow: none; }
+}
+.request-decision {
+  border: 1px solid var(--line);
+  background: var(--surface-sunken);
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  margin-top: var(--space-5);
+}
+.request-decision--success { border-color: var(--success-line); background: var(--success-tint); }
+.request-decision--warning { border-color: var(--warning-line); background: var(--warning-tint); }
+.request-decision--danger { border-color: var(--danger-line); background: var(--danger-tint); }
+.request-decision--info { border-color: var(--info-line); background: var(--info-tint); }
+.request-decision h3 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-md);
+}
+.request-decision p {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  max-width: 680px;
 }
 .protection-totals {
   display: flex;
@@ -2551,12 +2591,12 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .live-c { fill:var(--lland); stroke:var(--lsea); stroke-width:.7; vector-effect:non-scaling-stroke; }
 .live-c.has { cursor:pointer; fill:color-mix(in srgb,var(--h) var(--k),var(--lland)); }
 .live-c.on { stroke:var(--text-primary); stroke-width:1.5; }
-.live-arc { fill:none; stroke:var(--h); stroke-width:1.2; opacity:.38; }
+.live-arc { fill:none; stroke:var(--h); stroke-width:1.2; opacity:.75; }
 .live-arc.dim, .live-pin.dim { opacity:.16; }
 .live-pin { cursor:pointer; pointer-events:all; }
 .live-pin .hit { fill:transparent; }
 .live-pin .bg { fill:var(--surface); stroke:var(--surface); stroke-width:3; }
-.live-pin .g { fill:none; stroke:var(--accent); }
+.live-pin .g { fill:none; stroke:var(--success); }
 .live-pin .r { fill:none; stroke:var(--danger); }
 .live-pin.w .g { stroke:var(--warning); }
 .live-pin.lan .g { stroke:var(--lan); }
@@ -2624,11 +2664,9 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .live-page.analyst .live-scroll table { min-width:1040px; font-size:var(--text-sm); }
 .live-scroll .tm { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .live-scroll .tm button { border:0; background:none; padding:0; color:var(--text-primary); font-size:var(--text-md); text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:3px; min-height:24px; font-weight:600; }
-.live-res { display:inline-flex; align-items:center; gap:var(--space-2); font-weight:600; white-space:nowrap; color:var(--c); }
-.live-res svg { flex:none; }
 .live-scroll code { font-family: var(--font-mono); font-size: var(--text-sm); overflow-wrap:normal; }
 .live-log-note { padding:var(--space-2) var(--space-5) 0; font-size:var(--text-sm); color:var(--text-muted); }
-.live-det td { background:var(--accent-tint); }
+.live-det td { background:var(--surface-sunken); }
 .live-det dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:var(--space-2) var(--space-5); font-size:var(--text-md); }
 .live-det dt { font-size:var(--text-sm); color:var(--text-muted); }
 .live-det dd { overflow-wrap:anywhere; }

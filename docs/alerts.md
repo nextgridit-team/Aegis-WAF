@@ -54,6 +54,7 @@ An emergency rule raises one inbox `emergency_rule_expiring` warning by itself w
 | Signature inspection saturation  | At least threshold requests that skipped signature inspection because the inspection pool was full                           |
 | Stale rule feeds                   | Any rule feed with a recorded sync error or whose last successful sync is older than threshold hours (1–2160)            |
 | Flood-limiter capacity exceeded     | At least threshold requests admitted unmetered because the per-replica flood-limiter map was full                          |
+| Connection limit reached             | At least threshold public connections refused by total, per-address or container-memory admission in the traffic window (1–60 minutes); replica-level, never application-scoped, details name each replica and its cause counts |
 | Plaintext management listener        | This replica serves the management interface over plaintext on a non-loopback bind (fires on any occurrence; threshold 1)  |
 | Access-log loss                      | Events a replica dropped in the window — queue full, database unavailable or crash recovery — with per-replica counts and causes in the details; replica-level, never application-scoped |
 | Harvested canary credential          | At least threshold access rows carrying a canary trip in the traffic window (1–60 minutes); the details name the placement(s) harvested |
@@ -67,6 +68,8 @@ Signature inspection saturation means the inspection pool was full, so requests 
 Stale rule feeds means a rule feed failed its latest sync or has not completed one within the threshold window. Protections keep running on the last pinned snapshot, so staleness is an operational signal — connectivity, credentials or upstream feed changes — not an attack indicator. Alert details name each affected feed and its reason.
 
 Flood-limiter capacity means the per-replica flood map was full, so first-time clients were admitted unmetered with the `flood_capacity_exceeded` signal — existing clients keep their budgets, but enforcement is degraded while the map is pinned; investigate an IP-spray (see [shared rate state](shared-rate-state.md)).
+
+Connection limit reached means public connection admission refused new sockets before TLS or any HTTP inspection — by the total limit, the per-address limit or the container memory pressure guard — so there are no access-log rows for them. The alert reads cumulative refusal counters from replica heartbeats and its details name each replica with its total, per-address and memory counts; investigate a connection flood, a busy or misconfigured trusted-proxy list, or container memory pressure.
 
 Plaintext management listener means this replica serves the management interface over plaintext on a non-loopback bind — admin sessions, API keys and MCP tokens cross the network unencrypted. The condition clears only with a loopback bind or `MANAGEMENT_TLS` enabled (`true` or `auto`); a TLS-terminating proxy in front does not clear it.
 

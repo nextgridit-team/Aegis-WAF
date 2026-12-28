@@ -131,7 +131,7 @@ export function mountLiveReach(container: HTMLElement, options: ReachOptions) {
       const flash = Math.max(0, 1 - (time - (litAt || -1e9)) / 2500);
       if (flash > 0) {
         context.globalAlpha = flash * 0.8;
-        context.strokeStyle = ink("--accent");
+        context.strokeStyle = ink("--success");
         context.lineWidth = 2.5;
         context.beginPath();
         context.moveTo(gatePoint.x, gatePoint.y);
@@ -169,7 +169,7 @@ export function mountLiveReach(container: HTMLElement, options: ReachOptions) {
             ? ink("--warning")
             : dot.lan
               ? ink("--lan")
-              : ink("--accent");
+              : ink("--success");
         context.beginPath();
         context.arc(x, y, 4, 0, Math.PI * 2);
         context.fill();

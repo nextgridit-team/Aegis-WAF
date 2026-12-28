@@ -24,6 +24,7 @@ import {
   protectionTotalsMarkup,
 } from "./protection-status";
 import { recoveryLabel } from "./config-backup";
+import { modeBadge, outcomeBadge } from "./status";
 
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -57,19 +58,12 @@ const detailView = () => {
   const part = location.hash.replace(/^#/, "").split("?")[0].split("/")[2] || "";
   return detailViews.some((view) => view.key === part) ? part : "connection";
 };
-const mode = (value?: string) =>
-  value === "block" ? "Block" : value === "observe" ? "Observe" : "Off";
 const effective = (parent?: string, child?: string) =>
   !parent || parent === "off" || !child || child === "off"
     ? "off"
     : parent === "observe"
       ? "observe"
       : child;
-const modeBadge = (value?: string) =>
-  badge(
-    mode(value),
-    value === "block" ? "success" : value === "observe" ? "info" : "neutral",
-  );
 const selectionCount = (s?: { object_ids: number[]; group_ids: number[] }) =>
   (s?.object_ids?.length || 0) + (s?.group_ids?.length || 0);
 const recoveryDeps = (s: Site): RecoveryDependency[] =>
@@ -581,18 +575,7 @@ async function loadApplicationTraffic(
                   esc(dateTime(event.at)),
                   `${esc(event.peer)}<small>${esc(event.method)}</small>`,
                   `HTTP ${event.status}`,
-                  badge(
-                    event.blocked
-                      ? "Blocked"
-                      : event.signals.length
-                        ? "Flagged · allowed"
-                        : "Allowed",
-                    event.blocked
-                      ? "danger"
-                      : event.signals.length
-                        ? "warning"
-                        : "neutral",
-                  ),
+                  outcomeBadge(event),
                   button(
                     "request-details",
                     "View details",

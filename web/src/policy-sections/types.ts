@@ -74,8 +74,17 @@ export type ConnectionLimits = {
   max_duration_seconds: number;
   idle_timeout_seconds: number;
 };
+export type WebsocketSettings = {
+  mode: string;
+  allow: boolean;
+  allowed_origins: string[];
+  max_message_bytes: number;
+  max_messages_per_second: number;
+  max_open_per_client: number;
+};
 export type Spec = {
   connection_limits?: ConnectionLimits;
+  websocket?: WebsocketSettings;
   community_mitigations?: CommunitySelection;
   bot_challenge?: BotChallenge;
   network_access?: NetworkAccess;
