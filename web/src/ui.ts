@@ -44,6 +44,8 @@ export const icons: Record<string, string> = {
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6",
   refresh: "M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3",
   logout: "M9 4H4v16h5M10 12h11m-4-4 4 4-4 4",
+  cloud:
+    "M7 18a4 4 0 0 1 0-8 5 5 0 0 1 9.6-1.4A4 4 0 1 1 17 18H7Z",
 };
 export const icon = (name: string) =>
   `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name] || icons.shield}"/></svg>`;

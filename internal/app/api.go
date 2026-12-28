@@ -283,6 +283,7 @@ func (a *App) Management() http.Handler {
 	dashboardAPI(a, m)
 	signatureAPI(a, m)
 	aiAPI(a, m)
+	cloudflareEdgeAPI(a, m)
 	agentAPI(a, m)
 	agentProposalAPI(a, m)
 	policyAPI(a, m)

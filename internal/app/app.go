@@ -177,6 +177,8 @@ type App struct {
 	botIntelOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
+	cloudflareAPIBase             string
+	cloudflareHTTP                http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
 	dnsWait                       func(context.Context, string, string) error
 	dnsTransport                  http.RoundTripper
