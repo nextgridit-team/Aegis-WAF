@@ -47,6 +47,7 @@ const path = require("node:path");
       challenge_type: "dns-01",
       renew_before_days: null,
       renewal_due_at: "2026-11-30T00:00:00Z",
+      renewal_source: "default",
     };
     const uploaded = {
       ...acme,
@@ -54,6 +55,7 @@ const path = require("node:path");
       name: "Uploaded certificate",
       origin: "upload",
       renewal_due_at: null,
+      renewal_source: null,
     };
     let fail = false;
     page.on("pageerror", (error) => errors.push(error.message));
@@ -88,6 +90,8 @@ const path = require("node:path");
           json = { error: "Database temporarily unavailable" };
         } else {
           acme.renew_before_days = req.postDataJSON().renew_before_days;
+          acme.renewal_source =
+            acme.renew_before_days == null ? "default" : "manual";
           acme.renewal_due_at = new Date(
             new Date(acme.not_after).getTime() -
               (acme.renew_before_days ?? 30) * 86400000,
@@ -110,7 +114,8 @@ const path = require("node:path");
     });
     await open();
     assert.equal(await input.inputValue(), "");
-    assert.match(await dialog.innerText(), /Saved renewal window starts/);
+    assert.match(await dialog.innerText(), /Planned renewal/);
+    assert.match(await dialog.innerText(), /default window/);
     assert.equal(
       await dialog
         .getByRole("button", { name: "Renew now", exact: true })
@@ -146,7 +151,7 @@ const path = require("node:path");
     assert.deepEqual(writes.at(-1).body, { renew_before_days: 14 });
     assert.match(
       await page.locator("#certificate-list").innerText(),
-      /14 days before expiry/,
+      /Manual window/,
     );
     await open();
     assert.equal(await input.inputValue(), "14");
