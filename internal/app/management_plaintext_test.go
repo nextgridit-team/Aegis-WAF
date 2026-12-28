@@ -13,20 +13,22 @@ func TestManagementPlaintextNonLoopbackConfig(t *testing.T) {
 	cases := []struct {
 		name string
 		addr string
-		tls  bool
+		tls  ManagementTLSMode
 		want bool
 	}{
-		{"default wildcard bind", ":9090", false, true},
-		{"all ipv4 interfaces", "0.0.0.0:9090", false, true},
-		{"all ipv6 interfaces", "[::]:9090", false, true},
-		{"lan address", "192.168.100.8:9090", false, true},
-		{"hostname bind", "manage.example.test:9090", false, true},
-		{"unparseable address", "9090", false, true},
-		{"ipv4 loopback", "127.0.0.1:9090", false, false},
-		{"ipv6 loopback", "[::1]:9090", false, false},
-		{"localhost name", "localhost:9090", false, false},
-		{"tls silences wildcard bind", ":9090", true, false},
-		{"tls silences lan bind", "192.168.100.8:9090", true, false},
+		{"default wildcard bind", ":9090", ManagementTLSOff, true},
+		{"all ipv4 interfaces", "0.0.0.0:9090", ManagementTLSOff, true},
+		{"all ipv6 interfaces", "[::]:9090", ManagementTLSOff, true},
+		{"lan address", "192.168.100.8:9090", ManagementTLSOff, true},
+		{"hostname bind", "manage.example.test:9090", ManagementTLSOff, true},
+		{"unparseable address", "9090", ManagementTLSOff, true},
+		{"ipv4 loopback", "127.0.0.1:9090", ManagementTLSOff, false},
+		{"ipv6 loopback", "[::1]:9090", ManagementTLSOff, false},
+		{"localhost name", "localhost:9090", ManagementTLSOff, false},
+		{"tls silences wildcard bind", ":9090", ManagementTLSStored, false},
+		{"tls silences lan bind", "192.168.100.8:9090", ManagementTLSStored, false},
+		{"auto tls silences wildcard bind", ":9090", ManagementTLSAuto, false},
+		{"auto tls silences lan bind", "192.168.100.8:9090", ManagementTLSAuto, false},
 	}
 	for _, tc := range cases {
 		cfg := Config{ManagementAddr: tc.addr, ManagementTLS: tc.tls}
@@ -66,8 +68,12 @@ func TestStatusReportsManagementPlaintextNonLoopback(t *testing.T) {
 		t.Fatalf("status kept the warning for a loopback management bind: %v", body)
 	}
 	a.cfg.ManagementAddr = ":9090"
-	a.cfg.ManagementTLS = true
+	a.cfg.ManagementTLS = ManagementTLSStored
 	if body := status(); body["management_plaintext_non_loopback"] != false {
 		t.Fatalf("status kept the warning after enabling management TLS: %v", body)
+	}
+	a.cfg.ManagementTLS = ManagementTLSAuto
+	if body := status(); body["management_plaintext_non_loopback"] != false {
+		t.Fatalf("status kept the warning in automatic management TLS mode: %v", body)
 	}
 }
