@@ -129,6 +129,9 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if e = app.PrepareStartupSecrets(context.Background(), &cfg); e != nil {
+		return e
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
