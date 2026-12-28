@@ -4,7 +4,7 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Start Aegis and create an administrator
 
-Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
+Use the [quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 
@@ -12,11 +12,12 @@ For a server or Dockge deployment, use the [HTTPS management instructions](deplo
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. The quickstart sets v1.0.0. For another version, change `AEGIS_IMAGE` in `.env` in the deployment directory (check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
@@ -29,7 +30,7 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-To update `latest`, pull and start again in the same directory:
+To update `stable` or `latest`, pull and start again in the same directory:
 
 ```sh
 docker compose pull app

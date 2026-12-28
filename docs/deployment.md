@@ -4,13 +4,14 @@ Start with the [README quick start](../README.md#deploy-with-docker-compose). Th
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:v1.0.0` image, set as `AEGIS_IMAGE` in `.env` (`compose.yaml` uses `latest` without that line), and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
 ```sh
-git clone https://github.com/nextgridit-team/Aegis-WAF.git
+git clone --branch v1.0.0 https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
+echo 'AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0' > .env
 python3 scripts/bootstrap-secrets.py
 docker compose up -d --wait
 ```
@@ -25,9 +26,9 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For production, use a version tag instead: it changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
+The quickstart runs the version tag `v1.0.0`: it changes only when you choose another version. `latest` follows every change on main and is not meant for production. A pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
 
-To use a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+To use another version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
@@ -36,7 +37,7 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
 For the strictest form, use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
 
 ```sh
-git clone https://github.com/nextgridit-team/Aegis-WAF.git
+git clone --branch v1.0.0 https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
 python3 scripts/bootstrap-secrets.py
 ```

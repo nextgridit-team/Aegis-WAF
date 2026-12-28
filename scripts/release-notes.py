@@ -33,6 +33,7 @@ class ReleaseIdentity(NamedTuple):
     schema: int
     snapshot: int
     prerelease: str
+    about: str = ""
 
 
 class Result(NamedTuple):
@@ -115,8 +116,23 @@ The official community rule feed verifies the `signature` object inside `release
 """
 
 
+def read_about(root: Path, tag: str) -> Result:
+    """Read the written text of a release, docs/releases/<version>.md, when it has one.
+
+    A candidate shows the text of the final release it prepares.
+    """
+    path = root / "docs/releases" / f"{tag.split('-rc')[0]}.md"
+    if not path.exists():
+        return Result(True, "", None)
+    try:
+        return Result(True, path.read_text(encoding="utf-8").strip() + "\n\n", None)
+    except OSError as exc:
+        return Result(False, None, f"cannot read {path.name}: {exc}")
+
+
 def render(release: ReleaseIdentity) -> str:
     """Compose the release-notes markdown for a final release or a candidate."""
+    about = release.about
     identity = r"^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/"
     issuer = "https://token.actions.githubusercontent.com"
     facts = (
@@ -127,8 +143,10 @@ def render(release: ReleaseIdentity) -> str:
     )
     verify = verify_block(identity, issuer, f"{release.image}:{release.tag}")
     if release.prerelease == "true":
-        return facts + CANDIDATE_NOTICE.format(tag=release.tag) + "\n" + verify
-    return facts + FINAL_UPGRADE.format(tag=release.tag) + "\n" + verify
+        if about:
+            about = f"The text planned for the final release:\n\n{about}"
+        return facts + CANDIDATE_NOTICE.format(tag=release.tag) + "\n" + about + verify
+    return facts + about + FINAL_UPGRADE.format(tag=release.tag) + "\n" + verify
 
 
 CANDIDATE_NOTICE = """**This is a release candidate for testing, not for production.**
@@ -136,13 +154,13 @@ CANDIDATE_NOTICE = """**This is a release candidate for testing, not for product
 A release candidate runs the whole release pipeline as a practice run: the same
 gates, image build, signing, verification and evidence as a final release. It is
 published as a GitHub pre-release. It does not assemble the changelog, publishes
-no `release/{tag}` branch and does not move the image tag `latest`; those come
-with the final release.
+no `release/{tag}` branch and moves neither of the image tags `stable` and
+`latest`. The final release moves `stable`; `latest` always follows main.
 """
 
 FINAL_UPGRADE = """### Upgrade order
 
-Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/updating.md) before adopting new features. Pin the version tag or its digest for production (version tags start with `v1.0.0`); `latest` follows main, is rebuilt every night and is not a version. Merge the `release/{tag}` branch so the official community feed serves this signature-verified release descriptor.
+Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/{tag}/docs/updating.md) before adopting new features. Pin the version tag or its digest for production; `stable` is the newest finished release, and `latest` follows main, is rebuilt every night and is not a version.
 """
 
 
@@ -178,8 +196,12 @@ def main(argv: list | None = None) -> int:
     if not snapshot.status:
         print(f"error: {snapshot.error}", file=sys.stderr)
         return 1
+    about = read_about(root, args.tag)
+    if not about.status:
+        print(f"error: {about.error}", file=sys.stderr)
+        return 1
     release = ReleaseIdentity(
-        args.tag, args.image, schema.output, snapshot.output, kind.output  # type: ignore[arg-type]
+        args.tag, args.image, schema.output, snapshot.output, kind.output, about.output  # type: ignore[arg-type]
     )
     print(render(release))
     return 0

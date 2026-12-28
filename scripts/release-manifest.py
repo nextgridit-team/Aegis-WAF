@@ -7,11 +7,12 @@ must all come from the same commit, so the release workflow resolves the tag onc
 here and every later job is bound to the resolved SHA instead of the ref that
 happened to trigger the run.
 
-Two modes:
+Three modes:
 
   resolve   validate a supported version tag and print the commit it names
   evidence  record the expected source SHA, the image digest and the artifact
             hashes for that release
+  stable    decide whether a release moves the `stable` image tag
 
 A release tag is `v<major>.<minor>.<patch>` (a final release) or
 `v<major>.<minor>.<patch>-rc<N>` (a release candidate, N a whole number from 1
@@ -35,6 +36,7 @@ from pathlib import Path
 _VERSION = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 TAG_PATTERN = re.compile(rf"^{_VERSION}(?:-rc(?:[1-9][0-9]*))?\Z")
 CANDIDATE_PATTERN = re.compile(rf"^{_VERSION}-rc(?:[1-9][0-9]*)\Z")
+FINAL_PATTERN = re.compile(rf"^{_VERSION}\Z")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 IMAGE_PATTERN = re.compile(r"^[a-z0-9.\-]+(/[a-z0-9.\-_]+)*\Z")
@@ -58,6 +60,89 @@ def release_kind(tag):
     release; this is the one decision every later job and step reads.
     """
     return "true" if CANDIDATE_PATTERN.match(tag) else "false"
+
+
+def is_final_release(tag: str) -> bool:
+    """Return whether tag is a final release tag (vMAJOR.MINOR.PATCH)."""
+    return bool(FINAL_PATTERN.match(tag))
+
+
+def version_key(tag: str) -> tuple[int, int, int]:
+    """Return the numeric (major, minor, patch) of a validated release tag."""
+    major, minor, patch = tag[1:].split(".")
+    return (int(major), int(minor), int(patch))
+
+
+def remote_tag_names(repo: str, remote: str) -> tuple[list[str] | None, str | None]:
+    """Return (names, error) for the tags on a remote, bounded by a timeout."""
+    if not remote or remote.startswith("-"):
+        return None, f"--remote is not a remote name: '{remote}'"
+    try:
+        listed = subprocess.run(
+            ["git", "ls-remote", "--tags", "--refs", "--", remote],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"could not list tags from remote '{remote}': {exc}"
+    if listed.returncode != 0:
+        return None, f"could not list tags from remote '{remote}': {listed.stderr.strip()}"
+    names = []
+    for line in listed.stdout.splitlines():
+        _, _, ref = line.partition("\t")
+        if ref.startswith("refs/tags/"):
+            names.append(ref[len("refs/tags/"):])
+    return names, None
+
+
+def final_stable_decision(args: argparse.Namespace) -> tuple[str | None, str]:
+    """Return (decision, reason) for a final release, or (None, error)."""
+    if not is_final_release(args.tag):
+        return None, f"--tag is not a final release tag: '{args.tag}'"
+    incoming = version_key(args.tag)
+    names, problem = remote_tag_names(str(Path(args.repo)), args.remote)
+    if problem is not None:
+        return None, problem
+    releases = {}
+    for name in names:
+        if is_final_release(name):
+            releases[version_key(name)] = name
+    newer = [version for version in releases if version > incoming]
+    if newer:
+        newest = releases[max(newer)]
+        return "false", f"{args.tag} is older than the newer final release {newest}; leaving the stable image tag alone"
+    return "true", f"{args.tag} is the newest final release; moving the stable image tag with it"
+
+
+def stable(args: argparse.Namespace) -> int:
+    """Decide whether this release moves the stable image tag."""
+    if args.prerelease not in KIND_VALUES:
+        return fail(
+            f"--prerelease must be exactly 'true' or 'false' (got '{args.prerelease}'); "
+            "the release kind comes from the resolver output, not from the tag text"
+        )
+    if not TAG_PATTERN.match(args.tag):
+        return fail(f"--tag is missing or malformed: '{args.tag}'")
+    if args.prerelease != release_kind(args.tag):
+        return fail(
+            f"--prerelease '{args.prerelease}' does not match tag '{args.tag}'; "
+            "a release candidate may never move the stable tag"
+        )
+    if args.prerelease == "true":
+        decision = "false"
+        reason = f"{args.tag} is a release candidate; the stable image tag follows final releases only"
+    else:
+        decision, reason = final_stable_decision(args)
+        if decision is None:
+            return fail(reason)
+    if args.write_output:
+        with open(args.write_output, "a", encoding="utf-8") as output:
+            output.write(f"stable={decision}\n")
+    print(f"stable={decision}")
+    print(reason)
+    return 0
 
 
 def resolve(args):
@@ -227,6 +312,18 @@ def main():
     evidence_parser.add_argument("--artifact", action="append", default=[], help="release artifact to hash")
     evidence_parser.add_argument("--output", default="release-evidence/release-evidence.json")
     evidence_parser.set_defaults(handler=evidence)
+
+    stable_parser = subcommands.add_parser("stable", help="decide whether a release moves the stable image tag")
+    stable_parser.add_argument("--tag", default="", help="release tag being published, for example v1.0.0")
+    stable_parser.add_argument(
+        "--prerelease",
+        default="",
+        help="release kind from the resolver output: exactly true (candidate) or false (final)",
+    )
+    stable_parser.add_argument("--repo", default=".", help="git worktree whose remote's tags are compared")
+    stable_parser.add_argument("--remote", default="origin", help="remote whose release tags are compared")
+    stable_parser.add_argument("--write-output", default="", help="append stable=true|false to this GITHUB_OUTPUT file")
+    stable_parser.set_defaults(handler=stable)
 
     args = parser.parse_args()
     return args.handler(args)

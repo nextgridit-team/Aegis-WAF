@@ -237,6 +237,16 @@ def consume_fragments(fragments: list[Fragment]) -> Result:
     return Result(True, None, None)
 
 
+def already_assembled(root: Path, tag: str) -> bool:
+    """Whether the released commit already carries its dated section, with no pointer left."""
+    try:
+        text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    dated = re.search(rf"^## {re.escape(tag)} — \d{{4}}-\d{{2}}-\d{{2}}$", text, re.MULTILINE)
+    return bool(dated) and not re.search(r"^## Unreleased$", text, re.MULTILINE)
+
+
 def cmd_assemble(root: Path, version: str, date: str | None) -> int:
     """Fold the fragments into a dated CHANGELOG.md section and delete them."""
     release = resolve_release(version, date)
@@ -249,6 +259,9 @@ def cmd_assemble(root: Path, version: str, date: str | None) -> int:
         print(f"error: {loaded.error}", file=sys.stderr)
         return 1
     fragments: list[Fragment] = loaded.output  # type: ignore[assignment]
+    if not fragments and already_assembled(root, tag):
+        print(f"changelog: {tag} is already assembled")
+        return 0
     if not fragments:
         print("error: changelog.d/ has no fragments; nothing to assemble for "
               f"{version}", file=sys.stderr)
