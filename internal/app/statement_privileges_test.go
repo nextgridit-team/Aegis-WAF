@@ -76,6 +76,10 @@ var grantPrivilegeStatements = []string{
 	"grant binlog_admin on *.* to u",
 	"grant system_variables_admin on *.* to u",
 	"grant alter any assembly to u",
+	"grant grant option on db.* to u",
+	"grant telemetry_log_admin on *.* to u",
+	"grant application_password_admin on *.* to u",
+	"grant application password admin to u",
 }
 
 // grantPrivilegeSentences are ordinary sentences that carry the same words
@@ -100,6 +104,9 @@ var grantPrivilegeSentences = []string{
 	"We agree; grant system access to interns as of Monday",
 	"They agreed; grant library access to students with thanks",
 	"The board met; grant data access to analysts as requested by the committee",
+	"The state agreed; grant Grant County the road funds",
+	"The board met; grant password help to the team",
+	"They agreed; grant password tips to the newcomers",
 }
 
 // TestGrantPrivilegeStatementsComplete: a GRANT statement that names a
@@ -307,6 +314,7 @@ var grantPrivilegeKnownRefusals = []string{
 	"HR agreed; grant system access to interns",
 	"Security approved; grant external access to contractors",
 	"The board met; grant application access to volunteers",
+	"IT agreed; grant password access to interns",
 	"Please 3 grant data access to analysts",
 	"Step 2 grant library access to students",
 }
