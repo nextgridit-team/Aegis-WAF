@@ -1,13 +1,16 @@
 ## Workspace rule catalogues
 
 `POST /api/rule-feeds` accepts `name`, `url` and optional `site_id`.
-Omit `site_id` or use `0` for a version 3 packaged workspace release (legacy version 2 manifests remain supported); positive IDs retain version 1 application imports.
+Omit `site_id` or use `0` for a version 3, 4 or 5 packaged workspace release (legacy version 2 manifests remain supported); positive IDs retain version 1 application imports.
 `GET /api/rule-feeds` lists sources with sync state, `candidates`, `pending`, and each source's stored `rule_count` against the enforced `rule_limit`; it also reports `catalogue_published_at` (when the current catalogue rows were published, including the bundled image seed) and `catalogue_revision`, while `last_success` stays the last completed network sync and is null for a bundled catalogue that has never synced.
-`GET /api/rule-catalog` lists available shared rules with stable `id`, `feed_id`, `entry_id`, `revision`, `digest`, `spec`, `metadata`, `pack`, `cves`, `technology`, `technology_scoped`, `updated_at`, `feed_name` and `official`.
-Optional `cve`, `technology`, `pack` and `updated_since` (RFC3339) filters reduce the read; `summary=true` omits `spec` and `metadata` and returns `id`, `feed_id`, `entry_id`, `name`, `revision`, `digest`, `pack`, `cves`, `technology`, `technology_scoped`, `feed_name`, `official`, `available` and `updated_at`; `limit` (1–200) and `offset` bound pages.
+`GET /api/rule-catalog` lists available shared rules with stable `id`, `feed_id`, `entry_id`, `revision`, `digest`, `spec`, `metadata`, `pack`, `cves`, `technology`, `technology_scoped`, `updated_at`, `feed_name`, `official`, `retired`, `replaced_by` and `recommended`.
+`retired` is true for a rule superseded by `replaced_by` (its successor's stable entry ID); a retired rule remains available while the archive retains it.
+`recommended` marks the official feed's curated default selection; a legacy release without a selection marks every active official rule recommended.
+Optional `cve`, `technology`, `pack` and `updated_since` (RFC3339) filters reduce the read; `summary=true` omits `spec` and `metadata` and returns `id`, `feed_id`, `entry_id`, `name`, `revision`, `digest`, `pack`, `cves`, `technology`, `technology_scoped`, `feed_name`, `official`, `available`, `updated_at`, `retired`, `replaced_by` and `recommended`; `limit` (1–200) and `offset` bound pages.
 Unknown or malformed filters return 400, and the unfiltered default keeps the complete list.
 Use these IDs in policy group `rule_ids`, alongside native rule IDs.
-`GET /api/rule-feeds/{id}/items` includes full metadata, availability, and pinned-policy/update status.
+`GET /api/rule-feeds/{id}/items` includes full metadata, availability, `retired`, `replaced_by`, and pinned-policy/update status.
+A schema-5 descriptor carries `selection.recommended` (1–100 active rule IDs) and `selection.rationale`; schema-2 rule files carry `deprecated_by` and `supersedes`.
 Existing sync/delete endpoints support both scopes; `/import` accepts legacy application sources only.
 A successful sync reports `rules_added` and `rules_updated` catalogue rule ids alongside `synced`, `policies_updated` and `rules_deselected`, and records `feed.rule_added` / `feed.rule_updated` audit entries for the change feed.
 A sync that would grow a source past `RULE_FEED_SOURCE_LIMIT` or the workspace past `COMMUNITY_RULE_BUDGET` is refused with the counts named; the source keeps its last-good catalogue and records the error, so a `feed_stale` alert carries the numbers.
@@ -25,7 +28,7 @@ Policy writes accept `refresh_rule_ids:[id]` to refresh only selected rules, or 
 Send the complete policy input and its current `revision`.
 A spec read from `GET /api/policies` (or its single-policy and full MCP forms) can be sent back unchanged: each group's expanded `rules` array is accepted verbatim and `rule_ids` are derived from its `rule_id` entries (an explicit `rule_ids` list wins when both are present; other entry content is read-only echo, and snapshots are re-resolved from the library or frozen copies).
 Removed entries/sources retain published copies but cannot supply a refresh.
-Official sync atomically updates enabled policies with `update_mode: "follow"`; pinned policies and custom sources retain their copies.
+Official sync atomically updates enabled policies with `update_mode: "follow"` (their `selection`, `recommended` or `all`, chooses the adopted official set and a retired rule is replaced in place by its named successor); pinned policies and custom sources retain their copies.
 Changed catalogue definitions invalidate existing MCP simulations.
 Simulate the exact policy write, including refresh fields, before executing it.
 Catalogue reads use the existing MCP read permission.

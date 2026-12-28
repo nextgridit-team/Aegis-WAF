@@ -32,6 +32,13 @@ import (
 //     field declaration's import_hosts. Every other origin, any other scheme,
 //     an authority without a scheme and a host the check cannot read exactly
 //     keep the weight;
+//   - the same host rule covers every other url() token in the stylesheet —
+//     background, font, cursor, list-style, border-image and content images,
+//     filters and masks all load through url() — and every string inside an
+//     image function (image() and image-set()), because the browser resolves
+//     those strings as image URLs too: a target or member that is not
+//     relative, or that names a host the application did not declare, keeps
+//     the weight;
 //   - no form of the value holds an HTML tag, a javascript:, vbscript: or
 //     data: URL, or the legacy active-CSS forms expression(, behavior: or
 //     -moz-binding, checked on the value as written and on the value CRS
@@ -181,16 +188,24 @@ func asciiLowerByte(c byte) byte {
 type stylesheetScan struct {
 	value     string
 	stack     []byte
-	compact   strings.Builder
+	compact   []byte
 	hasImport bool
-	// hosts are the origins a remote import may name; nil when the
+	// hosts are the origins a remote load may name; nil when the
 	// application declared none.
 	hosts map[string]bool
 	// importOpen is set while the next token completes the target of an
-	// @import; remote records a target that did not pass.
+	// @import; remote records a load that did not pass.
 	importOpen bool
 	remote     bool
+	// fnStack names the function each open parenthesis on stack belongs to,
+	// so strings inside image functions can be classified as loads. It holds
+	// one entry per stack entry.
+	fnStack []string
 }
+
+// cssImageFunctions are the CSS functions whose string members the browser
+// resolves as image URLs.
+var cssImageFunctions = map[string]bool{"image": true, "image-set": true, "-webkit-image": true, "-webkit-image-set": true}
 
 // scanStylesheet checks the CSS shapes and returns the lower-case text with
 // comments and blanks removed, for the forbidden-form check.
@@ -206,7 +221,7 @@ func scanStylesheet(value string, hosts map[string]bool) (string, bool) {
 	if len(s.stack) != 0 || !s.hasImport || s.importOpen || s.remote {
 		return "", false
 	}
-	return s.compact.String(), true
+	return string(s.compact), true
 }
 
 func (s *stylesheetScan) step(i int) (int, bool) {
@@ -226,33 +241,54 @@ func (s *stylesheetScan) step(i int) (int, bool) {
 		return i + 1, true
 	case s.importOpen:
 		return s.importTarget(i)
+	case cssURLTokenStart(s.value, i):
+		return s.urlTokenAt(i)
 	default:
 		return s.plain(i)
 	}
 }
 
-// importTarget reads the target of one @import: a url() token whose letters
-// spell url, the quoted-string form having gone through quoted. Any other
-// token keeps the rule's weight.
+// importTarget reads the target of one @import: a url() token, classified by
+// the shared url-token path. The quoted-string form has gone through quoted.
+// Any other token keeps the rule's weight.
 func (s *stylesheetScan) importTarget(i int) (int, bool) {
-	j := i + 1
-	for j < len(s.value) && cssWordByte(s.value[j]) {
-		j++
-	}
-	if asciiLower(s.value[i:j]) != "url" || j >= len(s.value) || s.value[j] != '(' {
+	if !cssURLTokenStart(s.value, i) {
 		return 0, false
 	}
-	return s.urlToken(j)
+	return s.urlTokenAt(i)
+}
+
+// cssURLTokenStart reports whether a url() token begins at i: the letters
+// url immediately followed by the opening parenthesis, at a word boundary,
+// so an identifier that merely ends in url is not a load. It reads bytes
+// only: the scanner asks at every plain byte.
+func cssURLTokenStart(value string, i int) bool {
+	if i+3 >= len(value) || value[i+3] != '(' {
+		return false
+	}
+	if asciiLowerByte(value[i]) != 'u' || asciiLowerByte(value[i+1]) != 'r' || asciiLowerByte(value[i+2]) != 'l' {
+		return false
+	}
+	return i == 0 || !cssWordByte(value[i-1])
+}
+
+// urlTokenAt reads one url() token from its first letter.
+func (s *stylesheetScan) urlTokenAt(i int) (int, bool) {
+	return s.urlToken(i + 3)
 }
 
 // urlToken reads a url() token from its opening parenthesis: it opens the
-// delimiter, skips blanks, and reads the quoted or unquoted target.
+// delimiter, skips blanks, reads the quoted or unquoted target, and classifies
+// the target against the declared hosts — every origin-bearing load a
+// stylesheet can direct the browser to goes through a url() token or a
+// string inside an image function — before closing the delimiter.
 func (s *stylesheetScan) urlToken(open int) (int, bool) {
 	if len(s.stack) >= cssStylesheetMaxDepth {
 		return 0, false
 	}
 	s.stack = append(s.stack, '(')
-	s.compact.WriteByte('(')
+	s.fnStack = append(s.fnStack, "url")
+	s.compact = append(s.compact, '(')
 	k := open + 1
 	for k < len(s.value) && cssSpaceByte(s.value[k]) {
 		k++
@@ -260,19 +296,21 @@ func (s *stylesheetScan) urlToken(open int) (int, bool) {
 	if k >= len(s.value) {
 		return 0, false
 	}
+	var target string
+	var next int
+	var ok bool
 	if cssQuote(s.value[k]) {
-		return s.quotedURL(k, s.value[k])
-	}
-	return s.unquotedURL(k)
-}
-
-// quotedURL reads a url() token whose target is a quoted string, which
-// quoted itself classifies, and closes the delimiter after it.
-func (s *stylesheetScan) quotedURL(i int, quote byte) (int, bool) {
-	next, ok := s.quoted(i, quote)
-	if !ok {
+		target, next, ok = s.quotedTarget(k, s.value[k])
+		if !ok {
+			return 0, false
+		}
+	} else if target, next, ok = s.unquotedTarget(k); !ok {
 		return 0, false
 	}
+	if !cssLoadTarget(target, s.hosts) {
+		s.remote = true
+	}
+	s.importOpen = false
 	for next < len(s.value) && cssSpaceByte(s.value[next]) {
 		next++
 	}
@@ -282,39 +320,38 @@ func (s *stylesheetScan) quotedURL(i int, quote byte) (int, bool) {
 	return s.close(next, ')')
 }
 
-// unquotedURL reads a url() token whose target is not quoted, classifying it
-// and closing the delimiter after it.
-func (s *stylesheetScan) unquotedURL(k int) (int, bool) {
-	start := k
-	end, ok := s.unquotedTarget(k)
-	if !ok {
-		return 0, false
+// quotedTarget reads one quoted url() target, writing it to the compact text
+// like quoted does, and returns its content for classification.
+func (s *stylesheetScan) quotedTarget(i int, quote byte) (string, int, bool) {
+	j := i + 1
+	for ; j < len(s.value) && s.value[j] != quote; j++ {
+		if s.value[j] < 0x20 || s.value[j] == 0x7f {
+			return "", 0, false
+		}
 	}
-	for end < len(s.value) && cssSpaceByte(s.value[end]) {
-		end++
+	if j >= len(s.value) {
+		return "", 0, false
 	}
-	k = end
-	if k >= len(s.value) || s.value[k] != ')' {
-		return 0, false
+	for k := i; k <= j; k++ {
+		if !cssSpaceByte(s.value[k]) {
+			s.compact = append(s.compact, asciiLowerByte(s.value[k]))
+		}
 	}
-	if !cssImportTarget(s.value[start:k], s.hosts) {
-		s.remote = true
-	}
-	s.importOpen = false
-	return s.close(k, ')')
+	return s.value[i+1 : j], j + 1, true
 }
 
 // unquotedTarget writes one unquoted url() target to the compact text and
-// returns where it ended; false on a byte the grammar refuses.
-func (s *stylesheetScan) unquotedTarget(k int) (int, bool) {
+// returns it with the position after it; false on a byte the grammar refuses.
+func (s *stylesheetScan) unquotedTarget(k int) (string, int, bool) {
+	start := k
 	for k < len(s.value) && !cssSpaceByte(s.value[k]) && s.value[k] != ')' {
 		if s.value[k] < 0x80 && !cssPlainByte(s.value[k]) {
-			return 0, false
+			return "", 0, false
 		}
-		s.compact.WriteByte(asciiLowerByte(s.value[k]))
+		s.compact = append(s.compact, asciiLowerByte(s.value[k]))
 		k++
 	}
-	return k, true
+	return s.value[start:k], k, true
 }
 
 func (s *stylesheetScan) comment(i int) (int, bool) {
@@ -341,16 +378,27 @@ func (s *stylesheetScan) quoted(i int, quote byte) (int, bool) {
 	}
 	if s.importOpen {
 		s.importOpen = false
-		if !cssImportTarget(s.value[i+1:j], s.hosts) {
+		if !cssLoadTarget(s.value[i+1:j], s.hosts) {
 			s.remote = true
 		}
+	} else if s.insideImageFunction() && !cssLoadTarget(s.value[i+1:j], s.hosts) {
+		// A string inside an image function is an image URL the browser
+		// resolves, like a url() target.
+		s.remote = true
 	}
 	for k := i; k <= j; k++ {
 		if !cssSpaceByte(s.value[k]) {
-			s.compact.WriteByte(asciiLowerByte(s.value[k]))
+			s.compact = append(s.compact, asciiLowerByte(s.value[k]))
 		}
 	}
 	return j + 1, true
+}
+
+// insideImageFunction reports whether the string being read sits directly
+// inside an image function's parentheses, whose string members the browser
+// resolves as image URLs.
+func (s *stylesheetScan) insideImageFunction() bool {
+	return len(s.stack) > 0 && s.stack[len(s.stack)-1] == '(' && cssImageFunctions[s.fnStack[len(s.fnStack)-1]]
 }
 
 func (s *stylesheetScan) atKeyword(i int) (int, bool) {
@@ -366,9 +414,19 @@ func (s *stylesheetScan) atKeyword(i int) (int, bool) {
 	if s.importOpen {
 		s.hasImport = true
 	}
-	s.compact.WriteByte('@')
-	s.compact.WriteString(name)
+	s.compact = append(s.compact, '@')
+	s.compact = append(s.compact, name...)
 	return j, true
+}
+
+// cssFunctionWord returns the identifier the next open parenthesis follows:
+// the trailing run of word bytes at the end of the compact text.
+func cssFunctionWord(compact []byte) string {
+	start := len(compact)
+	for start > 0 && cssWordByte(compact[start-1]) {
+		start--
+	}
+	return string(compact[start:])
 }
 
 func (s *stylesheetScan) open(i int, c byte) (int, bool) {
@@ -376,7 +434,12 @@ func (s *stylesheetScan) open(i int, c byte) (int, bool) {
 		return 0, false
 	}
 	s.stack = append(s.stack, c)
-	s.compact.WriteByte(c)
+	if c == '(' {
+		s.fnStack = append(s.fnStack, cssFunctionWord(s.compact))
+	} else {
+		s.fnStack = append(s.fnStack, "")
+	}
+	s.compact = append(s.compact, c)
 	return i + 1, true
 }
 
@@ -385,7 +448,8 @@ func (s *stylesheetScan) close(i int, c byte) (int, bool) {
 		return 0, false
 	}
 	s.stack = s.stack[:len(s.stack)-1]
-	s.compact.WriteByte(c)
+	s.fnStack = s.fnStack[:len(s.fnStack)-1]
+	s.compact = append(s.compact, c)
 	return i + 1, true
 }
 
@@ -398,23 +462,24 @@ func (s *stylesheetScan) plain(i int) (int, bool) {
 		if !cssPlainByte(c) {
 			return 0, false
 		}
-		s.compact.WriteByte(asciiLowerByte(c))
+		s.compact = append(s.compact, asciiLowerByte(c))
 		return i + 1, true
 	}
 	r, size := utf8.DecodeRuneInString(s.value[i:])
 	if r == utf8.RuneError || unicode.IsControl(r) {
 		return 0, false
 	}
-	s.compact.WriteString(asciiLower(s.value[i : i+size]))
+	s.compact = append(s.compact, asciiLower(s.value[i:i+size])...)
 	return i + size, true
 }
 
-// cssImportTarget reports whether one @import target may leave the rule's
-// weight out: a relative URL loads same-origin, and an absolute http or
-// https URL only a host the application declared for the field. Everything
+// cssLoadTarget reports whether one load target — the target of a url()
+// token or @import, or a string inside an image function — may leave the
+// rule's weight out: a relative URL loads same-origin, and an absolute http
+// or https URL only a host the application declared for the field. Everything
 // else: another scheme, an authority without a scheme, an empty target -
 // keeps the weight.
-func cssImportTarget(target string, hosts map[string]bool) bool {
+func cssLoadTarget(target string, hosts map[string]bool) bool {
 	target = strings.TrimFunc(target, cssSpaceRune)
 	if target == "" {
 		return false
@@ -426,14 +491,14 @@ func cssImportTarget(target string, hosts map[string]bool) bool {
 	if cut < 0 || target[cut] != ':' || !cssSchemeName(target[:cut]) {
 		return true
 	}
-	return cssAbsoluteImportTarget(target[:cut], target[cut+1:], hosts)
+	return cssAbsoluteLoadTarget(target[:cut], target[cut+1:], hosts)
 }
 
-// cssAbsoluteImportTarget reports whether an absolute import URL with a
-// scheme names a host the application declared. Only http and https can load
-// a stylesheet; the special schemes read any number of slashes as the
+// cssAbsoluteLoadTarget reports whether an absolute load URL with a scheme
+// names a host the application declared. Only http and https can load a
+// stylesheet; the special schemes read any number of slashes as the
 // authority.
-func cssAbsoluteImportTarget(scheme, rest string, hosts map[string]bool) bool {
+func cssAbsoluteLoadTarget(scheme, rest string, hosts map[string]bool) bool {
 	if asciiLower(scheme) != "http" && asciiLower(scheme) != "https" {
 		return false
 	}

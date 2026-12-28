@@ -226,6 +226,9 @@ func validatePolicySpec(s policySpec) error {
 		if _, e := normalizeCommunityMode(s.Community.Mode); e != nil {
 			return e
 		}
+		if _, e := normalizeCommunitySelection(s.Community.Selection); e != nil {
+			return e
+		}
 		if s.Community.Enabled && len(s.Community.Rules) == 0 {
 			return refused("select at least one community mitigation", refusalProblem{Code: codeMissingField, Field: "spec.community_mitigations.rule_ids", Hint: "select at least one community mitigation id or disable community mitigations"})
 		}
@@ -431,12 +434,12 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		return s, e
 	}
 	if s.Community != nil && s.Community.UpdateMode == "follow" {
-		feedID, current, err := officialCommunityRules(ctx, tx)
+		feed, err := loadOfficialFeedState(ctx, tx, s.Community.Selection)
 		if err != nil {
 			return s, err
 		}
-		if feedID != 0 {
-			applyCommunityFeed(&s, feedID, current)
+		if feed.FeedID != 0 {
+			applyCommunityFeed(&s, feed)
 		}
 	}
 	return s, validatePolicySpec(s)
@@ -714,8 +717,10 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 }
 
 // inheritSaveCommunityDefaults keeps a save that omits the community
-// selection's mode, update mode or technology list from clearing the stored
-// values; an explicit empty technology list still clears it.
+// selection's mode, update mode, update set or technology list from clearing
+// the stored values; an explicit empty technology list still clears it. A
+// legacy follower without a stored set keeps its historical all-available
+// behaviour explicitly, so an upgrade never narrows it silently.
 func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community == nil && prior.Community != nil {
 		input.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
@@ -731,6 +736,13 @@ func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	}
 	if input.Community.UpdateMode == "" {
 		input.Community.UpdateMode = prior.Community.UpdateMode
+	}
+	if input.Community.Selection == "" {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
 	}
 	if input.Community.Technologies == nil {
 		input.Community.Technologies = prior.Community.Technologies
