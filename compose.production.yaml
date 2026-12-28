@@ -24,6 +24,7 @@ services:
       HTTPS_ADDR: :8443
       # The management listener serves plaintext by default. The loopback
       # publish below keeps it host-local; for any non-loopback publish,
+      # set MANAGEMENT_TLS: "auto" for HTTPS with a self-signed fallback, or
       # store a certificate and set MANAGEMENT_TLS: "true" (docs/deployment.md).
       MANAGEMENT_ADDR: :9090
       TMPDIR: /tmp
