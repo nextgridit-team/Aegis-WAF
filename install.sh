@@ -62,6 +62,10 @@ set_defaults() {
     AEGIS_DASHBOARD_HOST=""
     AEGIS_DASHBOARD_SCHEME=""
     AEGIS_HEALTH_HOST=""
+    AEGIS_DOWNLOAD_DIR=""
+    AEGIS_DOWNLOAD_REASON=""
+    AEGIS_DOWNLOAD_ATTEMPTS=4
+    AEGIS_DOWNLOAD_FIRST_WAIT=1
 }
 
 usage() {
@@ -235,6 +239,9 @@ validate_port_choices() {
 }
 
 cleanup() {
+    if [ -n "${AEGIS_DOWNLOAD_DIR:-}" ] && [ -d "$AEGIS_DOWNLOAD_DIR" ]; then
+        rm -rf "${AEGIS_DOWNLOAD_DIR:?}"
+    fi
     if [ -n "${AEGIS_STAGE:-}" ] && [ -d "$AEGIS_STAGE" ]; then
         rm -rf "${AEGIS_STAGE:?}"
     fi
@@ -795,22 +802,172 @@ validate_version() {
     esac
 }
 
-fetch_text() {
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --proto '=https' --connect-timeout 10 --max-time 30 "$1"
-    else
-        # BusyBox wget has no -t/--tries option.
-        wget -q -O - -T 30 "$1"
+download_dir() {
+    if [ -z "$AEGIS_DOWNLOAD_DIR" ]; then
+        AEGIS_DOWNLOAD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/aegis-download.XXXXXX") || AEGIS_DOWNLOAD_DIR=""
+        if [ -z "$AEGIS_DOWNLOAD_DIR" ]; then
+            die "Could not create a temporary download folder in ${TMPDIR:-/tmp}. Check the free disk space and permissions, then run this command again."
+        fi
     fi
 }
 
-fetch_file() {
+download_http_status() {
+    # Prints the HTTP status code named in the downloader's message file $1,
+    # or nothing when the message names no HTTP answer (connection failure).
+    awk '
+        {
+            p = index($0, "HTTP/1.1 ")
+            if (p == 0) p = index($0, "HTTP/1.0 ")
+            if (p > 0 && substr($0, p + 9, 3) ~ /^[0-9][0-9][0-9]$/) { print substr($0, p + 9, 3); exit }
+            p = index($0, "ERROR ")
+            if (p > 0 && substr($0, p + 6, 3) ~ /^[0-9][0-9][0-9]$/) { print substr($0, p + 6, 3); exit }
+            p = index($0, "status ")
+            if (p > 0 && substr($0, p + 7, 3) ~ /^[0-9][0-9][0-9]$/) { print substr($0, p + 7, 3); exit }
+        }
+    ' "$1"
+}
+
+download_attempt() {
+    # Runs one download attempt: $1 url, $2 output path, $3 curl max-time.
+    # Returns 0 on success. A failure sets download_error_kind to http,
+    # connection or local, and download_error_status when the server named a
+    # status code.
+    download_error_kind=""
+    download_error_status=""
+    download_rc=0
+    status_file="$2.status"
+    error_file="$2.error"
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --proto '=https' --connect-timeout 10 --max-time 300 -o "$2" "$1"
-    else
-        # BusyBox wget has no -t/--tries option.
-        wget -q -O "$2" -T 30 "$1"
+        curl -fsSL --proto '=https' --connect-timeout 10 --max-time "$3" -o "$2" -w '%{http_code}' "$1" > "$status_file" 2> "$error_file" || download_rc=$?
+        if [ "$download_rc" = 0 ]; then
+            return 0
+        fi
+        download_error_status=$(cat "$status_file" 2>/dev/null || true)
+        case "$download_rc" in
+            22)
+                case "$download_error_status" in
+                    '' | 000) download_error_kind="connection" ;;
+                    *) download_error_kind="http" ;;
+                esac
+                ;;
+            1 | 2 | 3 | 23 | 26 | 27) download_error_kind="local" ;;
+            *) download_error_kind="connection" ;;
+        esac
+        return "$download_rc"
     fi
+    # BusyBox wget has no -t/--tries option, so the loop lives here.
+    wget -q -O "$2" -T 30 "$1" 2> "$error_file" || download_rc=$?
+    if [ "$download_rc" = 0 ]; then
+        return 0
+    fi
+    if grep -q "can't open" "$error_file" 2>/dev/null; then
+        download_error_kind="local"
+        return "$download_rc"
+    fi
+    download_error_status=$(download_http_status "$error_file" || true)
+    if [ -n "$download_error_status" ]; then
+        download_error_kind="http"
+    else
+        download_error_kind="connection"
+    fi
+    return "$download_rc"
+}
+
+download_retryable_status() {
+    case "$1" in
+        408 | 429 | 5[0-9][0-9]) return 0 ;;
+    esac
+    return 1
+}
+
+download_wait() {
+    # The pause grows after each failed attempt: 1, 2 then 4 times the first wait.
+    case "$1" in
+        1) sleep "$AEGIS_DOWNLOAD_FIRST_WAIT" ;;
+        2) sleep "$((AEGIS_DOWNLOAD_FIRST_WAIT * 2))" ;;
+        *) sleep "$((AEGIS_DOWNLOAD_FIRST_WAIT * 4))" ;;
+    esac
+}
+
+download_set_reason() {
+    case "$1" in
+        http)
+            case "$2" in
+                404)
+                    AEGIS_DOWNLOAD_REASON="the server answered HTTP 404, so the file does not exist for this version; check the version and run this command again"
+                    ;;
+                408 | 429 | 5[0-9][0-9])
+                    AEGIS_DOWNLOAD_REASON="the server answered HTTP $2 on every attempt; this is usually a temporary server problem, so try again in a few minutes"
+                    ;;
+                *)
+                    AEGIS_DOWNLOAD_REASON="the server answered HTTP $2; check the version and run this command again"
+                    ;;
+            esac
+            ;;
+        connection)
+            AEGIS_DOWNLOAD_REASON="the connection failed; check your network connection and run this command again"
+            ;;
+        *)
+            AEGIS_DOWNLOAD_REASON="the file could not be written; check the free disk space and permissions, then run this command again"
+            ;;
+    esac
+}
+
+download_record_failure() {
+    # Also writes the reason inside the download folder, so a caller whose
+    # fetch ran in a command substitution can still report it.
+    printf '%s' "$AEGIS_DOWNLOAD_REASON" > "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true
+}
+
+fetch_to_file() {
+    # Downloads $1 into $2 and returns 0 only once the complete file is in
+    # place. A server error (5xx, 429, 408) or a connection failure is tried
+    # again with a growing pause; any other answer stops at once. A failed
+    # attempt never leaves its part file behind, and on failure
+    # AEGIS_DOWNLOAD_REASON says what happened.
+    AEGIS_DOWNLOAD_REASON=""
+    part_file="$2.part"
+    attempt=1
+    rm -f "$AEGIS_DOWNLOAD_DIR/reason" "$part_file" "$part_file.status" "$part_file.error" 2>/dev/null || true
+    while [ "$attempt" -le "$AEGIS_DOWNLOAD_ATTEMPTS" ]; do
+        if download_attempt "$1" "$part_file" "$3"; then
+            rm -f "$part_file.status" "$part_file.error" 2>/dev/null || true
+            if mv -f "$part_file" "$2"; then
+                return 0
+            fi
+            rm -f "$part_file" 2>/dev/null || true
+            AEGIS_DOWNLOAD_REASON="the file could not be saved; check the free disk space and permissions, then run this command again"
+            download_record_failure
+            return 1
+        fi
+        rm -f "$part_file" "$part_file.status" "$part_file.error" 2>/dev/null || true
+        if [ "$download_error_kind" = "local" ]; then
+            break
+        fi
+        if [ "$download_error_kind" = "http" ] && ! download_retryable_status "$download_error_status"; then
+            break
+        fi
+        if [ "$attempt" -lt "$AEGIS_DOWNLOAD_ATTEMPTS" ]; then
+            download_wait "$attempt"
+        fi
+        attempt=$((attempt + 1))
+    done
+    download_set_reason "$download_error_kind" "$download_error_status"
+    download_record_failure
+    return 1
+}
+
+fetch_text() {
+    text_file="$AEGIS_DOWNLOAD_DIR/text"
+    if ! fetch_to_file "$1" "$text_file" 30; then
+        return 1
+    fi
+    cat "$text_file" || return 1
+}
+
+fetch_file() {
+    download_dir
+    fetch_to_file "$1" "$2" 300
 }
 
 resolve_version() {
@@ -829,6 +986,7 @@ version_supports_auto_https() {
     if [ "$AEGIS_VERSION" = "latest" ]; then
         return 0
     fi
+    download_dir
     probe_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/docs/deployment.md"
     if ! probe_text=$(fetch_text "$probe_url" 2>/dev/null); then
         return 1
@@ -846,7 +1004,14 @@ decide_publishing() {
         AEGIS_AUTO_HTTPS=0
     fi
     if [ "$AEGIS_LOCAL_ONLY" != 1 ] && [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
-        die "Version $AEGIS_VERSION does not support automatic HTTPS for the dashboard, or could not be read from GitHub. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
+        probe_reason=""
+        if [ -n "$AEGIS_DOWNLOAD_DIR" ] && [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
+            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
+        fi
+        if [ -n "$probe_reason" ]; then
+            die "Could not check whether version $AEGIS_VERSION supports automatic HTTPS for the dashboard: ${probe_reason}. Omit --version to install latest, or add --local-only to keep the dashboard on this computer."
+        fi
+        die "Version $AEGIS_VERSION does not support automatic HTTPS for the dashboard. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
     fi
     if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
         AEGIS_PUBLISH_ADDRESS="127.0.0.1"
@@ -1006,7 +1171,7 @@ write_env() {
 download_compose() {
     compose_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/compose.yaml"
     if ! fetch_file "$compose_url" "$AEGIS_STAGE/compose.yaml"; then
-        die "Downloading ${compose_url} failed. Check your network connection and run this command again."
+        die "Downloading ${compose_url} failed: ${AEGIS_DOWNLOAD_REASON}."
     fi
     if [ ! -s "$AEGIS_STAGE/compose.yaml" ] \
         || ! grep -q '^services:' "$AEGIS_STAGE/compose.yaml" \
@@ -1392,7 +1557,7 @@ download_cluster_file() {
     fi
     url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/${relative_path}"
     if ! fetch_file "$url" "$destination"; then
-        die "Downloading ${url} failed. Check your network connection and run this command again."
+        die "Downloading ${url} failed: ${AEGIS_DOWNLOAD_REASON}."
     fi
     if [ ! -s "$destination" ]; then
         die "The downloaded $relative_path is empty. Check your network connection and run this command again."
