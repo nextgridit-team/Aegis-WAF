@@ -156,7 +156,7 @@ func (s *clientRiskSettings) normalizeMode() error {
 	case "observe":
 	case "enforce":
 	default:
-		return invalid("client_risk mode must be off, observe or enforce")
+		return refused("client_risk mode must be off, observe or enforce", refusalProblem{Code: codeInvalidValue, Field: "spec.client_risk.mode", Received: s.Mode, Allowed: []string{"off", "observe", "enforce"}, Hint: "set client_risk mode to off, observe or enforce"})
 	}
 	return nil
 }
@@ -171,7 +171,7 @@ func (s *clientRiskSettings) normalizeWeights() error {
 	s.Weights = &weights
 	for _, weight := range s.Weights.array() {
 		if weight < 0 || weight > 100 {
-			return invalid("client_risk weights must be between 0 and 100")
+			return refused("client_risk weights must be between 0 and 100", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.weights", Received: weight, Limit: rangeLimit(0, 100), Hint: "set each signal weight between 0 and 100"})
 		}
 	}
 	return nil
@@ -188,13 +188,13 @@ func (s *clientRiskSettings) normalizeThresholds() error {
 	s.Thresholds = &thresholds
 	for _, threshold := range s.Thresholds.array() {
 		if threshold < 1 || threshold > 100000 {
-			return invalid("client_risk thresholds must be between 1 and 100000")
+			return refused("client_risk thresholds must be between 1 and 100000", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.thresholds", Received: threshold, Limit: rangeLimit(1, 100000), Hint: "set each tier threshold between 1 and 100000"})
 		}
 	}
 	t := s.Thresholds.array()
 	for i := 1; i < len(t); i++ {
 		if t[i-1] > t[i] {
-			return invalid("client_risk thresholds must not decrease from log to long_block")
+			return refused("client_risk thresholds must not decrease from log to long_block", refusalProblem{Code: codeInvalidValue, Field: "spec.client_risk.thresholds", Received: t[i], Hint: "keep thresholds non-decreasing from log to challenge, block and long_block"})
 		}
 	}
 	return nil
@@ -206,19 +206,19 @@ func (s *clientRiskSettings) normalizeNumbers() error {
 		s.HalfLifeS = 1800
 	}
 	if s.HalfLifeS < 300 || s.HalfLifeS > 86400 {
-		return invalid("client_risk half_life_s must be between 300 and 86400")
+		return refused("client_risk half_life_s must be between 300 and 86400", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.half_life_s", Received: s.HalfLifeS, Limit: rangeLimit(300, 86400), Hint: "use 300–86400 seconds"})
 	}
 	if s.BlockMinutes == 0 {
 		s.BlockMinutes = 10
 	}
 	if s.BlockMinutes < 1 || s.BlockMinutes > 1440 {
-		return invalid("client_risk block_minutes must be between 1 and 1440")
+		return refused("client_risk block_minutes must be between 1 and 1440", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.block_minutes", Received: s.BlockMinutes, Limit: rangeLimit(1, 1440), Hint: "use 1–1440 minutes"})
 	}
 	if s.EscalationFactor == 0 {
 		s.EscalationFactor = 2
 	}
 	if s.EscalationFactor < 1 || s.EscalationFactor > 10 {
-		return invalid("client_risk escalation_factor must be between 1 and 10")
+		return refused("client_risk escalation_factor must be between 1 and 10", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.escalation_factor", Received: s.EscalationFactor, Limit: rangeLimit(1, 10), Hint: "use 1–10"})
 	}
 	return nil
 }

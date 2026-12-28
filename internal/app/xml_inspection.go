@@ -355,13 +355,13 @@ func normalizeXMLInspectionOptions(o *managedSignatureOptions) error {
 		o.XMLInspection = "on"
 	}
 	if o.XMLInspection != "on" && o.XMLInspection != "off" {
-		return invalid("XML inspection must be on or off")
+		return refused("XML inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.xml_inspection", Received: o.XMLInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	if o.XMLInspectionStrict == "" {
 		o.XMLInspectionStrict = "off"
 	}
 	if o.XMLInspectionStrict != "on" && o.XMLInspectionStrict != "off" {
-		return invalid("XML inspection strict must be on or off")
+		return refused("XML inspection strict must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.xml_inspection_strict", Received: o.XMLInspectionStrict, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

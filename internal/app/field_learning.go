@@ -86,25 +86,25 @@ func (s *fieldLearningSettings) normalize() error {
 	switch s.Mode {
 	case "off", "observe":
 	default:
-		return invalid("field_learning mode must be off or observe")
+		return refused("field_learning mode must be off or observe", refusalProblem{Code: codeInvalidValue, Field: "spec.field_learning.mode", Received: s.Mode, Allowed: []string{"off", "observe"}, Hint: "set field_learning mode to off or observe"})
 	}
 	if s.MinSamples == 0 {
 		s.MinSamples = fieldLearningDefaultMinSamples
 	}
 	if s.MinSamples < 1 || s.MinSamples > fieldLearningMaxMinSamples {
-		return invalid("field_learning min_samples must be between 1 and 100000")
+		return refused("field_learning min_samples must be between 1 and 100000", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.min_samples", Received: s.MinSamples, Limit: rangeLimit(1, fieldLearningMaxMinSamples), Hint: "set field_learning min_samples between 1 and 100000"})
 	}
 	if s.MinClients == 0 {
 		s.MinClients = fieldLearningDefaultMinClients
 	}
 	if s.MinClients < fieldLearningMinClients || s.MinClients > fieldLearningMaxClients {
-		return invalid("field_learning min_clients must be between 2 and 128")
+		return refused("field_learning min_clients must be between 2 and 128", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.min_clients", Received: s.MinClients, Limit: rangeLimit(fieldLearningMinClients, fieldLearningMaxClients), Hint: "set field_learning min_clients between 2 and 128"})
 	}
 	if s.WindowSeconds == 0 {
 		s.WindowSeconds = fieldLearningDefaultWindowSeconds
 	}
 	if s.WindowSeconds < fieldLearningMinWindowSeconds || s.WindowSeconds > fieldLearningMaxWindowSeconds {
-		return invalid("field_learning window_seconds must be between 60 and 86400")
+		return refused("field_learning window_seconds must be between 60 and 86400", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.window_seconds", Received: s.WindowSeconds, Limit: rangeLimit(fieldLearningMinWindowSeconds, fieldLearningMaxWindowSeconds), Hint: "set field_learning window_seconds between 60 and 86400"})
 	}
 	return nil
 }
@@ -500,7 +500,7 @@ func (a *App) listFieldLearning(w http.ResponseWriter, r *http.Request, _ identi
 func siteIDParam(r *http.Request) (int64, error) {
 	site, e := strconv.ParseInt(r.URL.Query().Get("site_id"), 10, 64)
 	if e != nil || site < 1 {
-		return 0, invalid("site_id must be a positive integer")
+		return 0, refused("site_id must be a positive integer", refusalProblem{Code: codeInvalidValue, Field: "site_id", Hint: "pass site_id as a positive integer"})
 	}
 	return site, nil
 }

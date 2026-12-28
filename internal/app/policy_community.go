@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
@@ -37,7 +38,7 @@ func normalizeCommunityMode(mode string) (string, error) {
 		mode = "inherit" // Older policy revisions and API clients follow policy mode.
 	}
 	if mode != "inherit" && mode != "observe" && mode != "block" {
-		return "", invalid("community mode must be inherit, observe or block")
+		return "", refused("community mode must be inherit, observe or block", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.mode", Received: mode, Allowed: []string{"inherit", "observe", "block"}, Hint: "set mode to inherit, observe or block"})
 	}
 	return mode, nil
 }
@@ -113,7 +114,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 		input.RuleIDs = viewRuleIDs(input.Rules)
 	}
 	if len(input.RuleIDs) > 100 {
-		return nil, invalid("at most 100 community mitigations per policy")
+		return nil, refused("at most 100 community mitigations per policy", refusalProblem{Code: codeTooMany, Field: "spec.community_mitigations.rule_ids", Received: len(input.RuleIDs), Limit: maxLimit(100, "mitigations"), Hint: "select at most 100 community mitigations"})
 	}
 	technologies, e := normalizeCommunityTechnologies(input.Technologies)
 	if e != nil {
@@ -138,9 +139,9 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	}
 	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Selection: selection, Technologies: technologies, Rules: []policyRule{}}
 	seen := map[int64]bool{}
-	for _, id := range input.RuleIDs {
+	for n, id := range input.RuleIDs {
 		if id < 1 || seen[id] {
-			return nil, invalid("select each community mitigation only once")
+			return nil, refused("select each community mitigation only once", refusalProblem{Code: codeDuplicate, Field: fmt.Sprintf("spec.community_mitigations.rule_ids[%d]", n), Received: id, Hint: "list each community mitigation id once"})
 		}
 		seen[id] = true
 		rule, ok := frozen[id]
@@ -152,7 +153,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 			}
 		}
 		if rule.Feed == nil {
-			return nil, invalid("community selections must reference catalogue rules")
+			return nil, refused("community selections must reference catalogue rules", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.rule_ids", Received: id, Hint: "use a community rule id from the catalogue"})
 		}
 		out.Rules = append(out.Rules, rule)
 	}
@@ -170,7 +171,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 		}
 	}
 	if input.Enabled && len(out.Rules) == 0 {
-		return nil, invalid("select at least one community mitigation")
+		return nil, refused("select at least one community mitigation", refusalProblem{Code: codeMissingField, Field: "spec.community_mitigations.rule_ids", Hint: "select at least one community mitigation id, or disable community mitigations"})
 	}
 	return out, nil
 }
