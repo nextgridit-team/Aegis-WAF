@@ -128,6 +128,9 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 	if len(e.violations) > 0 {
 		attrs = append(attrs, slog.Any("api_contract_violations", e.violations))
 	}
+	if e.websocket != nil {
+		attrs = append(attrs, slog.Any("websocket", e.websocket))
+	}
 	if payload != nil {
 		attrs = append(attrs, slog.String("request_sample", *payload))
 	}
