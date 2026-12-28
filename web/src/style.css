@@ -1456,6 +1456,25 @@ input[type="checkbox"] {
     padding: var(--space-7) var(--space-6);
   }
 }
+/* Below this width the description has too little room beside the action
+   area: a view's main button narrows it and the description wraps, moving the
+   tab strip under the header. Stack the header so its height is the same for
+   every view of a page, and keep the header actions at one height whether the
+   current view carries a main button or only the Refresh icon. */
+@media (max-width: 930px) {
+  .page-heading {
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+  .page-heading .heading-actions {
+    min-height: var(--control-lg);
+  }
+  .page-heading .heading-actions > :not(.icon-button) {
+    min-height: var(--control-lg);
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+}
 @media (max-width: 760px) {
   .app-shell {
     display: block;
@@ -1592,10 +1611,6 @@ input[type="checkbox"] {
   main {
     padding: var(--space-6) var(--space-5) var(--space-7);
   }
-  .page-heading {
-    flex-direction: column;
-    gap: var(--space-5);
-  }
   .page-heading h1 {
     font-size: var(--text-2xl);
   }
@@ -1605,9 +1620,6 @@ input[type="checkbox"] {
   .heading-actions {
     justify-content: flex-start;
     gap: var(--space-2);
-  }
-  .page-heading .heading-actions {
-    min-height: var(--control-lg);
   }
   button {
     font-size: var(--text-xs);
