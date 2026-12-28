@@ -50,6 +50,8 @@ import {
 import { APIError, GatewayUnavailableError } from "./api-error";
 import {
   classifyFailure,
+  failureDetail,
+  failureTitle,
   gatewayFallbackMarkup,
   isSessionEnded,
   loadingMarkup,
@@ -1162,7 +1164,13 @@ async function start() {
       reachable = false;
       gatewayDown = true;
     } else logFailure("Sign-in", error);
-    root.innerHTML = `<main id="content" class="auth-loading"><h1>Gateway unavailable</h1><div id="message" aria-live="polite"></div><p>The gateway could not be reached. Check that it is running, then try again.</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
+    const title =
+      kind === "gateway" ? "Gateway unavailable" : failureTitle(kind);
+    const detail =
+      kind === "gateway"
+        ? "The gateway could not be reached. Check that it is running, then try again."
+        : failureDetail(kind);
+    root.innerHTML = `<main id="content" class="auth-loading"><h1>${title}</h1><div id="message" aria-live="polite"></div><p>${detail}</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
     notice(noticeText(error), true);
   }
 }
