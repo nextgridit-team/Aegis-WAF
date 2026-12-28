@@ -364,6 +364,173 @@ class RemoteTagFetchTests(unittest.TestCase):
         self.assertIn("could not fetch tag", result.stderr)
 
 
+class StableTagDecisionTests(unittest.TestCase):
+    """Only the newest final release moves the stable image tag."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="aegis-stable-tag-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.origin = self.root / "origin.git"
+        self.work = self.root / "work"
+        self.git("init", "-q", "--bare", str(self.origin))
+        self.git("init", "-q", "-b", "main", str(self.work))
+        self.commit("Base commit")
+        self.base = self.git("-C", str(self.work), "rev-parse", "HEAD").stdout.strip()
+        self.git("-C", str(self.work), "remote", "add", "origin", str(self.origin))
+        self.git("-C", str(self.work), "push", "-q", "origin", "main")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Release test", "-c", "user.email=release-test@example.invalid", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+
+    def commit(self, message):
+        self.git("-C", str(self.work), "commit", "-q", "--allow-empty", "-m", message)
+
+    def tag(self, name):
+        """Create a tag on the fixture commit and push it to the remote."""
+        self.git("-C", str(self.work), "tag", name, self.base)
+        self.git("-C", str(self.work), "push", "-q", "origin", f"refs/tags/{name}")
+
+    def run_stable(self, tag, prerelease="false", *extra, remote="origin"):
+        result = subprocess.run(
+            [
+                "python3",
+                str(RESOLVER),
+                "stable",
+                "--tag",
+                tag,
+                "--prerelease",
+                prerelease,
+                "--repo",
+                str(self.work),
+                "--remote",
+                remote,
+                *extra,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if result.returncode is None:
+            raise AssertionError("git ls-remote returned no exit status")
+        return result
+
+    def decide(self, tag, prerelease="false"):
+        result = self.run_stable(tag, prerelease)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines() if line.startswith("stable=")]
+        self.assertEqual(len(lines), 1, result.stdout)
+        return lines[0].split("=", 1)[1]
+
+    def test_final_release_moves_stable_when_it_is_the_newest(self):
+        self.tag("v0.9.0")
+        self.tag("v1.0.0")
+        self.assertEqual(self.decide("v1.0.0"), "true")
+
+    def test_candidate_release_never_moves_stable(self):
+        self.tag("v1.0.0")
+        self.tag("v1.1.0-rc1")
+        self.assertEqual(self.decide("v1.1.0-rc1", "true"), "false")
+
+    def test_first_candidate_with_no_final_release_moves_no_stable(self):
+        self.tag("v1.0.0-rc1")
+        self.assertEqual(self.decide("v1.0.0-rc1", "true"), "false")
+
+    def test_patch_for_an_older_version_leaves_stable_alone(self):
+        self.tag("v1.0.0")
+        self.tag("v1.1.0")
+        self.tag("v1.0.1")
+        self.assertEqual(self.decide("v1.0.1"), "false")
+        self.assertEqual(self.decide("v1.1.0"), "true")
+
+    def test_release_candidate_does_not_count_as_a_newer_final_release(self):
+        self.tag("v1.0.0")
+        self.tag("v1.1.0-rc1")
+        self.tag("v1.0.1")
+        self.assertEqual(self.decide("v1.0.1"), "true")
+
+    def test_versions_are_compared_as_numbers(self):
+        self.tag("v1.9.0")
+        self.tag("v1.10.0")
+        self.assertEqual(self.decide("v1.9.0"), "false")
+        self.assertEqual(self.decide("v1.10.0"), "true")
+
+    def test_unrelated_tags_are_ignored(self):
+        self.tag("v1.0.0")
+        for name in ("v2.0.0-beta1", "release-v2.0.0", "v2.0.0-rc", "v2.0.0-rc01", "stable"):
+            self.tag(name)
+        self.assertEqual(self.decide("v1.0.0"), "true")
+
+    def test_reexamining_the_newest_final_release_moves_stable_to_it(self):
+        self.tag("v1.0.0")
+        self.tag("v1.1.0")
+        self.assertEqual(self.decide("v1.1.0"), "true")
+
+    def test_decision_is_written_for_the_workflow(self):
+        self.tag("v1.0.0")
+        output = self.root / "github_output"
+        result = self.run_stable("v1.0.0", "false", "--write-output", str(output))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_text(), "stable=true\n")
+
+    def test_inconsistent_release_kind_is_refused(self):
+        self.tag("v1.0.0")
+        self.tag("v1.1.0-rc1")
+        for tag, prerelease in (
+            ("v1.0.0", "true"),
+            ("v1.1.0-rc1", "false"),
+            ("v1.0.0", ""),
+            ("v1.0.0", "maybe"),
+            ("v1.0.0", "True"),
+        ):
+            with self.subTest(tag=tag, prerelease=prerelease):
+                result = self.run_stable(tag, prerelease)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("release-manifest:", result.stderr)
+
+    def test_malformed_tags_are_refused(self):
+        for tag in ("", "1.2.3", "v1.2", "v1.2.3-rc", "v1.2.3\n", "release-v1.2.3"):
+            with self.subTest(tag=tag):
+                result = self.run_stable(tag, "false")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("release-manifest:", result.stderr)
+
+    def test_unreadable_remote_is_refused(self):
+        self.tag("v1.0.0")
+        result = self.run_stable("v1.0.0", "false", remote="missing-remote")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not list tags", result.stderr)
+
+    def test_remote_that_looks_like_an_option_is_refused(self):
+        self.tag("v1.0.0")
+        result = subprocess.run(
+            [
+                "python3",
+                str(RESOLVER),
+                "stable",
+                "--tag",
+                "v1.0.0",
+                "--prerelease",
+                "false",
+                "--repo",
+                str(self.work),
+                "--remote=--upload-pack=echo",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release-manifest:", result.stderr)
+
+
 class EvidenceTests(unittest.TestCase):
     """The candidate record must name the source SHA, digest and artifacts."""
 
@@ -636,6 +803,23 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertNotIn("-rc", "\n".join(non_comment_lines(self.image)),
                          "image.yml may not decide the kind from the tag text")
 
+    def test_publish_job_decides_and_applies_the_stable_tag(self):
+        decision = find_step(self.image, "Decide whether this release moves the stable tag")
+        self.assertEqual(decision["if"], "inputs.release_tag != ''", "only a release run decides the stable tag")
+        self.assertIn("scripts/release-manifest.py stable", decision["run"])
+        self.assertIn('--tag "$TAG"', decision["run"])
+        self.assertIn('--prerelease "$PRERELEASE"', decision["run"])
+        self.assertIn('--write-output "$GITHUB_OUTPUT"', decision["run"])
+        self.assertEqual(decision["env"].get("PRERELEASE"), "${{ inputs.release_prerelease }}")
+        publish = find_step(self.image, "Publish the immutable build tag and this build's moving tag")
+        self.assertEqual(publish["env"].get("STABLE"), "${{ steps.stable.outputs.stable }}")
+        self.assertEqual(publish["env"].get("RELEASE_PRERELEASE"), "${{ inputs.release_prerelease }}")
+        self.assertLess(
+            self.image.index("Decide whether this release moves the stable tag"),
+            self.image.index("Publish the immutable build tag and this build's moving tag"),
+            "the stable decision must precede the publish step",
+        )
+
     def test_image_is_built_from_the_resolved_commit(self):
         self.assertContains(self.release, "release_sha: ${{ needs.resolve.outputs.sha }}", "the image build input")
         self.assertContains(self.release, "release_tag: ${{ needs.resolve.outputs.tag }}", "the image release tag")
@@ -835,6 +1019,12 @@ class PublishShellTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return self.calls()
 
+    def publish_with_stable(self, release_tag, release_prerelease, stable):
+        """Publish one release with an explicit stable decision and return the calls."""
+        result = self.image_publish(release_tag, release_prerelease, env_extra={"STABLE": stable})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.calls()
+
     def published_tags(self, calls, revision=REVISION):
         tags = []
         for call in calls:
@@ -852,22 +1042,81 @@ class PublishShellTests(unittest.TestCase):
         return tags
 
     def test_candidate_release_publishes_only_its_version_and_immutable_tags(self):
-        calls = self.publish_ok("v1.0.0-rc1", "true")
+        calls = self.publish_with_stable("v1.0.0-rc1", "true", "false")
         self.assertEqual(self.published_tags(calls), ["sha-abc123-1-1", "v1.0.0-rc1"])
+        self.assertFalse(any(":latest" in " ".join(call) for call in calls))
+        self.assertFalse(any(":stable" in " ".join(call) for call in calls))
+        output = (self.root / "github_output").read_text()
+        self.assertIn(f"digest={FAKE_DIGEST}\n", output)
+
+    def test_newest_final_release_publishes_stable_beside_its_version_tag(self):
+        calls = self.publish_with_stable("v1.0.0", "false", "true")
+        self.assertEqual(self.published_tags(calls), ["sha-abc123-1-1", "v1.0.0", "stable"])
         self.assertFalse(any(":latest" in " ".join(call) for call in calls))
         output = (self.root / "github_output").read_text()
         self.assertIn(f"digest={FAKE_DIGEST}\n", output)
 
-    def test_final_release_publishes_only_its_version_and_immutable_tags(self):
-        calls = self.publish_ok("v1.0.0", "false")
-        self.assertEqual(self.published_tags(calls), ["sha-abc123-1-1", "v1.0.0"])
+    def test_older_patch_release_leaves_its_version_tag_and_no_stable(self):
+        calls = self.publish_with_stable("v1.0.1", "false", "false")
+        self.assertEqual(self.published_tags(calls), ["sha-abc123-1-1", "v1.0.1"])
         self.assertFalse(any(":latest" in " ".join(call) for call in calls))
+        self.assertFalse(any(":stable" in " ".join(call) for call in calls))
         output = (self.root / "github_output").read_text()
         self.assertIn(f"digest={FAKE_DIGEST}\n", output)
 
     def test_main_build_moves_latest(self):
         calls = self.publish_ok("", "")
         self.assertEqual(self.published_tags(calls), ["sha-abc123-1-1", "latest"])
+
+    def test_publish_refuses_a_missing_or_unknown_stable_decision(self):
+        for release_tag, prerelease, stable in (
+            ("v1.0.0", "false", ""),
+            ("v1.0.0", "false", "maybe"),
+            ("v1.0.0-rc1", "true", ""),
+        ):
+            with self.subTest(release_tag=release_tag, prerelease=prerelease, stable=stable):
+                if self.log.exists():
+                    self.log.unlink()
+                result = self.image_publish(release_tag, prerelease, env_extra={"STABLE": stable})
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("::error::", result.stdout + result.stderr)
+                self.assertFalse(
+                    any(call[:4] == ["docker", "buildx", "imagetools", "create"] for call in self.calls()),
+                    "no tag may be created without a valid stable decision",
+                )
+
+    def test_publish_refuses_a_candidate_that_would_move_stable(self):
+        if self.log.exists():
+            self.log.unlink()
+        result = self.image_publish("v1.0.0-rc1", "true", env_extra={"STABLE": "true"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::error::", result.stdout + result.stderr)
+        self.assertFalse(
+            any(call[:4] == ["docker", "buildx", "imagetools", "create"] for call in self.calls()),
+            "a candidate must never move the stable tag",
+        )
+
+    def test_publish_refuses_a_main_build_that_would_move_stable(self):
+        if self.log.exists():
+            self.log.unlink()
+        result = self.image_publish("", "", env_extra={"STABLE": "true"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::error::", result.stdout + result.stderr)
+        self.assertFalse(
+            any(call[:4] == ["docker", "buildx", "imagetools", "create"] for call in self.calls()),
+            "a main build must never move the stable tag",
+        )
+
+    def test_publish_refuses_a_release_with_an_unknown_kind(self):
+        if self.log.exists():
+            self.log.unlink()
+        result = self.image_publish("v1.0.0", "", env_extra={"STABLE": "true"})
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("::error::", result.stdout + result.stderr)
+        self.assertFalse(
+            any(call[:4] == ["docker", "buildx", "imagetools", "create"] for call in self.calls()),
+            "no tag may be created without a valid release kind",
+        )
 
     def test_publish_uses_the_whole_multi_platform_index_digest(self):
         calls = self.publish_ok("", "")
