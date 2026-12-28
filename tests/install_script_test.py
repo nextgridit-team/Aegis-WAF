@@ -331,7 +331,7 @@ CLI_STUB = r"""
 if [ -n "${STUB_LOG:-}" ]; then printf '@CLI@ %s\n' "$*" >> "$STUB_LOG"; fi
 if [ -n "${STUB_ENV_LOG:-}" ]; then env >> "$STUB_ENV_LOG"; fi
 ns=""
-from_file=""
+from_files=""
 output=""
 pos=""
 while [ "$#" -gt 0 ]; do
@@ -339,7 +339,7 @@ while [ "$#" -gt 0 ]; do
     -n|--namespace) ns=$2; shift 2 ;;
     --namespace=*) ns=${1#*=}; shift ;;
     -o|--output) output=$2; shift 2 ;;
-    --from-file=*) from_file=${1#*=}; shift ;;
+    --from-file=*) from_files="$from_files ${1#*=}"; shift ;;
     --*) shift ;;
     -*) shift ;;
     *) pos="$pos $1"; shift ;;
@@ -389,6 +389,10 @@ case "$cmd1" in
         exit 0
         ;;
       storageclass)
+        if [ "${STUB_STORAGE_CLASS_DENIED:-0}" = "1" ]; then
+          printf 'Error from server (Forbidden)\n' >&2
+          exit 1
+        fi
         if [ "${STUB_NO_DEFAULT_STORAGE_CLASS:-0}" = "1" ]; then
           printf 'standard false false\n'
         else
@@ -420,9 +424,17 @@ case "$cmd1" in
       printf 'Error from server (Forbidden)\n' >&2
       exit 1
     fi
-    if [ "$cmd2" = "secret" ] && [ ! -d "$from_file" ]; then
-      printf 'error: missing secrets folder\n' >&2
-      exit 1
+    if [ "$cmd2" = "secret" ]; then
+      for entry in $from_files; do
+        case "$entry" in
+          *=*) path=${entry#*=} ;;
+          *) path=$entry ;;
+        esac
+        if [ ! -e "$path" ]; then
+          printf 'error: missing secrets file\n' >&2
+          exit 1
+        fi
+      done
     fi
     printf 'created\n'
     exit 0
@@ -1553,6 +1565,85 @@ class InstallScriptTests(unittest.TestCase):
                 else:
                     self.assertFalse(target.exists())
                     self.assertNotIn("kubectl create namespace", log)
+
+    def test_cluster_refuses_when_storage_classes_cannot_be_listed(self):
+        target = self.root / "cluster-storageclass-denied"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_STORAGE_CLASS_DENIED": "1"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Could not list the storage classes", result.stderr)
+        self.assertNotIn("has no default storage class", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("kubectl get storageclass", log)
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create", log)
+
+    def test_cluster_okd_with_kubectl_only_checks_namespace_rights(self):
+        with self.subTest(case="refused when namespaces cannot be created"):
+            target = self.root / "cluster-okd-kubectl-denied"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "okd",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "openshift", "STUB_DENY_RESOURCE": "namespaces"},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("cannot create the namespace aegis-waf", result.stderr)
+            self.assertFalse(target.exists())
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("kubectl auth can-i create namespaces", log)
+            self.assertNotIn("auth can-i create projectrequests", log)
+            self.assertNotIn("kubectl apply", log)
+            self.assertNotIn("kubectl create", log)
+        with self.subTest(case="installs with the namespace right"):
+            target = self.root / "cluster-okd-kubectl"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "okd",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "openshift"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("kubectl create namespace aegis-waf", log)
+            self.assertNotIn("auth can-i create projectrequests", log)
+            self.assertNotIn("new-project", log)
+
+    def test_cluster_secret_uses_only_the_four_key_files(self):
+        target = self.root / "cluster-secret-extra-files"
+        self.precreate_secrets(target)
+        secrets = target / "secrets"
+        (secrets / "notes.txt").write_text("keep me local\n", encoding="utf-8")
+        (secrets / ".DS_Store").write_text("junk\n", encoding="utf-8")
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text(encoding="utf-8")
+        create_lines = [line for line in log.splitlines() if " create secret generic " in line]
+        self.assertEqual(len(create_lines), 1, log)
+        line = create_lines[0]
+        self.assertEqual(line.count("--from-file="), 4, line)
+        for name in ("postgres_password", "database_url", "encryption_key", "bootstrap_secret"):
+            self.assertIn(f"--from-file={name}={secrets / name}", line)
+        self.assertNotIn("notes.txt", line)
+        self.assertNotIn(".DS_Store", line)
 
     def test_cluster_existing_installation_changes_nothing(self):
         target = self.root / "cluster-existing"

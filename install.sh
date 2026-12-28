@@ -1303,7 +1303,7 @@ cluster_can_create_project() {
 
 check_cluster_rights() {
     if ! "$AEGIS_CLUSTER_CLI" get namespace "$AEGIS_NAMESPACE" >/dev/null 2>&1; then
-        if [ "$AEGIS_PLATFORM" = "okd" ] && cluster_can_create_project; then
+        if [ "$AEGIS_PLATFORM" = "okd" ] && [ "$AEGIS_CLUSTER_CLI" = "oc" ] && cluster_can_create_project; then
             # oc new-project gives its creator the project's administrator role.
             return 0
         fi
@@ -1323,7 +1323,9 @@ check_cluster_rights() {
 }
 
 check_storage_class() {
-    classes=$("$AEGIS_CLUSTER_CLI" get storageclass -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{" "}{.metadata.annotations.storageclass\.beta\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null) || classes=""
+    if ! classes=$("$AEGIS_CLUSTER_CLI" get storageclass -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{" "}{.metadata.annotations.storageclass\.beta\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null); then
+        die "Could not list the storage classes of cluster $AEGIS_CLUSTER, so the installer cannot check that a default storage class exists for the PostgreSQL volume. Ask a cluster administrator to confirm a default storage class exists or grant your user the right to list storage classes, then run this command again."
+    fi
     if ! printf '%s\n' "$classes" | awk '$2 == "true" || $3 == "true" { found = 1 } END { exit !found }'; then
         die "Cluster $AEGIS_CLUSTER has no default storage class, so the PostgreSQL volume cannot be created. Set a default storage class and run this command again."
     fi
@@ -1467,7 +1469,11 @@ ensure_cluster_secret() {
         printf 'The key secret aegis-waf-secrets already exists in namespace %s; its keys are kept unchanged.\n' "$AEGIS_NAMESPACE"
         return 0
     fi
-    if ! "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" create secret generic aegis-waf-secrets --from-file="$AEGIS_INSTALL_DIR/secrets" >/dev/null; then
+    if ! "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" create secret generic aegis-waf-secrets \
+        --from-file="postgres_password=$AEGIS_INSTALL_DIR/secrets/postgres_password" \
+        --from-file="database_url=$AEGIS_INSTALL_DIR/secrets/database_url" \
+        --from-file="encryption_key=$AEGIS_INSTALL_DIR/secrets/encryption_key" \
+        --from-file="bootstrap_secret=$AEGIS_INSTALL_DIR/secrets/bootstrap_secret" >/dev/null; then
         die "Could not create the key secret aegis-waf-secrets in namespace $AEGIS_NAMESPACE. Check your rights and run this command again."
     fi
 }
