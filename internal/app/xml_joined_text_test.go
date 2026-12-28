@@ -95,11 +95,15 @@ func TestXMLJoinedTextValueLimit(t *testing.T) {
 // decoded evidence.
 func TestXMLArgumentJoinedTextInspection(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", nil)
+	// The split element is an ordinary HTML tag, so the value is no
+	// confirmed XML document: the joined element text of a confirmed
+	// document is a literal-pass value (issue #952), and the walk is what
+	// these cases pin.
 	for name, value := range map[string]string{
-		"child element":    `<rss version="2.0"><channel><description>docu<x>ment</x>.cookie</description></channel></rss>`,
-		"empty child":      `<rss version="2.0"><channel><description>document<x/>.cookie</description></channel></rss>`,
+		"child element":    `<rss version="2.0"><channel><description>docu<b>ment</b>.cookie</description></channel></rss>`,
+		"empty child":      `<rss version="2.0"><channel><description>document<b/>.cookie</description></channel></rss>`,
 		"nested children":  `<rss version="2.0"><channel><description>docu<a><b>ment</b></a>.cookie</description></channel></rss>`,
-		"sibling elements": `<rss version="2.0"><channel><description>document</description><description>.cookie</description></channel></rss>`,
+		"sibling elements": `<rss version="2.0"><channel><description><b>document</b><b>.cookie</b></description></channel></rss>`,
 		"instruction cut":  `<rss version="2.0"><channel><description>docu<?p x?>ment.cookie</description></channel></rss>`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -185,12 +189,15 @@ func TestXMLArgumentJoinedTextDepth(t *testing.T) {
 
 // TestXMLArgumentJoinedTextDecodeSwitch checks that the joined element text
 // follows the decode-inspection switch: off restores the previous behavior.
+// The split element is an ordinary HTML tag, so the value is no confirmed
+// XML document: the element text of a confirmed document is a literal-pass
+// value (issue #952) and is inspected whatever the decode switch decided.
 func TestXMLArgumentJoinedTextDecodeSwitch(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.DecodeInspection = "off" })
 	if options.DecodeInspection != "off" || runtime.DecodeWAF != nil {
 		t.Fatal("decode inspection not off")
 	}
-	value := `<rss version="2.0"><channel><description>docu<x>ment</x>.cookie</description></channel></rss>`
+	value := `<rss version="2.0"><channel><description>docu<b>ment</b>.cookie</description></channel></rss>`
 	body, e := json.Marshal(map[string]string{"xml": value})
 	if e != nil {
 		t.Fatal(e)
