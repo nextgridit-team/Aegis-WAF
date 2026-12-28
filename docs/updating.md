@@ -4,7 +4,8 @@ Nothing updates itself. `latest` follows every change on main as soon as it is m
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
 | A version tag | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version. |
 
@@ -27,7 +28,7 @@ Keep `secrets/encryption_key` and the other secret files with the dump. The [bac
 
 ## Update
 
-Use the same Compose overlays and environment overrides you used for deployment. For `latest`, pull and start again:
+Use the same Compose overlays and environment overrides you used for deployment. For `stable` or `latest`, pull and start again:
 
 ```sh
 docker compose pull app
@@ -42,15 +43,15 @@ For database, encryption-key and storage recovery details, see [deployment and o
 
 ## Versioned releases and signed feeds
 
-Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. A final release also moves `stable`. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
 
-A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and does not move `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
+A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and moves neither `stable` nor `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
 
 The official community feed now requires a valid release signature. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so main serves the signed descriptor — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
 
 ## Coraza v3.9.0 inspection changes
 
-The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes, and the bundled CRS stays at v4.30.0.
+The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes. New installations get CRS v4.32.0; an existing policy keeps the set it has loaded, for example v4.30.0, until you select the new one.
 
 - **`@rx` anchors `^` and `$` match the whole value.** Rules shipped by Aegis and the bundled CRS were checked; a pattern that needs per-line anchors writes `(?m)` in the pattern itself. Any detection file or curated/feed rule carrying `@rx` with `^` or `$` changes to the whole-value meaning after the update: add `(?m)` to restore per-line matching, or adjust the anchors. The old default can also be built with the `coraza.rule.regex_multiline` Go build tag, which is not recommended because CRS and ModSecurity expect whole-value anchors.
 - **`REQUEST_URI` is percent-decoded once** like `REQUEST_FILENAME`; `REQUEST_URI_RAW` keeps the target as sent. Rules matching encoded text in `REQUEST_URI` should use `REQUEST_URI_RAW`, and rules that applied `t:urlDecode` to `REQUEST_URI` now decode twice.

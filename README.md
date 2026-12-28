@@ -39,16 +39,25 @@ _Example with made-up numbers. The agent is your own and connects over MCP; Aegi
 
 ## Quickstart
 
-Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below use the `latest` image; [Choose an image tag and update](#choose-an-image-tag-and-update) below explains the choices and how to update. A version tag is the steady choice for production.
+Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below install v1.0.0 and stay on it; [Choose an image tag and update](#choose-an-image-tag-and-update) explains the other choices and how to update.
+
+**With one command:** the installation script checks Docker and the ports, creates the keys in `~/aegis-waf`, starts Aegis and shows the setup code. v1.0.0 needs `--local-only`: the dashboard opens on the same computer.
 
 ```sh
-git clone https://github.com/nextgridit-team/Aegis-WAF.git
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --version v1.0.0 --local-only
+```
+
+**Or step by step:**
+
+```sh
+git clone --branch v1.0.0 https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
+echo 'AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0' > .env
 python3 scripts/bootstrap-secrets.py
 docker compose up -d --wait
 ```
 
-Compose pulls the public `ghcr.io/nextgridit-team/aegis-waf:latest` image. No source build or registry login is required. The [checked-in compose.yaml](compose.yaml) defines the complete two-container deployment; the bootstrap script creates its secrets once and refuses to overwrite existing material.
+Compose pulls the public `ghcr.io/nextgridit-team/aegis-waf:v1.0.0` image named in `.env`. No source build or registry login is required. The [checked-in compose.yaml](compose.yaml) defines the complete two-container deployment; the bootstrap script creates its secrets once and refuses to overwrite existing material.
 
 Confirm the management listener before opening the browser:
 
@@ -82,17 +91,18 @@ Choose a unique 14–72-byte password. There are no default credentials; the set
 HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d --wait
 ```
 
-Keep those variables for later Compose commands, or store them in `.env`. HTTP-to-HTTPS redirects still target public port 443, so reach the alternative HTTPS port explicitly. [Listener mappings](docs/deployment.md#listener-mappings).
+Keep those variables for later Compose commands, or add them to `.env`. HTTP-to-HTTPS redirects still target public port 443, so reach the alternative HTTPS port explicitly. [Listener mappings](docs/deployment.md#listener-mappings).
 
 ### Choose an image tag and update
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set, so keep the line the quickstart wrote into `.env`. To change the version, edit it there (the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) list what is published):
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
@@ -105,7 +115,7 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-To update `latest`, pull and start again in the same directory:
+To update `stable` or `latest`, pull and start again in the same directory:
 
 ```sh
 docker compose pull app
@@ -183,11 +193,11 @@ Adjacent references: [comparison with HAProxy, NGINX Proxy Manager and SafeLine]
 
 ## Project status and releases
 
-Aegis is an early, actively developed implementation; the first signed release candidate was [v0.1.0-rc1](https://github.com/nextgridit-team/Aegis-WAF/releases) (2026-11-18), and version tags start with `v1.0.0`. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` follows main and is rebuilt every night, so it changes between updates. Check the matching entry in the dated [change history](CHANGELOG.md).
+v1.0.0 is the first finished release of Aegis. This page and the guides in the same version describe v1.0.0; `main` and the `latest` image already contain features that are not in it. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` follows main and is rebuilt every night, so it changes between updates. The [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases/tag/v1.0.0) list the known problems, and the dated [change history](CHANGELOG.md) has every change.
 
 Some upgrades change the PostgreSQL schema or the sealed cache format and require the published sequence in [updates](docs/updating.md); others need only a pull and recreate. There is no automatic updater, Docker-socket mount or sidecar worker.
 
-The [v1.0 milestone](https://github.com/nextgridit-team/Aegis-WAF/milestone/1) holds the exit criteria for the first stable release — protection accuracy, security gates in CI, client risk scoring and the core agent toolkit — and [v1.1](https://github.com/nextgridit-team/Aegis-WAF/milestone/2) collects everything else. This README lists shipped behavior; the [change history](CHANGELOG.md) is the record of what shipped and when.
+Corrections for v1.0 ship as v1.0.1 and later patch releases; new features go into [v1.1](https://github.com/nextgridit-team/Aegis-WAF/milestone/2). This README lists shipped behavior; the [change history](CHANGELOG.md) is the record of what shipped and when.
 
 ## Performance and protection at a glance
 
@@ -206,7 +216,7 @@ The [v1.0 milestone](https://github.com/nextgridit-team/Aegis-WAF/milestone/1) h
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [Methodology, reproduction and raw reports](docs/benchmarks.md) · [Comparison with other proxies](docs/proxy-comparison.md).
 
-**Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
+**Protection accuracy, measured on v1.0.0-rc8** (2026-12-27; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
 
 | Metric                                            | v1.0 exit criterion              | Measured                   |
 | ------------------------------------------------- | -------------------------------- | -------------------------- |

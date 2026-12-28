@@ -249,11 +249,17 @@ jobs:
           # The assembled changelog and the fragments it consumed ride the same
           # branch, so merging it lands the dated section on main.
           changelog_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
-            -f branch="$branch" \
-            -f message="Assemble the changelog for $TAG [skip ci]" \
-            -f content="$(base64 -w0 CHANGELOG.md)" \
-            -f sha="$changelog_sha" >/dev/null
+          # The changelog is larger than one command argument may be, so the
+          # request goes through files. Each command stops the step when it
+          # fails, before anything is sent.
+          request="$(mktemp -d)"
+          base64 -w0 CHANGELOG.md > "$request/content"
+          jq -n --rawfile content "$request/content" \
+            --arg branch "$branch" \
+            --arg message "Assemble the changelog for $TAG [skip ci]" \
+            --arg sha "$changelog_sha" \
+            '{branch: $branch, message: $message, content: $content, sha: $sha}' > "$request/body.json"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" --input "$request/body.json" >/dev/null
           for fragment in $(git diff --name-only --diff-filter=D HEAD -- changelog.d/); do
             fragment_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$fragment?ref=$branch" --jq .sha)"
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$fragment" \
