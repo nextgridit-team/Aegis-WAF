@@ -283,7 +283,7 @@ const path = require("node:path");
         saved = request.postDataJSON();
         if (failSave) {
           status = 503;
-          json = { error: "Database unavailable" };
+          json = { error: "Database unavailable", operator_message: true };
         } else {
           policies = [
             {
