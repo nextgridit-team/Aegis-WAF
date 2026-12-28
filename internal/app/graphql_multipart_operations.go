@@ -27,8 +27,8 @@ import (
 // Bounds: a query member over the per-document byte bound, or outside the
 // document grammar, is left to the raw pass, like a document argument of the
 // same shape; a variables text value over the per-document byte bound is left
-// to the raw pass as well. The recursion over a variables member follows the
-// JSON decoder's own nesting bound.
+// to the raw pass as well. A variables member is read with one token walk
+// over its whole text, inside the JSON decoder's own nesting bound.
 const graphqlOperationsArgument = "operations"
 
 // graphqlOperationsCandidates returns the literal-pass candidates the
@@ -192,57 +192,105 @@ func appendOperationsQuery(candidates []decodeCandidate, read map[string]bool, k
 	return candidates
 }
 
+// variablesFrame is one open container inside a variables member: whether
+// the container is an object, and for an object, whether the next string it
+// writes is a member name rather than a text value.
+type variablesFrame struct {
+	object     bool
+	expectName bool
+}
+
 // appendVariablesTextValues appends the text values of a variables member —
 // the string values at any depth of its objects and arrays, one for every
-// repetition of a member name — as literal-pass candidates.
-func appendVariablesTextValues(candidates []decodeCandidate, read map[string]bool, key string, node json.RawMessage) []decodeCandidate {
-	head := bytes.TrimLeft(node, " \t\r\n")
-	if len(head) == 0 {
+// repetition of a member name — as literal-pass candidates. One decoder
+// token walk reads the member's whole text, so the reading work stays
+// proportional to the member's size at every nesting depth; the member
+// names its objects write are passed over, not read as text. The member
+// arrives as one complete JSON value, captured raw by the outer reader.
+func appendVariablesTextValues(candidates []decodeCandidate, read map[string]bool, key string, member json.RawMessage) []decodeCandidate {
+	dec := json.NewDecoder(bytes.NewReader(member))
+	dec.UseNumber() // numbers are not decoded, so no number refuses the walk
+	var frames []variablesFrame
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return candidates
+		}
+		switch token := token.(type) {
+		case string:
+			if len(frames) == 0 { // the member itself is a text value
+				return appendVariablesValue(candidates, read, key, token)
+			}
+			candidates = appendVariablesStringToken(candidates, read, key, frames, token)
+		case json.Delim:
+			var complete bool
+			if frames, complete = stepVariablesContainer(frames, token); complete {
+				return candidates // the member's value is complete
+			}
+		default: // a number, bool or null is not a text value
+			var complete bool
+			if frames, complete = stepVariablesScalar(frames); complete {
+				return candidates // the member's value is complete
+			}
+		}
+	}
+}
+
+// appendVariablesStringToken reads one string token of the walk: a member
+// name of an object is passed over, every other string is a text value.
+func appendVariablesStringToken(candidates []decodeCandidate, read map[string]bool, key string, frames []variablesFrame, text string) []decodeCandidate {
+	top := &frames[len(frames)-1]
+	if top.object && top.expectName {
+		top.expectName = false // a member name, not a text value
 		return candidates
 	}
-	switch head[0] {
-	case '"':
-		return appendVariablesString(candidates, read, key, head)
-	case '{':
-		return appendVariablesContainer(candidates, read, key, head, '{')
-	case '[':
-		return appendVariablesContainer(candidates, read, key, head, '[')
+	candidates = appendVariablesValue(candidates, read, key, text)
+	if top.object {
+		top.expectName = true // the next string is a member name
 	}
 	return candidates
 }
 
-// appendVariablesString appends one string value of a variables member.
-func appendVariablesString(candidates []decodeCandidate, read map[string]bool, key string, head []byte) []decodeCandidate {
-	var value string
-	if json.Unmarshal(head, &value) != nil {
-		return candidates
+// stepVariablesContainer reads one delimiter token of the walk: an opening
+// brace or bracket opens a container frame, a closing one pops the
+// innermost frame. complete is true once the member's own value has ended.
+func stepVariablesContainer(frames []variablesFrame, token json.Delim) (after []variablesFrame, complete bool) {
+	switch token {
+	case '{':
+		return append(frames, variablesFrame{object: true, expectName: true}), false
+	case '[':
+		return append(frames, variablesFrame{}), false
+	default: // the closing brace or bracket of the innermost container
+		frames = frames[:len(frames)-1]
+		if len(frames) == 0 {
+			return nil, true
+		}
+		if top := &frames[len(frames)-1]; top.object {
+			top.expectName = true
+		}
+		return frames, false
 	}
+}
+
+// stepVariablesScalar reads one number, bool or null token of the walk: it
+// is not a text value. complete is true when it is the member's own value.
+func stepVariablesScalar(frames []variablesFrame) (after []variablesFrame, complete bool) {
+	if len(frames) == 0 {
+		return nil, true
+	}
+	if top := &frames[len(frames)-1]; top.object {
+		top.expectName = true
+	}
+	return frames, false
+}
+
+// appendVariablesValue appends one text value of a variables member. A value
+// over the per-document byte bound, or one that holds no text, is left to
+// the raw pass.
+func appendVariablesValue(candidates []decodeCandidate, read map[string]bool, key, value string) []decodeCandidate {
 	if len(value) > graphqlMaxBytes || strings.TrimSpace(value) == "" {
 		return candidates
 	}
 	read["ARGS:"+key] = true
 	return append(candidates, decodeCandidate{name: key, field: "ARGS:" + key, chain: []string{"graphql_operations"}, value: value})
-}
-
-// appendVariablesContainer walks one container of a variables member — the
-// member values of an object, or the elements of an array — and appends the
-// text values inside each of them.
-func appendVariablesContainer(candidates []decodeCandidate, read map[string]bool, key string, head []byte, open json.Delim) []decodeCandidate {
-	dec := json.NewDecoder(bytes.NewReader(head))
-	if token, err := dec.Token(); err != nil || token != open {
-		return candidates
-	}
-	for dec.More() {
-		if open == '{' {
-			if _, err := dec.Token(); err != nil { // the member name
-				return candidates
-			}
-		}
-		var member json.RawMessage
-		if dec.Decode(&member) != nil {
-			return candidates
-		}
-		candidates = appendVariablesTextValues(candidates, read, key, member)
-	}
-	return candidates
 }

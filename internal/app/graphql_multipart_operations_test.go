@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // graphqlOperationsBody builds a multipart GraphQL upload body: the operations
@@ -316,6 +318,38 @@ func TestGraphQLOperationsFieldValueBound(t *testing.T) {
 	}
 	if slices.ContainsFunc(result.Decoded, func(d decodedField) bool { return d.Chain[0] == "graphql_operations" }) {
 		t.Errorf("over-bound text value inspected: %+v", result.Decoded)
+	}
+}
+
+// TestGraphQLOperationsFieldVariablesValueReadOnce pins the work bound of
+// the walk over a variables member: the member's text is read once, at every
+// nesting depth, so a value nested close to the JSON decoder's own nesting
+// bound reads within a bound its size alone explains — a ceiling on the
+// work (allocated bytes) and a deadline far above the one-pass read, with
+// the padding text value still inspected so the walk cannot pass by
+// skipping its work.
+func TestGraphQLOperationsFieldVariablesValueReadOnce(t *testing.T) {
+	const depth = 9900 // nesting under the JSON decoder's own bound
+	padding := strings.Repeat("a", graphqlMaxBytes)
+	member := strings.Repeat(`{"a":`, depth) + `"` + padding + `"` + strings.Repeat(`}`, depth)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	read := map[string]bool{}
+	candidates := appendVariablesTextValues(nil, read, "operations", json.RawMessage(member))
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if len(candidates) != 1 || candidates[0].value != padding {
+		t.Fatalf("padding text value not inspected: %d candidates", len(candidates))
+	}
+	if !read["ARGS:operations"] {
+		t.Fatal("operations field not named as read")
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+		t.Errorf("walk over a %d-byte member allocated %d bytes: the bound is one read of the member's text", len(member), allocated)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("walk over a %d-byte member took %s: the bound is one read of the member's text", len(member), elapsed)
 	}
 }
 
