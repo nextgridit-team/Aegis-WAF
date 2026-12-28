@@ -238,20 +238,36 @@ func TestGraphQLOperationsFieldValueBound(t *testing.T) {
 	}
 }
 
-// TestGraphQLOperationsFieldFollowsConfirmationOption pins the option gate:
-// with graphql_confirmation off the field is left to the raw pass, like every
-// other GraphQL literal channel.
-func TestGraphQLOperationsFieldFollowsConfirmationOption(t *testing.T) {
+// TestGraphQLOperationsFieldWithoutConfirmation pins the option's new
+// meaning: with graphql_confirmation off the operations field is still read
+// — the setting decides only the grammar-weight waiver, and the field's
+// unwrapped literals are inspected like every other GraphQL literal channel —
+// while nothing is confirmed and ordinary uploads keep passing.
+func TestGraphQLOperationsFieldWithoutConfirmation(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.GraphQLConfirmation = "off" })
-	operations := graphqlJSON(t, map[string]any{"query": `query { station(name: "North Observatory") { id } }`})
-	body := graphqlOperationsBody([2]string{"operations", operations}, [2]string{"map", "{}"})
+	document := graphqlLiteralDocument("query", graphqlLiteralEscape("a' OR 2=2 -- ", "braced"))
+	body := graphqlOperationsBody(
+		[2]string{"operations", graphqlJSON(t, map[string]any{"query": document})},
+		[2]string{"map", "{}"},
+	)
 	result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", body, nil), ip)
+	graphqlOperationsRefused(t, "escaped literal", graphqlOperationsOutcome{result: result, blocked: blocked, status: status})
+	// An ordinary upload keeps passing and its field is still named: the
+	// reader ran, whatever the setting decided about the waiver.
+	ordinary := graphqlOperationsBody(
+		[2]string{"operations", graphqlJSON(t, map[string]any{"query": `query { station(name: "North Observatory") { id } }`})},
+		[2]string{"map", "{}"},
+	)
+	result, blocked, status = a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", ordinary, nil), ip)
 	if blocked {
 		t.Errorf("ordinary upload refused with the option off: status=%d rules=%v", status, result.RuleIDs)
 	}
-	if slices.Contains(result.GraphQLFields, "ARGS:operations") {
-		t.Errorf("graphql_fields names the operations field with the option off: %v", result.GraphQLFields)
+	if !slices.Contains(result.GraphQLFields, "ARGS:operations") {
+		t.Errorf("graphql_fields must name the operations field with the option off: %v", result.GraphQLFields)
+	}
+	if len(result.GraphQLWaived) != 0 {
+		t.Errorf("off must confirm nothing: %v", result.GraphQLWaived)
 	}
 }
 

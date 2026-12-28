@@ -530,6 +530,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		mailHeaders:     mailHeaders,
 		structured:      d.options.structuredText(),
 		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		graphqlLiterals: d.runtime.HasBlockingRule,
 		body:            inspected,
 		files:           d.runtime.Set.Files,
 		declarations:    requestDeclarationWaivers(d.request),
@@ -563,9 +564,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 // inspectLiterals inspects what the confirmations removed from the
 // threshold on its own: the names of confirmed uploads (issue #252), the
 // literals of OData query options (issue #297) and the string literals of
-// every GraphQL document the confirmation read (issue #863: inspected
-// whatever the threshold decided, with or without a waiver). The weight was
-// not counted, so the data those values carry must still be examined.
+// every GraphQL document the reader read (issue #863: inspected whatever
+// the threshold decided, with or without a waiver, and whatever the
+// graphql_confirmation setting decided about that waiver — the documents
+// are read in both settings, because their escapes are decoded by no
+// other pass). The weight was not counted, so the data those values carry
+// must still be examined.
 func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if len(outcome.uploadNames) > 0 {
 		d.result.UploadNameWaived = []int{uploadNameRule}
@@ -576,7 +580,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.odataStrings); reject {
 		return true, code
 	}
-	if len(outcome.documents) == 0 && d.options.GraphQLConfirmation != "on" {
+	if len(outcome.documents) == 0 && !d.runtime.HasBlockingRule {
 		return false, 0
 	}
 	var literals []decodeCandidate
@@ -593,8 +597,9 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	// unwrapped literals join the same pass, without confirming anything.
 	// Like every other channel of this pass, it runs only when the set
 	// carries the inbound blocking evaluation the literal engine hangs
-	// from (compileLiteralEngines, decideThreshold).
-	if d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule {
+	// from (compileLiteralEngines, decideThreshold), whatever the
+	// graphql_confirmation setting decided about the waiver.
+	if d.runtime.HasBlockingRule {
 		operations, fields := graphqlOperationsCandidates(d.transaction)
 		literals = append(literals, operations...)
 		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
