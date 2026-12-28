@@ -1,0 +1,106 @@
+# The Service is named "db" because scripts/bootstrap-secrets.py writes that
+# host name into the database URL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  labels:
+    app.kubernetes.io/name: aegis-waf-db
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: aegis-waf-db
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aegis-waf-db
+  labels:
+    app.kubernetes.io/name: aegis-waf-db
+spec:
+  serviceName: db
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aegis-waf-db
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The postgres user in the Alpine image. The OKD variant removes these
+        # three lines because the cluster assigns its own IDs.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          env:
+            - name: POSTGRES_DB
+              value: aegis_waf
+            - name: POSTGRES_USER
+              value: aegis_waf
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/aegis-waf/postgres_password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          startupProbe:
+            exec: &ready
+              command: [pg_isready, -h, 127.0.0.1, -U, aegis_waf, -d, aegis_waf]
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 90
+          readinessProbe:
+            exec: *ready
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: secrets
+              mountPath: /run/secrets/aegis-waf
+              readOnly: true
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: secrets
+          secret:
+            secretName: aegis-waf-secrets
+            defaultMode: 0444
+            items:
+              - key: postgres_password
+                path: postgres_password
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 10Gi

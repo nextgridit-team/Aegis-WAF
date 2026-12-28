@@ -89,7 +89,7 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 	case "upstream_errors":
 		err = tx.QueryRow(ctx, "SELECT count(*) FROM access_logs WHERE at>$1 AND at<=$2 AND ($3=0 OR site_id=$3) AND status>=500 AND response_source IN ('upstream','gateway_error')", start, now, rule.SiteID).Scan(&count)
 	case "certificate_expiry":
-		err = tx.QueryRow(ctx, "SELECT count(*) FROM certificates c WHERE c.chain_pem<>'' AND c.not_after<=now()+make_interval(days=>$1) AND ($2=0 OR EXISTS(SELECT 1 FROM sites s WHERE s.id=$2 AND s.certificate_id=c.id))", rule.Threshold, rule.SiteID).Scan(&count)
+		count, err = certificateExpiryMatches(ctx, tx, rule)
 	case "acme_failure":
 		err = tx.QueryRow(ctx, "SELECT count(*) FROM jobs j WHERE j.status='retry' AND j.attempts>0 AND ($1=0 OR EXISTS(SELECT 1 FROM sites s WHERE s.id=$1 AND s.certificate_id=j.certificate_id))", rule.SiteID).Scan(&count)
 	case "inspection_saturation":
@@ -345,4 +345,22 @@ func (a *App) deliverNotification(ctx context.Context) (bool, error) {
 	delay := 30 * (1 << min(attempts-1, 4))
 	_, err = a.db.Exec(ctx, "UPDATE alert_deliveries SET status=$3,error=$4,next_attempt=now()+make_interval(secs=>$5),lease_until=NULL,lease_owner='' WHERE id=$1 AND lease_owner=$2", id, owner, status, message, delay)
 	return true, err
+}
+
+// certificateExpiryMatches counts certificates a certificate_expiry rule
+// considers at risk. An ordinary rule uses the fixed threshold days. A
+// follows_renewal rule (the default) stays quiet while an ACME certificate's
+// renewal is on schedule: it counts an expired certificate, an ACME
+// certificate whose planned renewal time passed by more than an hour with no
+// active renewal job, or an uploaded certificate inside the threshold days or
+// the last third of its lifetime, whichever is shorter.
+func certificateExpiryMatches(ctx context.Context, tx pgx.Tx, rule alertRule) (int64, error) {
+	if !rule.FollowsRenewal {
+		var count int64
+		err := tx.QueryRow(ctx, "SELECT count(*) FROM certificates c WHERE c.chain_pem<>'' AND c.not_after<=now()+make_interval(days=>$1) AND ($2=0 OR EXISTS(SELECT 1 FROM sites s WHERE s.id=$2 AND s.certificate_id=c.id))", rule.Threshold, rule.SiteID).Scan(&count)
+		return count, err
+	}
+	var count int64
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM certificates c WHERE c.chain_pem<>'' AND ($1=0 OR EXISTS(SELECT 1 FROM sites s WHERE s.id=$1 AND s.certificate_id=c.id)) AND (c.not_after<=now() OR (c.origin='acme' AND `+certificateRenewalDueSQL+`+interval '1 hour'<=now() AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.certificate_id=c.id AND j.status IN ('queued','running','retry'))) OR (c.origin='upload' AND c.not_after<=now()+LEAST(make_interval(days=>$2),GREATEST(c.not_after-c.not_before,interval '0')/3)))`, rule.SiteID, rule.Threshold).Scan(&count)
+	return count, err
 }

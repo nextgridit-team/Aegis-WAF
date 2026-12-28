@@ -53,6 +53,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
 | `GET /api/endpoint-costs` | read |
+| `GET /api/field-learning/decisions` | read |
 | `GET /api/field-learning/drafts` | read |
 | `GET /api/geolocation/local` | read |
 | `GET /api/geolocation/status` | read |
@@ -100,6 +101,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
 | `POST /api/alert-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules/dismiss` | configuration |
 | `POST /api/alert-setup/default-rule` | configuration |
 | `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |
@@ -112,6 +115,9 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/emergency-rules/{id}/cancel` | enforce |
 | `POST /api/emergency-rules/{id}/extend` | enforce |
 | `POST /api/emergency-rules/{id}/make-permanent` | enforce |
+| `POST /api/field-learning/drafts/accept` | enforce |
+| `POST /api/field-learning/drafts/edit` | enforce |
+| `POST /api/field-learning/drafts/reject` | enforce |
 | `POST /api/geolocation/local/detect` | configuration |
 | `POST /api/geolocation/sync` | configuration |
 | `POST /api/geolocation/update` | configuration |

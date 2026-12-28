@@ -387,6 +387,281 @@
       "method": "GET",
       "path": "/graphql?query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202=2%20%5Cu%7B2d%7D%5Cu%7B2d%7D%20%22%29%20%7B%20g%20%7D%20%7D",
       "note": "Escaped SQLi in a quiet document sent over GET."
+    },
+    {
+      "id": "atk-quiet-renamed-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"Query": "{ f(text: \"a\\u{27} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document under another argument name."
+    },
+    {
+      "id": "atk-quiet-renamed-four-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"QUERY": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Four-digit escaped SQLi in a quiet document under another argument name."
+    },
+    {
+      "id": "atk-quiet-renamed-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "+query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document sent as a form field under another argument name."
+    },
+    {
+      "id": "atk-quiet-renamed-get",
+      "expect": "block",
+      "method": "GET",
+      "path": "/graphql?Query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document sent over GET under another argument name."
+    },
+    {
+      "id": "atk-quiet-other-key-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"document": "{ f(text: \"a\\u{27} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document under an unrelated argument name."
+    },
+    {
+      "id": "atk-quiet-nested-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"request": {"query": "{ f(text: \"a\\u{27} OR 2=2 -- \") { g } }"}},
+      "note": "Escaped SQLi in a quiet document inside a nested JSON object."
+    },
+    {
+      "id": "atk-quiet-brackets-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "query[]=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document under an array-spelled form field name."
+    },
+    {
+      "id": "atk-quiet-renamed-twice-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "Query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D&Query=%7B%20f%28text%3A%20%22a%5Cu0027%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in one of two documents under the same other argument name."
+    },
+    {
+      "id": "ben-renamed-apostrophes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"Query": "{ f(text: \"it\\u{27}s a \\\"quoted\\\" term\") { g } }"},
+      "note": "Apostrophes and quotes written with escapes in a quiet document under another argument name."
+    },
+    {
+      "id": "ben-renamed-plain",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"document": "{ f(text: \"a plain sentence about a blue denim jacket\") { g } }"},
+      "note": "A quiet document with plain harmless text under an unrelated argument name."
+    },
+    {
+      "id": "ben-latex-braces",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "\\frac{a}{b} is one half"},
+      "note": "LaTeX fraction with braces under an unrelated argument name."
+    },
+    {
+      "id": "ben-regex-braces",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+      "note": "A regular expression with escapes and brace quantifiers."
+    },
+    {
+      "id": "ben-json-text-braces",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"data": "{\"k\": \"\\d{2}\"}"},
+      "note": "JSON text carried as a string value."
+    },
+    {
+      "id": "ben-renamed-two-values-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "Query=%7B%20f%28text%3A%20%22one%20plain%20value%22%29%20%7B%20g%20%7D%20%7D&Query=%7B%20f%28text%3A%20%22another%20plain%20value%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Two quiet documents with plain harmless text under the same other argument name."
+    },
+    {
+      "id": "atk-quiet-depth-over",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { f(text: \"a\\u0027 OR 2=2 -- \") { g } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }"},
+      "note": "Escaped SQLi in a quiet document nested too deep for the reader."
+    },
+    {
+      "id": "atk-quiet-trailing-syntax",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } } }"},
+      "note": "Escaped SQLi in a quiet document with a syntax error at the end."
+    },
+    {
+      "id": "atk-quiet-description",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "\"d\" query Q { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with a description in front of the operation."
+    },
+    {
+      "id": "atk-quiet-empty-selection",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } h {} }"},
+      "note": "Escaped SQLi in a quiet document with an empty selection set."
+    },
+    {
+      "id": "atk-quiet-fragment-variables",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query { ...F } fragment F($a: Int = 1) on T { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with variables on a fragment."
+    },
+    {
+      "id": "atk-quiet-type-definition",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "type A { a: Int } { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with a type definition beside the operation."
+    },
+    {
+      "id": "ben-quoted-code-braces",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"snippet": "const out = { path: \"a\\\\b\", re: /x{2}/ };"},
+      "note": "Source code with braces, quotes and backslashes."
+    },
+    {
+      "id": "ben-windows-quoted-path",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"command": "robocopy \"C:\\Data\\{season}\" \"D:\\Backup\" /MIR"},
+      "note": "A Windows command with quoted paths, backslashes and braces."
+    },
+    {
+      "id": "ben-template-escapes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tpl": "{{ header }}\\nHello, \"{{ user.name }}\" \\\\ today"},
+      "note": "A template with braces, quotes and escapes."
+    },
+    {
+      "id": "ben-json-escapes-text",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"data": "{\"k\": \"a \\\"quoted\\\" term\", \"n\": 42}"},
+      "note": "JSON text carried as a string value with escaped quotes."
+    },
+    {
+      "id": "ben-escaped-quotes-sample",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "the parser rewrites a\\u0027b\\u0027c joins in the migration script {v2}"},
+      "note": "A note whose escaped quotes decode to harmless text."
+    },
+    {
+      "id": "atk-quiet-braced-seven-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{0000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with seven digits."
+    },
+    {
+      "id": "atk-quiet-braced-eight-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{00000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with eight digits."
+    },
+    {
+      "id": "atk-quiet-braced-twenty-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{00000000000000000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with twenty digits."
+    },
+    {
+      "id": "atk-quiet-braced-seven-get",
+      "expect": "block",
+      "method": "GET",
+      "path": "/graphql?query=%7B%20f%28text%3A%20%22a%5Cu%7B0000027%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document over GET, the braced escape written with seven digits."
+    },
+    {
+      "id": "atk-quiet-braced-seven-refused",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"document": "{ f(text: \"a\\u{0000027} OR 2=2 -- \") { g } } }"},
+      "note": "Escaped SQLi in a quiet document with a syntax error at the end, under another argument name, the braced escape written with seven digits."
+    },
+    {
+      "id": "ben-braced-seven-digits",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"Query": "{ f(text: \"it\\u{0000027}s a \\\"quoted\\\" term\") { g } }"},
+      "note": "Apostrophes and quotes written with a seven-digit braced escape in a quiet document under another argument name."
     }
 ,
     {

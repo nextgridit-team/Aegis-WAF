@@ -1,0 +1,32 @@
+# Only the public listeners accept connections from outside the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aegis-waf
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+        - port: https
+---
+# Only Aegis may reach the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aegis-waf-db
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: aegis-waf
+      ports:
+        - port: postgres

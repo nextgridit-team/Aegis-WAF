@@ -31,6 +31,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const SIZES = {
   "overview.png": [1440, 900, false],
   "live-page/live-page-simple-1440-light.png": [1440, 1200, true],
+  "live-page/live-page-top-1440-light.png": [1440, 942, false],
   "live-page/live-page-analyst-1440-light.png": [1440, 1200, true],
   "live-page/live-page-390-light.png": [390, 844, true],
   "certificates-current.png": [1440, 1000, false],
@@ -1274,6 +1275,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await page.locator('#live-view [data-view="simple"]').click();
     await page.locator("#live-view [data-view=\"simple\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
     await shot("live-page/live-page-simple-1440-light.png");
+    await page.mouse.move(0, 0);
+    await shot("live-page/live-page-top-1440-light.png");
     await page.locator('#live-view [data-view="analyst"]').click();
     await page.locator("#live-view [data-view=\"analyst\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
     await page.waitForTimeout(400);
