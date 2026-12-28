@@ -34,7 +34,7 @@ If an application has several hostnames, the page shows the overall state and wa
 
 ## Token storage and limits
 
-The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry.
+The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry. The stored token and the selected applications belong to this deployment and are not part of the configuration export bundle.
 
 - The token must reach exactly one Cloudflare account and at most 500 zones. Scope the token to the account and zones Aegis protects.
 - One connection holds at most 512 selected applications.
