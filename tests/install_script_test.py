@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Self-test for install.sh with stand-in docker, curl and network tools.
+"""Self-test for install.sh with stand-in docker, kubectl, oc, curl and network tools.
 
 The script runs through the checks, port handling, downloaded files, key
-creation, start-and-wait, existing installation handling and every negative
-path without touching a real Docker daemon or the network.
+creation, start-and-wait, existing installation handling, Docker and cluster
+target selection, cluster preflight checks, confirmation, OKD detection and
+every negative path without touching a real Docker daemon, cluster or network.
 """
 import base64
 import fcntl
@@ -142,6 +143,16 @@ case "$url" in
     cp "$STUB_COMPOSE_SOURCE" "$out"
     exit 0
     ;;
+  *deploy/*)
+    case "${STUB_DEPLOY_MODE:-ok}" in
+      fail) exit 1 ;;
+      empty) : > "$out"; exit 0 ;;
+      broken) printf 'not a manifest\\n' > "$out"; exit 0 ;;
+    esac
+    rel=${url#*/deploy/}
+    cp "$STUB_DEPLOY_SOURCE/deploy/$rel" "$out"
+    exit 0
+    ;;
   *) exit 1 ;;
 esac
 """
@@ -191,6 +202,16 @@ case "$url" in
         exit 0
         ;;
     esac
+    ;;
+  *deploy/*)
+    case "${STUB_DEPLOY_MODE:-ok}" in
+      fail) exit 1 ;;
+      empty) : > "$out"; exit 0 ;;
+      broken) printf 'not a manifest\\n' > "$out"; exit 0 ;;
+    esac
+    rel=${url#*/deploy/}
+    cp "$STUB_DEPLOY_SOURCE/deploy/$rel" "$out"
+    exit 0
     ;;
   *) exit 1 ;;
 esac
@@ -306,6 +327,155 @@ exec @CAT@ "$@"
 """
 
 
+CLI_STUB = r"""
+if [ -n "${STUB_LOG:-}" ]; then printf '@CLI@ %s\n' "$*" >> "$STUB_LOG"; fi
+if [ -n "${STUB_ENV_LOG:-}" ]; then env >> "$STUB_ENV_LOG"; fi
+ns=""
+from_files=""
+output=""
+pos=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -n|--namespace) ns=$2; shift 2 ;;
+    --namespace=*) ns=${1#*=}; shift ;;
+    -o|--output) output=$2; shift 2 ;;
+    --from-file=*) from_files="$from_files ${1#*=}"; shift ;;
+    --*) shift ;;
+    -*) shift ;;
+    *) pos="$pos $1"; shift ;;
+  esac
+done
+set -- $pos
+cmd1=${1:-}
+cmd2=${2:-}
+case "$cmd1" in
+  config)
+    case "$cmd2" in
+      current-context) printf '%s\n' "${STUB_CLUSTER_CONTEXT-test-context}"; exit 0 ;;
+      view) printf '%s' "${STUB_CLUSTER_NAME-test-cluster}"; exit 0 ;;
+    esac
+    exit 0
+    ;;
+  api-versions)
+    if [ "${STUB_CLUSTER_MODE:-reachable}" = "unreachable" ]; then exit 1; fi
+    printf 'v1\napps/v1\nnetworking.k8s.io/v1\n'
+    if [ "${STUB_CLUSTER_KIND:-kubernetes}" = "openshift" ]; then
+      printf 'project.openshift.io/v1\nroute.openshift.io/v1\nsecurity.openshift.io/v1\n'
+    fi
+    exit 0
+    ;;
+  get)
+    case "$cmd2" in
+      namespace)
+        if [ "${STUB_NAMESPACE_EXISTS:-0}" = "1" ]; then exit 0; fi
+        exit 1
+        ;;
+      deployment)
+        if [ "${STUB_DEPLOYMENT_EXISTS:-0}" = "1" ]; then exit 0; fi
+        exit 1
+        ;;
+      secret)
+        if [ "${STUB_SECRET_EXISTS:-0}" != "1" ]; then exit 1; fi
+        case "$output" in
+          *data.*)
+            key=${output#*.data.}
+            key=${key%?}
+            if [ -n "${STUB_SECRET_DIR:-}" ] && [ -f "$STUB_SECRET_DIR/$key" ]; then
+              base64 < "$STUB_SECRET_DIR/$key" | tr -d '\n'
+            fi
+            exit 0
+            ;;
+        esac
+        exit 0
+        ;;
+      storageclass)
+        if [ "${STUB_STORAGE_CLASS_DENIED:-0}" = "1" ]; then
+          printf 'Error from server (Forbidden)\n' >&2
+          exit 1
+        fi
+        if [ "${STUB_NO_DEFAULT_STORAGE_CLASS:-0}" = "1" ]; then
+          printf 'standard false false\n'
+        else
+          printf 'standard true false\n'
+        fi
+        exit 0
+        ;;
+      pods)
+        printf 'NAME READY STATUS\naegis-waf-test 1/1 Running\n'
+        exit 0
+        ;;
+    esac
+    exit 1
+    ;;
+  auth)
+    if [ "${STUB_DENY_RESOURCE:-}" = "${4:-}" ]; then
+      printf 'no\n'
+    else
+      printf 'yes\n'
+    fi
+    exit 0
+    ;;
+  create)
+    if [ "${STUB_NAMESPACE_CREATE_FAIL:-0}" = "1" ] && [ "$cmd2" = "namespace" ]; then
+      printf 'Error from server (Forbidden)\n' >&2
+      exit 1
+    fi
+    if [ "${STUB_SECRET_CREATE_FAIL:-0}" = "1" ] && [ "$cmd2" = "secret" ]; then
+      printf 'Error from server (Forbidden)\n' >&2
+      exit 1
+    fi
+    if [ "$cmd2" = "secret" ]; then
+      for entry in $from_files; do
+        case "$entry" in
+          *=*) path=${entry#*=} ;;
+          *) path=$entry ;;
+        esac
+        if [ ! -e "$path" ]; then
+          printf 'error: missing secrets file\n' >&2
+          exit 1
+        fi
+      done
+    fi
+    printf 'created\n'
+    exit 0
+    ;;
+  new-project)
+    if [ "${STUB_NAMESPACE_CREATE_FAIL:-0}" = "1" ]; then
+      printf 'Error from server (Forbidden)\n' >&2
+      exit 1
+    fi
+    printf 'Now using project aegis-waf\n'
+    exit 0
+    ;;
+  apply)
+    if [ "${STUB_APPLY_FAIL:-0}" = "1" ]; then
+      printf 'error: apply failed\n' >&2
+      exit 1
+    fi
+    if [ ! -d "$cmd2" ]; then
+      printf 'error: missing deployment folder %s\n' "$cmd2" >&2
+      exit 1
+    fi
+    printf 'applied\n'
+    exit 0
+    ;;
+  rollout)
+    if [ "${STUB_ROLLOUT_FAIL:-0}" = "1" ]; then
+      printf 'error: rollout did not finish\n' >&2
+      exit 1
+    fi
+    printf 'rollout done\n'
+    exit 0
+    ;;
+  logs)
+    printf 'aegis cluster log line\n'
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+"""
+
+
 def find_real(name):
     found = shutil.which(name)
     if found is None:
@@ -335,7 +505,7 @@ class InstallScriptTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
-    def make_bin(self, include_docker=True, include_ip=True, include_ifconfig=False, omit=()):
+    def make_bin(self, include_docker=True, include_ip=True, include_ifconfig=False, omit=(), include_kubectl=False, include_oc=False):
         bin_dir = Path(tempfile.mkdtemp(dir=self.root, prefix="bin-"))
         for name in REAL_TOOLS:
             os.symlink(find_real(name), bin_dir / name)
@@ -356,6 +526,10 @@ class InstallScriptTests(unittest.TestCase):
             if name in omit:
                 continue
             self.write_stub(bin_dir, name, body)
+        if include_kubectl:
+            self.write_stub(bin_dir, "kubectl", CLI_STUB.replace("@CLI@", "kubectl"))
+        if include_oc:
+            self.write_stub(bin_dir, "oc", CLI_STUB.replace("@CLI@", "oc"))
         if include_ip:
             self.write_stub(bin_dir, "ip", IP_STUB)
         if include_ifconfig:
@@ -371,13 +545,28 @@ class InstallScriptTests(unittest.TestCase):
             "STUB_LOG": str(self.log),
             "STUB_ENV_LOG": str(self.env_log),
             "STUB_COMPOSE_SOURCE": str(self.fixture),
+            "STUB_DEPLOY_SOURCE": str(ROOT),
         }
         if extra:
             env.update(extra)
         return env
 
-    def run_script(self, *args, extra_env=None, include_docker=True, include_ip=True, include_ifconfig=False, omit=(), timeout=60):
-        env = self.base_env(self.make_bin(include_docker, include_ip, include_ifconfig, omit), extra_env)
+    def run_script(
+        self,
+        *args,
+        extra_env=None,
+        include_docker=True,
+        include_ip=True,
+        include_ifconfig=False,
+        include_kubectl=False,
+        include_oc=False,
+        omit=(),
+        timeout=60,
+    ):
+        env = self.base_env(
+            self.make_bin(include_docker, include_ip, include_ifconfig, omit, include_kubectl, include_oc),
+            extra_env,
+        )
         return subprocess.run(
             ["/bin/sh", str(SCRIPT), *args],
             env=env,
@@ -472,6 +661,8 @@ class InstallScriptTests(unittest.TestCase):
         for option in (
             "--dir",
             "--version",
+            "--target",
+            "--yes",
             "--http-port",
             "--https-port",
             "--management-port",
@@ -489,6 +680,9 @@ class InstallScriptTests(unittest.TestCase):
             (("--management-port", "abc"), "between 1 and 65535"),
             (("--version", "../escape"), "not an image tag"),
             (("--dir",), "needs a folder"),
+            (("--target",), "needs a platform"),
+            (("--target", "vagrant"), "Use docker, kubernetes, okd or openshift"),
+            (("--target=",), "Use docker, kubernetes, okd or openshift"),
         )
         for args, message in cases:
             with self.subTest(args=args):
@@ -667,8 +861,20 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(env["HTTP_PUBLISH"], "0.0.0.0:18080")
         self.assertEqual(env["HTTPS_PUBLISH"], "0.0.0.0:443")
 
-    def run_with_pty(self, args, answer, extra_env=None):
-        bin_dir = self.make_bin()
+    def run_with_pty(
+        self,
+        args,
+        answer,
+        extra_env=None,
+        include_docker=True,
+        include_kubectl=False,
+        include_oc=False,
+    ):
+        bin_dir = self.make_bin(
+            include_docker=include_docker,
+            include_kubectl=include_kubectl,
+            include_oc=include_oc,
+        )
         env = self.base_env(bin_dir, extra_env)
         master, slave = pty.openpty()
 
@@ -1066,6 +1272,672 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("incomplete or is not an Aegis release file", result.stderr)
         self.assertFalse(target.exists())
+
+
+    def precreate_secrets(self, target):
+        secrets = Path(target) / "secrets"
+        secrets.mkdir(parents=True)
+        secrets.chmod(0o700)
+        password = "ab" * 32
+        values = {
+            "postgres_password": password,
+            "database_url": f"postgres://aegis_waf:{password}@db:5432/aegis_waf?sslmode=disable",
+            "encryption_key": base64.b64encode(bytes(range(32))).decode(),
+            "bootstrap_secret": "b" * 64,
+        }
+        for name, value in values.items():
+            path = secrets / name
+            path.write_text(value + "\n", encoding="utf-8")
+            path.chmod(0o444)
+        return values
+
+    def test_docker_is_chosen_over_a_cluster_without_a_question(self):
+        with self.subTest(case="default picks Docker when both exist"):
+            target = self.root / "install-both"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19120",
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "kubernetes"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / "compose.yaml").is_file())
+            self.assertIn(
+                "To install into a Kubernetes, OKD or OpenShift cluster instead, run this command again with --target kubernetes, --target okd or --target openshift.",
+                result.stdout,
+            )
+            self.assertNotIn("[y/N]", result.stdout + result.stderr)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("docker compose up -d --wait --wait-timeout 300", log)
+            self.assertNotIn("kubectl apply", log)
+            self.assertNotIn("kubectl create", log)
+        with self.subTest(case="--target docker always means Docker"):
+            target = self.root / "install-docker-target"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "docker",
+                "--dry-run",
+                "--management-port", "19121",
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "kubernetes"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Files:     compose.yaml, compose.management-tls.yaml", result.stdout)
+            self.assertNotIn("Target:", result.stdout)
+            self.assertNotIn("Namespace:  aegis-waf", result.stdout)
+            log = self.log.read_text(encoding="utf-8") if self.log.exists() else ""
+            self.assertNotIn("kubectl ", log)
+
+    def test_without_docker_but_with_a_cluster_explains_both_ways(self):
+        for kind, option, label in (
+            ("kubernetes", "--target kubernetes", "Kubernetes"),
+            ("openshift", "--target okd or --target openshift", "OKD or OpenShift"),
+        ):
+            with self.subTest(kind=kind):
+                target = self.root / f"install-nodocker-{kind}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    include_docker=False,
+                    include_kubectl=True,
+                    extra_env={"STUB_CLUSTER_KIND": kind},
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("Docker is not installed", result.stderr)
+                self.assertIn("https://docs.docker.com/get-started/get-docker/", result.stderr)
+                self.assertIn(label, result.stderr)
+                self.assertIn("test-context", result.stderr)
+                self.assertIn(option, result.stderr)
+                self.assertFalse(target.exists())
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn("kubectl create namespace", log)
+                self.assertNotIn(" create secret generic", log)
+
+    def test_cluster_install_kubernetes_with_yes(self):
+        target = self.root / "cluster-install"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "Target:     Kubernetes",
+            "Cluster:    test-cluster",
+            "Context:    test-context",
+            "Namespace:  aegis-waf",
+            "Installing into namespace aegis-waf of cluster test-cluster.",
+            "Dashboard:  http://localhost:9090/ (private; open it with port-forward)",
+            "kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090",
+            "did not create a public address",
+            "Keep a copy of",
+        ):
+            self.assertIn(expected, result.stdout)
+        self.assertNotIn("[y/N]", result.stdout + result.stderr)
+        values = self.check_secret_bundle(target)
+        self.assertIn(f"Setup code: {values['bootstrap_secret']}", result.stdout)
+        for name in ("kustomization.yaml", "app.yaml", "database.yaml", "network-policy.yaml"):
+            self.assertTrue((target / "deploy" / "kubernetes" / name).is_file(), name)
+        kustomization = (target / "deploy" / "kubernetes" / "kustomization.yaml").read_text(encoding="utf-8")
+        self.assertIn("newTag: latest", kustomization)
+        log = self.log.read_text(encoding="utf-8")
+        for expected in (
+            "kubectl config current-context",
+            "kubectl api-versions",
+            "kubectl auth can-i create deployments.apps --namespace aegis-waf",
+            "kubectl create namespace aegis-waf",
+            "kubectl --namespace aegis-waf create secret generic aegis-waf-secrets --from-file=",
+            "kubectl apply -k ",
+            "/deploy/kubernetes",
+            "kubectl --namespace aegis-waf rollout status statefulset/aegis-waf-db --timeout=300s",
+            "kubectl --namespace aegis-waf rollout status deployment/aegis-waf --timeout=300s",
+        ):
+            self.assertIn(expected, log)
+        self.assertNotIn("new-project", log)
+        env_log = self.env_log.read_text(encoding="utf-8")
+        for value in values.values():
+            self.assertNotIn(value, log)
+            self.assertNotIn(value, env_log)
+
+    def test_cluster_install_confirmation_no_and_yes(self):
+        with self.subTest(case="answer no changes nothing"):
+            target = self.root / "cluster-no"
+            returncode, output = self.run_with_pty(
+                ["--dir", str(target), "--target", "kubernetes"],
+                b"no\n",
+                include_docker=False,
+                include_kubectl=True,
+            )
+            self.assertEqual(returncode, 1, output)
+            self.assertIn("Cluster:    test-cluster", output)
+            self.assertIn("Context:    test-context", output)
+            self.assertIn("Namespace:  aegis-waf", output)
+            self.assertIn("Install Aegis into namespace aegis-waf of cluster test-cluster? [y/N]", output)
+            self.assertIn("Nothing was installed.", output)
+            self.assertFalse(target.exists())
+            log = self.log.read_text(encoding="utf-8")
+            self.assertNotIn("kubectl apply", log)
+            self.assertNotIn("kubectl create namespace", log)
+            self.assertNotIn(" create secret generic", log)
+            self.assertNotIn("curl ", log)
+        with self.subTest(case="answer yes installs"):
+            target = self.root / "cluster-yes"
+            returncode, output = self.run_with_pty(
+                ["--dir", str(target), "--target", "kubernetes"],
+                b"yes\n",
+                include_docker=False,
+                include_kubectl=True,
+            )
+            self.assertEqual(returncode, 0, output)
+            self.assertIn("Install Aegis into namespace aegis-waf of cluster test-cluster? [y/N]", output)
+            self.assertTrue((target / "deploy" / "kubernetes" / "app.yaml").is_file())
+            self.check_secret_bundle(target)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("kubectl apply -k ", log)
+
+    def test_cluster_install_without_terminal_or_yes_stops(self):
+        target = self.root / "cluster-no-tty"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            include_docker=False,
+            include_kubectl=True,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no terminal to confirm the cluster install", result.stderr)
+        self.assertIn("--yes", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create namespace", log)
+
+    def test_cluster_install_okd_detection_and_assigned_ids(self):
+        for target_name in ("okd", "openshift"):
+            with self.subTest(target=target_name):
+                target = self.root / f"cluster-{target_name}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--target", target_name,
+                    "--yes",
+                    include_docker=False,
+                    include_oc=True,
+                    extra_env={"STUB_CLUSTER_KIND": "openshift"},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Target:     OKD or OpenShift", result.stdout)
+                self.assertIn("experimental", result.stdout)
+                self.check_secret_bundle(target)
+                for name in ("kustomization.yaml", "app.yaml", "database.yaml", "network-policy.yaml"):
+                    self.assertTrue((target / "deploy" / "kubernetes" / name).is_file(), name)
+                okd = (target / "deploy" / "okd" / "kustomization.yaml").read_text(encoding="utf-8")
+                self.assertIn("../kubernetes", okd)
+                self.assertIn("runAsUser", okd)
+                self.assertIn("runAsGroup", okd)
+                self.assertIn("fsGroup", okd)
+                self.assertIn("op: remove", okd)
+                log = self.log.read_text(encoding="utf-8")
+                for expected in (
+                    "oc api-versions",
+                    "oc new-project aegis-waf",
+                    "oc apply -k ",
+                    "/deploy/okd",
+                    "oc --namespace aegis-waf create secret generic aegis-waf-secrets --from-file=",
+                ):
+                    self.assertIn(expected, log)
+                self.assertNotIn("kubectl ", log)
+
+    def test_cluster_target_must_match_cluster_api_groups(self):
+        cases = (
+            ("kubernetes", "openshift", True, "OKD or OpenShift, not plain Kubernetes", "--target okd or --target openshift"),
+            ("okd", "kubernetes", False, "is Kubernetes, not OKD or OpenShift", "--target kubernetes"),
+            ("openshift", "kubernetes", False, "is Kubernetes, not OKD or OpenShift", "--target kubernetes"),
+        )
+        for index, (target_name, kind, with_oc, message, option) in enumerate(cases):
+            with self.subTest(target=target_name, kind=kind):
+                target = self.root / f"cluster-mismatch-{index}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--target", target_name,
+                    "--yes",
+                    include_docker=False,
+                    include_kubectl=True,
+                    include_oc=with_oc,
+                    extra_env={"STUB_CLUSTER_KIND": kind},
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertIn(option, result.stderr)
+                self.assertFalse(target.exists())
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn("kubectl create namespace", log)
+        with self.subTest(case="cluster unreachable"):
+            result = self.run_script(
+                "--dir", str(self.root / "cluster-unreachable"),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_MODE": "unreachable"},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("Cannot reach the cluster in context", result.stderr)
+        with self.subTest(case="no context"):
+            result = self.run_script(
+                "--dir", str(self.root / "cluster-no-context"),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_CONTEXT": ""},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("No current cluster context is configured", result.stderr)
+
+    def test_cluster_checks_rights_and_storage_before_changes(self):
+        cases = (
+            ({"STUB_DENY_RESOURCE": "namespaces"}, "cannot create the namespace aegis-waf"),
+            ({"STUB_DENY_RESOURCE": "secrets"}, "cannot create secrets in namespace aegis-waf"),
+            ({"STUB_NO_DEFAULT_STORAGE_CLASS": "1"}, "no default storage class"),
+            ({"STUB_NAMESPACE_CREATE_FAIL": "1"}, "Could not create the namespace aegis-waf"),
+        )
+        for index, (extra, message) in enumerate(cases):
+            with self.subTest(message=message):
+                target = self.root / f"cluster-preflight-{index}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--target", "kubernetes",
+                    "--yes",
+                    include_docker=False,
+                    include_kubectl=True,
+                    extra_env=extra,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(message, result.stderr)
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn(" create secret generic", log)
+                if "Could not create the namespace" in message:
+                    self.assertTrue(target.exists())
+                    self.assertTrue((target / "secrets" / "bootstrap_secret").is_file())
+                else:
+                    self.assertFalse(target.exists())
+                    self.assertNotIn("kubectl create namespace", log)
+
+    def test_cluster_refuses_when_storage_classes_cannot_be_listed(self):
+        target = self.root / "cluster-storageclass-denied"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_STORAGE_CLASS_DENIED": "1"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Could not list the storage classes", result.stderr)
+        self.assertNotIn("has no default storage class", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("kubectl get storageclass", log)
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create", log)
+
+    def test_cluster_okd_with_oc_requires_project_right(self):
+        target = self.root / "cluster-okd-oc-denied"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "okd",
+            "--yes",
+            include_docker=False,
+            include_oc=True,
+            extra_env={"STUB_CLUSTER_KIND": "openshift", "STUB_DENY_RESOURCE": "projectrequests"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("cannot create the project aegis-waf", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("oc auth can-i create projectrequests", log)
+        self.assertNotIn("auth can-i create namespaces", log)
+        self.assertNotIn("new-project", log)
+        self.assertNotIn("oc create namespace", log)
+        self.assertNotIn("oc apply", log)
+
+    def test_cluster_okd_with_kubectl_only_checks_namespace_rights(self):
+        with self.subTest(case="refused when namespaces cannot be created"):
+            target = self.root / "cluster-okd-kubectl-denied"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "okd",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "openshift", "STUB_DENY_RESOURCE": "namespaces"},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("cannot create the namespace aegis-waf", result.stderr)
+            self.assertFalse(target.exists())
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("kubectl auth can-i create namespaces", log)
+            self.assertNotIn("auth can-i create projectrequests", log)
+            self.assertNotIn("kubectl apply", log)
+            self.assertNotIn("kubectl create", log)
+        with self.subTest(case="installs with the namespace right"):
+            target = self.root / "cluster-okd-kubectl"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "okd",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_CLUSTER_KIND": "openshift"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("kubectl create namespace aegis-waf", log)
+            self.assertNotIn("auth can-i create projectrequests", log)
+            self.assertNotIn("new-project", log)
+
+    def test_cluster_secret_uses_only_the_four_key_files(self):
+        target = self.root / "cluster-secret-extra-files"
+        self.precreate_secrets(target)
+        secrets = target / "secrets"
+        (secrets / "notes.txt").write_text("keep me local\n", encoding="utf-8")
+        (secrets / ".DS_Store").write_text("junk\n", encoding="utf-8")
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text(encoding="utf-8")
+        create_lines = [line for line in log.splitlines() if " create secret generic " in line]
+        self.assertEqual(len(create_lines), 1, log)
+        line = create_lines[0]
+        self.assertEqual(line.count("--from-file="), 4, line)
+        for name in ("postgres_password", "database_url", "encryption_key", "bootstrap_secret"):
+            self.assertIn(f"--from-file={name}={secrets / name}", line)
+        self.assertNotIn("notes.txt", line)
+        self.assertNotIn(".DS_Store", line)
+
+    def test_cluster_existing_installation_changes_nothing(self):
+        target = self.root / "cluster-existing"
+        first = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1"},
+        )
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before = self.snapshot(target)
+        self.log.write_text("", encoding="utf-8")
+        second = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1", "STUB_DEPLOYMENT_EXISTS": "1"},
+        )
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("already installed in namespace aegis-waf", second.stdout)
+        self.assertIn("Nothing was changed.", second.stdout)
+        self.assertIn("kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090", second.stdout)
+        self.assertIn("To update Aegis:", second.stdout)
+        self.assertEqual(before, self.snapshot(target))
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("curl ", log)
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create ", log)
+        self.assertNotIn("rollout", log)
+
+    def test_cluster_existing_secret_and_local_keys_are_not_overwritten(self):
+        target = self.root / "cluster-existing-secret"
+        values = self.precreate_secrets(target)
+        before = self.snapshot(target / "secrets")
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={
+                "STUB_NAMESPACE_EXISTS": "1",
+                "STUB_SECRET_EXISTS": "1",
+                "STUB_SECRET_DIR": str(target / "secrets"),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("key secret aegis-waf-secrets already exists", result.stdout)
+        self.assertIn("its keys are kept unchanged", result.stdout)
+        self.assertEqual(before, self.snapshot(target / "secrets"))
+        for name, value in values.items():
+            self.assertEqual((target / "secrets" / name).read_text(encoding="utf-8"), value + "\n")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn(" create secret generic", log)
+        self.assertIn("kubectl apply -k ", log)
+        for value in values.values():
+            self.assertNotIn(value, log)
+
+    def test_cluster_existing_secret_without_local_keys_stops(self):
+        target = self.root / "cluster-secret-no-keys"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1", "STUB_SECRET_EXISTS": "1"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("no copy of its keys is in", result.stderr)
+        self.assertIn("Nothing was changed.", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create namespace", log)
+        self.assertNotIn(" create secret generic", log)
+
+    def test_cluster_existing_secret_must_match_local_keys(self):
+        target = self.root / "cluster-secret-mismatch"
+        self.precreate_secrets(target)
+        other = self.root / "other-secrets"
+        secrets_dir = other / "secrets"
+        secrets_dir.mkdir(parents=True)
+        for name in ("postgres_password", "database_url", "encryption_key", "bootstrap_secret"):
+            (secrets_dir / name).write_text("different\n", encoding="utf-8")
+        before = self.snapshot(target / "secrets")
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={
+                "STUB_NAMESPACE_EXISTS": "1",
+                "STUB_SECRET_EXISTS": "1",
+                "STUB_SECRET_DIR": str(secrets_dir),
+            },
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("does not match the keys in", result.stderr)
+        self.assertIn("Nothing was changed.", result.stderr)
+        self.assertEqual(before, self.snapshot(target / "secrets"))
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn(" create secret generic", log)
+
+    def test_cluster_reuses_local_keys_when_secret_is_absent(self):
+        target = self.root / "cluster-local-keys"
+        values = self.precreate_secrets(target)
+        before = self.snapshot(target / "secrets")
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            extra_env={"STUB_NAMESPACE_EXISTS": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(before, self.snapshot(target / "secrets"))
+        for name, value in values.items():
+            self.assertEqual((target / "secrets" / name).read_text(encoding="utf-8"), value + "\n")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("--namespace aegis-waf create secret generic aegis-waf-secrets --from-file=", log)
+        for value in values.values():
+            self.assertNotIn(value, log)
+
+    def test_cluster_dry_run_changes_nothing(self):
+        target = self.root / "cluster-dry"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--dry-run",
+            include_docker=False,
+            include_kubectl=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "Dry run: nothing was downloaded, created or started.",
+            "Target:    Kubernetes",
+            "Cluster:   test-cluster",
+            "Context:   test-context",
+            "Namespace: aegis-waf",
+            f"Folder:    {target}",
+            "Version:   latest",
+            "Files:     deploy/kubernetes",
+            f"Image:     {IMAGE}:latest",
+            "Dashboard: http://localhost:9090/ (private, through port-forward)",
+        ):
+            self.assertIn(expected, result.stdout)
+        self.assertNotIn("[y/N]", result.stdout + result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("curl ", log)
+        self.assertNotIn("wget ", log)
+        self.assertNotIn("kubectl apply", log)
+        self.assertNotIn("kubectl create namespace", log)
+
+    def test_cluster_version_uses_matching_files_and_image_tag(self):
+        target = self.root / "cluster-version"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--version", "v1.0.0-rc9",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("/v1.0.0-rc9/deploy/kubernetes/app.yaml", log)
+        self.assertIn("/v1.0.0-rc9/deploy/kubernetes/kustomization.yaml", log)
+        self.assertNotIn("/main/deploy/", log)
+        kustomization = (target / "deploy" / "kubernetes" / "kustomization.yaml").read_text(encoding="utf-8")
+        self.assertIn("newTag: v1.0.0-rc9", kustomization)
+        self.assertNotIn("newTag: latest", kustomization)
+
+    def test_cluster_download_failure_or_broken_files_changes_nothing(self):
+        cases = (
+            ("fail", "Downloading https://"),
+            ("empty", "is empty"),
+            ("broken", "incomplete or are not an Aegis release"),
+        )
+        for mode, message in cases:
+            with self.subTest(mode=mode):
+                target = self.root / f"cluster-download-{mode}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--target", "kubernetes",
+                    "--yes",
+                    include_docker=False,
+                    include_kubectl=True,
+                    extra_env={"STUB_DEPLOY_MODE": mode},
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(target.exists())
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn("kubectl create namespace", log)
+                self.assertNotIn(" create secret generic", log)
+
+    def test_cluster_options_refuse_docker_only_flags(self):
+        for index, args in enumerate(
+            (
+                ("--target", "kubernetes", "--http-port", "18080"),
+                ("--target", "kubernetes", "--https-port", "18443"),
+                ("--target", "kubernetes", "--management-port", "19090"),
+                ("--target", "kubernetes", "--local-only"),
+            )
+        ):
+            with self.subTest(args=args):
+                target = self.root / f"cluster-docker-flag-{index}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    *args,
+                    "--yes",
+                    include_docker=False,
+                    include_kubectl=True,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("apply to Docker", result.stderr)
+                self.assertFalse(target.exists())
+
+    def test_cluster_install_failure_shows_details(self):
+        with self.subTest(case="apply failure"):
+            target = self.root / "cluster-apply-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_APPLY_FAIL": "1"},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("Could not install the Aegis files", result.stderr)
+            self.assertIn("error: apply failed", result.stderr)
+        with self.subTest(case="rollout failure"):
+            target = self.root / "cluster-rollout-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={"STUB_ROLLOUT_FAIL": "1"},
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("did not start or did not become ready", result.stderr)
+            self.assertIn("aegis cluster log line", result.stderr)
+            self.assertIn("Try again in", result.stderr)
+
+    def test_cluster_installs_with_wget_only_host(self):
+        target = self.root / "cluster-wget"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_kubectl=True,
+            omit=("curl",),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((target / "deploy" / "kubernetes" / "app.yaml").is_file())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("wget ", log)
+        self.assertIn("/main/deploy/kubernetes/app.yaml", log)
+        self.assertNotIn(" -t ", log)
+        self.assertNotIn("--no-check-certificate", log)
 
 
 if __name__ == "__main__":
