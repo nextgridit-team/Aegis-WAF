@@ -1,0 +1,220 @@
+package app
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/corazawaf/coraza/v3/collection"
+	"github.com/corazawaf/coraza/v3/debuglog"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/types"
+)
+
+// The JSON-document reader (nested_json_inspection.go): a strict parse of a
+// carried document, whose object keys and text values join the arguments
+// under the bounds the other argument channels keep.
+
+// feederMatch is one recorded argument value.
+type feederMatch struct {
+	types.MatchData
+	key   string
+	value string
+}
+
+func (m feederMatch) Key() string   { return m.key }
+func (m feederMatch) Value() string { return m.value }
+
+// feederMap is a collection.Map that records its values.
+type feederMap struct{ values [][2]string }
+
+func (m *feederMap) Add(key, value string) { m.values = append(m.values, [2]string{key, value}) }
+func (m *feederMap) Set(string, []string)  {}
+func (m *feederMap) SetIndex(key string, _ int, value string) {
+	m.values = append(m.values, [2]string{key, value})
+}
+func (m *feederMap) Remove(string)                              {}
+func (m *feederMap) Get(string) []string                        { return nil }
+func (m *feederMap) FindRegex(*regexp.Regexp) []types.MatchData { return nil }
+func (m *feederMap) FindString(string) []types.MatchData        { return nil }
+func (m *feederMap) Name() string                               { return "ARGS_GET" }
+func (m *feederMap) FindAll() []types.MatchData {
+	out := make([]types.MatchData, 0, len(m.values))
+	for _, pair := range m.values {
+		out = append(out, feederMatch{key: pair[0], value: pair[1]})
+	}
+	return out
+}
+
+// feederVariables carries only the GET arguments.
+type feederVariables struct {
+	plugintypes.TransactionVariables
+	argsGet collection.Map
+}
+
+func (v feederVariables) ArgsGet() collection.Map { return v.argsGet }
+
+// feederTransaction is a transaction whose argument additions the reader
+// can read back.
+type feederTransaction struct {
+	types.Transaction
+	plugintypes.TransactionState
+	argsGet *feederMap
+}
+
+func (t *feederTransaction) Variables() plugintypes.TransactionVariables {
+	return feederVariables{argsGet: t.argsGet}
+}
+
+func (t *feederTransaction) AddGetRequestArgument(key, value string) { t.argsGet.Add(key, value) }
+
+// DebugLogger and ID resolve the names both embedded interfaces declare.
+func (t *feederTransaction) DebugLogger() debuglog.Logger { return nil }
+func (t *feederTransaction) ID() string                   { return "feeder" }
+
+// newFeeder builds a feeder over a recording transaction.
+func newFeeder(limit int) (*jsonDocumentFeeder, *feederMap) {
+	argsGet := &feederMap{}
+	tx := &feederTransaction{argsGet: argsGet}
+	return newJSONDocumentFeeder(tx, limit), argsGet
+}
+
+// feederValues lists the values a feeder added, without the positional names.
+func feederValues(added *feederMap) []string {
+	out := make([]string, 0, len(added.values))
+	for _, pair := range added.values {
+		out = append(out, pair[1])
+	}
+	return out
+}
+
+func TestJSONDocumentFeederWalksMembers(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		value string
+		want  []string
+	}{
+		"keys and text values": {
+			value: `{"first name":"a","note":"b c","userName":"d"}`,
+			want:  []string{"first name", "b c"},
+		},
+		"nested objects walk within the document": {
+			value: `{"a":{"deep key":"x"},"user name":"y"}`,
+			want:  []string{"deep key", "user name"},
+		},
+		"array of objects": {
+			value: `[{"first name":"a"},{"user name":"b"}]`,
+			want:  []string{"first name", "user name"},
+		},
+		"scalar members are skipped": {
+			value: `{"a":1,"b":true,"c":null}`,
+			want:  nil,
+		},
+		"identifier-shaped document adds nothing": {
+			value: `{"userName":"a","address.line1":"b","created-at":"c"}`,
+			want:  nil,
+		},
+		"invalid document is left to the raw pass": {
+			value: `{"first name": no quote}`,
+			want:  nil,
+		},
+		"non-document value is left to the raw pass": {
+			value: `The "quoted" text: stays`,
+			want:  nil,
+		},
+		"document nested in a string member": {
+			value: `{"payload":"{\"first name\":\"a\"}"}`,
+			want:  []string{"first name"},
+		},
+		"document nested past the depth bound is fed as text": {
+			value: `{"a":"{\"b\":\"{\\\"first name\\\":\\\"x\\\"}\"}"}`,
+			want:  []string{`{"first name":"x"}`},
+		},
+		"over-long member is left to the raw pass": {
+			value: `{"` + strings.Repeat("a ", jsonDocumentMaxMemberBytes/2+1) + `":"x"}`,
+			want:  nil,
+		},
+		"leading white space before the document": {
+			value: "  	 {\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+	} {
+		feeder, added := newFeeder(1000)
+		feeder.value(c.value)
+		if got := feederValues(added); !slices.Equal(got, c.want) {
+			t.Errorf("%s: added %q, want %q", name, got, c.want)
+		}
+		if feeder.limit {
+			t.Errorf("%s: unexpected limit", name)
+		}
+	}
+}
+
+func TestJSONDocumentFeederBounds(t *testing.T) {
+	t.Parallel()
+	document := func(members int) string {
+		body := strings.Builder{}
+		body.WriteString("{")
+		for i := 0; i < members; i++ {
+			if i > 0 {
+				body.WriteByte(',')
+			}
+			body.WriteString(`"a b` + strconv.Itoa(i) + `":"c d` + strconv.Itoa(i) + `"`)
+		}
+		body.WriteString("}")
+		return body.String()
+	}
+	feeder, added := newFeeder(1000)
+	feeder.value(document(jsonDocumentMaxValues + 1))
+	if !feeder.limit || len(added.values) != jsonDocumentMaxValues {
+		t.Fatalf("count bound: limit=%v added=%d, want %d within the bound", feeder.limit, len(added.values), jsonDocumentMaxValues)
+	}
+	feeder, added = newFeeder(1000)
+	feeder.value(document(1))
+	if feeder.limit || len(added.values) != 2 {
+		t.Fatalf("a document inside the bounds: limit=%v added=%v", feeder.limit, added.values)
+	}
+}
+
+func TestJSONDocumentFeederFeedsPayloadValues(t *testing.T) {
+	t.Parallel()
+	// A text value that carries syntax is fed even when the key beside it
+	// is identifier-shaped: the value is what the application receives.
+	feeder, added := newFeeder(1000)
+	feeder.value(`{"cmd":"` + "`id`" + `"}`)
+	if got := feederValues(added); !slices.Equal(got, []string{"`id`"}) {
+		t.Fatalf("payload value: added %q, want the code-span value", got)
+	}
+}
+
+func TestJSONDocumentFeederRespectsArgumentBudget(t *testing.T) {
+	t.Parallel()
+	// A policy whose argument budget is already full adds no member: the
+	// engine refuses a request whose argument count reaches the limit, and
+	// this channel must not put one there.
+	feeder, added := newFeeder(1)
+	feeder.value(`{"first name":"a"}`)
+	if len(added.values) != 1 {
+		t.Fatalf("budget of one: added %v, want one member", added.values)
+	}
+	feeder, added = newFeeder(1)
+	feeder.tx.AddGetRequestArgument("q", "value")
+	feeder.recount()
+	feeder.value(`{"first name":"a"}`)
+	if len(added.values) != 1 {
+		t.Fatalf("full budget: added %v, want only the request's own argument", added.values)
+	}
+}
+
+func TestJSONDocumentFeederWalksEachCarrierOnce(t *testing.T) {
+	t.Parallel()
+	feeder, added := newFeeder(1000)
+	document := `{"first name":"a"}`
+	feeder.value(document)
+	feeder.value(document)
+	if len(added.values) != 1 {
+		t.Fatalf("same document twice: added %v, want the members once", added.values)
+	}
+}
