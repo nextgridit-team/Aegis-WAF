@@ -248,12 +248,15 @@ type agentOperationRequest struct {
 
 // agentOperationPath validates the operation path and returns its parsed URL.
 func agentOperationPath(path string) (*url.URL, error) {
-	if len(path) > 2048 || !strings.HasPrefix(path, "/api/") || strings.Contains(path, "\\") {
-		return nil, invalid("provide a relative /api/ path")
+	if len(path) > 2048 {
+		return nil, refused("provide a relative /api/ path", refusalProblem{Code: codeTooLarge, Field: "path", Received: len(path), Limit: maxLimit(2048, "bytes"), Hint: "shorten the path to at most 2048 bytes"})
+	}
+	if !strings.HasPrefix(path, "/api/") || strings.Contains(path, "\\") {
+		return nil, refused("provide a relative /api/ path", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "start the path with /api/ and use no backslash"})
 	}
 	u, e := url.Parse(path)
 	if e != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || u.User != nil {
-		return nil, invalid("invalid management path")
+		return nil, refused("invalid management path", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path without a host, fragment or user info"})
 	}
 	return u, nil
 }
@@ -270,8 +273,11 @@ func buildAgentOperation(ctx context.Context, input agentOperationRequest) (*htt
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
-	if len(payload) > 1<<20 || payload[0] != '{' {
-		return nil, nil, nil, invalid("provide an input object of at most 1 MiB")
+	if len(payload) > 1<<20 {
+		return nil, nil, nil, refused("provide an input object of at most 1 MiB", refusalProblem{Code: codeTooLarge, Field: "input", Received: len(payload), Limit: maxLimit(1<<20, "bytes"), Hint: "reduce the input object"})
+	}
+	if payload[0] != '{' {
+		return nil, nil, nil, refused("provide an input object of at most 1 MiB", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "pass the operation input as one JSON object"})
 	}
 	r, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(payload))
 	if e != nil {
@@ -294,12 +300,18 @@ func resolveAgentOperation(mux *http.ServeMux, allowed map[string]string, curren
 	_, pattern = mux.Handler(r)
 	scope, registered := allowed[pattern]
 	if !registered || !current.has(scope) || !strings.HasPrefix(pattern, r.Method+" ") {
-		return "", "", invalid("operation is unavailable or requires an additional permission")
+		return "", "", refused("operation is unavailable or requires an additional permission", refusalProblem{Code: codeNotPermitted, Field: "path", Received: inputMethodPattern(r), Hint: "use list_management_operations to see the operations and scopes this key has"})
 	}
 	if agentOperationDenied(r.Method, u.Path) {
-		return "", "", invalid("account, session and key creation are unavailable through MCP")
+		return "", "", refused("account, session and key creation are unavailable through MCP", refusalProblem{Code: codePermission, Field: "path", Hint: "account, session and key operations are console-only"})
 	}
 	return pattern, scope, nil
+}
+
+// inputMethodPattern names one internal request's method and path for a
+// refusal's received value.
+func inputMethodPattern(r *http.Request) string {
+	return r.Method + " " + r.URL.Path
 }
 
 func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]string, mux *http.ServeMux, principal agentPrincipal) {
