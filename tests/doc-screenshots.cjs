@@ -1255,12 +1255,13 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await go("rules", "#view table");
     await shot("rules.png");
 
-    // Request details dialog from a blocked row.
+    // Request details page from a blocked row.
     await go("dashboard", "#dashboard-data .dashboard-protection");
     await page.locator('[data-action="request-details"]').first().click();
     await page.locator(".request-detail").waitFor({ timeout: 8000 });
     await shot("request-details.png");
-    await closeDialog();
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash.startsWith("#dashboard"));
 
     // Self-hosted verification page.
     await page.setViewportSize({ width: 1440, height: 1000 });

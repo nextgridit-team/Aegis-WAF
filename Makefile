@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test memory-check docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test flood-test memory-check docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -22,6 +22,9 @@ memory-check:
 resource-test:
 	docker build -t aegis-waf:exhaustion .
 	python3 tests/resource-exhaustion.py --short --no-build --out /tmp/aegis-resource-exhaustion
+flood-test:
+	docker build -t aegis-waf:flood-test .
+	python3 tests/flood-test.py --short --no-build --image aegis-waf:flood-test --out /tmp/aegis-flood-test
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py

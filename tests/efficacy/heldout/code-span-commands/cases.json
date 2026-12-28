@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes.",
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes.",
   "cases": [
     {
       "id": "atk-plain-id",
@@ -394,6 +394,134 @@
       "method": "GET",
       "path": "/search?q={{url:set the field to `id` then `sort`}}",
       "note": "Sentence holding two code spans with prose between them."
+    },
+    {
+      "id": "atk-multipart-filename",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "`id`",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a substitution."
+    },
+    {
+      "id": "atk-multipart-filename-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "%60id%60",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a percent-encoded substitution."
+    },
+    {
+      "id": "atk-header-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`id`": "v"
+      },
+      "note": "Request header whose whole name is a substitution."
+    },
+    {
+      "id": "atk-json-key",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`id`\": \"x\"}",
+      "note": "JSON body whose whole object key is a substitution."
+    },
+    {
+      "id": "atk-json-key-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"\\u0060id\\u0060\": \"x\"}",
+      "note": "JSON body object key written with \\u escapes for the backticks."
+    },
+    {
+      "id": "atk-json-key-nested",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"a\": {\"`id`\": 1}}",
+      "note": "JSON body whose nested object key is a whole substitution."
+    },
+    {
+      "id": "ben-multipart-filename-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "notes on the `sort` option.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File name with a code span inside a longer name."
+    },
+    {
+      "id": "ben-header-name-span",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`example`": "v"
+      },
+      "note": "Request header name that is a whole code span of an ordinary word."
+    },
+    {
+      "id": "ben-json-key-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"Use the `id` field of the record.\": \"x\"}",
+      "note": "JSON object key that is a documentation sentence with a code span."
+    },
+    {
+      "id": "ben-json-key-span",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`example phrase`\": \"x\"}",
+      "note": "JSON object key that is a span of ordinary words."
+    },
+    {
+      "id": "ben-json-keys-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"userName\": \"a\", \"address.line1\": \"b\", \"created-at\": \"c\"}",
+      "note": "JSON object keys of ordinary identifier shapes."
     }
   ]
 }

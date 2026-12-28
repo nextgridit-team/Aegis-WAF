@@ -584,6 +584,12 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
 	}
+	// JSON object keys (json_key_inspection.go) join the arguments before the
+	// body is written, so the phase-2 rules read them with the body's own
+	// values; over a bound fails closed.
+	if reject, code := d.feedJSONKeyArguments(tx, inspected); reject {
+		return prefix, nil, true, code
+	}
 	interruption, _, e := tx.WriteRequestBody(inspected)
 	if e != nil {
 		d.result.Inspection = "invalid_request"
@@ -718,25 +724,26 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		d.result.AnomalyScoreKnown = true
 	}
 	modes := waiverModes{
-		prose:           proseConfirm,
-		decoded:         proseConfirm && d.options.ProseDecoded == "on",
-		unixCommands:    unixCommands,
-		mailHeaders:     mailHeaders,
-		structured:      d.options.structuredText(),
-		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
-		graphqlLiterals: d.runtime.HasBlockingRule,
-		body:            inspected,
-		files:           d.runtime.Set.Files,
-		declarations:    requestDeclarationWaivers(d.request),
-		markup:          d.options.MarkupConfirmation == "on",
-		xmlDocuments:    d.options.XMLDocumentConfirmation == "on",
-		uploads:         d.options.UploadNames == "on",
-		images:          d.options.ImageConfirmation == "on",
-		templates:       d.options.TemplateConfirmation == "on",
-		odata:           d.options.odataLiteralLimit(),
-		domains:         d.options.DomainConfirmation == "on",
-		windowsCommands: windowsCommands,
-		jsonSQL:         d.runtime.JSONSQL,
+		prose:               proseConfirm,
+		decoded:             proseConfirm && d.options.ProseDecoded == "on",
+		unixCommands:        unixCommands,
+		mailHeaders:         mailHeaders,
+		structured:          d.options.structuredText(),
+		graphql:             d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		graphqlLiterals:     d.runtime.HasBlockingRule,
+		body:                inspected,
+		files:               d.runtime.Set.Files,
+		declarations:        requestDeclarationWaivers(d.request),
+		markup:              d.options.MarkupConfirmation == "on",
+		xmlDocuments:        d.options.XMLDocumentConfirmation == "on",
+		xmlDocumentLiterals: d.runtime.HasBlockingRule,
+		uploads:             d.options.UploadNames == "on",
+		images:              d.options.ImageConfirmation == "on",
+		templates:           d.options.TemplateConfirmation == "on",
+		odata:               d.options.odataLiteralLimit(),
+		domains:             d.options.DomainConfirmation == "on",
+		windowsCommands:     windowsCommands,
+		jsonSQL:             d.runtime.JSONSQL,
 	}
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived
@@ -760,7 +767,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 
 // inspectLiterals inspects what the confirmations removed from the
 // threshold on its own: the names of confirmed uploads (issue #252), the
-// literals of OData query options (issue #297) and the string literals of
+// literals of OData query options (issue #297), the element text, comment
+// text and attribute values of every confirmed XML document the reader read
+// (issue #952: inspected whatever the threshold decided, with or without a
+// waiver, and whatever the xml_document_confirmation setting decided about
+// that waiver — the documents are read in both settings, because their
+// element text is decoded by no other pass), and the string literals of
 // every GraphQL document the reader read (issue #863: inspected whatever
 // the threshold decided, with or without a waiver, and whatever the
 // graphql_confirmation setting decided about that waiver — the documents
