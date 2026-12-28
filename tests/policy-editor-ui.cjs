@@ -405,6 +405,19 @@ const path = require("node:path");
       "Edit policy · Aegis WAF",
       "routed policy editor sets the page title",
     );
+    const capacityCaption = await form()
+      .locator("[data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
+    );
     assert.equal(
       await page
         .locator(".topbar strong")
