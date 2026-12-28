@@ -1,4 +1,5 @@
 import type { State, Certificate, Account, DNSCredential, Job } from "./types";
+import { UserError } from "./failure";
 import { APIError } from "./api-error";
 import {esc,date,dateTime,icon,button,badge,field,check,actions,names,authority} from "./ui";
 type Context = {
@@ -95,7 +96,7 @@ function accountForm(continueToIssue = false) {
     const dir =
       directory.value === "custom" ? String(f.get("custom")) : directory.value;
     if (!f.has("accept_terms") || reviewedDirectory !== dir)
-      throw new Error(
+      throw new UserError(
         "Load and accept the terms for this certificate authority first.",
       );
     const account = await api<{ id: number }>("/acme/accounts", "POST", {
@@ -157,14 +158,14 @@ async function loadTerms(formID = "account-form") {
     if (plainTerms) {
       const text = decodeURIComponent(plainTerms[1]);
       if (text.length > 20000)
-        throw new Error(
+        throw new UserError(
           "The authority's inline terms are too long to display.",
         );
       target.innerHTML = `<div class="inline-terms">${esc(text)}</div>`;
     } else {
       const u = result.terms_url ? new URL(result.terms_url) : null;
       if (u && u.protocol !== "https:")
-        throw new Error("The authority returned an unsupported terms URL.");
+        throw new UserError("The authority returned an unsupported terms URL.");
       target.innerHTML = u
         ? `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">Read the authority’s terms of service ↗</a>`
         : "This authority does not publish a terms-of-service link.";
@@ -290,9 +291,9 @@ function issueForm(accountID?: number) {
     const hosts = names(f.get("domains"));
     const dns = verification.value === "dns-01";
     const apiToken = token.value.trim();
-    if (!hosts.length) throw new Error("Enter at least one domain.");
+    if (!hosts.length) throw new UserError("Enter at least one domain.");
     if (!f.has("accept_terms") || reviewedDirectory !== dir)
-      throw new Error(
+      throw new UserError(
         "Load and accept this certificate authority’s terms first.",
       );
     if (
@@ -300,9 +301,9 @@ function issueForm(accountID?: number) {
       credential.value === "new" &&
       !/^[A-Za-z0-9_-]{20,256}$/.test(apiToken)
     )
-      throw new Error("Paste a Cloudflare API token without a Bearer prefix.");
+      throw new UserError("Paste a Cloudflare API token without a Bearer prefix.");
     if (!dns && hosts.some((h) => h.startsWith("*.")))
-      throw new Error(
+      throw new UserError(
         "Wildcard certificates require Cloudflare DNS verification.",
       );
     try {

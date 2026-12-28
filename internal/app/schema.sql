@@ -894,6 +894,7 @@ CREATE TABLE IF NOT EXISTS management_auto_certificate(
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
 -- Version 65: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
@@ -969,15 +970,43 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
 INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
 
--- Version 68: suggestions that say when an attack is better stopped outside
+-- Version 68: Cloudflare edge connection (#907, stage 1). One row holds the
+-- sealed API token and the verified Cloudflare account; the selection table
+-- lists the applications that take part and their last-known proxied state.
+-- Deleting the connection cascades to the selection. Numbered 68 because the
+-- opt-in rule set watching migration (#717) claimed 67 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_connections(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  token_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  account_id text NOT NULL,
+  account_name text NOT NULL DEFAULT '',
+  token_status text NOT NULL DEFAULT 'active',
+  token_expires_on timestamptz,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  revision bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cloudflare_applications(
+  site_id bigint PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL DEFAULT '',
+  zone_name text NOT NULL DEFAULT '',
+  proxied boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;
+
+-- Version 69: suggestions that say when an attack is better stopped outside
 -- Aegis (#920). One row per (type, application, cause): the background
 -- evaluator refreshes a row while its cause is present, closes it when the
 -- cause disappears and never reopens a cause an operator dismissed. first_seen
 -- and last_seen bound the evidence window, opened_at is when the suggestion
 -- last opened (set on insert and on reopen; the alert trigger counts it),
 -- state_at/state_by/state_reason record who decided and why, details holds the copy-ready fields and
--- evidence the supporting numbers and untrusted request examples. Numbered 68
--- because opt-in rule set watching (#717) claimed 67 on the default branch.
+-- evidence the supporting numbers and untrusted request examples. Numbered 69
+-- because the Cloudflare edge connection migration (#907) claimed 68 on the default branch.
 CREATE TABLE IF NOT EXISTS suggestions(
   id bigserial PRIMARY KEY,
   site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
@@ -1002,4 +1031,4 @@ CREATE TABLE IF NOT EXISTS suggestions(
 CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
 CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
-INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;

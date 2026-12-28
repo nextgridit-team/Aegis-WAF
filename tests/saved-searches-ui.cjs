@@ -130,6 +130,11 @@ const assert = require("node:assert/strict"),
     // Clear, then apply: the saved search restores the filters into the URL.
     await page.locator('[data-activity-action="clear"]').first().click();
     await page.waitForFunction(() => location.hash === "#activity");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#access-filters [name="site_id"]')?.value === "" &&
+        document.querySelector('#access-filters [name="blocked"]')?.value === "",
+    );
     await page.locator('[data-activity-action="saved-search-apply"]').click();
     await page.waitForFunction(() => location.hash.includes("site_id=2"));
     assert.match(decodeURIComponent(page.url()), /blocked=true/, "apply restores the decision filter");
