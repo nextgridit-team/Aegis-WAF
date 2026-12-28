@@ -26,8 +26,12 @@ type liveMetrics struct {
 	requests    map[int64]int64
 }
 type liveCounts struct {
-	Connections int64 `json:"connections"`
-	Inflight    int64 `json:"inflight"`
+	Connections               int64 `json:"connections"`
+	Inflight                  int64 `json:"inflight"`
+	ConnectionRefusals        int64 `json:"connection_refusals,omitempty"`
+	ConnectionRefusalsTotal   int64 `json:"connection_refusals_total,omitempty"`
+	ConnectionRefusalsAddress int64 `json:"connection_refusals_per_address,omitempty"`
+	ConnectionRefusalsMemory  int64 `json:"connection_refusals_memory,omitempty"`
 }
 
 func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context {
@@ -87,7 +91,13 @@ func (m *liveMetrics) counts() map[int64]liveCounts {
 func (a *App) publishMetrics(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	data, _ := json.Marshal(a.metrics.counts())
+	counts := a.metrics.counts()
+	a.attachConnectionCounts(counts)
+	data, err := json.Marshal(counts)
+	if err != nil {
+		slog.Warn("encoding replica metrics failed", "error", err)
+		return
+	}
 	system, _ := json.Marshal(a.system.sample())
 	loss := a.loss.snapshot()
 	if _, e := a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery) VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system,emitted_logs=excluded.emitted_logs,dropped_queue_full=excluded.dropped_queue_full,dropped_database_logs=excluded.dropped_database_logs,dropped_crash_recovery=excluded.dropped_crash_recovery", a.replicaID, data, loss.Total, system, a.accessSequence.Load(), loss.QueueFull, loss.DatabaseUnavailable, loss.CrashRecovery); e != nil {

@@ -904,15 +904,23 @@ INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
 
--- Version 66: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
 -- its grouped comparison counts, and samples keep recent differences.
--- Numbered 66 because rule provenance (#557) claims 61, certificate renewal
+-- Numbered 67 because rule provenance (#557) claims 61, certificate renewal
 -- information (#872) claims 62, field-declaration learning review (#326)
--- claims 63, the automatic management TLS certificate (#912) claims 64 and
--- rule retirement metadata with curated default selection (#67) claims 65.
+-- claims 63, the automatic management TLS certificate (#912) claims 64,
+-- rule retirement metadata with curated default selection (#67) claims 65 and
+-- per-socket WebSocket close summaries (#900) claims 66.
 CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
   policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
   enabled boolean NOT NULL DEFAULT false,
@@ -960,4 +968,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;

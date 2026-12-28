@@ -134,7 +134,7 @@ Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-cred
 
 ## Policy canary rollback (schema 60)
 
-Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 14 (the policy-rules dimension of an open canary's shadow and rule set watch shadows): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison and open watches keep their candidate comparison.
+Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 15 (the policy-rules dimension of an open canary's shadow, per-policy WebSocket control settings and rule set watch shadows): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison, policies keep their WebSocket control settings and open watches keep their candidate comparison.
 
 ## API contract validation (schema 44)
 

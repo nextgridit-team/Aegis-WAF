@@ -49,9 +49,11 @@ const snapshotCacheLimit = 64 << 20
 // would silently drop an emergency rule over an assigned policy.
 // Format 13 added the policy-rules comparison to an open canary's shadow
 // (#356): an older cache would silently drop that would_change dimension.
-// Format 14 added rule set watch shadows (#717): an older cache would silently
+// Format 14 added per-policy WebSocket control settings (#900): an older
+// cache cannot carry the compiled block, so it is rejected and rebuilt.
+// Format 15 added rule set watch shadows (#717): an older cache would silently
 // drop an open watch's candidate comparison, so it is rejected and rebuilt.
-const snapshotCacheFormat = 14
+const snapshotCacheFormat = 15
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -68,6 +70,7 @@ type cachedRule struct {
 type cachedBinding struct {
 	ConnectionLimits *connectionLimitSettings
 	ConnectionMode   string
+	Websocket        *compiledWebsocket
 	NetworkAccess    networkAccessSettings
 	NetworkMode      string
 	ManagedOptions   managedSignatureOptions
@@ -328,7 +331,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 			if b.ManagedSet != nil {
 				setID = b.ManagedSet.ID
 			}
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			for hash, ref := range b.canaries {
 				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
 				if !ref.expires.IsZero() {
@@ -513,6 +516,10 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, e
 			}
 			p.connectionMode = b.ConnectionMode
+			p.websocket, e = validateCachedWebsocket(b.Websocket)
+			if e != nil {
+				return nil, e
+			}
 			if p.connectionLimits != nil && p.connectionMode != "off" && p.connectionMode != "observe" && p.connectionMode != "block" {
 				return nil, errors.New("invalid cached connection mode")
 			}

@@ -101,6 +101,7 @@ type accessEvent struct {
 	network                                              networkAccessResult
 	managed                                              managedSignatureResult
 	bot                                                  botResult
+	websocket                                            *websocketLog
 	prepareEvidence                                      func() *evidenceEvent
 	releaseEvidence                                      func()
 	geo                                                  *maxminddb.Reader
@@ -134,6 +135,7 @@ type App struct {
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
+	websockets                    websocketSocketLimiter
 	upstreamTests                 chan struct{}
 	prom                          *gatewayTelemetry
 	publicIPHTTP                  http.RoundTripper
@@ -227,6 +229,10 @@ type App struct {
 	// canary rollback trigger, keeping its recent-traffic query off most
 	// refresh ticks.
 	canaryRollbackChecked atomic.Int64
+	admissionOnce         sync.Once
+	admission             *connectionAdmission
+	trustedProxyCache     atomic.Pointer[trustedProxySet]
+	memoryPressureRead    func() (used, limit uint64, ok bool)
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -241,7 +247,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}, ruleSetWatchRecorder: ruleSetWatchRecorder{ch: make(chan ruleSetWatchRecord, ruleSetWatchRecordBuffer)}}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}, ruleSetWatchRecorder: ruleSetWatchRecorder{ch: make(chan ruleSetWatchRecord, ruleSetWatchRecordBuffer)}, memoryPressureRead: readContainerMemory}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
