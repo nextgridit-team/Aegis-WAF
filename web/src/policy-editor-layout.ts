@@ -92,7 +92,7 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
       "[data-preview-applications]",
     )!.textContent = `${applications} assigned`;
     footer.querySelector<HTMLElement>("[data-save-applications]")!.textContent =
-      `Shared by ${applications}`;
+      count === 0 ? "Affects 0 applications" : `Shared by ${applications}`;
   };
   form.addEventListener("input", update);
   form.addEventListener("change", update);

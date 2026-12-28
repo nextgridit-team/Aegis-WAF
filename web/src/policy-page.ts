@@ -61,6 +61,10 @@ const applicationCount = (applications: { site_id: number }[]) =>
   new Set(applications.map((assignment) => assignment.site_id)).size;
 const applicationCountText = (count: number) =>
   `${count} application${count === 1 ? "" : "s"}`;
+const applicationImpactText = (count: number) =>
+  count === 0
+    ? "Affects 0 applications"
+    : `Shared by ${applicationCountText(count)}`;
 // Compare scoped exceptions by their typed scope fields so a reordered key or
 // a normalized empty field still reads as the same exception on save.
 function scopedExceptionFingerprint(list: unknown): string {
@@ -430,19 +434,21 @@ export function makePoliciesPage(c: C) {
         scopedExceptionFingerprint(scopedExceptions) !==
           scopedExceptionFingerprint(p?.spec.managed_signatures?.scoped_exclusions)
       ) {
-        const affected = applicationCountText(applicationCount(assignments));
+        const affected = applicationImpactText(
+          applicationCount(assignments),
+        ).toLowerCase();
         const choice = await chooseDialog({
           title: "Save with Observe first?",
-          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and shared by ${affected}. The changed scoped exception takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block when the exception is verified.</p>`,
+          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and ${affected}. The changed scoped exception takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block when the exception is verified.</p>`,
           choices: [
+            { value: "block", label: "Save in Block mode" },
             {
               value: "observe",
               label: "Save in Observe mode",
               tone: "primary",
             },
-            { value: "block", label: "Save in Block mode" },
           ],
-          initialFocus: 0,
+          initialFocus: 1,
         });
         if (!choice) return;
         if (choice === "observe") {
@@ -648,12 +654,12 @@ export function makePoliciesPage(c: C) {
       case "rollback-policy": {
         if (!p) return true;
         const target = Number(button.dataset.version);
-        const affected = applicationCountText(
+        const affected = applicationImpactText(
           applicationCount(p.applications),
         );
         const choice = await chooseDialog({
           title: `Restore version ${target}`,
-          body: `<p>Restore <strong>${esc(p.spec.name)}</strong> to this version? Protection and rule snapshots change for its current applications; assignments stay as they are.</p><p class="muted">Shared by ${affected}.</p>`,
+          body: `<p>Restore <strong>${esc(p.spec.name)}</strong> to this version? Protection and rule snapshots change for its current applications; assignments stay as they are.</p><p class="muted">${affected}.</p>`,
           choices: [
             { value: "restore", label: "Restore version", tone: "primary" },
           ],

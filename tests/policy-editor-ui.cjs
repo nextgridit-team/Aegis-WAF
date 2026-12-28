@@ -1230,7 +1230,7 @@ const path = require("node:path");
     await section("Application assignments");
     assert.match(
       await form().locator("[data-save-applications]").textContent(),
-      /^Shared by 0 applications$/,
+      /^Affects 0 applications$/,
       "a new policy with no assignments shows zero affected applications",
     );
     await form()
@@ -1305,7 +1305,7 @@ const path = require("node:path");
         .evaluateAll((buttons) =>
           buttons.map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
         ),
-      ["Close dialog", "Cancel", "Save in Observe mode", "Save in Block mode"],
+      ["Close dialog", "Cancel", "Save in Block mode", "Save in Observe mode"],
     );
     assert.equal(
       await page.locator("dialog.confirm-dialog[open]").count(),
@@ -1369,14 +1369,25 @@ const path = require("node:path");
     assert.deepEqual(
       await restoreDialog.evaluate((dialog) => {
         const heading = dialog.querySelector("h2");
+        const body = dialog.querySelector(".confirm-body");
         return {
           styled: dialog.classList.contains("confirm-dialog") && dialog.open,
           labelled: dialog.getAttribute("aria-labelledby") === heading?.id,
+          described: dialog.getAttribute("aria-describedby") === body?.id,
           rounded: getComputedStyle(dialog).borderRadius !== "0px",
+          parentHidden: document
+            .querySelector("#editor")
+            .classList.contains("dialog-behind"),
         };
       }),
-      { styled: true, labelled: true, rounded: true },
-      "the restore dialog is styled and labelled by its heading",
+      {
+        styled: true,
+        labelled: true,
+        described: true,
+        rounded: true,
+        parentHidden: true,
+      },
+      "the restore dialog is styled, described and hides the dialog behind it",
     );
     assert.match(
       await restoreDialog.innerText(),
@@ -1385,7 +1396,9 @@ const path = require("node:path");
     await page.keyboard.press("Escape");
     await restoreDialog.waitFor({ state: "detached" });
     await page.waitForFunction(
-      () => document.activeElement?.dataset?.version === "3",
+      () =>
+        document.activeElement?.dataset?.version === "3" &&
+        !document.querySelector("#editor").classList.contains("dialog-behind"),
     );
     assert.equal(rollbacks.length, 0, "dismissing Restore does not roll back");
     await restoreButton.click();

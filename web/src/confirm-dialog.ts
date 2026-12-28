@@ -16,12 +16,13 @@ export type DialogOptions = {
 
 function dialogMarkup(
   titleID: string,
+  bodyID: string,
   options: DialogOptions,
   choices: string,
 ): string {
   return (
     `<div class="dialog-heading"><div><h2 id="${titleID}">${esc(options.title)}</h2></div><button type="button" class="icon-button" data-confirm-dismiss aria-label="Close dialog">${icon("close")}</button></div>` +
-    `<div class="dialog-body"><div class="confirm-body">${options.body}</div><div class="form-actions"><button type="button" class="secondary" data-confirm-dismiss>${esc(options.cancelLabel || "Cancel")}</button>${choices}</div></div>`
+    `<div class="dialog-body"><div id="${bodyID}" class="confirm-body">${options.body}</div><div class="form-actions"><button type="button" class="secondary" data-confirm-dismiss>${esc(options.cancelLabel || "Cancel")}</button>${choices}</div></div>`
   );
 }
 
@@ -35,23 +36,27 @@ export function chooseDialog(options: DialogOptions): Promise<string | null> {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-dialog";
   const titleID = `confirm-title-${++dialogSequence}`;
+  const bodyID = `confirm-body-${dialogSequence}`;
   dialog.setAttribute("aria-labelledby", titleID);
+  dialog.setAttribute("aria-describedby", bodyID);
   const choices = options.choices
     .map(
       (choice, index) =>
         `<button type="button" class="${choice.tone || "secondary"}" data-confirm-choice="${index}">${esc(choice.label)}</button>`,
     )
     .join("");
-  dialog.innerHTML = dialogMarkup(titleID, options, choices);
+  dialog.innerHTML = dialogMarkup(titleID, bodyID, options, choices);
   const previous =
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
   return new Promise((resolve) => {
     let settled = false;
+    let behind: HTMLDialogElement[] = [];
     const settle = (value: string | null) => {
       if (settled) return;
       settled = true;
+      for (const open of behind) open.classList.remove("dialog-behind");
       dialog.close();
       dialog.remove();
       resolve(value);
@@ -76,6 +81,10 @@ export function chooseDialog(options: DialogOptions): Promise<string | null> {
       settle(null);
     });
     document.body.append(dialog);
+    behind = Array.from(
+      document.querySelectorAll<HTMLDialogElement>("dialog[open]"),
+    ).filter((open) => open !== dialog);
+    for (const open of behind) open.classList.add("dialog-behind");
     dialog.showModal();
     const focus =
       options.initialFocus !== undefined

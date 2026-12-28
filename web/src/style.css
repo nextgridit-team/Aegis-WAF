@@ -1053,6 +1053,7 @@ dialog::backdrop {
   padding: var(--space-5) var(--space-6) var(--space-6);
 }
 .confirm-body {
+  max-width: 58ch;
   font-size: var(--text-sm);
   color: var(--text-secondary);
   line-height: var(--leading-relaxed);
@@ -1065,6 +1066,9 @@ dialog::backdrop {
 }
 .confirm-dialog .form-actions {
   flex-wrap: wrap;
+}
+.dialog-behind {
+  visibility: hidden;
 }
 dialog > #form-message {
   padding: 0 var(--space-6);
@@ -1649,6 +1653,13 @@ input[type="checkbox"] {
   }
   .dialog-body {
     padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+  .confirm-dialog .form-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .confirm-dialog .form-actions button {
+    width: 100%;
   }
   dialog > #form-message {
     padding-left: var(--space-5);
