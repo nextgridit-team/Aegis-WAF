@@ -123,6 +123,9 @@ var levelOneStatements = []string{
 	"foo 1 grant connect sql to login1",
 	"please 2 grant subscribe query notifications to u",
 	"1 grant alter resources to r",
+	"1 grant role to u with admin option, inherit false",
+	"1 grant role to group u",
+	"foo 1 grant all on x to u granted by group root",
 }
 
 // incompleteStatements are statements behind a number that are not complete
