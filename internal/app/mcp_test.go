@@ -105,11 +105,11 @@ func TestAgentIntegration(t *testing.T) {
 
 	skill, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_agent_skill", Arguments: map[string]any{}})
 	if e != nil || skill.IsError {
-		t.Fatalf("skill retrieval %v %+v", e, skill)
+		t.Fatalf("skill retrieval %v %s", e, temporaryToolError(skill))
 	}
 	result, e := mcpCallTool(session, &mcp.CallToolParams{Name: "list_applications", Arguments: map[string]any{}})
 	if e != nil || result.IsError {
-		t.Fatalf("read failed: %v %+v", e, result)
+		t.Fatalf("read failed: %v %s", e, temporaryToolError(result))
 	}
 	result, e = mcpCallTool(session, &mcp.CallToolParams{Name: "activate_rule", Arguments: map[string]any{"id": 1, "input": map[string]any{"action": "block", "ttl_seconds": 60}}})
 	if e == nil && (result == nil || !result.IsError) {
@@ -138,11 +138,11 @@ func TestAgentIntegration(t *testing.T) {
 
 	result, e = mcpCallTool(session, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "POST", "path": "/api/sites", "input": map[string]any{}}})
 	if e != nil || !result.IsError {
-		t.Fatalf("read-only generic mutation %v %+v", e, result)
+		t.Fatalf("read-only generic mutation %v %s", e, temporaryToolError(result))
 	}
 	result, e = mcpCallTool(session, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/policies"}})
 	if e != nil || result.IsError {
-		t.Fatalf("generic read %v %+v", e, result)
+		t.Fatalf("generic read %v %s", e, temporaryToolError(result))
 	}
 	// The contract tool returns the full text unfiltered and one documented
 	// entry when an operation pattern is supplied.
@@ -156,7 +156,7 @@ func TestAgentIntegration(t *testing.T) {
 	}
 	result, e = mcpCallTool(session, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{}})
 	if e != nil || result.IsError {
-		t.Fatalf("contract read %v %+v", e, result)
+		t.Fatalf("contract read %v %s", e, temporaryToolError(result))
 	}
 	full := textContent(result)
 	if !strings.Contains(full, "POST /api/policies/{id}/rollback") {
@@ -164,7 +164,7 @@ func TestAgentIntegration(t *testing.T) {
 	}
 	result, e = mcpCallTool(session, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{"operation": "POST /api/policies/{id}/rollback"}})
 	if e != nil || result.IsError {
-		t.Fatalf("filtered contract %v %+v", e, result)
+		t.Fatalf("filtered contract %v %s", e, temporaryToolError(result))
 	}
 	entry := textContent(result)
 	if !strings.Contains(entry, "required MCP scope: enforce") || !strings.Contains(entry, "target_revision") {
@@ -174,7 +174,7 @@ func TestAgentIntegration(t *testing.T) {
 		t.Fatal("filtered contract did not shrink to the documented entry")
 	}
 	if unknown, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{"operation": "POST /api/not-a-route"}}); e != nil || !unknown.IsError {
-		t.Fatalf("unknown operation accepted %v %+v", e, unknown)
+		t.Fatalf("unknown operation accepted %v %s", e, temporaryToolError(unknown))
 	}
 	keyInput["scopes"] = []string{"read", "evidence", "draft", "enforce", "configuration", "certificates", "agent_admin"}
 	var fullKey struct {
@@ -184,12 +184,12 @@ func TestAgentIntegration(t *testing.T) {
 	fullSession := connect(fullKey.Secret)
 	result, e = mcpCallTool(fullSession, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "POST", "path": "/api/address-objects", "input": map[string]any{"name": "Agent-created subnet", "value": "10.20.30.45/24"}}})
 	if e != nil || result.IsError {
-		t.Fatalf("full management creation %v %+v content=%+v", e, result, result.Content[0].(*mcp.TextContent).Text)
+		t.Fatalf("full management creation %v %s", e, temporaryToolError(result))
 	}
 	for _, path := range []string{"/api/setup", "/api/login", "/api/acme/accounts", "/api/agent-keys", "/api/%61gent-keys", "/mcp", "https://example.com/api/sites"} {
 		result, e = mcpCallTool(fullSession, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "POST", "path": path, "input": map[string]any{}}})
 		if e != nil || !result.IsError {
-			t.Fatalf("forbidden management route %s %v %+v", path, e, result)
+			t.Fatalf("forbidden management route %s %v %s", path, e, temporaryToolError(result))
 		}
 	}
 	// A draft-capable key can create a proposal, but it remains disabled.
@@ -204,7 +204,7 @@ func TestAgentIntegration(t *testing.T) {
 	draftSession := connect(draftKey.Secret)
 	result, e = mcpCallTool(draftSession, &mcp.CallToolParams{Name: "propose_rule", Arguments: map[string]any{"input": rule}})
 	if e != nil || result.IsError {
-		t.Fatalf("proposal failed %v %+v", e, result)
+		t.Fatalf("proposal failed %v %s", e, temporaryToolError(result))
 	}
 	var enabled bool
 	if e = a.db.QueryRow(t.Context(), "SELECT enabled FROM rules ORDER BY id DESC LIMIT 1").Scan(&enabled); e != nil || enabled {
@@ -224,13 +224,13 @@ func TestAgentIntegration(t *testing.T) {
 	activation := map[string]any{"action": "observe", "ttl_seconds": 60}
 	result, e = mcpCallTool(enforceSession, &mcp.CallToolParams{Name: "activate_rule", Arguments: map[string]any{"id": ruleID, "input": activation}})
 	if e != nil || !result.IsError {
-		t.Fatalf("unsimulated activation accepted: %v %+v", e, result)
+		t.Fatalf("unsimulated activation accepted: %v %s", e, temporaryToolError(result))
 	}
 	simulate := func(path string, input map[string]any) string {
 		t.Helper()
 		result, err := mcpCallTool(enforceSession, &mcp.CallToolParams{Name: "simulate_rule_impact", Arguments: map[string]any{"method": "POST", "path": path, "input": input, "test_payloads": []any{map[string]any{"host": "agent.test", "path": "/.env", "expected": "allow"}}}})
 		if err != nil || result.IsError {
-			t.Fatalf("simulation: %v %+v", err, result)
+			t.Fatalf("simulation: %v %s", err, temporaryToolError(result))
 		}
 		var summary simulationSummary
 		if err = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &summary); err != nil || summary.ID == "" {
@@ -241,12 +241,12 @@ func TestAgentIntegration(t *testing.T) {
 	receipt := simulate(fmt.Sprintf("/api/rules/%d/activate", ruleID), activation)
 	result, e = mcpCallTool(enforceSession, &mcp.CallToolParams{Name: "activate_rule", Arguments: map[string]any{"id": ruleID, "input": activation, "simulation_id": receipt}})
 	if e != nil || result.IsError {
-		t.Fatalf("activation %v %+v", e, result)
+		t.Fatalf("activation %v %s", e, temporaryToolError(result))
 	}
 	receipt = simulate(fmt.Sprintf("/api/rules/%d/disable", ruleID), map[string]any{})
 	result, e = mcpCallTool(enforceSession, &mcp.CallToolParams{Name: "disable_rule", Arguments: map[string]any{"id": ruleID, "simulation_id": receipt}})
 	if e != nil || result.IsError {
-		t.Fatalf("disable %v %+v", e, result)
+		t.Fatalf("disable %v %s", e, temporaryToolError(result))
 	}
 	var calls int
 	if e = a.db.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE actor LIKE 'agent-key:%' AND action='agent.tool_called'").Scan(&calls); e != nil || calls < 4 {

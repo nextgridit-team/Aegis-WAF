@@ -198,6 +198,47 @@ func TestSnapshotCacheResolvesLinkedPathSpellings(t *testing.T) {
 	}
 }
 
+func TestSnapshotCacheComparesFileIdentity(t *testing.T) {
+	clearStartupEnv(t)
+	dir := t.TempDir()
+	secrets := t.TempDir()
+	secretPath := filepath.Join(secrets, configEncryptionKeyFile)
+	if e := os.WriteFile(secretPath, []byte(base64Key(t, 5)+"\n"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	alias := filepath.Join(dir, configEncryptionKeyFile)
+	if e := os.Link(secretPath, alias); e != nil {
+		t.Skipf("filesystem does not support links between files: %v", e)
+	}
+	t.Setenv("DATABASE_URL", "postgres://u:***@db.example.com:5432/aegis?sslmode=disable")
+	t.Setenv("BOOTSTRAP_SECRET", strings.Repeat("b", 40))
+	// The cache path and the configuration directory name one file through
+	// two spellings that no path resolution joins.
+	t.Setenv("SNAPSHOT_CACHE_FILE", alias)
+	if _, e := loadConfig(secrets); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("second spelling of the configuration key file accepted: %v", e)
+	}
+	// The same holds when a *_FILE setting names the file on either side of
+	// the comparison.
+	t.Setenv("ENCRYPTION_KEY_FILE", alias)
+	t.Setenv("SNAPSHOT_CACHE_FILE", secretPath)
+	if _, e := loadConfig(""); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("second spelling of a *_FILE setting accepted: %v", e)
+	}
+	t.Setenv("ENCRYPTION_KEY_FILE", secretPath)
+	t.Setenv("SNAPSHOT_CACHE_FILE", secretPath)
+	if _, e := loadConfig(""); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("direct spelling of a *_FILE setting accepted: %v", e)
+	}
+	// A different file name in the same directory keeps working, on a first
+	// start and beside an existing linked file.
+	t.Setenv("ENCRYPTION_KEY_FILE", "")
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(dir, "snapshot.bin"))
+	if _, e := loadConfig(secrets); e != nil {
+		t.Fatalf("cache beside a second spelling refused: %v", e)
+	}
+}
+
 func TestLoadConfigOperatorValuesWinOverConfigFiles(t *testing.T) {
 	clearStartupEnv(t)
 	dir := t.TempDir()

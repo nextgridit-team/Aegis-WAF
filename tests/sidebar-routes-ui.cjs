@@ -62,6 +62,19 @@ const fixtures = {
   "/api/acme/accounts": [],
   "/api/acme/jobs": [],
   "/api/dns/credentials": [],
+  "/api/cloudflare": {
+    configured: false,
+    account_id: "",
+    account_name: "",
+    token_status: "",
+    token_expires_on: null,
+    verified_at: null,
+    revision: 0,
+    application_ids: [],
+    applications: [],
+    required_permissions: [],
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  },
   "/api/address-objects": [],
   "/api/address-groups": [],
   "/api/geolocation/local": { public_ip: "", country: "", region: "" },
@@ -142,7 +155,13 @@ const fixtures = {
 // The design document's information-architecture groups.
 const groups = [
   { label: "Overview", pages: [["dashboard", "Dashboard"]] },
-  { label: "Applications", pages: [["applications", "Applications"]] },
+  {
+    label: "Applications",
+    pages: [
+      ["applications", "Applications"],
+      ["cloudflare", "Cloudflare"],
+    ],
+  },
   {
     label: "Investigate",
     pages: [
@@ -276,6 +295,11 @@ const groupCurrentValue = (group, id) =>
       await page
         .getByRole("heading", { name: firstLabel, exact: true })
         .waitFor();
+      await page.waitForFunction(
+        () =>
+          !document.querySelector("#view .loading") &&
+          document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+      );
       for (const [id, label] of group.pages) {
         if (id !== firstId) {
           await groupTabs()
@@ -284,6 +308,11 @@ const groupCurrentValue = (group, id) =>
           await page
             .getByRole("heading", { name: label, exact: true })
             .waitFor();
+          await page.waitForFunction(
+            () =>
+              !document.querySelector("#view .loading") &&
+              document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+          );
         }
         assert.equal(
           await page.evaluate(() => location.hash),
@@ -360,6 +389,7 @@ const groupCurrentValue = (group, id) =>
       ["#live-map", "Live traffic"],
       ["#dashboard", "Dashboard"],
       ["#applications", "Applications"],
+      ["#cloudflare", "Cloudflare"],
       ["#application-access", "Application access"],
       ["#certificates", "Certificates"],
       ["#authorities", "Certificate authorities"],

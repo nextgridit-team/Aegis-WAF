@@ -10,6 +10,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `DELETE /api/address-objects/{id}` | configuration |
 | `DELETE /api/agent-keys/{id}` | agent_admin |
 | `DELETE /api/ai/provider` | configuration |
+| `DELETE /api/cloudflare` | configuration |
 | `DELETE /api/alert-rules/{id}` | configuration |
 | `DELETE /api/application-sessions/{id}` | enforce |
 | `DELETE /api/certificates/{id}` | certificates |
@@ -33,6 +34,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/agent-access` | agent_admin |
 | `GET /api/agent-keys` | agent_admin |
 | `GET /api/ai/provider` | read |
+| `GET /api/cloudflare` | read |
 | `GET /api/alert-deliveries` | read |
 | `GET /api/alert-rules` | read |
 | `GET /api/alert-setup` | read |
@@ -101,6 +103,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/address-groups` | configuration |
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
+| `POST /api/cloudflare/test` | configuration |
 | `POST /api/alert-rules` | configuration |
 | `POST /api/alert-setup/certificate-rules` | configuration |
 | `POST /api/alert-setup/certificate-rules/dismiss` | configuration |
@@ -157,6 +160,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/address-objects/{id}` | configuration |
 | `PUT /api/agent-access` | agent_admin |
 | `PUT /api/ai/provider` | configuration |
+| `PUT /api/cloudflare` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |
 | `PUT /api/application-declarations/{id}` | enforce |

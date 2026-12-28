@@ -1,4 +1,5 @@
 import { esc } from "./ui";
+import { inlineCopy, logFailure } from "./failure";
 export type UpstreamTLS = {
   server_name?: string;
   trusted_certificates_pem?: string;
@@ -192,11 +193,12 @@ export function bindUpstreamCheck(
       }
       updateTrust();
     } catch (error) {
+      logFailure("Upstream test", error);
       if (form.isConnected && requestGeneration === generation) {
-        status.textContent =
-          error instanceof Error
-            ? error.message
-            : "Upstream test failed. Try again.";
+        status.textContent = inlineCopy(
+          error,
+          "Upstream test failed. Try again.",
+        );
         status.className = "error-text";
       }
     } finally {

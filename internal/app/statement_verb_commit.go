@@ -16,6 +16,10 @@ func commitComplete(tokens []stmtToken) bool {
 	case "and":
 		next, ok := commitChainEnd(tokens, 1)
 		return ok && commitTailEnd(tokens, next)
+	case "release":
+		return statementEnds(tokens, 2, nil, false)
+	case "no":
+		return hasWordAt(tokens, 2, "release") && statementEnds(tokens, 3, nil, false)
 	}
 	return false
 }

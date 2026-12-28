@@ -17,8 +17,10 @@ const formatSpecifierRunRule = 600201
 // reads: runs of read conversions, a write conversion behind them, widths,
 // precisions, flags, positional indexes and length modifiers, argument-
 // supplied widths and precisions, the locale flags and conversion and
-// length characters of the wider C-family printf grammars, and a run that
-// reaches the rule percent-encoded and decodes to the spelling as written.
+// length characters of the wider C-family printf grammars, the
+// wide-character and historic-alias conversion characters of further
+// C-family printf implementations, and a run that reaches the rule
+// percent-encoded and decodes to the spelling as written.
 var formatSpecifierRunAttacks = []string{
 	"note: %n%n%n overflow",
 	"%x%x%x%x%x%x%n",
@@ -45,6 +47,14 @@ var formatSpecifierRunAttacks = []string{
 	"%1$5d%2$5d",
 	"%1$.3d%2$.2d",
 	"%I64d%I64d%n",
+	"%C%C%C",
+	"%S%S%S",
+	"%lC%lC",
+	"%.2S%.2D",
+	"%D%D%D",
+	"%O%O%O",
+	"%U%U%U",
+	"%253a%lC",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -77,6 +87,7 @@ var formatSpecifierRunOrdinaryText = []string{
 	"Roughly 5% below and 10% above target.",
 	"margin: 20% q/q and 30% y/y",
 	"10% d'énergie en plus",
+	"a 5%Cost cut and a 3%Surplus after",
 }
 
 // formatSpecifierRunNestedEncodedText is URL text one percent-encoding
@@ -221,11 +232,12 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 		}
 	}
 	// A conversion or length character of the wider C-family grammars keeps
-	// the same limit when digits lead the specifier: those bytes are
-	// percent-escape text with a letter behind it, so the member carries no
-	// weight in any placement, including the one that hands the value over
-	// with the outer layer still closed.
-	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B"} {
+	// the same limit when digits lead the specifier — a width, or the digits
+	// of a positional index: those bytes are percent-escape text with a
+	// letter behind it, so the member carries no weight in any placement,
+	// including the one that hands the value over with the outer layer still
+	// closed.
+	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%3C%3C", "%5D%5D", "%5S%5S", "%1$C%1$C", "%12$U%12$U"} {
 		for _, request := range formatSpecifierRunRequests(t, value) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
