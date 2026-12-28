@@ -31,7 +31,7 @@ function sparkline(values: number[], tone: string): string {
   const bars = list
     .map((value, index) =>
       value
-        ? `<rect x="${index * 2}" y="${28 - (26 * value) / max}" width="1.5" height="${(26 * value) / max}" fill="var(--${tone === "attack" ? "danger" : "muted"})"/>`
+        ? `<rect x="${index * 2}" y="${28 - (26 * value) / max}" width="1.5" height="${(26 * value) / max}" fill="var(--${tone === "attack" ? "danger" : "text-muted"})"/>`
         : "",
     )
     .join("");
@@ -166,7 +166,7 @@ export function mountLiveReach(container: HTMLElement, options: ReachOptions) {
         context.globalAlpha = 1;
         context.fillStyle =
           dot.result === "observed"
-            ? ink("--warn")
+            ? ink("--warning")
             : dot.lan
               ? ink("--lan")
               : ink("--accent");
