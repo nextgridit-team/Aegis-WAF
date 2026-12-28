@@ -73,6 +73,14 @@ import {
   type Protection,
 } from "./dashboard";
 import { themeControl, toggleTheme } from "./theme";
+import {
+  closeSidebarMenu,
+  groupTabsMarkup,
+  locationMarkup,
+  pageLabel,
+  sidebarMarkup,
+  toggleSidebarMenu,
+} from "./navigation";
 import { makePolicyUI } from "./policies";
 export {};
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -255,23 +263,8 @@ function currentPage() {
   );
 }
 function shell() {
-  const nav = [
-    ["dashboard", "dashboard", "Dashboard"],
-    ["applications", "layers", "Applications"],
-    ["application-access", "lock", "Application access"],
-    ["certificates", "certificate", "Certificates"],
-    ["address-objects", "pin", "Address objects"],
-    ["rules", "list", "Rules"],
-    ["policies", "book", "Policies"],
-    ["ai", "agent", "Agent access"],
-    ["proposals", "check", "Proposals"],
-    ["traffic", "activity", "Traffic"],
-    ["activity", "history", "Activity"],
-    ["alerts", "bell", "Alerts"],
-    ["system", "settings", "System"],
-    ["account", "user", "Account"],
-  ];
-  root.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">${nav.map(([id, i, label]) => `<a href="#${id}" ${page === id || (id === "rules" && (page === "rule-feeds" || page === "signature-sets")) ? 'aria-current="page"' : ""}>${icon(i)}<span>${label}</span>${id === "certificates" && state.certs.length ? `<span class="nav-count" aria-hidden="true">${state.certs.length}</span>` : ""}</a>`).join("")}<div class="nav-divider"></div><a href="#authorities" ${page === "authorities" ? 'aria-current="page"' : ""}>${icon("building")}<span>Certificate authorities</span></a></nav><div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><div class="workspace"><header class="topbar"><span>Workspace <span class="breadcrumb">/</span> <strong>${{ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", proposals: "Proposals", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" }[page]}</strong></span><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div><div id="view"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span><span>Certificate management & reverse proxy</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sidebar"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a>${sidebarMarkup(page, state.certs.length)}<div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><button type="button" class="sidebar-scrim" data-action="close-menu" aria-hidden="true" tabindex="-1"></button><div class="workspace"><header class="topbar"><div class="topbar-lead"><button type="button" class="icon-button menu-button" data-action="toggle-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" title="Open menu">${icon("menu")}</button>${locationMarkup(page)}</div><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div>${groupTabsMarkup(page)}<div id="view"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  closeSidebarMenu();
   document.getElementById("editor")!.addEventListener("close", () => {
     if (returnFocus?.isConnected) returnFocus.focus();
   });
@@ -334,7 +327,7 @@ async function render() {
   const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
-  document.title = `${({ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", proposals: "Proposals", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" } as Record<string, string>)[page]} · Aegis WAF`;
+  document.title = `${pageLabel(page)} · Aegis WAF`;
   if (page === "dashboard")
     await dashboardUI.mount(
       view,
@@ -692,6 +685,7 @@ async function protectionFix(
   formHandler("protection-fix-form", apply);
 }
 root.addEventListener("click", async (e) => {
+  if ((e.target as HTMLElement).closest("a")) closeSidebarMenu();
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
     "button[data-action]",
   );
@@ -722,6 +716,12 @@ root.addEventListener("click", async (e) => {
         break;
       case "toggle-theme":
         toggleTheme();
+        break;
+      case "toggle-menu":
+        toggleSidebarMenu();
+        break;
+      case "close-menu":
+        closeSidebarMenu();
         break;
       case "new-dns":
         dnsCredentialForm();
@@ -991,6 +991,9 @@ const dashboardUI = makeDashboardUI({
 window.addEventListener("hashchange", () => {
   if (username) void refresh();
 });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSidebarMenu();
+});
 setInterval(() => void poll(), 4000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void poll();
@@ -1022,7 +1025,7 @@ async function start() {
     document.title = setup.setup_required
       ? "Set up your gateway · Aegis WAF"
       : "Sign in · Aegis WAF";
-    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Certificate management & reverse proxy</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small><small>A new installation starts with one cautious alert rule; without a destination, alerts only appear in the inbox and nobody is notified.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
+    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Application gateway</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small><small>A new installation starts with one cautious alert rule; without a destination, alerts only appear in the inbox and nobody is notified.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
     formHandler("auth-form", async (f) => {
       if (setup.setup_required) {
         f.set("secret", String(f.get("secret") || "").trim());
