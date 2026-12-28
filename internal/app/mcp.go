@@ -378,7 +378,7 @@ func (a *App) authorizeAgent(w http.ResponseWriter, r *http.Request) (agentPrinc
 		if ae.status == 401 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="aegis-mcp"`)
 		}
-		respond(w, ae.status, map[string]string{"error": ae.message})
+		respondOperatorError(w, ae.status, ae.message)
 	} else {
 		respond(w, 503, map[string]string{"error": "agent authorization unavailable"})
 	}
