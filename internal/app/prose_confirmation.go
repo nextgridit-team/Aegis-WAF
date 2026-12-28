@@ -187,7 +187,15 @@ type waiverModes struct {
 	decoded bool
 	// structured: also lists and Boolean searches (#232); only with prose.
 	structured bool
-	graphql    bool
+	// graphql: the grammar-weight waiver of GraphQL confirmation (#166),
+	// on the setting alone.
+	graphql bool
+	// graphqlLiterals: the GraphQL documents are read for the literal pass
+	// whatever the graphql_confirmation setting decided about the waiver,
+	// because a document's escapes are decoded by no other pass; the read
+	// runs whenever the runtime carries the inbound blocking evaluation
+	// the literal pass hangs from.
+	graphqlLiterals bool
 	// body is the request body as inspected, for the operator check (#276).
 	body []byte
 	// files is the rule set in use, for the list of 930120 (#371).
@@ -457,9 +465,10 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
-// is set (issue #166; read for every request the policy enables the
-// confirmation on, and returned for the literal pass, which inspects the
-// literals of every document whether or not weight was waived), HTML-tag
+// is set (issue #166; the documents are read for every request the literal
+// pass runs on, whatever the setting decided about the waiver, and
+// returned for that pass, which inspects the literals of every document
+// with or without a waiver), HTML-tag
 // weight on inert markup when markup
 // confirmation is set (issue #231), 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
@@ -477,7 +486,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	// threshold was reached and weight waived, so the parse happens exactly
 	// once per request, here.
 	var confirmed map[string]*graphqlDocument
-	if modes.graphql {
+	if modes.graphqlLiterals {
 		outcome.documents, confirmed = graphqlArguments(tx)
 	}
 	for _, match := range tx.MatchedRules() {
@@ -521,7 +530,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		template:       waiverFamily{seen: map[int]bool{}},
 		templates:      templateArguments{},
 	}
-	if modes.graphql {
+	if modes.graphqlLiterals {
 		ctx.documents = confirmed
 	}
 	ctx.scan(tx, state)
