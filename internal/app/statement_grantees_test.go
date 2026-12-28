@@ -43,6 +43,16 @@ var granteeStatements = []string{
 	"grant all on *.* to u identified with pam by 'pw'",
 	"grant all on *.* to u identified via pam using password('pw')",
 	"grant all on *.* to u identified via unix_socket or pam",
+	"grant all on x to u require ssl",
+	"grant all on x to u require none",
+	"grant all on x to u require x509 issuer 'cn'",
+	"grant all on x to u require cipher 'a' and subject 'b'",
+	"grant all on x to u granted by root",
+	"grant all on x to u with grant option granted by root",
+	"grant role to u with inherit true",
+	"grant role to u with set false",
+	"grant role to u with admin true",
+	"grant role to u with inherit option",
 }
 
 // granteeSentences are ordinary sentences with the same words that keep their
@@ -67,6 +77,9 @@ var granteeSentences = []string{
 	"grant application access to volunteers as of this morning",
 	"grant property access to tenants as of the first of the month",
 	"grant query access to analysts as approved by the board",
+	"grant data access to analysts granted by the committee",
+	"grant data access to analysts, require a review first",
+	"grant script access to writers with sincere thanks",
 }
 
 // TestGranteeStatementsComplete: a GRANT statement with a comma-separated

@@ -28,7 +28,10 @@ export const navGroups: NavGroup[] = [
     id: "applications",
     label: "Applications",
     icon: "layers",
-    pages: [{ id: "applications", label: "Applications", icon: "layers" }],
+    pages: [
+      { id: "applications", label: "Applications", icon: "layers" },
+      { id: "cloudflare", label: "Cloudflare", icon: "cloud" },
+    ],
   },
   {
     id: "investigate",

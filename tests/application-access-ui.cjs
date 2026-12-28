@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "application-access"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
