@@ -218,7 +218,8 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
-.table-wrap:focus-visible {
+.table-wrap:focus-visible,
+.page-heading h1:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--space-1);
 }
@@ -2050,6 +2051,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
  .policy-editor-nav { display:flex;overflow-x:auto;top:74px;z-index:11;background:var(--surface);padding:var(--space-2) 0;border-bottom:1px solid var(--line); }
  .policy-editor-nav button { flex:0 0 auto;width:auto;padding:var(--space-3) var(--space-3);border-left:0;border-bottom:2px solid transparent; }
  .policy-editor-nav button[aria-current="true"] { border-left:0;border-bottom-color:var(--accent); }
+ .policy-editor-nav::after { content:"";position:sticky;right:0;flex:0 0 var(--space-6);align-self:stretch;background:linear-gradient(to right,transparent,var(--surface));pointer-events:none; }
  .policy-editor-section { scroll-margin-top:148px; }
 }
 @media(max-width:540px) {
@@ -2066,6 +2068,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
  .policy-editor-nav { display:flex;overflow-x:auto;top:var(--space-2);z-index:11;background:var(--surface);padding:var(--space-2) 0;border-bottom:1px solid var(--line); }
  .policy-editor-nav button { flex:0 0 auto;width:auto;padding:var(--space-3) var(--space-3);border-left:0;border-bottom:2px solid transparent; }
  .policy-editor-nav button[aria-current="true"] { border-left:0;border-bottom-color:var(--accent); }
+ .policy-editor-nav::after { content:"";position:sticky;right:0;flex:0 0 var(--space-6);align-self:stretch;background:linear-gradient(to right,transparent,var(--surface));pointer-events:none; }
  .policy-editor-section { scroll-margin-top:148px; }
 }
 @container (max-width: 540px) {
@@ -2101,6 +2104,8 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 #policy-form .policy-editor-nav { min-width:0;max-width:100%; }
 #policy-form .policy-editor-content { overflow-wrap:anywhere; }
 #policy-form input,#policy-form textarea,#policy-form select { min-width:0;max-width:100%; }
+/* A select narrower than its value ends with an ellipsis; the open list still shows full option text. */
+#policy-form select { text-overflow:ellipsis; }
 /* Contextual help preserves native form labels and never changes control values. */
 .context-help-field-host,.context-help-disclosure-host,.context-help-legend-host { position:relative;min-width:0; }
 .context-help-caption { display:block;padding-right:var(--space-6); }

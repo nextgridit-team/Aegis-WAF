@@ -377,6 +377,14 @@ const assert = require("node:assert/strict"),
       "#requests/11",
       "reloading keeps the request address",
     );
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "solid",
+      "the request heading takes the token focus ring, not the user-agent default",
+    );
     await page.goBack();
     await page.waitForFunction(() => location.hash.startsWith("#activity?"));
     await page
