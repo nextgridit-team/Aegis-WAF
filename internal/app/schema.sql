@@ -859,6 +859,7 @@ BEGIN
   END IF;
 END $$;
 INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+
 -- Version 63: field-declaration learning review decisions (#326, stage 3).
 -- One row per proposed declaration an operator or agent accepted, edited or
 -- rejected, recording the proposed declaration, the declaration written (nil
@@ -879,7 +880,22 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
 INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
 
--- Version 64: per-socket WebSocket close summaries (#900): duration, message
+-- Version 64: self-signed management TLS certificate for MANAGEMENT_TLS=auto
+-- (#912). One row holds the public chain and the sealed private key so the
+-- certificate survives restarts, is shared by replicas and is renewed before
+-- it expires.
+CREATE TABLE IF NOT EXISTS management_auto_certificate(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  chain_pem text NOT NULL,
+  key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
+-- Version 65: per-socket WebSocket close summaries (#900): duration, message
 -- and byte counts and the close reason, with no message content.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
-INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
