@@ -34,14 +34,14 @@ func hostname(h string) (string, error) {
 }
 func domains(in []string) ([]string, error) {
 	if len(in) == 0 || len(in) > 100 {
-		return nil, errors.New("provide 1–100 hostnames")
+		return nil, refused("provide 1–100 hostnames", refusalProblem{Code: codeInvalidValue, Field: "hostnames", Received: len(in), Limit: rangeLimit(1, 100), Hint: "provide between 1 and 100 hostnames"})
 	}
 	out := []string{}
 	seen := map[string]bool{}
-	for _, h := range in {
+	for n, h := range in {
 		v, e := hostname(h)
 		if e != nil {
-			return nil, e
+			return nil, refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("hostnames[%d]", n), Received: h, Hint: e.Error()})
 		}
 		if !seen[v] {
 			out = append(out, v)
@@ -53,7 +53,7 @@ func domains(in []string) ([]string, error) {
 func validateUpstream(raw string) error {
 	u, e := url.Parse(raw)
 	if e != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return errors.New("upstream must be an http(s) URL without credentials, query or fragment")
+		return refused("upstream must be an http(s) URL without credentials, query or fragment", refusalProblem{Code: codeInvalidValue, Field: "upstream", Received: raw, Hint: "use an http(s)://host:port URL without credentials, query or fragment"})
 	}
 	return nil
 }

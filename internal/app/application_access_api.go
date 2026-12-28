@@ -17,7 +17,7 @@ func readIdentityProvider(ctx context.Context, q rowQuerier, id int64) (storedId
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT settings,revision,secret_cipher,key_id FROM identity_providers WHERE id=$1", id).Scan(&raw, &p.Revision, &p.Cipher, &p.KeyID)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return p, apiError{404, "identity provider not found"}
+		return p, refusedAt(404, "identity provider not found", refusalProblem{Code: codeNotFound, Field: "provider_id", Received: id, Hint: "list identity providers to find a current provider id"})
 	}
 	if e != nil {
 		return p, e
@@ -31,7 +31,7 @@ func readApplicationAccess(ctx context.Context, q rowQuerier, id int64) (applica
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT a.settings,coalesce(a.revision,0) FROM sites s LEFT JOIN application_access a ON a.site_id=s.id WHERE s.id=$1", id).Scan(&raw, &out.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return out, apiError{404, "application not found"}
+		return out, refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 	}
 	if e != nil {
 		return out, e
@@ -169,7 +169,7 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 			return err
 		}
 		if old.Revision != input.Revision {
-			return apiError{409, "application access changed; reload before saving"}
+			return refusedAt(409, "application access changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("application access is at revision %d; reload it and retry with that revision", old.Revision)})
 		}
 		if settings.ProviderID != 0 {
 			p, err := readIdentityProvider(ctx, tx, settings.ProviderID)
@@ -177,12 +177,12 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				return err
 			}
 			if settings.Enabled && !p.Settings.Enabled {
-				return invalid("enable the identity provider before assigning required access")
+				return refused("enable the identity provider before assigning required access", refusalProblem{Code: codeConflict, Field: "provider_id", Received: settings.ProviderID, Hint: "enable the identity provider or choose another one"})
 			}
 			if p.Settings.Type == "ldap" {
 				for _, g := range settings.AllowedGroups {
 					if !validGroupDN(g) {
-						return invalid("LDAP allowed_groups must use group distinguished names")
+						return refused("LDAP allowed_groups must use group distinguished names", refusalProblem{Code: codeInvalidValue, Field: "allowed_groups", Received: g, Hint: "list LDAP groups as group distinguished names"})
 					}
 				}
 			}
@@ -200,7 +200,7 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				}
 			}
 			if !matched {
-				return invalid("public_origin must match one of this application's hostnames")
+				return refused("public_origin must match one of this application's hostnames", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: settings.PublicOrigin, Hint: "use the HTTPS origin of one of this application's hostnames"})
 			}
 		}
 		raw, _ := json.Marshal(settings)

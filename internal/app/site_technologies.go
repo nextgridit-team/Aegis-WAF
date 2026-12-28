@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -18,17 +19,17 @@ const (
 // empty, non-nil slice so callers always serialize [].
 func normalizeTechnologyLabels(values []string) ([]string, error) {
 	if len(values) > maxTechnologyLabels {
-		return nil, invalid("at most 16 technologies")
+		return nil, refused("at most 16 technologies", refusalProblem{Code: codeTooMany, Field: "technologies", Received: len(values), Limit: maxLimit(maxTechnologyLabels, "labels"), Hint: "list at most 16 technologies"})
 	}
 	out := []string{}
 	seen := map[string]bool{}
-	for _, value := range values {
+	for n, value := range values {
 		value = strings.TrimSpace(value)
 		if len(value) < 1 || len(value) > maxTechnologyLabelBytes {
-			return nil, invalid("technology labels must be 1-64 bytes")
+			return nil, refused("technology labels must be 1-64 bytes", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("technologies[%d]", n), Received: value, Limit: rangeLimit(1, maxTechnologyLabelBytes), Hint: "use technology labels of 1-64 bytes"})
 		}
 		if seen[value] {
-			return nil, invalid("select each technology only once")
+			return nil, refused("select each technology only once", refusalProblem{Code: codeDuplicate, Field: fmt.Sprintf("technologies[%d]", n), Received: value, Hint: "list each technology label once"})
 		}
 		seen[value] = true
 		out = append(out, value)

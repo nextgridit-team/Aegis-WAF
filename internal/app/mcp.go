@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,15 +78,54 @@ func validateAgentAddresses(ctx context.Context, tx pgx.Tx) error {
 		if e = json.Unmarshal(raw, &s); e != nil {
 			return e
 		}
-		values, e := catalog.expand(s)
+		values, e := catalog.expand(s, "allowed_addresses")
 		if e != nil {
-			return apiError{409, "address entry is used by an active agent key; update or revoke the key first"}
+			problem := refusalProblem{Code: codeConflict, Field: "allowed_addresses", Hint: "update or revoke the active agent key that selects this address entry, or keep the address entry"}
+			if missing := missingAgentAddressIDs(catalog, s); len(missing) > 0 {
+				problem.Received = missing
+			} else {
+				problem.Received = len(s.ObjectIDs) + len(s.GroupIDs)
+			}
+			return refusedAt(409, "address entry is used by an active agent key; update or revoke the key first", problem)
 		}
 		if len(values) == 0 || len(values) > 128 {
-			return invalid("agent keys require 1–128 expanded addresses")
+			return refused("agent keys require 1–128 expanded addresses", refusalProblem{Code: codeInvalidValue, Field: "allowed_addresses", Received: len(values), Limit: rangeLimit(1, 128), Hint: "select address objects or groups that expand to 1–128 entries in each active agent key"})
 		}
 	}
 	return rows.Err()
+}
+
+// missingAgentAddressIDs names the address objects and groups an active agent
+// key selects that the catalog no longer holds, so a refused address change can
+// point at the entries the key depends on.
+func missingAgentAddressIDs(catalog addressCatalog, s addressSelection) []int64 {
+	seen := map[int64]bool{}
+	missing := []int64{}
+	add := func(id int64) {
+		if !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	for _, id := range s.ObjectIDs {
+		if _, ok := catalog.objects[id]; !ok {
+			add(id)
+		}
+	}
+	for _, id := range s.GroupIDs {
+		members, ok := catalog.groups[id]
+		if !ok {
+			add(id)
+			continue
+		}
+		for _, member := range members {
+			if _, ok := catalog.objects[member]; !ok {
+				add(member)
+			}
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i] < missing[j] })
+	return missing
 }
 func agentAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/agent-access/skill", a.wrap(true, a.downloadAgentSkill))
@@ -295,7 +335,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	values, e := catalog.expand(selection)
+	values, e := catalog.expand(selection, "allowed_addresses")
 	if e != nil {
 		return p, e
 	}
@@ -419,6 +459,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			if !ok || current.ID != principal.ID || !current.has(t.scope) {
 				return agentError("permission denied"), nil
 			}
+			acceptedArgs := propertyNames(props)
+			decoderArgs := stringSet(append(append([]string{}, acceptedArgs...), "id", "input", "simulation_id", "include_policy_snapshot"))
+			if unknown := unknownObjectFields(req.Params.Arguments, decoderArgs); len(unknown) > 0 {
+				problems := unknownFieldProblems(unknown, acceptedArgs, schemaProperties(spec.schema))
+				return agentRefusalResult(newRefusal("invalid tool arguments: "+unknownFieldMessage(unknown), problems...)), nil
+			}
 			var args struct {
 				SimulationID          string          `json:"simulation_id,omitempty"`
 				ID                    int64           `json:"id"`
@@ -428,13 +474,13 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 			decoder.DisallowUnknownFields()
 			if e := decoder.Decode(&args); e != nil {
-				return agentError("invalid tool arguments: " + decodeFailure(e)), nil
+				return agentRefusalResult(newRefusal("invalid tool arguments: "+decodeFailure(e), decodeProblem(e))), nil
 			}
 			if t.needsID && args.ID < 1 {
-				return agentError("provide a positive id"), nil
+				return agentRefusalResult(newRefusal("provide a positive id", refusalProblem{Code: codeOutOfRange, Field: "id", Received: args.ID, Limit: rangeLimit(1, 1<<62), Hint: "pass the numeric id of the object"})), nil
 			}
 			if t.body && !agentInputAccepted(args.Input, spec) {
-				return agentError("provide an input object"), nil
+				return agentRefusalResult(newRefusal("provide an input object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass the tool's input as a JSON object matching its input schema"})), nil
 			}
 			payload := args.Input
 			if len(payload) == 0 {
@@ -445,7 +491,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			// the scope and refusing out-of-scope targets.
 			payload, scopeQuery, e := a.agentToolBoundary(ctx, current, t.name, args.ID, payload)
 			if e != nil {
-				return agentError(e.Error()), nil
+				return agentRefusalError(e), nil
 			}
 			path, pattern := "/api", ""
 			switch t.name {
@@ -468,31 +514,31 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			case "list_applications":
 				query, err := listApplicationsQuery(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = listReadPath(t.name) + query
 			case "list_policies", "list_rules":
 				query, err := listDetailQuery(t.name, payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = listReadPath(t.name) + query
 			case "list_access_logs":
 				query, err := accessLogQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/access-logs" + query
 			case "get_attack_summary":
 				query, err := liveSummaryQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/live-traffic/summary" + query
 			case "get_changes":
 				query, err := changesQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/changes" + query
 			case "get_request_details":
@@ -505,7 +551,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)
 				if err != nil {
-					return agentError("invalid operation candidate"), nil
+					return agentRefusalError(err), nil
 				}
 				ctx = context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: current, Pattern: pattern, Scope: t.scope, SimulationID: args.SimulationID, CandidateHash: candidate})
 			}
@@ -523,11 +569,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				return agentError("audit store unavailable"), nil
 			}
 			if e := t.endpoint(output, r, actor); e != nil {
-				var ae apiError
-				if errors.As(e, &ae) {
-					return agentError(ae.message), nil
-				}
-				return agentError("operation failed; database unavailable or configuration invalid"), nil
+				return agentFailure(e, "operation failed; database unavailable or configuration invalid"), nil
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: output.String()}}}, nil
 		})

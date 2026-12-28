@@ -82,13 +82,13 @@ func parseContractDocument(raw any) ([]byte, []contractEndpoint, error) {
 	}
 	stored, e := json.Marshal(document)
 	if e != nil {
-		return nil, nil, invalid("the document must contain only JSON-compatible values")
+		return nil, nil, contractDocumentRefusal("the document must contain only JSON-compatible values")
 	}
 	if len(stored) > contractMaxStoredBytes {
-		return nil, nil, invalid(fmt.Sprintf("the document is too large to store (limit %d bytes)", contractMaxStoredBytes))
+		return nil, nil, contractDocumentRefusal(fmt.Sprintf("the document is too large to store (limit %d bytes)", contractMaxStoredBytes))
 	}
 	if bytes.Contains(stored, []byte(`\u0000`)) {
-		return nil, nil, invalid("the document must not contain NUL bytes")
+		return nil, nil, contractDocumentRefusal("the document must not contain NUL bytes")
 	}
 	resolver := &contractRefResolver{root: document}
 	endpoints, e := contractInventory(resolver, paths)
@@ -103,24 +103,24 @@ func parseContractDocument(raw any) ([]byte, []contractEndpoint, error) {
 func contractDocumentObject(raw any) (map[string]any, error) {
 	switch v := raw.(type) {
 	case nil:
-		return nil, invalid("document is required")
+		return nil, contractDocumentRefusal("document is required")
 	case string:
 		if e := contractRejectYAMLAliases(v); e != nil {
 			return nil, e
 		}
 		var parsed any
 		if e := yaml.Unmarshal([]byte(v), &parsed); e != nil {
-			return nil, invalid("document is not valid YAML")
+			return nil, contractDocumentRefusal("document is not valid YAML")
 		}
 		m, ok := parsed.(map[string]any)
 		if !ok {
-			return nil, invalid("document must be an object")
+			return nil, contractDocumentRefusal("document must be an object")
 		}
 		return m, nil
 	case map[string]any:
 		return v, nil
 	default:
-		return nil, invalid("document must be an OpenAPI object or YAML text")
+		return nil, contractDocumentRefusal("document must be an OpenAPI object or YAML text")
 	}
 }
 
@@ -129,16 +129,16 @@ func contractVersion(document map[string]any) error {
 	version, ok := document["openapi"]
 	if !ok {
 		if _, swagger := document["swagger"]; swagger {
-			return invalid("only OpenAPI 3.0 and 3.1 documents are supported; Swagger 2.0 must be converted first")
+			return contractDocumentRefusal("only OpenAPI 3.0 and 3.1 documents are supported; Swagger 2.0 must be converted first")
 		}
-		return invalid("the openapi field is required and must name version 3.0 or 3.1")
+		return contractDocumentRefusal("the openapi field is required and must name version 3.0 or 3.1")
 	}
 	s, ok := version.(string)
 	if !ok {
-		return invalid("the openapi field must be a string naming version 3.0 or 3.1")
+		return contractDocumentRefusal("the openapi field must be a string naming version 3.0 or 3.1")
 	}
 	if !strings.HasPrefix(s, "3.0.") && !strings.HasPrefix(s, "3.1.") && s != "3.0" && s != "3.1" {
-		return invalid("only OpenAPI 3.0 and 3.1 documents are supported")
+		return contractDocumentRefusal("only OpenAPI 3.0 and 3.1 documents are supported")
 	}
 	return nil
 }
@@ -147,10 +147,10 @@ func contractVersion(document map[string]any) error {
 func contractPaths(document map[string]any) (map[string]any, error) {
 	paths, ok := document["paths"].(map[string]any)
 	if !ok {
-		return nil, invalid("the paths object is required")
+		return nil, contractDocumentRefusal("the paths object is required")
 	}
 	if len(paths) > contractMaxPaths {
-		return nil, invalid(fmt.Sprintf("too many paths (limit %d)", contractMaxPaths))
+		return nil, contractDocumentRefusal(fmt.Sprintf("too many paths (limit %d)", contractMaxPaths))
 	}
 	return paths, nil
 }
@@ -171,7 +171,7 @@ func contractInventory(resolver *contractRefResolver, paths map[string]any) ([]c
 		}
 		endpoints = append(endpoints, derived...)
 		if len(endpoints) > contractMaxEndpoints {
-			return nil, invalid(fmt.Sprintf("too many endpoints (limit %d)", contractMaxEndpoints))
+			return nil, contractDocumentRefusal(fmt.Sprintf("too many endpoints (limit %d)", contractMaxEndpoints))
 		}
 	}
 	return endpoints, nil
@@ -182,11 +182,11 @@ func contractInventory(resolver *contractRefResolver, paths map[string]any) ([]c
 // template-derived parameters, in sorted method order.
 func contractPathEndpoints(resolver *contractRefResolver, name string, raw any) ([]contractEndpoint, error) {
 	if name == "" || !strings.HasPrefix(name, "/") || len(name) > contractMaxPathBytes {
-		return nil, invalid("every path template must start with a slash and stay within 1024 bytes")
+		return nil, contractDocumentRefusal("every path template must start with a slash and stay within 1024 bytes")
 	}
 	pathItem, ok := raw.(map[string]any)
 	if !ok {
-		return nil, invalid("every path item must be an object")
+		return nil, contractDocumentRefusal("every path item must be an object")
 	}
 	item, e := contractPathItem(resolver, pathItem, 0)
 	if e != nil {
@@ -201,7 +201,7 @@ func contractPathEndpoints(resolver *contractRefResolver, name string, raw any) 
 	for _, method := range methods {
 		operation, ok := item[method].(map[string]any)
 		if !ok {
-			return nil, invalid("every operation must be an object")
+			return nil, contractDocumentRefusal("every operation must be an object")
 		}
 		endpoint, e := contractOperationEndpoint(resolver, name, method, operation, pathParams)
 		if e != nil {
@@ -259,7 +259,7 @@ func contractTemplateParameters(path string, declared []contractParam) ([]contra
 			continue
 		}
 		if len(declared)+1 > contractMaxParameters {
-			return nil, invalid(fmt.Sprintf("too many parameters on one operation (limit %d)", contractMaxParameters))
+			return nil, contractDocumentRefusal(fmt.Sprintf("too many parameters on one operation (limit %d)", contractMaxParameters))
 		}
 		declared = append(declared, contractParam{Name: name, In: "path", Required: true})
 	}
@@ -276,7 +276,7 @@ func contractTemplateTokens(path string) ([]string, error) {
 		}
 		name := token[1 : len(token)-1]
 		if name == "" || len(name) > contractMaxNameBytes || strings.ContainsAny(name, "{}/") {
-			return nil, invalid("path templates must use simple {name} parameters")
+			return nil, contractDocumentRefusal("path templates must use simple {name} parameters")
 		}
 		tokens = append(tokens, name)
 	}
@@ -304,14 +304,14 @@ type contractRefResolver struct {
 
 func (rs *contractRefResolver) resolve(ref string, depth int) (any, error) {
 	if depth > contractMaxRefDepth {
-		return nil, invalid("references are nested too deeply or cyclic")
+		return nil, contractDocumentRefusal("references are nested too deeply or cyclic")
 	}
 	if !strings.HasPrefix(ref, "#/") {
-		return nil, invalid("external references are not allowed; only in-document references resolve")
+		return nil, contractDocumentRefusal("external references are not allowed; only in-document references resolve")
 	}
 	rs.resolutions++
 	if rs.resolutions > contractMaxRefResolutions {
-		return nil, invalid("too many reference resolutions")
+		return nil, contractDocumentRefusal("too many reference resolutions")
 	}
 	var node any = rs.root
 	for _, token := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
@@ -319,11 +319,11 @@ func (rs *contractRefResolver) resolve(ref string, depth int) (any, error) {
 		token = strings.ReplaceAll(token, "~0", "~")
 		m, ok := node.(map[string]any)
 		if !ok {
-			return nil, invalid("a reference target does not exist in the document")
+			return nil, contractDocumentRefusal("a reference target does not exist in the document")
 		}
 		next, ok := m[token]
 		if !ok {
-			return nil, invalid("a reference target does not exist in the document")
+			return nil, contractDocumentRefusal("a reference target does not exist in the document")
 		}
 		node = next
 	}
@@ -343,7 +343,7 @@ func contractPathItem(resolver *contractRefResolver, raw map[string]any, depth i
 	}
 	m, ok := resolved.(map[string]any)
 	if !ok {
-		return nil, invalid("a reference target does not exist in the document")
+		return nil, contractDocumentRefusal("a reference target does not exist in the document")
 	}
 	return contractPathItem(resolver, m, depth+1)
 }
@@ -356,7 +356,7 @@ func contractPathParameters(resolver *contractRefResolver, item map[string]any) 
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, invalid("parameters must be an array of objects")
+		return nil, contractDocumentRefusal("parameters must be an array of objects")
 	}
 	var merged []contractParam
 	for _, entry := range list {
@@ -380,7 +380,7 @@ func contractOperationParameters(resolver *contractRefResolver, operation map[st
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, invalid("parameters must be an array of objects")
+		return nil, contractDocumentRefusal("parameters must be an array of objects")
 	}
 	merged := make([]contractParam, len(pathParams))
 	copy(merged, pathParams)
@@ -400,7 +400,7 @@ func contractOperationParameters(resolver *contractRefResolver, operation map[st
 func contractParameter(resolver *contractRefResolver, raw any, depth int) (contractParam, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return contractParam{}, invalid("each parameter must be an object")
+		return contractParam{}, contractDocumentRefusal("each parameter must be an object")
 	}
 	if ref, ok := m["$ref"].(string); ok {
 		resolved, e := resolver.resolve(ref, depth)
@@ -411,11 +411,11 @@ func contractParameter(resolver *contractRefResolver, raw any, depth int) (contr
 	}
 	name, ok := m["name"].(string)
 	if !ok || name == "" || len(name) > contractMaxNameBytes {
-		return contractParam{}, invalid("parameter names must be 1-128 bytes")
+		return contractParam{}, contractDocumentRefusal("parameter names must be 1-128 bytes")
 	}
 	in, ok := m["in"].(string)
 	if !ok || !contractParamIn[in] {
-		return contractParam{}, invalid(`parameter location must be one of "path", "query", "header" or "cookie"`)
+		return contractParam{}, contractDocumentRefusal(`parameter location must be one of "path", "query", "header" or "cookie"`)
 	}
 	required := false
 	if v, ok := m["required"].(bool); ok {
@@ -434,7 +434,7 @@ func contractMergeParameter(into []contractParam, p contractParam) ([]contractPa
 		}
 	}
 	if len(into)+1 > contractMaxParameters {
-		return nil, invalid(fmt.Sprintf("too many parameters on one operation (limit %d)", contractMaxParameters))
+		return nil, contractDocumentRefusal(fmt.Sprintf("too many parameters on one operation (limit %d)", contractMaxParameters))
 	}
 	return append(into, p), nil
 }
@@ -456,12 +456,12 @@ func contractContentTypes(resolver *contractRefResolver, operation map[string]an
 	types := make([]string, 0, len(content))
 	for media := range content {
 		if media == "" || len(media) > contractMaxMediaBytes {
-			return nil, invalid("request body media types must be 1-128 bytes")
+			return nil, contractDocumentRefusal("request body media types must be 1-128 bytes")
 		}
 		types = append(types, media)
 	}
 	if len(types) > contractMaxContentTypes {
-		return nil, invalid(fmt.Sprintf("too many content types (limit %d)", contractMaxContentTypes))
+		return nil, contractDocumentRefusal(fmt.Sprintf("too many content types (limit %d)", contractMaxContentTypes))
 	}
 	sort.Strings(types)
 	return types, nil
@@ -476,7 +476,7 @@ func contractRequestBody(resolver *contractRefResolver, operation map[string]any
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return nil, invalid("requestBody must be an object")
+		return nil, contractDocumentRefusal("requestBody must be an object")
 	}
 	if ref, ok := m["$ref"].(string); ok {
 		resolved, e := resolver.resolve(ref, 0)
@@ -484,7 +484,7 @@ func contractRequestBody(resolver *contractRefResolver, operation map[string]any
 			return nil, e
 		}
 		if m, ok = resolved.(map[string]any); !ok {
-			return nil, invalid("a reference target does not exist in the document")
+			return nil, contractDocumentRefusal("a reference target does not exist in the document")
 		}
 	}
 	return m, nil

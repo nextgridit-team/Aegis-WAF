@@ -86,7 +86,7 @@ func validateDeceptionActionSettings(s *deceptionActionSettings) error {
 	}
 	for _, r := range ranges {
 		if v := values[r.name]; v < r.min || v > r.max {
-			return invalid("deception " + r.name + " must be between 1 and " + strconv.Itoa(r.max))
+			return refused("deception "+r.name+" must be between 1 and "+strconv.Itoa(r.max), refusalProblem{Code: codeOutOfRange, Field: "spec.deception_actions." + r.name, Received: v, Limit: rangeLimit(r.min, r.max), Hint: "use a value between " + strconv.Itoa(r.min) + " and " + strconv.Itoa(r.max)})
 		}
 	}
 	return nil
@@ -100,10 +100,10 @@ func validateDivertUpstream(upstream string) error {
 	}
 	target, e := url.Parse(upstream)
 	if e != nil || target.Hostname() == "" || (target.Scheme != "http" && target.Scheme != "https") {
-		return invalid("deception divert_upstream must be an absolute http or https URL")
+		return refused("deception divert_upstream must be an absolute http or https URL", refusalProblem{Code: codeInvalidValue, Field: "spec.deception_actions.divert_upstream", Hint: "use an absolute http or https URL"})
 	}
 	if target.User != nil || len(upstream) > 2048 {
-		return invalid("deception divert_upstream must not carry credentials and must fit 2048 bytes")
+		return refused("deception divert_upstream must not carry credentials and must fit 2048 bytes", refusalProblem{Code: codeInvalidValue, Field: "spec.deception_actions.divert_upstream", Limit: maxLimit(2048, "bytes"), Hint: "remove credentials from the URL and fit 2048 bytes"})
 	}
 	return nil
 }
@@ -134,13 +134,13 @@ func validateDeceptionActionPolicy(s *deceptionActionSettings, groups []policyGr
 		return nil
 	}
 	if s == nil {
-		return invalid("deception rules require a deception settings block")
+		return refused("deception rules require a deception settings block", refusalProblem{Code: codeMissingField, Field: "spec.deception", Hint: "add the deception settings block the rules use"})
 	}
 	for action, ready := range deceptionActionRequirements {
 		if !used[action] || ready(s) {
 			continue
 		}
-		return invalid(action + " rules require a configured deception " + deceptionKnob(action) + " knob")
+		return refused(action+" rules require a configured deception "+deceptionKnob(action)+" knob", refusalProblem{Code: codeMissingField, Field: "spec.deception_actions." + deceptionKnob(action), Hint: "configure the deception " + deceptionKnob(action) + " setting the rule action needs"})
 	}
 	return nil
 }
