@@ -95,6 +95,14 @@ type Config struct {
 	// today because the field has no operator surface; if it ever gains one,
 	// config validation should reject them instead.
 	BcryptCost int
+
+	// MaxOpenConnections bounds open connections across both public listeners
+	// (HTTP and HTTPS) on this replica. MaxConnectionsPerAddress bounds them
+	// per transport peer address, except addresses configured as trusted
+	// proxies. Zero values derive the documented defaults from the container
+	// memory limit and the open-file limit.
+	MaxOpenConnections       int
+	MaxConnectionsPerAddress int
 }
 
 func secret(name string) (string, error) {
@@ -162,6 +170,10 @@ func LoadConfig() (Config, error) {
 	c.ManagedEngineMemory, e = strconv.ParseInt(env("MANAGED_ENGINE_MEMORY", strconv.FormatInt(defaultManagedEngineMemory, 10)), 10, 64)
 	if e != nil || c.ManagedEngineMemory < minManagedEngineMemory || c.ManagedEngineMemory > maxManagedEngineMemory {
 		return c, fmt.Errorf("MANAGED_ENGINE_MEMORY must be between %d and %d bytes", minManagedEngineMemory, maxManagedEngineMemory)
+	}
+	c.MaxOpenConnections, c.MaxConnectionsPerAddress, e = parseConnectionLimitEnv()
+	if e != nil {
+		return c, e
 	}
 	c.FeedSourceRuleLimit, e = strconv.Atoi(env("RULE_FEED_SOURCE_LIMIT", strconv.Itoa(defaultFeedSourceRuleLimit)))
 	if e != nil || c.FeedSourceRuleLimit < 1 || c.FeedSourceRuleLimit > maxPackedCatalogueRules {

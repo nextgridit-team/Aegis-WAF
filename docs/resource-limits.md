@@ -17,6 +17,10 @@ where noted. Checked by the connection- and parser-level attacks in
 
 | Limit | Default | How to change |
 | --- | --- | --- |
+| Open public connections (both public listeners together) | `min(container memory / 4 / 128 KiB, 75% of the open-file limit)`, clamped 64–1,000,000; 4096 when neither limit is readable (a 2 GiB container with an unlimited file count gives 4096). A 1,000-connection heap measurement of idle loopback connections is 79.0 KiB each plaintext and 94.0 KiB each TLS, so the budget holds about 1,000 idle connections in 125 MiB. The management listener is never counted and keeps its own reserve | `MAX_OPEN_CONNECTIONS` env var |
+| Open public connections per client address | one eighth of the total limit, clamped 64–1024 and never above the total; addresses in any application's trusted-proxy list are exempt because one proxy address carries many visitors | `MAX_CONNECTIONS_PER_ADDRESS` env var |
+| Container memory pressure guard | new public connections are refused at 90% of the container memory limit (cgroup v2 `memory.max`, v1 fallback) and admitted again below 85%; the Go runtime memory limit is lowered to 85% of the same limit unless `GOMEMLIMIT` is set | fixed (`internal/app/memory_guard.go`) |
+| Connection admission refusals | counted by cause (`total`, `per_address`, `memory`) in metrics, `GET /api/status` and the `connection_limit_reached` alert trigger; no log line is written per refused connection | fixed |
 | Request-header read timeout (also the TLS handshake timeout) | 10 s | fixed (`internal/app/listener_chain.go`) |
 | Whole-request read timeout (slow bodies) | 60 s | fixed |
 | Idle keep-alive timeout | 90 s | fixed |
@@ -177,3 +181,9 @@ while known findings stay tracked. Limits that cannot be configured from the
 operator surface are listed above as fixed; changing one is a code change
 reviewed against the
 [engineering standard](engineering-standards.md#3-input-is-validated-at-trust-boundaries-and-request-sized-work-is-bounded).
+
+The connection admission default is measured separately without Docker:
+`AEGIS_CONNECTION_MEMORY_CHECK=1 go test ./internal/app -run '^TestConnectionAdmissionIdleMemory$' -count=1 -v`
+opens 1,000 idle loopback connections and reports the live-heap delta per
+connection (about 79 KiB plaintext and 94 KiB TLS on amd64). The 128 KiB
+sizing budget leaves headroom for runtime and TLS state per connection.

@@ -212,6 +212,8 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
 | `MANAGEMENT_TLS`                              | `false`; `false` serves plaintext, `true` requires a stored matching certificate, `auto` adds a self-signed certificate generated on first start |
 | `PROXY_PROTOCOL`                              | `false`; when set, the public HTTP and HTTPS listeners require a PROXY protocol v1/v2 header on every connection (see [headers and CIDRs](headers-and-cidrs.md)) |
+| `MAX_OPEN_CONNECTIONS`                        | derived; at most a quarter of the container memory limit at a 128 KiB budget per connection and at most 75% of the open-file limit (64–1,000,000; 4096 without either limit); bounds open connections across both public listeners, management is excluded (see [resource limits](resource-limits.md#http-listeners)) |
+| `MAX_CONNECTIONS_PER_ADDRESS`                 | derived; one eighth of `MAX_OPEN_CONNECTIONS` (64–1024, never above the total); configured trusted-proxy addresses are exempt (see [resource limits](resource-limits.md#http-listeners)) |
 | `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
 | `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |
@@ -240,6 +242,12 @@ Every sealed secret stores the key identifier that sealed it, so a deployment ca
 5. Rollback: until the old key is removed from the ring, rotation reverses by making the old pair primary again and ringing the new key. Rows sealed during rotation stay readable because the ring resolves them.
 
 Removing a key from `ENCRYPTION_KEY_PREVIOUS` while rows still use it is refused: initialization fails with the tables and row counts named, refresh stays unavailable and `GET /api/key-rotation` reports the stranded identifiers under `unknown_key_ids`. Restore the key or delete the affected rows. A database backup taken mid-rotation restores fine while both keys remain configured — the ring resolves the old-key rows and the worker drains them again.
+
+### Connection admission and container memory
+
+Each public listener (HTTP and HTTPS) admits a connection only while the shared public total and the per-address count are under their limits (`MAX_OPEN_CONNECTIONS`, `MAX_CONNECTIONS_PER_ADDRESS`) and the container has memory headroom; the check runs before PROXY protocol parsing, TLS, fingerprinting, framing and inspection, so a refusal closes the socket without a handshake, access row or per-connection log line. The management listener is not wrapped by the public limiter and keeps its own connections and file-descriptor reserve. Addresses configured as trusted proxies are exempt from the per-address limit because one proxy address carries many visitors; the total limit still counts their connections. Defaults come from the [resource limits measurement](resource-limits.md#measuring-the-bounds).
+
+When a finite container memory limit is readable (cgroup v2 `memory.max`, v1 fallback), the process lowers the Go runtime memory limit to 85% of it unless `GOMEMLIMIT` is set, and public connection admission refuses new sockets once memory use reaches 90% of the limit until it falls below 85%. Refusals by total, per-address or memory are counted in `GET /api/status` and Prometheus and raise the `connection_limit_reached` alert when an operator enables a rule for it.
 
 ### Managed-signature engine memory budget
 

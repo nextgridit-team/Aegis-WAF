@@ -166,9 +166,12 @@ def _idle_keepalive_attack(ctx: CaseContext, case_id: str) -> dict:
                    f"Host: {SITE_HOST}\r\nUser-Agent: Aegis-resource-exhaustion/1.0\r\n"
                    f"Accept: text/plain\r\nConnection: keep-alive\r\n\r\n").encode()
         alive = []
+        refused = 0
         for sock in sockets:
             if _send(sock, request) and not _closed_now(sock):
                 alive.append(sock)
+            else:
+                refused += 1
         closed = 0
         for _ in range(hold_ticks):
             time.sleep(0.5)
@@ -176,14 +179,20 @@ def _idle_keepalive_attack(ctx: CaseContext, case_id: str) -> dict:
                 if _closed_now(sock):
                     alive.remove(sock)
                     closed += 1
+        limit = "IdleTimeout 90s"
+        if refused:
+            limit = "connection admission or IdleTimeout 90s"
         if ctx.short:
-            detail = (f"{len(alive)} idle keep-alive connections held 8s; IdleTimeout 90s is the "
+            detail = (f"{len(alive)} idle keep-alive connections held 8s "
+                      f"({refused} refused by connection admission); IdleTimeout 90s is the "
                       "documented bound and is observed in the long run")
             verdict = "pass"
         else:
-            detail = f"{closed}/{count} idle keep-alive connections closed within 95s (limit IdleTimeout 90s)"
-            verdict = "pass" if closed >= count - 2 else "finding"
-        return {"limit": "IdleTimeout 90s", "fail_mode": "closed (idle, no request pending)",
+            total_closed = refused + closed
+            detail = (f"{total_closed}/{count} idle keep-alive connections closed within 95s "
+                      f"({refused} refused by connection admission, {closed} by IdleTimeout 90s)")
+            verdict = "pass" if total_closed >= count - 2 else "finding"
+        return {"limit": limit, "fail_mode": "closed (idle, no request pending)",
                 "detail": detail, "verdict": verdict}
 
 
