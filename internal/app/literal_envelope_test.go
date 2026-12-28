@@ -104,6 +104,40 @@ func TestLiteralEnvelopeHardBoundRefuses(t *testing.T) {
 	}
 }
 
+// BenchmarkGraphQLUnwaivedLiteralBatch measures the literal pass over a
+// batch of documents whose field names trip no signature — the pass runs
+// with or without a waiver — at the documented product maximum (16 documents,
+// 256 literals each) under the default argument limit, beside the confirmed
+// batch above, so the two paths stay priced together.
+func BenchmarkGraphQLUnwaivedLiteralBatch(b *testing.B) {
+	a, runtime, options := decodeRuntime(b, "block", nil)
+	ip := netip.MustParseAddr("203.0.113.4")
+	batch := make([]any, 0, graphqlMaxDocuments)
+	for range graphqlMaxDocuments {
+		var doc strings.Builder
+		doc.WriteString("{ f(")
+		for i := 0; i < graphqlMaxLiterals; i++ {
+			if i > 0 {
+				doc.WriteString(", ")
+			}
+			doc.WriteString("t" + strconv.Itoa(i) + ": \"plain value " + strconv.Itoa(i) + "\"")
+		}
+		doc.WriteString(") { g } }")
+		batch = append(batch, map[string]any{"query": doc.String()})
+	}
+	body := graphqlJSON(b, batch)
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		r := decodeRequest("POST", "/gql", "application/json", body, nil)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		if blocked {
+			b.Fatalf("a benign literal batch must not block: %s %v", result.Inspection, result.RuleIDs)
+		}
+		_ = r.Body.Close()
+	}
+}
+
 // BenchmarkGraphQLLiteralBatch measures the literal pass over a confirmed
 // GraphQL batch at the documented product maximum (16 documents, 256 literals
 // each) under the default argument limit, so the batched envelope's added
