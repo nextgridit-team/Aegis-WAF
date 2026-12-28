@@ -69,7 +69,7 @@ const fixtures = {
   "/api/access-logs": { rows: [], next_cursor: "" },
   "/api/notification-channels": [],
   "/api/alert-rules": [],
-  "/api/alert-setup": { default_rule_offer: false, default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] } },
+  "/api/alert-setup": { default_rule_offer: false, default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] }, certificate_rules_offer: false, certificate_rules: [] },
   "/api/alerts": [],
   "/api/alert-deliveries": [],
   "/api/identity-providers": [],
