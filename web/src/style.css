@@ -992,6 +992,31 @@ td small {
 .info-panel + :is(.client-risk-notice, .rule-set-update-notice, .rule-set-rollback-notice) {
   margin-top: var(--space-5);
 }
+.rule-set-watch-notice > div {
+  flex: 1;
+  min-width: 0;
+}
+.rule-set-watch-notice .form-grid {
+  display: grid;
+  gap: var(--space-3) var(--space-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: var(--space-3);
+}
+.rule-set-watch-notice .field {
+  margin: 0;
+}
+.rule-set-watch-notice small {
+  display: block;
+  margin-top: var(--space-3);
+}
+.rule-set-watch-notice .row-actions {
+  margin-top: var(--space-3);
+}
+@media (max-width: 600px) {
+  .rule-set-watch-notice .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .simple-empty {
   padding: var(--space-6);
   border: 1px dashed var(--line);
