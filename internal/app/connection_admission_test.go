@@ -244,6 +244,7 @@ func TestConnectionAdmissionDefaultSizing(t *testing.T) {
 		{"one GiB", limitValue(1 << 30), limitValue(1 << 20), 2048, 256},
 		{"768 MiB", limitValue(768 << 20), limitValue(1 << 20), 1536, 192},
 		{"low open-file limit", limitValue(8 << 30), limitValue(1024), 768, 96},
+		{"open-file limit below the memory floor", nil, limitValue(40), 30, 30},
 		{"open-file limit without memory limit", nil, limitValue(4096), 3072, 384},
 		{"neither limit known", nil, nil, 4096, 512},
 		{"tiny memory floor", limitValue(16 << 20), limitValue(1 << 20), 64, 64},
