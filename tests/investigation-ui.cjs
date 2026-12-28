@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "investigation"} */
 /* Activity investigation fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/investigation-ui.cjs */
 const { chromium } = require("playwright");

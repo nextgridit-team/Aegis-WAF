@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "dashboard-errors"} */
 /* Dashboard error taxonomy and component states fixture: production bundle,
    stubbed management API. Simulates, per component, each failure class the
    stage-3 redesign separates: gateway unreachable (aborted route or 5xx), data
