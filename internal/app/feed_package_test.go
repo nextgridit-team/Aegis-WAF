@@ -172,7 +172,7 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 			t.Fatal("bad descriptor accepted", string(b))
 		}
 	}
-	if _, e := parseRuleManifest(append(descriptor, bytes.Repeat([]byte(" "), 4096)...), base); e == nil {
+	if _, e := parseRuleManifest(append(descriptor, bytes.Repeat([]byte(" "), maxSelectionDescriptorBytes)...), base); e == nil {
 		t.Fatal("large descriptor accepted")
 	}
 }
