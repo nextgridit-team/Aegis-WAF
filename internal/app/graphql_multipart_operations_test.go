@@ -254,3 +254,47 @@ func TestGraphQLOperationsFieldFollowsConfirmationOption(t *testing.T) {
 		t.Errorf("graphql_fields names the operations field with the option off: %v", result.GraphQLFields)
 	}
 }
+
+// TestGraphQLOperationsFieldFollowsSetGate pins the set gate: the reader runs
+// on the same runtime every other channel of the literal pass hangs from, so
+// a set without the inbound blocking evaluation leaves the field to the raw
+// pass instead of taking the request down with it.
+func TestGraphQLOperationsFieldFollowsSetGate(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	reduced := bundled
+	reduced.ID = bundled.ID + "-without-blocking"
+	reduced.Files = signatureFS{}
+	for file, data := range bundled.Files {
+		if !strings.Contains(file, "REQUEST-949-") {
+			reduced.Files[file] = data
+		}
+	}
+	if len(reduced.Files) == len(bundled.Files) {
+		t.Fatal("regression fixture did not remove a source file")
+	}
+	if reduced.Digest, reduced.RuleCount, e = validateSignatureFiles(reduced.Files); e != nil {
+		t.Fatal(e)
+	}
+	options := managedSignatureOptions{SetID: reduced.ID, Mode: "block", BodyLimit: 1 << 20, DecodeInspection: "off"}
+	runtime, validated, e := testRuntimeFor(reduced, options, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if runtime.HasBlockingRule || validated.GraphQLConfirmation != "on" || runtime.LiteralWAF != nil {
+		t.Fatal("precondition: the reduced set must leave the blocking rule and the literal engine off while the option stays on")
+	}
+	a := &App{managedSlots: make(chan struct{}, 64)}
+	operations := graphqlJSON(t, map[string]any{"query": `query { station(name: "North Observatory") { id } }`})
+	body := graphqlOperationsBody([2]string{"operations", operations}, [2]string{"map", "{}"})
+	result, blocked, status := a.inspectManaged(runtime, validated, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", body, nil), ip)
+	if blocked || status != 0 || result.Inspection == "error" {
+		t.Errorf("request not forwarded: blocked=%v status=%d inspection=%s", blocked, status, result.Inspection)
+	}
+	if slices.Contains(result.GraphQLFields, "ARGS:operations") {
+		t.Errorf("graphql_fields names the operations field with the set gate closed: %v", result.GraphQLFields)
+	}
+}

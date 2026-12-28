@@ -790,7 +790,10 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	// The operations field of a multipart GraphQL upload carries the
 	// document inside JSON text (graphql_multipart_operations.go): its
 	// unwrapped literals join the same pass, without confirming anything.
-	if d.options.GraphQLConfirmation == "on" {
+	// Like every other channel of this pass, it runs only when the set
+	// carries the inbound blocking evaluation the literal engine hangs
+	// from (compileLiteralEngines, decideThreshold).
+	if d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule {
 		operations, fields := graphqlOperationsCandidates(d.transaction)
 		literals = append(literals, operations...)
 		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
