@@ -2,6 +2,12 @@ import { clientAddress } from "./response-status";
 import { managedSignatureSummary } from "./signature-sets";
 import { button, dateTime, esc, table } from "./ui";
 import { pageHeader } from "./page-header";
+import {
+  drawSection,
+  loadSection,
+  sectionFailure,
+  type FailureKind,
+} from "./failure";
 import type { Access, Audit, Site } from "./types";
 
 /* Activity: investigation history over access logs and the administrative
@@ -83,7 +89,10 @@ export function makeActivityPage(c: Context) {
     auditCursor = "",
     serial = 0,
     sites: Site[] = [],
-    currentView: HTMLElement | null = null;
+    currentView: HTMLElement | null = null,
+    auditFailure: FailureKind | null = null,
+    accessFailure: FailureKind | null = null,
+    searchesFailure: FailureKind | null = null;
 
   function params(): URLSearchParams {
     return new URLSearchParams(location.hash.split("?")[1]);
@@ -104,9 +113,11 @@ export function makeActivityPage(c: Context) {
       if (value) values.set(key, value);
     return values.toString();
   }
-  function filterInput(
-    filter: { key: string; label: string; kind: string },
-  ): string {
+  function filterInput(filter: {
+    key: string;
+    label: string;
+    kind: string;
+  }): string {
     const value = filterValue(filter.key);
     if (filter.kind === "site")
       return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">All applications</option>${sites.map((site) => `<option value="${site.id}" ${String(site.id) === value ? "selected" : ""}>${esc(site.name)}</option>`).join("")}</select></label>`;
@@ -166,6 +177,8 @@ export function makeActivityPage(c: Context) {
   }
 
   function auditMarkup(): string {
+    if (auditFailure)
+      return sectionFailure(auditFailure, "Administrative audit", "section");
     return `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">${auditRows.length} events${auditCursor ? " · more available" : ""}</span></div>${
       auditRows.length
         ? table(
@@ -182,13 +195,23 @@ export function makeActivityPage(c: Context) {
     }${auditCursor ? activityButton("audit-load-more") : ""}</section>`;
   }
   function accessMarkup(): string {
+    if (accessFailure)
+      return sectionFailure(accessFailure, "Application requests", "section");
     const applied = buildQuery(accessFilters);
     const exportBase = `/api/access-logs/export${applied ? "?" + applied : ""}`;
     const joiner = applied ? "&" : "?";
     return `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">${accessRows.length} requests${accessCursor ? " · more available" : ""}</span></div>${
       accessRows.length
         ? table(
-            ["Time", "Site / sender", "Request", "Rule outcomes", "Risk", "Duration", ""],
+            [
+              "Time",
+              "Site / sender",
+              "Request",
+              "Rule outcomes",
+              "Risk",
+              "Duration",
+              "",
+            ],
             accessRows.map((row) => [
               esc(dateTime(row.at)),
               `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
@@ -256,6 +279,8 @@ export function makeActivityPage(c: Context) {
     return parts.join(" · ");
   }
   function savedSearchesMarkup(): string {
+    if (searchesFailure)
+      return sectionFailure(searchesFailure, "Saved searches", "section");
     const rows = savedSearches.map((search) => {
       if (renamingId === search.id)
         return [
@@ -273,6 +298,7 @@ export function makeActivityPage(c: Context) {
   }
   async function loadSavedSearches() {
     savedSearches = await c.api<SavedSearch[]>("/saved-searches");
+    searchesFailure = null;
     renamingId = 0;
   }
   async function saveCurrentSearch(form: HTMLFormElement) {
@@ -327,10 +353,25 @@ export function makeActivityPage(c: Context) {
         refresh: true,
       }) +
       `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
-      auditMarkup() +
+      drawSection(
+        "Administrative audit",
+        auditRows,
+        () => auditMarkup(),
+        "section",
+      ) +
       `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
-      accessMarkup() +
-      savedSearchesMarkup()
+      drawSection(
+        "Application requests",
+        accessRows,
+        () => accessMarkup(),
+        "section",
+      ) +
+      drawSection(
+        "Saved searches",
+        savedSearches,
+        () => savedSearchesMarkup(),
+        "section",
+      )
     );
   }
   function paint() {
@@ -339,9 +380,8 @@ export function makeActivityPage(c: Context) {
     wire();
   }
   function wire() {
-    const forms = document.querySelectorAll<HTMLFormElement>(
-      "form[id$=-filters]",
-    );
+    const forms =
+      document.querySelectorAll<HTMLFormElement>("form[id$=-filters]");
     forms.forEach((form) => {
       form.onsubmit = (event) => {
         event.preventDefault();
@@ -388,9 +428,8 @@ export function makeActivityPage(c: Context) {
         )
           void deleteSavedSearch(id);
       };
-    const saveForm = document.querySelector<HTMLFormElement>(
-      "#saved-search-form",
-    );
+    const saveForm =
+      document.querySelector<HTMLFormElement>("#saved-search-form");
     if (saveForm)
       saveForm.onsubmit = (event) => {
         event.preventDefault();
@@ -420,17 +459,26 @@ export function makeActivityPage(c: Context) {
         refresh: true,
       }) + '<div class="loading">Loading activity…</div>';
     try {
-      const [audit, access, searches] = await Promise.all([
-        c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
-        c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
-        c.api<SavedSearch[]>("/saved-searches"),
+      const [auditResult, accessResult, searchesResult] = await Promise.all([
+        loadSection("Administrative audit", () =>
+          c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
+        ),
+        loadSection("Application requests", () =>
+          c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
+        ),
+        loadSection("Saved searches", () =>
+          c.api<SavedSearch[]>("/saved-searches"),
+        ),
       ]);
       if (stamp !== serial || !target.isConnected) return;
-      auditRows = audit.rows;
-      auditCursor = audit.next_cursor;
-      accessRows = access.rows;
-      accessCursor = access.next_cursor;
-      savedSearches = searches;
+      auditFailure = auditResult.ok ? null : auditResult.kind;
+      accessFailure = accessResult.ok ? null : accessResult.kind;
+      searchesFailure = searchesResult.ok ? null : searchesResult.kind;
+      auditRows = auditResult.ok ? auditResult.value.rows : [];
+      auditCursor = auditResult.ok ? auditResult.value.next_cursor : "";
+      accessRows = accessResult.ok ? accessResult.value.rows : [];
+      accessCursor = accessResult.ok ? accessResult.value.next_cursor : "";
+      savedSearches = searchesResult.ok ? searchesResult.value : [];
       renamingId = 0;
       target.innerHTML = viewMarkup();
       wire();

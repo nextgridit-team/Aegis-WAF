@@ -1,6 +1,17 @@
 import qrcode from "qrcode-generator";
 import { esc, field, button, badge, table } from "./ui";
 import { pageHeader } from "./page-header";
+import { APIError } from "./api-error";
+import {
+  classifyFailure,
+  drawSection,
+  isSessionEnded,
+  loadSection,
+  logFailure,
+  sectionFailure,
+  type FailureKind,
+  UserError,
+} from "./failure";
 
 type Me = {
   username: string;
@@ -55,17 +66,40 @@ export function makeAccountPage(c: Context) {
   let enrollURI = "";
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    const me = await c.api<Me>("/me");
-    if (stamp !== serial || !view.isConnected) return;
-    const sessions = await c.api<SessionRow[]>("/sessions");
+    const [meResult, sessionsResult] = await Promise.all([
+      loadSection("Account", () => c.api<Me>("/me")),
+      loadSection("Sessions", () => c.api<SessionRow[]>("/sessions")),
+    ]);
     if (stamp !== serial || !view.isConnected) return;
     let admins: Administrator[] | null = null;
+    let adminsFailure: FailureKind | null = null;
     try {
       admins = await c.api<Administrator[]>("/administrators");
-    } catch {
-      admins = null; // Listing administrators requires the owner role.
+    } catch (error) {
+      // Listing administrators requires the owner role; a refusal is not a fault.
+      if (isSessionEnded(error)) throw error;
+      logFailure("Administrators", error);
+      adminsFailure =
+        error instanceof APIError && error.status === 403
+          ? null
+          : classifyFailure(error);
     }
     if (stamp !== serial || !view.isConnected) return;
+    const me = meResult.ok ? meResult.value : null;
+    const mfaMarkupValue = meResult.ok
+      ? drawSection("Two-factor authentication", me!, mfaMarkup)
+      : sectionFailure(meResult.kind, "Two-factor authentication");
+    const sessionsMarkupValue = sessionsResult.ok
+      ? drawSection("Sessions", sessionsResult.value, sessionsMarkup)
+      : sectionFailure(sessionsResult.kind, "Sessions");
+    const administratorsMarkupValue =
+      admins && me
+        ? drawSection("Administrators", admins, (rows) =>
+            administratorsMarkup(rows, me),
+          )
+        : adminsFailure
+          ? sectionFailure(adminsFailure, "Administrators")
+          : "";
     view.innerHTML =
       pageHeader({
         title: "Account",
@@ -73,13 +107,19 @@ export function makeAccountPage(c: Context) {
           "Your sign-in credentials, two-factor authentication and active sessions.",
       }) +
       passwordMarkup() +
-      mfaMarkup(me) +
-      sessionsMarkup(sessions) +
-      (admins ? administratorsMarkup(admins, me) : "");
+      mfaMarkupValue +
+      sessionsMarkupValue +
+      administratorsMarkupValue;
     bindPassword();
-    bindMFA(view, me);
-    bindSessions(view);
-    if (admins) bindAdministrators(view);
+    if (me && view.querySelector("#mfa-enroll, #mfa-disable-form"))
+      bindMFA(view, me);
+    if (
+      sessionsResult.ok &&
+      view.querySelector("[data-revoke], #revoke-all-sessions")
+    )
+      bindSessions(view);
+    if (admins && me && view.querySelector("#administrator-form"))
+      bindAdministrators(view);
   }
 
   function passwordMarkup() {
@@ -149,9 +189,7 @@ export function makeAccountPage(c: Context) {
         current_password: f.get("current_password"),
         new_password: f.get("new_password"),
       });
-      c.notice(
-        "Password changed. Every session was revoked — sign in again.",
-      );
+      c.notice("Password changed. Every session was revoked — sign in again.");
       c.signOut();
     });
   }
@@ -203,7 +241,9 @@ export function makeAccountPage(c: Context) {
       );
       panel.innerHTML = `<p><strong>Two-factor authentication is enabled.</strong> Save these single-use recovery codes now — they are shown only once and each can unlock one sign-in if you lose your authenticator.</p><div class="recovery-codes">${out.recovery_codes
         .map((code) => `<code>${esc(code)}</code>`)
-        .join("")}</div><p class="muted">Every session was revoked. Sign in again with your password and a code from your authenticator.</p>`;
+        .join(
+          "",
+        )}</div><p class="muted">Every session was revoked. Sign in again with your password and a code from your authenticator.</p>`;
       c.notice("Two-factor authentication enabled. Sign in again to use it.");
       c.signOut();
     });

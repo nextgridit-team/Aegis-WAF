@@ -1,5 +1,6 @@
 import { mountPolicyForm } from "./policy-sections/form";
 import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
@@ -301,8 +302,11 @@ export function makePoliciesPage(c: C) {
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
     captureRuleSetWatchDrafts();
-    policies = await api<Policy[]>("/policies");
-    settleRuleSetWatchDrafts(policies);
+    const result = await loadArray("Protection policies", () =>
+      api<Policy[]>("/policies"),
+    );
+    policies = result.ok ? result.value : [];
+    if (result.ok) settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -360,6 +364,27 @@ export function makePoliciesPage(c: C) {
         return `<div class="notice rule-set-rollback-notice" role="status" data-rule-set-rollback-notice="${p.id}"><div><strong>${esc(p.spec.name)} · switched from ${esc(r.from_version)} to ${esc(r.to_version)}</strong><p>Return to the previous set and settings in one step.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="rollback-rule-set" data-id="${p.id}">Return to ${esc(r.from_version)}</button></div></div></div>`;
       })
       .join("");
+    const policiesSection = result.ok
+      ? drawSection(
+          "Protection policies",
+          policies,
+          () =>
+            policies.length
+              ? c.table(
+                  ["Policy", "Mode", "Groups / rules", "Applications", ""],
+                  policies.map((p) => [
+                    `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
+                    modeBadge(p.spec.mode),
+                    `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                    `<span>${p.applications.length} assigned</span>`,
+                    `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
+                  ]),
+                  "Protection policies",
+                )
+              : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>',
+          "section",
+        )
+      : sectionFailure(result.kind, "Protection policies", "section");
     return (
       pageHeader({
         title: "Policies",
@@ -373,19 +398,7 @@ export function makePoliciesPage(c: C) {
       ruleSetNotices +
       rollbackNotices +
       watchNotices +
-      (policies.length
-        ? c.table(
-            ["Policy", "Mode", "Groups / rules", "Applications", ""],
-            policies.map((p) => [
-              `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
-              modeBadge(p.spec.mode),
-              `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
-              `<span>${p.applications.length} assigned</span>`,
-              `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
-            ]),
-            "Protection policies",
-          )
-        : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
+      policiesSection +
       `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
       (await tempBlocks.renderSection()) +
       (await emergencyRules.renderSection())
@@ -414,12 +427,12 @@ export function makePoliciesPage(c: C) {
     policies = await api<Policy[]>("/policies");
     const p = policies.find((p) => p.id === id);
     if (id !== undefined && !p)
-      throw new Error(
+      throw new UserError(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
     if (exceptionDraft) {
       const problem = exceptionDraftError(p, exceptionDraft);
-      if (problem) throw new Error(problem);
+      if (problem) throw new UserError(problem);
     }
     const [
       localRules,
@@ -805,13 +818,13 @@ export function makePoliciesPage(c: C) {
     policies = await api<Policy[]>("/policies");
     const p = id === undefined ? undefined : policies.find((p) => p.id === id);
     if (id !== undefined && !p)
-      throw new Error(
+      throw new UserError(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
     const draft = state.exceptionDraft as ExceptionDraft | undefined;
     if (draft) {
       const problem = exceptionDraftError(p, draft);
-      if (problem) throw new Error(problem);
+      if (problem) throw new UserError(problem);
     }
     c.navigate(
       id === undefined ? "policies/new" : `policies/${id}/edit`,

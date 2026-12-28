@@ -1,3 +1,4 @@
+import { UserError } from "./failure";
 export type HeaderSettings = {
   hsts?: {
     enabled: boolean;
@@ -114,7 +115,7 @@ export function readHeaders(form: HTMLFormElement): HeaderSettings {
           .querySelector<HTMLInputElement>("[data-header-name]")!
           .value.trim();
         if (!name || seen.has(name.toLowerCase()))
-          throw new Error(
+          throw new UserError(
             "Each custom header needs a unique name within its direction.",
           );
         seen.add(name.toLowerCase());

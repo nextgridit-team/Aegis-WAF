@@ -323,6 +323,16 @@ const topics = require("../web/src/help-topics.json");
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Investigate", exact: true })
       .click();
+    // Clicking the tab of the page that is already open repeats the same
+    // address, which makes the shell refresh and clear the view again. Move
+    // through the neighbouring tab so the Traffic page renders once.
+    await page
+      .locator("nav.group-tabs")
+      .getByRole("link", { name: "Activity", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Activity", exact: true })
+      .waitFor();
     await page
       .locator("nav.group-tabs")
       .getByRole("link", { name: "Traffic", exact: true })
@@ -334,6 +344,7 @@ const topics = require("../web/src/help-topics.json");
       name: "Application",
       exact: true,
     });
+    await applicationHeader.waitFor();
     assert.equal(await applicationHeader.count(), 1);
     assert.equal(
       await applicationHeader.locator('[data-help-topic="proxy-host"]').count(),

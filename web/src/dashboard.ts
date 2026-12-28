@@ -1,4 +1,15 @@
 import {
+  classifyFailure,
+  drawSection,
+  isSessionEnded,
+  loadSection,
+  loadingMarkup,
+  logFailure,
+  sectionFailure,
+  type FailureKind,
+  type SectionResult,
+} from "./failure";
+import {
   botChallengeMarkup,
   readBotChallenge,
   type BotChallenge,
@@ -217,8 +228,9 @@ function costPanel(
             `${milliseconds(e.added_p50_ms)} / ${milliseconds(e.added_p95_ms)}`,
             e.top_rules.length
               ? e.top_rules
-                  .map((rule) =>
-                    `${esc(rule.group || `rule ${rule.rule_id}`)} ×${format(rule.count)}`,
+                  .map(
+                    (rule) =>
+                      `${esc(rule.group || `rule ${rule.rule_id}`)} ×${format(rule.count)}`,
                   )
                   .join(", ")
               : "—",
@@ -264,7 +276,7 @@ export function makeDashboardUI(d: Deps) {
       (managementPlaintextNonLoopback
         ? `<div class="notice error" role="alert"><span><strong>Management connection is not encrypted.</strong> This replica serves the management listener over plaintext HTTP on a non-loopback address, so administrator credentials, session cookies and agent keys can be read on the network. Keep the listener on loopback, front it with a TLS-terminating proxy, or enable MANAGEMENT_TLS with a stored certificate.</span></div>`
         : "") +
-      `<div class="dashboard-controls"><label>Application<select id="dashboard-site" aria-label="Application"><option value="">All applications</option>${sites.map((s) => `<option value="${s.id}" ${site === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label><label>Time range<select id="dashboard-range" aria-label="Time range">${[5, 15, 60].map((n) => `<option value="${n}" ${minutes === String(n) ? "selected" : ""}>Last ${n} minutes</option>`).join("")}</select></label><label class="check"><input type="checkbox" id="dashboard-hide-local" ${hideLocal ? "checked" : ""}><span>Hide LAN traffic on maps</span></label><span id="dashboard-freshness" class="muted" role="status">Loading traffic…</span></div><div id="dashboard-data" class="page-stack" aria-busy="true"></div>`;
+      `<div class="dashboard-controls"><label>Application<select id="dashboard-site" aria-label="Application"><option value="">All applications</option>${sites.map((s) => `<option value="${s.id}" ${site === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label><label>Time range<select id="dashboard-range" aria-label="Time range">${[5, 15, 60].map((n) => `<option value="${n}" ${minutes === String(n) ? "selected" : ""}>Last ${n} minutes</option>`).join("")}</select></label><label class="check"><input type="checkbox" id="dashboard-hide-local" ${hideLocal ? "checked" : ""}><span>Hide LAN traffic on maps</span></label><span id="dashboard-freshness" class="muted" role="status">Loading traffic…</span></div><div id="dashboard-data" class="page-stack" aria-busy="true">${loadingMarkup("Dashboard traffic", 6)}</div>`;
     view
       .querySelector<HTMLSelectElement>("#dashboard-site")!
       .addEventListener("change", (e) => {
@@ -303,20 +315,63 @@ export function makeDashboardUI(d: Deps) {
       const country = selectedCountry,
         region = selectedRegion;
       const query = `minutes=${minutes}${scope ? `&site_id=${scope}` : ""}`;
-      const [r, regional] = await Promise.all([
-        api<Report>(
-          `/dashboard?${query}${hideLocal ? "&map_exclude_local=true" : ""}`,
-        ),
+      const regionsPromise: Promise<SectionResult<RegionReport | null>> =
         country
-          ? api<RegionReport>(
-              `/dashboard/regions?${query}&country=${country}${hideLocal ? "&exclude_local=true" : ""}${region ? `&region=${encodeURIComponent(region)}` : ""}`,
+          ? loadSection("Regional traffic", () =>
+              api<RegionReport>(
+                `/dashboard/regions?${query}&country=${country}${hideLocal ? "&exclude_local=true" : ""}${region ? `&region=${encodeURIComponent(region)}` : ""}`,
+              ),
             )
-          : Promise.resolve(null),
+          : Promise.resolve({ ok: true, value: null });
+      const costsPromise: Promise<SectionResult<EndpointCostReport | null>> =
+        scope
+          ? loadSection("Cost of protection", () =>
+              api<EndpointCostReport>(
+                `/endpoint-costs?site_id=${scope}&hours=1`,
+              ),
+            )
+          : Promise.resolve({ ok: true, value: null });
+      const [dashboardResult, regionsResult, costsResult] = await Promise.all([
+        loadSection("Traffic overview", () =>
+          api<Report>(
+            `/dashboard?${query}${hideLocal ? "&map_exclude_local=true" : ""}`,
+          ),
+        ),
+        regionsPromise,
+        costsPromise,
       ]);
-      const regions = regional
-        ? regionPanels(regional, countryName(country), esc)
-        : null;
       if (stamp !== serial || !target.isConnected) return;
+      if (!dashboardResult.ok) {
+        target.innerHTML = sectionFailure(
+          dashboardResult.kind,
+          "Traffic overview",
+        );
+        target.removeAttribute("aria-busy");
+        const freshness = document.getElementById("dashboard-freshness");
+        if (freshness)
+          freshness.textContent =
+            dashboardResult.kind === "gateway"
+              ? "Gateway unreachable"
+              : "Traffic could not be loaded";
+        return;
+      }
+      const r = dashboardResult.value;
+      let regions: ReturnType<typeof regionPanels> | null = null;
+      let regionFailure: FailureKind | null = regionsResult.ok
+        ? null
+        : regionsResult.kind;
+      if (regionsResult.ok && regionsResult.value) {
+        try {
+          regions = regionPanels(
+            regionsResult.value,
+            countryName(country),
+            esc,
+          );
+        } catch (error) {
+          logFailure("Regional traffic", error);
+          regionFailure = "internal";
+        }
+      }
       const resourcesOpen =
         target.querySelector<HTMLDetailsElement>("[data-replica-resources]")
           ?.open || false;
@@ -400,12 +455,6 @@ export function makeDashboardUI(d: Deps) {
       const topCountries = r.countries.slice(0, 8);
       const rowList = (rows: string[], empty: string) =>
         rows.length ? rows.join("") : `<p class="muted">${empty}</p>`;
-      const costs = scope
-        ? await api<EndpointCostReport>(
-            `/endpoint-costs?site_id=${scope}&hours=1`,
-          )
-        : null;
-      if (stamp !== serial || !target.isConnected) return;
       const scoped = scope
         ? sites.filter((s) => String(s.id) === scope)
         : sites;
@@ -459,7 +508,7 @@ export function makeDashboardUI(d: Deps) {
      "Add an application to see protection status.",
    )}${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}<p class="muted">Rate limits, bot checks and other local settings stay local to each application and never change this status.</p></section>
    ${resources}<section class="dashboard-panel"><div class="section-heading"><div class="chart-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a></div><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div>${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect an application to start seeing requests.</p>' : ""}</section>
-   <div class="dashboard-columns"><section class="dashboard-panel world-panel">${regions ? regions.mapPanel : `<div class="section-heading"><h2>Incoming traffic</h2><small>Select a country for regional detail</small></div><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg>`}<div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Country estimates, not precise visitor locations</small></div><div class="geo-status">${r.geo_updated_at ? `Country database updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}.` : "Enable the country database to locate public client IPs."} <button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button></div>${geoSyncStatus(r.geo_sources || [], esc)}<button class="text-button" data-action="geo-sync">Database sync & regions</button><small>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Map boundaries: Natural Earth</small></section>
+   <div class="dashboard-columns">${regionFailure ? sectionFailure(regionFailure, "Incoming traffic") : `<section class="dashboard-panel world-panel">${regions ? regions.mapPanel : `<div class="section-heading"><h2>Incoming traffic</h2><small>Select a country for regional detail</small></div><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg>`}<div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Country estimates, not precise visitor locations</small></div><div class="geo-status">${r.geo_updated_at ? `Country database updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}.` : "Enable the country database to locate public client IPs."} <button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button></div>${geoSyncStatus(r.geo_sources || [], esc)}<button class="text-button" data-action="geo-sync">Database sync & regions</button><small>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Map boundaries: Natural Earth</small></section>`}
    <section class="dashboard-panel"><h2>${regions ? "Regional traffic" : "Traffic origins"}</h2>${
      regions
        ? regions.counts
@@ -479,7 +528,7 @@ export function makeDashboardUI(d: Deps) {
      ),
      "No bot or flood signals in this time range.",
    )}<p class="muted">Signals indicate suspicious requests. User-agent signals can be spoofed and do not prove a visitor is a bot.</p></section>
-   ${costPanel(scope, costs, sites, table, esc, format)}
+   ${costsResult.ok ? drawSection("Cost of protection", costsResult.value, (costs) => costPanel(scope, costs, sites, table, esc, format)) : sectionFailure(costsResult.kind, "Cost of protection")}
    <section class="dashboard-panel"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest 20 in this scope</span></div>${
      r.recent.length
        ? table(
@@ -549,13 +598,19 @@ export function makeDashboardUI(d: Deps) {
       if (freshness)
         freshness.textContent = `Updated ${new Date(r.at).toLocaleTimeString()} · ${r.reporting_replicas ? "Live" : "Waiting for replica telemetry"}`;
     } catch (e) {
+      if (isSessionEnded(e)) throw e;
+      const kind = classifyFailure(e);
+      logFailure("Dashboard", e);
       if (stamp === serial && target.isConnected) {
+        target.innerHTML = sectionFailure(kind, "Traffic overview");
+        target.removeAttribute("aria-busy");
         const freshness = document.getElementById("dashboard-freshness");
         if (freshness)
-          freshness.textContent = "Update failed · showing last received data";
-        target.removeAttribute("aria-busy");
+          freshness.textContent =
+            kind === "gateway"
+              ? "Gateway unreachable"
+              : "This section failed to display";
       }
-      throw e;
     }
   }
   async function protectionForm() {

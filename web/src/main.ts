@@ -48,7 +48,19 @@ import {
   table,
 } from "./ui";
 import { pageHeader } from "./page-header";
-import { APIError } from "./api-error";
+import { APIError, GatewayUnavailableError } from "./api-error";
+import {
+  classifyFailure,
+  gatewayFallbackMarkup,
+  isSessionEnded,
+  loadingMarkup,
+  logFailure,
+  noticeText,
+  pageFailureMarkup,
+  signInDetail,
+  signInTitle,
+  UserError,
+} from "./failure";
 import { makeCertificateForms } from "./certificate-forms";
 import {
   makePoliciesPage,
@@ -121,33 +133,59 @@ const roleNames: Record<string, string> = {
   operator: "Operator",
   read_only: "Read-only",
 };
+let reachable: boolean | null = null;
+let stateLoaded = false;
+let gatewayDown = false;
+function noteReachability(ok: boolean) {
+  reachable = ok;
+  updateConnection();
+}
 async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch("/api" + path, {
-    method,
-    credentials: "same-origin",
-    signal: AbortSignal.timeout(
-      (path === "/acme/accounts" || path === "/geolocation/update") &&
-        method === "POST"
-        ? 90000
-        : path.startsWith("/rule-feeds/") && path.endsWith("/sync")
-          ? 45000
-          : 20000,
-    ),
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "aegis-waf",
-      "X-CSRF-Token": csrf,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await response.json();
+  let response: Response;
+  try {
+    response = await fetch("/api" + path, {
+      method,
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(
+        (path === "/acme/accounts" || path === "/geolocation/update") &&
+          method === "POST"
+          ? 90000
+          : path.startsWith("/rule-feeds/") && path.endsWith("/sync")
+            ? 45000
+            : 20000,
+      ),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "aegis-waf",
+        "X-CSRF-Token": csrf,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    noteReachability(false);
+    throw new GatewayUnavailableError(error);
+  }
+  noteReachability(response.status < 500);
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (!response.ok)
+      throw new APIError(
+        "The request could not be completed.",
+        response.status,
+      );
+    noteReachability(false);
+    throw new GatewayUnavailableError(error);
+  }
+  const payload = (data ?? {}) as { error?: string };
   if (!response.ok)
     throw new APIError(
-      data.error || "The request could not be completed.",
+      payload.error || "The request could not be completed.",
       response.status,
     );
   return data as T;
@@ -155,9 +193,9 @@ async function api<T>(
 async function fetchState(): Promise<State> {
   const [siteResponse, certs, accounts, jobs, gateway, dns] = await Promise.all(
     [
-      api<Site[] | { applications: Site[]; protection_totals: ProtectionTotals }>(
-        "/sites?include_totals=1",
-      ),
+      api<
+        Site[] | { applications: Site[]; protection_totals: ProtectionTotals }
+      >("/sites?include_totals=1"),
       api<Certificate[]>("/certificates"),
       api<Account[]>("/acme/accounts"),
       api<Job[]>("/acme/jobs"),
@@ -178,7 +216,12 @@ async function fetchState(): Promise<State> {
       siteResponse.protection_totals ||
       countProtectionTotals(sites.map((site) => site.protection_status));
   }
-  addressInventory = await addressUI.load();
+  try {
+    addressInventory = await addressUI.load();
+  } catch (error) {
+    if (error instanceof APIError && error.status === 401) throw error;
+    logFailure("Address inventory", error);
+  }
   return { sites, protection_totals, certs, accounts, jobs, gateway, dns };
 }
 function notice(message: string, error: boolean | "warning" = false) {
@@ -367,16 +410,18 @@ async function handleError(error: unknown) {
   if (error instanceof APIError && error.status === 401) {
     username = "";
     csrf = "";
+    stateLoaded = false;
     epoch++;
     await start();
     notice("Your session ended. Sign in to continue.", true);
-  } else
-    notice(
-      error instanceof Error
-        ? error.message
-        : "Something went wrong. Please try again.",
-      true,
-    );
+    return;
+  }
+  if (error instanceof UserError || error instanceof APIError) {
+    notice(error.message, true);
+    return;
+  }
+  logFailure("Dashboard action", error);
+  notice(noticeText(error), true);
 }
 function formHandler(id: string, submit: (data: FormData) => Promise<void>) {
   const form = document.getElementById(id) as HTMLFormElement;
@@ -404,7 +449,7 @@ function formHandler(id: string, submit: (data: FormData) => Promise<void>) {
   });
 }
 function shell() {
-  root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-head"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><button type="button" class="icon-button drawer-close" data-action="close-menu" aria-label="Close menu" title="Close menu">${icon("close")}</button></div>${sidebarMarkup(page, state.certs.length)}<div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><button type="button" class="sidebar-scrim" data-action="close-menu" aria-hidden="true" tabindex="-1"></button><div class="workspace"><header class="topbar"><div class="topbar-lead"><button type="button" class="icon-button menu-button" data-action="toggle-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" title="Open menu">${icon("menu")}</button>${locationMarkup(page)}</div><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div>${groupTabsMarkup(page)}<div id="view" class="page-stack"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-head"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><button type="button" class="icon-button drawer-close" data-action="close-menu" aria-label="Close menu" title="Close menu">${icon("close")}</button></div>${sidebarMarkup(page, state.certs.length)}<div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><button type="button" class="sidebar-scrim" data-action="close-menu" aria-hidden="true" tabindex="-1"></button><div class="workspace"><header class="topbar"><div class="topbar-lead"><button type="button" class="icon-button menu-button" data-action="toggle-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" title="Open menu">${icon("menu")}</button>${locationMarkup(page)}</div><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection${connectionLabel() !== "Gateway connected" ? " degraded" : ""}"><span></span>${connectionLabel()}</div></div></header><main id="content"><div id="message" aria-live="polite"></div>${groupTabsMarkup(page)}<div id="view" class="page-stack"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
   closeSidebarMenu();
   document.getElementById("editor")!.addEventListener("close", () => {
     if (returnFocus?.isConnected) returnFocus.focus();
@@ -594,34 +639,55 @@ async function render() {
   }
   updateConnection();
 }
-function updateConnection(degraded = false) {
+function connectionLabel() {
+  if (gatewayDown || reachable === false) return "Gateway unreachable";
+  if (reachable === null) return "Connecting…";
+  if (!stateLoaded) return "Gateway connected";
+  return state.gateway.database_available
+    ? "Gateway connected"
+    : "Database unavailable";
+}
+function updateConnection() {
   const el = document.getElementById("connection");
   if (!el) return;
-  el.classList.toggle(
-    "degraded",
-    degraded || !state.gateway.database_available,
-  );
-  el.innerHTML = `<span></span>${degraded ? "Connection interrupted" : state.gateway.database_available ? "Gateway connected" : "Database unavailable"}`;
+  const label = connectionLabel();
+  el.classList.toggle("degraded", label !== "Gateway connected");
+  el.innerHTML = `<span></span>${label}`;
 }
 async function refresh() {
   route = parseRoute(location.hash);
   page = route.page;
   const stamp = ++epoch;
   shell();
+  const view = document.getElementById("view");
+  if (view) view.innerHTML = loadingMarkup(routeLabel(route), 4);
   try {
     const next = await fetchState();
     if (stamp !== epoch || !username) return;
     state = next;
+    stateLoaded = true;
+    gatewayDown = false;
     lastSignature = JSON.stringify(next);
     await render();
     if (stamp !== epoch) return;
     applyRouteFocus();
   } catch (error) {
     if (stamp !== epoch) return;
-    const view = document.getElementById("view");
-    if (view)
-      view.innerHTML = `<div class="empty-state"><h2>Workspace unavailable</h2><p>Check the gateway’s database connection and try again.</p>${button("refresh", "Try again", "secondary")}</div>`;
-    await handleError(error);
+    if (isSessionEnded(error)) {
+      await handleError(error);
+      return;
+    }
+    const kind = classifyFailure(error);
+    logFailure(`Page "${page}"`, error);
+    const target = document.getElementById("view");
+    if (kind === "gateway") {
+      reachable = false;
+      gatewayDown = true;
+      if (target) target.innerHTML = gatewayFallbackMarkup();
+    } else if (target) {
+      target.innerHTML = pageFailureMarkup(kind);
+    }
+    updateConnection();
   } finally {
     if (stamp === epoch) {
       const waiters = refreshWaiters;
@@ -664,9 +730,12 @@ async function poll() {
     )
       return;
     state = next;
+    const wasDown = gatewayDown;
+    gatewayDown = false;
     updateConnection();
     const signature = JSON.stringify(next);
     if (
+      wasDown ||
       signature !== lastSignature ||
       page === "rules" ||
       page === "rule-feeds" ||
@@ -687,9 +756,14 @@ async function poll() {
     }
   } catch (error) {
     if (stamp !== epoch) return;
-    if (error instanceof APIError && error.status === 401)
+    if (error instanceof APIError && error.status === 401) {
       await handleError(error);
-    else updateConnection(true);
+      return;
+    }
+    const kind = classifyFailure(error);
+    if (kind === "gateway") reachable = false;
+    else logFailure("Background refresh", error);
+    updateConnection();
   } finally {
     polling = false;
   }
@@ -1268,14 +1342,17 @@ async function start() {
     document
       .getElementById("recover-access")
       ?.addEventListener("click", renderRecover);
-    document
-      .getElementById("sso-signin")
-      ?.addEventListener("click", () => {
-        window.location.assign("/api/login/sso/redirect");
-      });
+    document.getElementById("sso-signin")?.addEventListener("click", () => {
+      window.location.assign("/api/login/sso/redirect");
+    });
   } catch (error) {
-    root.innerHTML = `<main id="content" class="auth-loading"><h1>Gateway unavailable</h1><div id="message"></div><p>Check the database connection, then try again.</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
-    notice(error instanceof Error ? error.message : "Connection failed.", true);
+    const kind = classifyFailure(error);
+    if (kind === "gateway") {
+      reachable = false;
+      gatewayDown = true;
+    } else logFailure("Sign-in", error);
+    root.innerHTML = `<main id="content" class="auth-loading"><h1>${signInTitle(kind)}</h1><div id="message" aria-live="polite"></div><p>${signInDetail(kind)}</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
+    if (kind === "data") notice(noticeText(error), true);
   }
 }
 // The second factor step of administrator sign-in: the password was accepted

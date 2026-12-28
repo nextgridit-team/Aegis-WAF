@@ -2,6 +2,7 @@ import { openSignatureBuilder } from "./signature-set-builder";
 import { mountSignatureBrowser } from "./signature-browser";
 import { ruleTabs } from "./rule-tabs";
 import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 export type SignatureSet = {
   curation?: {
     source_set_id: string;
@@ -76,13 +77,63 @@ export function makeSignatureSetsUI(c: Context) {
     engine_version: string;
   }[] = [];
   async function render() {
-    const [available, loaded] = await Promise.all([
-      c.api<typeof catalogue>("/signature-sets/catalogue"),
-      c.api<SignatureSet[]>("/signature-sets"),
+    const [catalogueResult, loadedResult] = await Promise.all([
+      loadArray("Available signature sets", () =>
+        c.api<typeof catalogue>("/signature-sets/catalogue"),
+      ),
+      loadArray("Loaded signature sets", () =>
+        c.api<SignatureSet[]>("/signature-sets"),
+      ),
     ]);
+    const available = catalogueResult.ok ? catalogueResult.value : [];
+    const loaded = loadedResult.ok ? loadedResult.value : [];
     catalogue = available;
     loadedSets = loaded;
     knownSets = [...loaded, ...available.map((item) => item.set)];
+    const availableTable = catalogueResult.ok
+      ? drawSection(
+          "Available signature sets",
+          available,
+          () =>
+            c.table(
+              ["Available set", "Version / engine", "Bundle entries", ""],
+              available.map((item) => [
+                `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
+                `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
+                String(item.set.rule_count),
+                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="secondary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
+              ]),
+              "Available signature sets",
+            ),
+          "section",
+        )
+      : sectionFailure(
+          catalogueResult.kind,
+          "Available signature sets",
+          "section",
+        );
+    const loadedSection = loadedResult.ok
+      ? drawSection(
+          "Loaded signature sets",
+          loaded,
+          () =>
+            `<section class="section"><div class="section-heading"><h2>Loaded signature sets</h2><a href="#policies">Manage policy assignments</a></div>${
+              loaded.length
+                ? c.table(
+                    ["Set", "Version", "Checksum", ""],
+                    loaded.map((set) => [
+                      `<strong>${c.esc(set.name)}</strong>${set.curation ? `${available.some((item) => item.set.id !== set.curation!.source_set_id) ? '<small class="badge warning">Bundled source differs · review upstream</small>' : ""}<small>${set.curation.selected_rule_ids.length} selected detection rules · support retained</small><details><summary>Source provenance</summary><small>${c.esc(set.curation.source_set_id)} · ${c.esc(set.curation.source_version)}</small><code>${c.esc(set.curation.source_digest)}</code></details>` : ""}`,
+                      c.esc(set.version),
+                      `<code>${c.esc(set.digest.slice(0, 12))}</code>`,
+                      `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(set.id)}">Apply to policy</button>${set.curation ? `<button type="button" class="secondary compact" data-action="review-curated-set" data-id="${c.esc(set.id)}">Review upstream</button>` : ""}</div>`,
+                    ]),
+                    "Loaded signature sets",
+                  )
+                : '<p class="muted">No managed signature sets loaded yet.</p>'
+            }</section>`,
+          "section",
+        )
+      : sectionFailure(loadedResult.kind, "Loaded signature sets", "section");
     return (
       pageHeader({
         title: "Rules",
@@ -93,30 +144,8 @@ export function makeSignatureSetsUI(c: Context) {
       }) +
       ruleTabs("sets") +
       `<div class="info-panel"><h3>Start in Observe</h3><p>OWASP CRS provides request signatures and optional response inspection through Coraza. Loading a set does not enable it. Policies choose its mode, body limit and targeted rule exclusions. Loaded versions stay unchanged until you explicitly select another version.</p></div>` +
-      c.table(
-        ["Available set", "Version / engine", "Bundle entries", ""],
-        available.map((item) => [
-          `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
-          `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
-          String(item.set.rule_count),
-          `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="secondary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
-        ]),
-        "Available signature sets",
-      ) +
-      `<section class="section"><div class="section-heading"><h2>Loaded signature sets</h2><a href="#policies">Manage policy assignments</a></div>${
-        loaded.length
-          ? c.table(
-              ["Set", "Version", "Checksum", ""],
-              loaded.map((set) => [
-                `<strong>${c.esc(set.name)}</strong>${set.curation ? `${available.some((item) => item.set.id !== set.curation!.source_set_id) ? '<small class="badge warning">Bundled source differs · review upstream</small>' : ""}<small>${set.curation.selected_rule_ids.length} selected detection rules · support retained</small><details><summary>Source provenance</summary><small>${c.esc(set.curation.source_set_id)} · ${c.esc(set.curation.source_version)}</small><code>${c.esc(set.curation.source_digest)}</code></details>` : ""}`,
-                c.esc(set.version),
-                `<code>${c.esc(set.digest.slice(0, 12))}</code>`,
-                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(set.id)}">Apply to policy</button>${set.curation ? `<button type="button" class="secondary compact" data-action="review-curated-set" data-id="${c.esc(set.id)}">Review upstream</button>` : ""}</div>`,
-              ]),
-              "Loaded signature sets",
-            )
-          : '<p class="muted">No managed signature sets loaded yet.</p>'
-      }</section>`
+      availableTable +
+      loadedSection
     );
   }
   async function handle(action: string | undefined, id: string) {
@@ -126,7 +155,7 @@ export function makeSignatureSetsUI(c: Context) {
     }
     if (action === "review-curated-set") {
       const frozen = loadedSets.find((s) => s.id === id);
-      if (!frozen?.curation) throw new Error("Choose a curated set.");
+      if (!frozen?.curation) throw new UserError("Choose a curated set.");
       const update = await c.api<{
         available: boolean;
         source: SignatureSet;
@@ -165,7 +194,9 @@ export function makeSignatureSetsUI(c: Context) {
       return false;
     let set = knownSets.find((item) => item.id === id);
     if (!set)
-      throw new Error("Reload the signature catalogue before selecting a set.");
+      throw new UserError(
+        "Reload the signature catalogue before selecting a set.",
+      );
     if (action === "view-signature-set") {
       c.openEditor(
         `${set.name} ${set.version} · signatures`,

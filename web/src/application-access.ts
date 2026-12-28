@@ -8,6 +8,7 @@ import {
   table,
 } from "./ui";
 import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure } from "./failure";
 
 type ProviderSettings = {
   name: string;
@@ -95,24 +96,149 @@ export function makeApplicationAccess(c: Context) {
   async function render(view: HTMLElement) {
     currentView = view;
     const stamp = ++serial;
-    const result = await Promise.all([
-      c.api<Provider[]>("/identity-providers"),
-      c.api<Access[]>("/application-access"),
-      c.api<ProviderSettings[]>("/identity-providers/presets"),
-      c.api<Session[]>("/application-sessions"),
-    ]);
+    const [providersResult, applicationsResult, presetsResult, sessionsResult] =
+      await Promise.all([
+        loadArray("Identity providers", () =>
+          c.api<Provider[]>("/identity-providers"),
+        ),
+        loadArray("Application assignments", () =>
+          c.api<Access[]>("/application-access"),
+        ),
+        loadArray("Provider presets", () =>
+          c.api<ProviderSettings[]>("/identity-providers/presets"),
+        ),
+        loadArray("Active sessions", () =>
+          c.api<Session[]>("/application-sessions"),
+        ),
+      ]);
     if (
       stamp !== serial ||
       !view.isConnected ||
       !location.hash.startsWith("#application-access")
     )
       return;
-    [providers, applications, presets] = result;
-    const sessions = result[3];
+    providers = providersResult.ok ? providersResult.value : [];
+    applications = applicationsResult.ok ? applicationsResult.value : [];
+    presets = presetsResult.ok ? presetsResult.value : [];
+    const sessions = sessionsResult.ok ? sessionsResult.value : [];
     const siteName = (id: number) =>
       applications.find((s) => s.site_id === id)?.name || `Application #${id}`;
     const providerName = (id: number) =>
-      providers.find((p) => p.id === id)?.settings.name || "No provider";
+      providers.find((p) => p.id === id)?.settings.name ||
+      (providersResult.ok ? "No provider" : "Unavailable provider");
+    const presetsFailure = presetsResult.ok
+      ? ""
+      : sectionFailure(presetsResult.kind, "Provider presets", "section");
+    const providersPanel = providersResult.ok
+      ? drawSection(
+          "Identity providers",
+          providers,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>1. Identity providers</h2></div><p>OIDC connects to your sign-in provider, including its MFA. LDAP verifies passwords over TLS against your directory.</p>${
+              providers.length
+                ? table(
+                    ["Provider", "Type", "Status", "Applications", "Actions"],
+                    providers.map((p) => [
+                      esc(p.settings.name),
+                      p.settings.type.toUpperCase(),
+                      badge(
+                        p.settings.enabled ? "Enabled" : "Disabled",
+                        p.settings.enabled ? "success" : "neutral",
+                      ),
+                      esc(
+                        (p.applications || []).map((s) => s.name).join(", ") ||
+                          "Not assigned",
+                      ),
+                      action("test", "Test connection", String(p.id)) +
+                        action("provider", "Edit", String(p.id)) +
+                        action(
+                          "delete",
+                          "Delete",
+                          String(p.id),
+                          "danger compact",
+                        ),
+                    ]),
+                    "Identity providers",
+                  )
+                : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider")}</div>`
+            }</section>`,
+        )
+      : sectionFailure(providersResult.kind, "Identity providers");
+    const assignmentsPanel = applicationsResult.ok
+      ? drawSection(
+          "Application assignments",
+          applications,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>2. Application assignments</h2></div><p>Login requirements apply in every WAF inspection mode. Public applications continue to use their existing protection policies.</p>${
+              applications.length
+                ? table(
+                    [
+                      "Application",
+                      "Access",
+                      "Provider",
+                      "Allowed identities",
+                      "Actions",
+                    ],
+                    applications.map((s) => [
+                      esc(s.name) +
+                        `<small>${s.hostnames.map(esc).join(", ")}</small>`,
+                      badge(
+                        s.settings.enabled ? "Sign-in required" : "Public",
+                        s.settings.enabled ? "success" : "neutral",
+                      ),
+                      esc(providerName(s.settings.provider_id)),
+                      s.settings.enabled
+                        ? s.settings.allow_any_authenticated
+                          ? "Any authenticated identity"
+                          : `${s.settings.allowed_groups.length} allowed groups / roles`
+                        : "No sign-in requirement",
+                      action(
+                        "application",
+                        "Configure access",
+                        String(s.site_id),
+                      ) +
+                        (s.settings.enabled
+                          ? action(
+                              "revoke-site",
+                              "Revoke sessions",
+                              String(s.site_id),
+                            )
+                          : ""),
+                    ]),
+                    "Application assignments",
+                  )
+                : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
+            }</section>`,
+        )
+      : sectionFailure(applicationsResult.kind, "Application assignments");
+    const sessionsPanel = sessionsResult.ok
+      ? drawSection(
+          "Active sessions",
+          sessions,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2></div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
+              sessions.length
+                ? table(
+                    [
+                      "Identity",
+                      "Application",
+                      "Provider",
+                      "Expires",
+                      "Actions",
+                    ],
+                    sessions.map((s) => [
+                      esc(s.identity.username || s.identity.subject),
+                      esc(siteName(s.site_id)),
+                      esc(providerName(s.provider_id)),
+                      esc(dateTime(s.expires_at)),
+                      action("revoke", "Revoke", s.id, "danger compact"),
+                    ]),
+                    "Application sessions",
+                  )
+                : '<div class="simple-empty">No active application sessions.</div>'
+            }</section>`,
+        )
+      : sectionFailure(sessionsResult.kind, "Active sessions");
     view.innerHTML =
       pageHeader({
         title: "Application access",
@@ -121,80 +247,10 @@ export function makeApplicationAccess(c: Context) {
         primary: action("new", "Add identity provider", "", "primary"),
         refresh: true,
       }) +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>1. Identity providers</h2></div><p>OIDC connects to your sign-in provider, including its MFA. LDAP verifies passwords over TLS against your directory.</p>${
-        providers.length
-          ? table(
-              ["Provider", "Type", "Status", "Applications", "Actions"],
-              providers.map((p) => [
-                esc(p.settings.name),
-                p.settings.type.toUpperCase(),
-                badge(
-                  p.settings.enabled ? "Enabled" : "Disabled",
-                  p.settings.enabled ? "success" : "neutral",
-                ),
-                esc(
-                  (p.applications || []).map((s) => s.name).join(", ") ||
-                    "Not assigned",
-                ),
-                action("test", "Test connection", String(p.id)) +
-                  action("provider", "Edit", String(p.id)) +
-                  action("delete", "Delete", String(p.id), "danger compact"),
-              ]),
-              "Identity providers",
-            )
-          : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider")}</div>`
-      }</section>` +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>2. Application assignments</h2></div><p>Login requirements apply in every WAF inspection mode. Public applications continue to use their existing protection policies.</p>${
-        applications.length
-          ? table(
-              [
-                "Application",
-                "Access",
-                "Provider",
-                "Allowed identities",
-                "Actions",
-              ],
-              applications.map((s) => [
-                esc(s.name) +
-                  `<small>${s.hostnames.map(esc).join(", ")}</small>`,
-                badge(
-                  s.settings.enabled ? "Sign-in required" : "Public",
-                  s.settings.enabled ? "success" : "neutral",
-                ),
-                esc(providerName(s.settings.provider_id)),
-                s.settings.enabled
-                  ? s.settings.allow_any_authenticated
-                    ? "Any authenticated identity"
-                    : `${s.settings.allowed_groups.length} allowed groups / roles`
-                  : "No sign-in requirement",
-                action("application", "Configure access", String(s.site_id)) +
-                  (s.settings.enabled
-                    ? action(
-                        "revoke-site",
-                        "Revoke sessions",
-                        String(s.site_id),
-                      )
-                    : ""),
-              ]),
-              "Application assignments",
-            )
-          : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
-      }</section>` +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2></div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
-        sessions.length
-          ? table(
-              ["Identity", "Application", "Provider", "Expires", "Actions"],
-              sessions.map((s) => [
-                esc(s.identity.username || s.identity.subject),
-                esc(siteName(s.site_id)),
-                esc(providerName(s.provider_id)),
-                esc(dateTime(s.expires_at)),
-                action("revoke", "Revoke", s.id, "danger compact"),
-              ]),
-              "Application sessions",
-            )
-          : '<div class="simple-empty">No active application sessions.</div>'
-      }</section>`;
+      presetsFailure +
+      providersPanel +
+      assignmentsPanel +
+      sessionsPanel;
     view.onclick = (e) => {
       const target = (e.target as HTMLElement).closest<HTMLButtonElement>(
         "[data-access-action]",
