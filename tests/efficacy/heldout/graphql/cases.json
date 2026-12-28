@@ -388,5 +388,82 @@
       "path": "/graphql?query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202=2%20%5Cu%7B2d%7D%5Cu%7B2d%7D%20%22%29%20%7B%20g%20%7D%20%7D",
       "note": "Escaped SQLi in a quiet document sent over GET."
     }
+,
+    {
+      "id": "atk-multipart-operations-braced-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"{ f(text: \\\"a\\\\u{27} OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\"}"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Braced-escape SQLi in the query member of a multipart operations field."
+    },
+    {
+      "id": "atk-multipart-operations-escaped-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"{ f(text: \\\"a\\\\u0027 OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\"}"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Four-digit-escape SQLi in the query member of a multipart operations field."
+    },
+    {
+      "id": "atk-multipart-operations-batch-braced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "[{\"query\": \"{ f(text: \\\"a\\\\u{27} OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\"}, {\"query\": \"{ f(text: \\\"a\\\\u{27} OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\"}]"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Braced-escape SQLi in the batched array form of a multipart operations field."
+    },
+    {
+      "id": "atk-multipart-operations-urlencoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "operations=%7B%22query%22%3A%20%22%7B%20f%28text%3A%20%5C%22a%5C%5Cu%7B27%7D%20OR%202%3D2%20%5C%5Cu%7B2d%7D%5C%5Cu%7B2d%7D%20%5C%22%29%20%7B%20g%20%7D%20%7D%22%7D&map=%7B%7D",
+      "note": "Braced-escape SQLi in an operations field sent as a urlencoded form value."
+    },
+    {
+      "id": "ben-multipart-operations-upload",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"mutation ($file: Upload!) { singleUpload(file: $file) { id name } }\", \"variables\": {\"file\": null}}"},
+        {"name": "map", "content": "{\"0\": [\"variables.file\"]}"},
+        {"name": "0", "filename": "report.txt", "content": "Quarterly station report, northern site.\n"}
+      ],
+      "note": "Ordinary multipart file upload following the GraphQL multipart request specification."
+    },
+    {
+      "id": "ben-multipart-operations-search",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"query Search($term: String!) { search(term: $term) { id title } }\", \"variables\": {\"term\": \"Gardener and amateur astronomer in the north.\"}}"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Multipart operations field with a benign variables member."
+    },
+    {
+      "id": "ben-multipart-operations-literal",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"query { station(name: \\\"North Observatory\\\") { id coordinates } }\"}"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Multipart operations field with a benign string literal in its query member."
+    }
   ]
 }
