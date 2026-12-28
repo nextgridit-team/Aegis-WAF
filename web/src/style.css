@@ -290,6 +290,7 @@ small {
   height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
   background: var(--surface-raised);
   border-right: 1px solid var(--line);
   padding: var(--space-6) var(--space-5) var(--space-5);
