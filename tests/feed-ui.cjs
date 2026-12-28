@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "feeds"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
