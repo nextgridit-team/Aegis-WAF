@@ -79,10 +79,9 @@ class PageHeaderTest(unittest.TestCase):
             self.assertIn(key, apps)
 
     def test_routes_accept_the_tab_addresses(self) -> None:
-        main = (SRC / "main.ts").read_text(encoding="utf-8")
-        self.assertIn("/^applications\\/\\d+(\\/[a-z-]+)?$/", main)
-        self.assertIn("/^alerts(\\/[a-z]+)?$/", main)
-        self.assertIn("/^#applications\\/(\\d+)/", main)
+        routes = (SRC / "routes.ts").read_text(encoding="utf-8")
+        self.assertIn("/^applications\\/(\\d+)(?:\\/[a-z-]+)?$/", routes)
+        self.assertIn("/^alerts\\/[a-z]+$/", routes)
 
 
 if __name__ == "__main__":

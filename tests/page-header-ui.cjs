@@ -135,6 +135,19 @@ const fixtures = {
   "/api/audit": { rows: [{ id: 90, at: now, actor: "operator", action: "policy.saved", resource: "policy:7 revision 12" }], next_cursor: "" },
   "/api/live-traffic": { events: [], application_totals: [], application_status: [] },
   "/api/sessions": [{ id: 1, ip: "192.0.2.10", user_agent: "Fixture browser", created_at: now, last_seen_at: now, current: true }],
+  // Routed detail pages (request details and the policy editor) render the
+  // same shared page header.
+  "/api/access-logs/51": {
+    event: { ...accessRow(51, { blocked: true, status: 403 }), protection_exemptions: [], policy_id: 7, policy_name: "External traffic baseline", policy_revision: 12, country: "US" },
+    custom_rules: [],
+    managed_rules: [],
+    application: { name: "Portal", current_hostnames: ["portal.example.com"] },
+    managed_metadata: "available",
+    evidence: null,
+    evidence_state: "not_captured",
+    evidence_expires_at: null,
+    policy_snapshot: null,
+  },
   "/api/administrators": [{ id: 1, username: "operator", role: "owner", mfa_enabled: false, application_scope: "all" }],
 };
 
@@ -164,6 +177,8 @@ const ROUTES = [
   "alerts/destinations",
   "system",
   "account",
+  "requests/51",
+  "policies/7/edit",
 ];
 // Pages that carry the shared Refresh control.
 const REFRESH_ROUTES = new Set([
