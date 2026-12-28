@@ -87,8 +87,9 @@ before the last code change. Release tags, the nightly build and manual runs alw
 The merge queue tests the commit that lands on the default branch, so a push to `main` does not
 run the `PostgreSQL integration and race checks` and `Complete matrix tests without race` suites
 again when a run of the **PR integration** workflow started by `merge_group` passed that exact
-commit. The `Complete matrix tests without race` check runs the matrix tests in side-by-side parts
-and passes only when every part passed; a part that failed, was skipped or was cancelled fails it.
+commit. The `PostgreSQL integration and race checks` and `Complete matrix tests without race`
+checks each run their tests in side-by-side parts and pass only when every part passed; a part
+that failed, was skipped or was cancelled fails the check.
 Each suite is decided on its own: a job that is skipped, cancelled, missing or unfinished
 is not passed, and an answer that cannot be read or is unclear runs the suite in the build again.
 Releases, the nightly build and manual runs always run every check. The run summary names the

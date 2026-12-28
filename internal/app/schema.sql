@@ -895,14 +895,24 @@ CREATE TABLE IF NOT EXISTS management_auto_certificate(
 );
 INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 
--- Version 65: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 65: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+
+-- Version 66: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
 -- its grouped comparison counts, and samples keep recent differences.
--- Numbered 65 because rule provenance (#557) claims 61, certificate renewal
+-- Numbered 66 because rule provenance (#557) claims 61, certificate renewal
 -- information (#872) claims 62, field-declaration learning review (#326)
--- claims 63 and the automatic management TLS certificate (#912) claims 64.
+-- claims 63, the automatic management TLS certificate (#912) claims 64 and
+-- rule retirement metadata with curated default selection (#67) claims 65.
 CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
   policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
   enabled boolean NOT NULL DEFAULT false,
@@ -950,4 +960,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;

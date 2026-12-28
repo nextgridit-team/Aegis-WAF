@@ -17,10 +17,15 @@ if not base or set(base) == {'0'}:
 # Resolve to an immutable commit before using the ref in git object expressions.
 base = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', base + '^{commit}'], cwd=root, text=True).strip()
 paths = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', base, 'rules/community'], cwd=root, text=True).splitlines()
-metadata = {'rules/community/manifest.json', 'rules/community/release.json'}
+metadata = {'rules/community/manifest.json', 'rules/community/release.json', 'rules/community/selection.json'}
 old_rules = {name for name in paths if name.endswith('.json') and name not in metadata}
 new_rules = {file.relative_to(root).as_posix() for file in (root / 'rules/community').rglob('*.json')} - metadata
 changed = old_rules != new_rules
+# The curated default selection is publisher source too: changing it changes
+# what following policies adopt, so it requires a release revision bump.
+old_selection = subprocess.check_output(['git', 'show', base + ':rules/community/selection.json'], cwd=root, timeout=120) if 'rules/community/selection.json' in paths else b''
+selection_file = root / 'rules/community/selection.json'
+changed = changed or old_selection != (selection_file.read_bytes() if selection_file.exists() else b'')
 # Detection pack files (issue #149) change the shipped package like rules do.
 old_detections = {name for name in paths if name.endswith('.conf')}
 new_detections = {file.relative_to(root).as_posix() for file in (root / 'rules/community/detections').rglob('*.conf')}
