@@ -111,6 +111,7 @@ func agentOperations() []agentOperation {
 		"GET /api/emergency-rules",
 		"GET /api/field-learning/decisions",
 		"GET /api/field-learning/drafts",
+		"GET /api/field-learning/drift",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
 		"GET /api/acme/jobs",

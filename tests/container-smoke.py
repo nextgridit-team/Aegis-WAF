@@ -22,6 +22,8 @@ import time
 import urllib.error
 import urllib.request
 
+import dashboard_assets
+
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else "aegis-waf:verification"
 PROJECT = "aegis-verify-" + secrets.token_hex(4)
@@ -104,6 +106,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         assert value.startswith("127.0.0.1:"), "Test port is not bound to localhost"
         return int(value.rsplit(":", 1)[1])
 
+    def check_dashboard(service):
+        dashboard_assets.check_served_dashboard(port(service, 9090))
+        scan = run("docker", "exec", container(service), "grep", "-q", dashboard_assets.PLACEHOLDER_MARKER, "/usr/local/bin/aegis-waf", check=False)
+        assert scan.returncode == 1, "the release image embeds or cannot be checked for the dashboard placeholder"
+        print("PASS: management console serves the built dashboard and the image contains no placeholder", flush=True)
+
     jar = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     csrf = ""
@@ -145,6 +153,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
     try:
         dc("config", "--quiet")
         dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app", "app_alt")
+        check_dashboard("app")
         for service, uid in (("app", "10001"), ("app_alt", "23456")):
             cid = container(service)
             data = json.loads(run("docker", "inspect", cid).stdout)[0]
