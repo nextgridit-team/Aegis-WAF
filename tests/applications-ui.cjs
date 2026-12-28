@@ -1358,7 +1358,7 @@ const path = require("node:path");
       .waitFor();
     assert.equal(
       await page
-        .locator(".workspace-tabs")
+        .locator("#view .workspace-tabs")
         .evaluate((el) => getComputedStyle(el).flexDirection),
       "row",
     );

@@ -255,7 +255,7 @@ function inspectPage() {
 // Narrow-viewport geometry of the view tab strip: where it sits and whether
 // the tabs stay on one row.
 function measureTabStrip() {
-  const strip = document.querySelector("nav.workspace-tabs");
+  const strip = document.querySelector("#view nav.workspace-tabs");
   if (!strip) return null;
   const links = [...strip.querySelectorAll("a")];
   return {
