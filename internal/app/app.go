@@ -100,6 +100,7 @@ type accessEvent struct {
 	network                                              networkAccessResult
 	managed                                              managedSignatureResult
 	bot                                                  botResult
+	websocket                                            *websocketLog
 	prepareEvidence                                      func() *evidenceEvent
 	releaseEvidence                                      func()
 	geo                                                  *maxminddb.Reader
@@ -132,6 +133,7 @@ type App struct {
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
+	websockets                    websocketSocketLimiter
 	upstreamTests                 chan struct{}
 	prom                          *gatewayTelemetry
 	publicIPHTTP                  http.RoundTripper

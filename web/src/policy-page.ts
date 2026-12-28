@@ -15,6 +15,7 @@ import endpointRates from "./policy-sections/endpoint-rates";
 import deception from "./policy-sections/deception";
 import botProtection from "./policy-sections/bot-protection";
 import connectionLimits from "./policy-sections/connection-limits";
+import websocket from "./policy-sections/websocket";
 import clientRisk from "./policy-sections/client-risk";
 import access from "./policy-sections/access";
 import community from "./policy-sections/community";
@@ -102,6 +103,7 @@ const sections: PolicySection[] = [
   deception,
   botProtection,
   connectionLimits,
+  websocket,
   clientRisk,
   access,
   community,

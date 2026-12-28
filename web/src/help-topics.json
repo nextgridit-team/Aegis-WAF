@@ -706,6 +706,22 @@
     ]
   },
   {
+    "id": "websocket",
+    "title": "WebSocket protection",
+    "summary": "WebSocket protection controls the upgrade handshake and the client's connection limits. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.",
+    "detail": "Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Each controlled socket logs its duration, message and byte counts and close reason without message content. Frame content is not inspected yet.",
+    "guide": "body-inspection.md",
+    "labels": [
+      "WebSocket protection",
+      "WebSocket mode",
+      "Allow WebSocket connections",
+      "Allowed origins",
+      "Maximum WebSocket message size (bytes)",
+      "WebSocket messages per second",
+      "Open WebSocket sockets per client"
+    ]
+  },
+  {
     "id": "stream-window",
     "title": "Streaming inspection window",
     "summary": "Aegis checks a stream in small, overlapping chunks of text. A larger window sees more text at once and uses more processing and memory.",

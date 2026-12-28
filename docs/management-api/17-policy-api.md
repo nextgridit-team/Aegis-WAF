@@ -37,6 +37,14 @@ Profile defaults for API/SSE hosts remain tied to managed-signature inspection.
 Explicit lists match exact tokens.
 Selecting API/SSE never disables request attack signatures.
 
+Policy `spec.websocket` optionally accepts `{mode,allow,allowed_origins,max_message_bytes,max_messages_per_second,max_open_per_client}`.
+`mode` is `off`, `observe` or `block` (`off`/omitted keeps today's behavior; a newly created policy without the block starts in `observe`, and an update that omits the block keeps the policy's stored block; send an explicit `mode` such as `off` to change or disable it), and policy Off pauses it while policy Observe caps Block to Observe.
+`allow` (default true) refuses WebSocket upgrades when false; `allowed_origins` lists up to 32 exact `http`/`https` origins, and an empty list allows only the request's own origin (requests without an `Origin` header pass).
+`max_message_bytes` is 1024–16777216 (default 65536) of wire payload bytes per message, `max_messages_per_second` is 1–100000 (default 100) per socket per second, and `max_open_per_client` is 1–10000 (default 10) per application, selected policy and replica.
+Block refuses a disallowed or cross-origin upgrade with 403 and a socket-cap handshake with 429, then closes a violating socket with close code 1009, 1008 or 1002; Observe records the matching would-close or origin signal and continues.
+Access rows carry `websocket` (`opened`, `close_reason`, `messages`, `bytes`, `outbound_bytes`, `duration_ms`) without message content.
+These policy changes require the normal exact simulation receipt for agents.
+
 Policy `spec.connection_limits` optionally accepts `{enabled:true,max_concurrent:100,max_per_client:10,max_duration_seconds:900,idle_timeout_seconds:60}`.
 Omitted is disabled; maximum concurrent1–10000, client1–application cap, duration1–86400s, idle1–3600s.
 Scope is application+selectedpolicy+replica, independently of shared rate counters.

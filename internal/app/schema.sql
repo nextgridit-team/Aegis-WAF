@@ -859,3 +859,8 @@ BEGIN
   END IF;
 END $$;
 INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+
+-- Version 63: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
