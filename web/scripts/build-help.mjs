@@ -44,14 +44,25 @@ const markdown = `# Aegis glossary\n\nPlain-language explanations for settings s
 const assets = path.join(root, "internal/app/assets");
 if (process.argv.includes("--check")) {
   if (
-    (await readFile(path.join(assets, "help.html"), "utf8")) !== html ||
     (await readFile(path.join(root, "docs/glossary.md"), "utf8")) !== markdown
   )
     throw Error(
-      "Generated help is stale; rebuild the dashboard and run build-help.mjs --docs",
+      "docs/glossary.md is stale; run node web/scripts/build-help.mjs --docs",
+    );
+  let built = null;
+  try {
+    built = await readFile(path.join(assets, "help.html"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (built !== null && built !== html)
+    throw Error(
+      "Generated help is stale; run make dashboard and node web/scripts/build-help.mjs --docs",
     );
   console.log(
-    `PASS: ${topics.length} topics; unique labels, guide links and generated help/docs match.`,
+    built === null
+      ? `PASS: ${topics.length} topics; unique labels, guide links and the glossary match (dashboard not built, help page not checked).`
+      : `PASS: ${topics.length} topics; unique labels, guide links and generated help/docs match.`,
   );
 } else {
   await mkdir(assets, { recursive: true });

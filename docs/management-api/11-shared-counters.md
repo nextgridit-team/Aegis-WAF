@@ -66,4 +66,12 @@ Every decision is stored per application with `draft_id`, `action` (`accepted`, 
 Each decision is audited as `field_declaration.accepted`, `field_declaration.edited` or `field_declaration.rejected` with the actor and the declaration, and is attributed to the application in the change feed.
 The MCP `management_operation` path follows the `PUT /api/application-declarations/{id}` safety rules: accept and edit write declarations and therefore require a `simulate_rule_impact` receipt, while reject changes no live configuration and needs none.
 Nothing relaxes detection on its own: a field's rules are waived only after a declaration is accepted (or an edit is written), and the review surface is the only way learning changes an application's declarations.
-The stage-4 drift reporting remains a later stage of #326.
+
+`GET /api/field-learning/drift?site_id=1` reports drift after acceptance (#326, stage 4; MCP scope `read`): `{site_id, thresholds:{min_samples,min_clients,window_seconds}, drift:[{kind, declaration, evidence}]}`.
+Each entry is one finding inside the application's evidence window that meets the resolved `min_samples` and `min_clients` floors, with the same `evidence` shape as a draft (`endpoint`, `shape`, `samples`, `matching`, `share`, `clients`, `window_seconds` and the per-shape counts).
+`kind` is `type_mismatch` when a stored declaration covers the observed field (same location and field name under its path prefix) and the dominant shape no longer matches the declared content type: `rich-text` matches `prose` and `markup`; `markdown`, `shell` and `code` also match `mixed`; `sql` matches `prose`, `search` and `mixed`; `theme-css` matches `prose` and `mixed`; `numeric` and `identifier` shapes match no content type.
+The `declaration` is the stored declaration, and the longest matching path prefix decides when several cover the field.
+`kind` is `undeclared_field` when no declaration covers the observed field and the dominant shape drafts a content type (`prose` and `markup` propose `rich-text`, `search` proposes `sql`); its `declaration` is that proposed declaration, already normalized.
+A field whose proposed draft already carries a review decision is not reported again, and shapes that propose no content type (`numeric`, `identifier`, `mixed`) and observations without a valid location, field name or prefix are left out.
+Nothing is reported while the resolved option does not observe, even when summaries remain in the store.
+The report is read-only: it never writes, relaxes or replaces a declaration, and reading it audits no change.
