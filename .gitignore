@@ -10,3 +10,6 @@ __pycache__/
 /heldout-report.json
 /heldout-report.md
 /gotestwaf.json
+/flood-report.json
+/flood-report.md
+/flood-test-progress.log

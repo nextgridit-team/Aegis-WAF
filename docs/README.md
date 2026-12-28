@@ -65,6 +65,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md)                                                                                  |
 | List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
+| Know what visitors see during a flood and what one replica can handle | [Flood test and capacity](flood-results.md)                             |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Update Coraza or the bundled OWASP CRS with a before/after comparison | [Protection updates](protection-updates.md)                                  |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
