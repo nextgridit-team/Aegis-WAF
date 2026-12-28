@@ -33,9 +33,9 @@ func TestWindowsSentences(t *testing.T) {
 	t.Parallel()
 	_, patterns := bundledWindowsCommands(t)
 	for id, lines := range map[int][]string{
-		windowsAliasRule:   {"Mount the sign", "II. Heating", " \tFt. Worth", "Fl. 3", "Sp. 12, back", "GM everyone", "GM, all"},
-		windowsCommandRule: {"Microsoft Teams works", "Microsoft 365", "Microsoft: a guide", "Microsoft-Konto", "Microsoft’s offer", "Microsoft", "Desk 12", "Excel is open", "Excel – a course", "Explorer crashes", "Expand the list", "Print two copies", "Print \"Plan\" twice", "Remote work, partly", "Replace the battery", "Te llamo mañana", "Tracker is back", "Update", "Update: we meet at 10:30", "UPDATE: it works", "Update 2 is out", "Update to 2.1 today", "Update <b>now</b>", "Update the list; call me"},
-		windowsSystemRule:  {"San Francisco, CA 94105", "San José", "Offline today", "GPT-5 answers", "GPT (the model)", "FC Example won 3 to 1"},
+		windowsAliasRule:   {"II. Heating", " 	Ft. Worth", "Fl. 3", "Sp. 12, back", "GM everyone", "GM, all"},
+		windowsCommandRule: {"Microsoft Teams works", "Microsoft 365", "Microsoft: a guide", "Microsoft-Konto", "Microsoft’s offer", "Microsoft", "Desk 12", "Remote work, partly", "Te llamo mañana", "Tracker is back", "Update", "Update: we meet at 10:30", "UPDATE: it works", "Update 2 is out", "Update to 2.1 today", "Update <b>now</b>", "Update the list; call me"},
+		windowsSystemRule:  {"San Francisco, CA 94105", "San José", "Offline today", "GPT-5 answers", "GPT (the model)"},
 	} {
 		for _, line := range lines {
 			value := "Hi Sam,\r\n" + line + "\r\nBye"
@@ -57,7 +57,7 @@ func TestWindowsCommandsAreNotSentences(t *testing.T) {
 	t.Parallel()
 	_, patterns := bundledWindowsCommands(t)
 	for id, lines := range map[int][]string{
-		windowsAliasRule: {"mount the sign", "II Garden", "II.Garden", "Ii. x", "Ft Worth", "Del the list", "MD Sam", "CD in a box", "Ni idea", "GM x.y", "Mount -o anon a", "Mount a:/b z:", "Mount a b:c", "Mount \\\\a\\b z:", "Mount (a)", "Hi\nGm, all"},
+		windowsAliasRule: {"mount the sign", "Mount the sign", "II Garden", "II.Garden", "Ii. x", "Ft Worth", "Del the list", "MD Sam", "CD in a box", "Ni idea", "GM x.y", "Mount -o anon a", "Mount a:/b z:", "Mount a b:c", "Mount \\\\a\\b z:", "Mount (a)", "Hi\nGm, all"},
 		windowsCommandRule: {
 			"update the list", "UpdatE the list", "MICROSOFT Teams", "Microsoft.Workflow.Compiler.exe a b", "Microsoft/a", "Microsoft\\a", "Control panel", "Sc stop a", "Cmd a", "Bash the door", "Reg a", "Pester me",
 			// What a program could act on.
@@ -65,8 +65,11 @@ func TestWindowsCommandsAreNotSentences(t *testing.T) {
 			"Print %A%", "Print a !b!", "Print a @b", "Print a 1.txt", "Print a%1", "Print $a", "Print a `b`", "Print a^b", "Print *", "Print a*", "Print a ~b", "Print a > b", "Print a < b", "Print a | b", "Print @a", "Update users set a=b", "Replace a b/c", "Tracker /d a", "Te a.dll", "Update 20", "Update  ;a", "Print\x0bthe list", "Update\x00 a",
 			// Another command beside a sentence.
 			"Update the list\r\ncmd /c a", "Update the list; cmd /c a", "Update the list & print a", "Update the list && Print a", "Update the list | cmd", "Microsoft Teams\nprint a", "Update `print a`", "Microsoft {print a", "Microsoft a;print b",
+			// A word of a command that can act on a file with plain-word
+			// arguments is never set aside (#856).
+			"Excel is open", "Excel – a course", "Explorer crashes", "Expand the list", "Print two copies", "Print \"Plan\" twice", "Replace the battery",
 		},
-		windowsSystemRule: {"san francisco", "FC a.b", "FC /b a b", "Dir. Sam", "San Francisco; whoami", "San Francisco & tasklist", "San Francisco | findstr a", "San Francisco\nipconfig", "Rescan the page", "Goto page 2"},
+		windowsSystemRule: {"san francisco", "FC a.b", "FC /b a b", "Dir. Sam", "San Francisco; whoami", "San Francisco & tasklist", "San Francisco | findstr a", "San Francisco\nipconfig", "Rescan the page", "Goto page 2", "FC Example won 3 to 1"},
 	} {
 		for _, line := range lines {
 			value := "Hi Sam,\r\n" + line
@@ -129,8 +132,8 @@ func TestWindowsSentencesPassWithEvidence(t *testing.T) {
 	inspect := func(runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
 		return markupInspect(a, runtime, options, proseRequest("POST", "/messages", body))
 	}
-	message := "text=" + url.QueryEscape("Hi team,\nMicrosoft Teams works again.\nOffline on Sunday.\nMount the sign.")
-	ids := []int{windowsAliasRule, unixCommandRule, windowsCommandRule, windowsSystemRule}
+	message := "text=" + url.QueryEscape("Hi team,\nMicrosoft Teams works again.\nOffline on Sunday.\nGM, the build is green.")
+	ids := []int{windowsAliasRule, windowsCommandRule, windowsSystemRule}
 	result, blocked := inspect(runtime, options, message)
 	if blocked || !slices.Equal(result.ProseWaived, ids) || !slices.Contains(result.RuleIDs, windowsCommandRule) {
 		t.Errorf("message: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
@@ -144,6 +147,7 @@ func TestWindowsSentencesPassWithEvidence(t *testing.T) {
 		"other rule":   "text=" + url.QueryEscape("Hi\nSan Francisco\nprint a"),
 		"unix command": message + url.QueryEscape("\nfind a"),
 		"SQL":          message + url.QueryEscape("\n' union select a, b from c-- "),
+		"file word":    "text=" + url.QueryEscape("Hi team,\nMount the sign."),
 	} {
 		if result, blocked := inspect(runtime, options, body); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)

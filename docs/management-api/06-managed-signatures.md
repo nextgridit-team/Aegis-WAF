@@ -275,9 +275,9 @@ A `time` in a recognised phrase (`this time`, `last time`, `the time` and the li
 The strict word checks of rules 932230 and 932250 do not set a time phrase aside behind a semicolon, so a message that matches them, such as `I have ordered from you for a long time; this time the label is wrong.` followed by `Please look at the details below.` (held-out case `ben-address`), still keeps their weight.
 The evidence is the same: `prose_waived_rule_ids` and the `prose_unconfirmed` signal.
 
-The same applies to the rules for Windows programs and PowerShell aliases, 932125, 932370 and 932380 (#364).
+The same applies to the rules for Windows programs and PowerShell aliases, 932125, 932370 and 932380 (#364, #856).
 Lines that begin with `Microsoft`, `San`, `Offline`, `Desk` or `GPT`, or with `II.`, `Ft.`, `Fl.` or `Sp.`, hold no program name.
-Lines that begin with `Excel`, `Expand`, `Explorer`, `FC`, `GM`, `Mount`, `Print`, `Remote`, `Replace`, `Te`, `Tracker` or `Update` are set aside only when they go on as a sentence without an option, path, file name, address, variable or bracket.
+A capitalized word that begins a line is set aside only when it names no command that, with plain words behind it, can read or write a file or start one: lines that begin with `GM`, `Remote`, `Te`, `Tracker` or `Update` are set aside when they go on as a sentence without an option, path, file name, address, variable or bracket, and lines that begin with any other program name always count.
 Lines in lower case always count.
 
 `managed_signatures.prose_confirmation` also covers regular expressions with counts, which rule 932280 reads as shell brace expansion (#397).
