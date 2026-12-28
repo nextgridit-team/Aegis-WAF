@@ -38,8 +38,26 @@ func assertDefaultAlertRule(t *testing.T, rule alertRule) {
 	t.Helper()
 	if rule.Name != defaultAlertRuleName || !rule.Enabled || rule.Kind != "blocked_volume" || rule.SiteID != 0 ||
 		rule.Threshold != defaultAlertRuleThreshold || rule.WindowMinutes != defaultAlertRuleWindow ||
-		rule.CooldownMinutes != defaultAlertRuleCooldown || len(rule.ChannelIDs) != 0 {
+		rule.CooldownMinutes != defaultAlertRuleCooldown || rule.FollowsRenewal || len(rule.ChannelIDs) != 0 {
 		t.Fatalf("unexpected default alert rule: %+v", rule)
+	}
+}
+
+func assertDefaultCertificateRules(t *testing.T, rules []alertRule) {
+	t.Helper()
+	if len(rules) != 2 {
+		t.Fatalf("default certificate alert rules = %d, want 2: %+v", len(rules), rules)
+	}
+	expiry, renewal := rules[0], rules[1]
+	if expiry.Name != defaultExpiryRuleName || !expiry.Enabled || expiry.Kind != "certificate_expiry" || expiry.SiteID != 0 ||
+		expiry.Threshold != defaultExpiryThresholdDays || expiry.WindowMinutes != defaultAlertRuleWindow ||
+		expiry.CooldownMinutes != defaultExpiryCooldown || !expiry.FollowsRenewal || len(expiry.ChannelIDs) != 0 {
+		t.Fatalf("unexpected default certificate expiry rule: %+v", expiry)
+	}
+	if renewal.Name != defaultRenewalRuleName || !renewal.Enabled || renewal.Kind != "acme_failure" || renewal.SiteID != 0 ||
+		renewal.Threshold != defaultRenewalThreshold || renewal.WindowMinutes != defaultAlertRuleWindow ||
+		renewal.CooldownMinutes != defaultRenewalCooldown || renewal.FollowsRenewal || len(renewal.ChannelIDs) != 0 {
+		t.Fatalf("unexpected default renewal failure rule: %+v", renewal)
 	}
 }
 
@@ -78,30 +96,36 @@ func readInbox(t *testing.T, api testAPI) []alertEvent {
 }
 
 // TestDefaultAlertRuleOnNewInstallation covers the fresh-installation seed:
-// one cautious inbox-only rule, no destination, and a drill-sized attack that
-// creates an inbox alert with no delivery because no destination is configured.
+// three cautious inbox-only rules, no destination, and a drill-sized attack
+// that creates an inbox alert with no delivery because no destination is
+// configured.
 func TestDefaultAlertRuleOnNewInstallation(t *testing.T) {
 	t.Parallel()
 	_, a, owner := alertDefaultFixture(t)
 	ctx := context.Background()
 	rules := fetchAlertRules(t, owner)
-	if len(rules) != 1 {
-		t.Fatalf("fresh installation alert rules = %d, want 1", len(rules))
+	if len(rules) != 3 {
+		t.Fatalf("fresh installation alert rules = %d, want 3", len(rules))
 	}
 	assertDefaultAlertRule(t, rules[0])
+	assertDefaultCertificateRules(t, rules[1:])
 	if n := countAlertRows(t, a, "notification_channels"); n != 0 {
 		t.Fatalf("fresh installation destinations = %d, want 0", n)
 	}
 	if n := countAlertRows(t, a, "alert_rule_offers"); n != 0 {
 		t.Fatalf("fresh installation offer rows = %d, want 0", n)
 	}
+	if n := countAlertRows(t, a, "certificate_rule_offers"); n != 0 {
+		t.Fatalf("fresh installation certificate offer rows = %d, want 0", n)
+	}
 	setup := readAlertSetup(t, owner)
-	if setup.DefaultRuleOffer {
-		t.Fatal("fresh installation must not offer the default alert rule")
+	if setup.DefaultRuleOffer || setup.CertificateRulesOffer {
+		t.Fatal("fresh installation must not offer default alert rules")
 	}
 	assertDefaultAlertRule(t, setup.DefaultRule)
-	if n := adminAuditCount(t, a, "alert_rule.default_created"); n != 1 {
-		t.Fatalf("alert_rule.default_created audit rows = %d, want 1", n)
+	assertDefaultCertificateRules(t, setup.CertificateRules)
+	if n := adminAuditCount(t, a, "alert_rule.default_created"); n != 3 {
+		t.Fatalf("alert_rule.default_created audit rows = %d, want 3", n)
 	}
 	insertBlockedAccessRows(t, a, defaultAlertRuleThreshold)
 	if e := a.evaluateAlerts(ctx); e != nil {
@@ -341,10 +365,16 @@ func createAutomationChannelViaAgent(t *testing.T, a *App, owner testAPI, receiv
 func attachChannelToDefaultRule(t *testing.T, owner testAPI, channel int64) {
 	t.Helper()
 	rules := fetchAlertRules(t, owner)
-	if len(rules) != 1 {
+	var rule alertRule
+	for _, candidate := range rules {
+		if candidate.Name == defaultAlertRuleName {
+			rule = candidate
+			break
+		}
+	}
+	if rule.ID == 0 {
 		t.Fatalf("default rule missing: %+v", rules)
 	}
-	rule := rules[0]
 	rule.ChannelIDs = []int64{channel}
 	owner.call("PUT", fmt.Sprintf("/api/alert-rules/%d", rule.ID), map[string]any{
 		"name": rule.Name, "enabled": rule.Enabled, "kind": rule.Kind, "site_id": rule.SiteID,
