@@ -228,6 +228,28 @@ function restoreFocus(selector: string) {
   };
   attempt();
 }
+// replaceView installs new view markup without dropping focus from a control
+// that survives the repaint (same action and id). A background poll repaint
+// can land after route focus restoration; removing the focused element moves
+// focus to the body, and the return-focus state is already consumed by then.
+function replaceView(view: HTMLElement, html: string) {
+  const active = document.activeElement;
+  const selector =
+    active instanceof HTMLElement && view.contains(active)
+      ? focusSelector(active)
+      : null;
+  view.innerHTML = html;
+  if (!selector) return;
+  let target: HTMLElement | undefined;
+  try {
+    target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
+      (el) => el.getClientRects().length > 0,
+    );
+  } catch {
+    return;
+  }
+  target?.focus({ preventScroll: true });
+}
 function waitForRefresh(): Promise<void> {
   return new Promise((resolve) => refreshWaiters.push(resolve));
 }
@@ -513,7 +535,7 @@ async function render() {
   if (page === "policies") {
     const stamp = epoch;
     const html = await policyPage.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page !== "live-map") livePageUI.stop();
   if (page === "live-map") await livePageUI.mount(view);
@@ -526,17 +548,17 @@ async function render() {
   if (page === "address-objects") {
     const stamp = epoch;
     const html = await addressUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "signature-sets") {
     const stamp = epoch;
     const html = await signatureSetsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "rule-feeds") {
     const stamp = epoch;
     const html = await feedsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "certificates")
     view.innerHTML =
@@ -580,7 +602,7 @@ async function render() {
         ? await policyUI.renderRules()
         : await policyUI.renderTraffic();
     if (stamp !== epoch) return;
-    view.innerHTML = html;
+    replaceView(view, html);
   }
   updateConnection();
 }
