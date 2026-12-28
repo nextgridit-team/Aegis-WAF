@@ -2,6 +2,9 @@ export class APIError extends Error {
   constructor(
     message: string,
     public status: number,
+    // True when Aegis wrote the message for the operator. A proxy page or an
+    // internal failure leaves it false.
+    public operatorMessage = false,
   ) {
     super(message);
     this.name = "APIError";

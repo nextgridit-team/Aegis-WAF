@@ -1,5 +1,6 @@
 import { esc, badge, icon } from "./ui";
 import { pageHeader } from "./page-header";
+import { inlineCopy } from "./failure";
 
 export type CloudflarePermissionDef = {
   key: string;
@@ -341,10 +342,7 @@ export function makeCloudflarePage(c: Context) {
           {},
         );
       } catch (error) {
-        testError =
-          error instanceof Error
-            ? error.message
-            : "Cloudflare did not answer the check.";
+        testError = inlineCopy(error, "Cloudflare did not answer the check.");
       }
     }
     if (stamp !== serial || !target.isConnected) return;
@@ -358,10 +356,7 @@ export function makeCloudflarePage(c: Context) {
         report = await c.api<CloudflareReport>("/cloudflare/test", "POST", {});
         testError = "";
       } catch (error) {
-        testError =
-          error instanceof Error
-            ? error.message
-            : "Cloudflare did not answer the check.";
+        testError = inlineCopy(error, "Cloudflare did not answer the check.");
       }
       paint();
       return true;
