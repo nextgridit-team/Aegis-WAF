@@ -1511,9 +1511,13 @@ func grantGranteeListEnd(tokens []stmtToken, i int) (int, bool) {
 	return end, true
 }
 
-// grantGranteeEnd returns the end of one grantee: a name or quoted name,
-// optionally followed by @ and a second name or quoted name.
+// grantGranteeEnd returns the end of one grantee: the GROUP keyword of a
+// role specification before a name or quoted name, or a name or quoted name
+// alone, optionally followed by @ and a second name or quoted name.
 func grantGranteeEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "group") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		i++ // the group keyword of a role specification before the name
+	}
 	if i >= len(tokens) || tokens[i].kind != stmtString && !isIdent(tokens[i]) {
 		return 0, false
 	}
@@ -1599,7 +1603,9 @@ var grantResourceOptions = wordSet(`max_queries_per_hour max_updates_per_hour ma
 
 // grantWithEnd returns the end of the options behind WITH: the grant option,
 // the role-admin option of MariaDB role grants, or the resource options, one
-// or more of them behind one WITH as MySQL and MariaDB read them.
+// or more of them behind one WITH as MySQL and MariaDB read them, and the
+// role membership options of PostgreSQL role grants as a comma-separated
+// list behind one WITH as its grammar reads them.
 func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 	i++ // behind with
 	read := 0
@@ -1610,6 +1616,12 @@ func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 		}
 		i = next
 		read++
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			if _, ok := grantWithOptionEnd(tokens, i+1); !ok {
+				break // a trailing comma joins no further option
+			}
+			i++
+		}
 	}
 	if read == 0 {
 		return 0, false
