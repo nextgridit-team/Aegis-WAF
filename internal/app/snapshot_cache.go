@@ -51,7 +51,9 @@ const snapshotCacheLimit = 64 << 20
 // (#356): an older cache would silently drop that would_change dimension.
 // Format 14 added per-policy WebSocket control settings (#900): an older
 // cache cannot carry the compiled block, so it is rejected and rebuilt.
-const snapshotCacheFormat = 14
+// Format 15 added rule set watch shadows (#717): an older cache would silently
+// drop an open watch's candidate comparison, so it is rejected and rebuilt.
+const snapshotCacheFormat = 15
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -146,8 +148,23 @@ type cachedCanary struct {
 	SiteRules  map[int64][]cachedRule
 	RulesReady bool
 }
+
+// cachedRuleSetWatch is one open rule set watch shadow in the sealed snapshot
+// cache: the candidate engine resolution and the watch lifecycle fields.
+type cachedRuleSetWatch struct {
+	WatchID        int64
+	FromSetID      string
+	ToSetID        string
+	WindowEnd      time.Time
+	MinCompared    int64
+	AllowedResult  string
+	ManagedOptions managedSignatureOptions
+	ManagedSetID   string
+	ManagedKey     string
+}
 type cachedSnapshot struct {
 	Canaries        map[int64]cachedCanary
+	RuleSetWatches  map[int64]cachedRuleSetWatch
 	RateState       *storedRateState
 	LocalGeo        *localGeoPolicy
 	ManagedSets     map[string]signatureSet
@@ -244,7 +261,7 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
 	for site, blocks := range s.temporaryBlocks {
 		for _, block := range blocks {
 			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
@@ -265,6 +282,13 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 			siteRules[site] = cacheRules(rules)
 		}
 		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey, Rules: cacheRules(shadow.Rules), SiteRules: siteRules, RulesReady: shadow.RulesReady}
+	}
+	for id, shadow := range s.ruleSetWatches {
+		setID := ""
+		if shadow.ManagedSet != nil {
+			setID = shadow.ManagedSet.ID
+		}
+		cache.RuleSetWatches[id] = cachedRuleSetWatch{WatchID: shadow.WatchID, FromSetID: shadow.FromSetID, ToSetID: shadow.ToSetID, WindowEnd: shadow.WindowEnd, MinCompared: shadow.MinCompared, AllowedResult: shadow.AllowedResult, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey}
 	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
@@ -603,6 +627,32 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		if len(bindings) > 0 && defaults != 1 {
 			return nil, errors.New("cached policy fallback missing")
 		}
+	}
+	s.ruleSetWatches = map[int64]*ruleSetWatchShadow{}
+	for id, c := range cached.RuleSetWatches {
+		options, e := normalizeManagedSignatures(c.ManagedOptions)
+		if e != nil {
+			return nil, e
+		}
+		shadow := &ruleSetWatchShadow{WatchID: c.WatchID, PolicyID: id, FromSetID: c.FromSetID, ToSetID: c.ToSetID, WindowEnd: c.WindowEnd, MinCompared: c.MinCompared, AllowedResult: c.AllowedResult, ManagedOptions: options}
+		if options.Mode != "off" && options.Mode != "" {
+			set, ok := s.managedSets[c.ManagedSetID]
+			if !ok {
+				return nil, errors.New("cached rule set watch signature set missing")
+			}
+			validated, e := validateManagedOptions(set, options)
+			if e != nil {
+				return nil, e
+			}
+			key := managedEngineKey(validated)
+			if c.ManagedKey != key && !strings.HasPrefix(c.ManagedKey, key+"+") {
+				return nil, errors.New("cached rule set watch engine key mismatch")
+			}
+			shadow.ManagedOptions = validated
+			shadow.ManagedKey = c.ManagedKey
+			shadow.ManagedSet = &set
+		}
+		s.ruleSetWatches[id] = shadow
 	}
 	s.canaries = map[int64]*canaryShadow{}
 	for id, c := range cached.Canaries {

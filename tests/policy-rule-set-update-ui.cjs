@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "rule-set-update"} */
 /* Policy rule set update fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/policy-rule-set-update-ui.cjs */
 const { chromium } = require("playwright");
@@ -268,6 +269,9 @@ const assert = require("node:assert/strict"),
         await page.evaluate(async (next) => {
           document.documentElement.dataset.theme = next;
           await new Promise((resolve) => requestAnimationFrame(resolve));
+          // Let the 150 ms colour transitions finish so the capture shows the
+          // settled theme, not buttons frozen mid-transition.
+          await new Promise((resolve) => setTimeout(resolve, 250));
         }, theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 1,
