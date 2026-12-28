@@ -140,6 +140,20 @@ class ChangelogToolTest(unittest.TestCase):
         self.assertIn("no fragments", err.getvalue())
         self.assertIn("Pointer text", self.root.joinpath("CHANGELOG.md").read_text(encoding="utf-8"))
 
+    def test_assemble_keeps_a_changelog_the_released_commit_already_carries(self) -> None:
+        self.fragment("231-inert-html.md", category="Changed", title="Inert HTML", note="A")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22"), 0)
+        before = (self.root / "CHANGELOG.md").read_bytes()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            again = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-23")
+            other = changelog.cmd_assemble(self.root, "v0.2.1", "2026-12-23")
+        self.assertEqual((again, other), (0, 1), "only the version it carries is accepted")
+        self.assertIn("already assembled", out.getvalue())
+        self.assertIn("no fragments", err.getvalue())
+        self.assertEqual((self.root / "CHANGELOG.md").read_bytes(), before)
+
     def test_assemble_without_unreleased_pointer_fails(self) -> None:
         (self.root / "CHANGELOG.md").write_text("# Change history\n\n## v0.1.0 — 2026-12-01\n",
                                                 encoding="utf-8")

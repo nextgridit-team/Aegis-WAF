@@ -32,7 +32,8 @@ experimental until #708 has measured it on a Raspberry Pi.
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
@@ -51,7 +52,7 @@ browser gates through the **Tagged release** workflow and publishes the image
 with that version tag in addition to the immutable build tag. A version tag is
 the steady choice for production deployments: it changes only when you choose
 another version, and its digest is the strictest form of that choice. A release
-run never moves `latest`: only builds of main (merge, nightly and manual) publish
+run never moves `latest`, and only the newest final release moves `stable`: only builds of main (merge, nightly and manual) publish
 it, so `latest` follows main, is rebuilt every night and is not a version. The
 release notes state the database schema version, the sealed recovery-cache
 format and the required upgrade order, and link [updates](updating.md).
@@ -134,8 +135,11 @@ pushes a `release/vX.Y.Z` branch containing the signed community release
 descriptor and the assembled changelog — `scripts/changelog.py assemble` folds
 every `changelog.d/` fragment into a dated `CHANGELOG.md` section and removes
 the consumed fragments, all on that branch, so merging it lands the release on
-main. A tag with no fragments fails assembly: a final release must carry at
-least one changelog entry. A release candidate gets no such branch and assembles
+main. The changelog can also be assembled in the released commit itself; the
+workflow then keeps it as it is. Otherwise a tag with no fragments fails
+assembly: a final release must carry at least one changelog entry. The release
+page starts with `docs/releases/<version>.md` when that file exists; a candidate
+shows the text planned for the final release. A release candidate gets no such branch and assembles
 no changelog.
 
 Publishing uses the repository's GITHUB_TOKEN with packages:write; no registry
