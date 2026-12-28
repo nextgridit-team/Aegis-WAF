@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "rule-activation-notice"} */
 /* Rule activation notice fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/rule-activation-notice-ui.cjs */
 const { chromium } = require("playwright");

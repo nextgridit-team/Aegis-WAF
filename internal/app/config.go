@@ -324,8 +324,36 @@ func resolveCacheCollisionPath(path string) string {
 	return clean
 }
 
+// samePathEntry reports whether two path spellings name the same directory
+// entry, so that a file written through one spelling replaces what the
+// other spelling names. The resolved spellings are compared first; where
+// both files exist they are compared by identity on the filesystem, which
+// also holds for one file reachable under two spellings that no path
+// resolution can join; and where a final component does not exist yet, as
+// on a first start, the directories that would hold it are compared by
+// identity together with the base name.
+func samePathEntry(a, b string) bool {
+	resolvedA, resolvedB := resolveCacheCollisionPath(a), resolveCacheCollisionPath(b)
+	if resolvedA == resolvedB {
+		return true
+	}
+	infoA, statA := os.Stat(resolvedA) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	infoB, statB := os.Stat(resolvedB) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	if statA == nil && statB == nil {
+		return os.SameFile(infoA, infoB)
+	}
+	if statA == nil || statB == nil {
+		// One spelling names an existing entry and the other does not,
+		// so the two cannot name the same entry.
+		return false
+	}
+	dirA, dirStatA := os.Stat(filepath.Dir(resolvedA)) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	dirB, dirStatB := os.Stat(filepath.Dir(resolvedB)) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	return dirStatA == nil && dirStatB == nil &&
+		os.SameFile(dirA, dirB) && filepath.Base(resolvedA) == filepath.Base(resolvedB)
+}
+
 func checkCacheFileCollisions(cacheFile, configDir string) error {
-	cacheTarget := resolveCacheCollisionPath(cacheFile)
 	for _, name := range []string{"DATABASE_URL_FILE", "DATABASE_PASSWORD_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
 		source := os.Getenv(name)
 		if source == "" {
@@ -335,7 +363,7 @@ func checkCacheFileCollisions(cacheFile, configDir string) error {
 		if e != nil {
 			return fmt.Errorf("resolve %s: %w", name, e)
 		}
-		if resolveCacheCollisionPath(absolute) == cacheTarget {
+		if samePathEntry(cacheFile, absolute) {
 			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}
@@ -347,7 +375,7 @@ func checkCacheFileCollisions(cacheFile, configDir string) error {
 		if e != nil {
 			return fmt.Errorf("resolve %s: %w", fileName, e)
 		}
-		if resolveCacheCollisionPath(absolute) == cacheTarget {
+		if samePathEntry(cacheFile, absolute) {
 			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}
