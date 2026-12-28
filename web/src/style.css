@@ -1893,7 +1893,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 .policy-editor-section { padding-bottom:var(--space-6);margin-bottom:var(--space-6);border-bottom:1px solid var(--line);scroll-margin-top:100px;min-width:0; }
 .policy-editor-section:focus { outline:none; }
 .policy-section-heading { display:flex;gap:var(--space-3);align-items:baseline;margin-bottom:var(--space-5); }
-.policy-section-heading > span { font-size:var(--text-xs);letter-spacing:1px;color:var(--text-muted); }
+.policy-section-heading > span { flex-shrink:0;white-space:nowrap;font-size:var(--text-xs);letter-spacing:1px;color:var(--text-muted); }
 .policy-section-heading h3 { font-size:var(--text-lg);margin:0 0 var(--space-2); }
 .policy-section-heading p { margin:0;font-size:var(--text-xs);line-height:var(--leading-relaxed);color:var(--text-muted); }
 .policy-native-choice { display:none; }
