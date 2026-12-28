@@ -150,6 +150,54 @@ func TestSnapshotCacheRefusesConfigSecretPaths(t *testing.T) {
 	}
 }
 
+func TestSnapshotCacheResolvesLinkedPathSpellings(t *testing.T) {
+	clearStartupEnv(t)
+	dir := t.TempDir()
+	linked := filepath.Join(t.TempDir(), "linked")
+	if e := os.Symlink(dir, linked); e != nil {
+		t.Fatal(e)
+	}
+	chained := filepath.Join(t.TempDir(), "chained")
+	if e := os.Symlink(linked, chained); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("DATABASE_URL", "postgres://u:***@db.example.com:5432/aegis?sslmode=disable")
+	// A first start has no config-directory files yet; a linked spelling of
+	// the cache path must still name the same future file.
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(linked, configEncryptionKeyFile))
+	if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("linked spelling of a pending config-directory file accepted: %v", e)
+	}
+	if e := os.WriteFile(filepath.Join(dir, configEncryptionKeyFile), []byte(base64Key(t, 4)+"\n"), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(linked, configBootstrapSecretFile))
+	if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("linked spelling of a present config-directory file accepted: %v", e)
+	}
+	// The same holds when a *_FILE setting names the file on either side of
+	// the comparison.
+	t.Setenv("ENCRYPTION_KEY_FILE", filepath.Join(dir, configEncryptionKeyFile))
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(linked, configEncryptionKeyFile))
+	if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("linked cache spelling against a *_FILE setting accepted: %v", e)
+	}
+	t.Setenv("ENCRYPTION_KEY_FILE", filepath.Join(linked, configEncryptionKeyFile))
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(dir, configEncryptionKeyFile))
+	if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("direct cache spelling against a linked *_FILE setting accepted: %v", e)
+	}
+	t.Setenv("ENCRYPTION_KEY_FILE", "")
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(chained, configEncryptionKeyFile))
+	if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+		t.Fatalf("chained linked spelling of a config-directory file accepted: %v", e)
+	}
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(linked, "snapshot.bin"))
+	if _, e := loadConfig(dir); e != nil {
+		t.Fatalf("linked spelling of an unrelated cache path refused: %v", e)
+	}
+}
+
 func TestLoadConfigOperatorValuesWinOverConfigFiles(t *testing.T) {
 	clearStartupEnv(t)
 	dir := t.TempDir()

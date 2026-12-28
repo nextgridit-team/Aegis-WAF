@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "traffic-page"} */
 /* Traffic-page fixture: production bundle, stubbed API.
    The Traffic page must not show the Rules workspace tabs, and sidebar,
    breadcrumb, heading and page title must all say "Traffic". The three

@@ -5,6 +5,7 @@ Build aegis-waf:ui-verification first. Requires Docker Compose, Node, OpenSSL,
 Python 3 and `npm --prefix tests ci`; set BROWSER_EXECUTABLE when necessary.
 All test services, certificates and secrets are isolated and removed on exit.
 """
+import gzip
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,11 @@ IMAGE = sys.argv[1] if len(sys.argv) > 1 else 'aegis-waf:ui-verification'
 PROJECT = 'aegis-acme-ui-' + secrets.token_hex(4)
 ARTIFACTS = Path(os.environ.get('BROWSER_ARTIFACT_DIR', '/tmp/aegis-ui-review')).resolve()
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
+# Isolated network address for the local feed/GeoIP server. A public address
+# keeps the production rule-feed URL checks unchanged; the route stays inside
+# the disposable Compose network.
+FEED_ADDRESS = '93.184.216.34'
+FEED_SUBNET = '93.184.216.0/24'
 
 
 def run(*args, check=True, **kwargs):
@@ -44,12 +50,36 @@ with tempfile.TemporaryDirectory(prefix='aegis-acme-ui-') as work:
     config = work / 'pebble.json'
     config.write_text(json.dumps({'pebble': {'listenAddress': '0.0.0.0:14000', 'managementListenAddress': '0.0.0.0:15000', 'certificate': '/test/pebble.pem', 'privateKey': '/test/pebble.key', 'httpPort': 8080, 'tlsPort': 8443, 'retryAfter': {'authz': 1, 'order': 1}, 'profiles': {'default': {'description': 'Isolated test certificates', 'validityPeriod': 7776000}}}}))
     config.chmod(0o444)
+    feed_cert, feed_key, feed_csr, feed_ext = work / 'feed.pem', work / 'feed.key', work / 'feed.csr', work / 'feed.ext'
+    feed_ext.write_text('subjectAltName=DNS:api.github.com,DNS:download.db-ip.com\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n')
+    run('openssl', 'req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', str(feed_key), '-out', str(feed_csr), '-subj', '/CN=api.github.com')
+    run('openssl', 'x509', '-req', '-in', str(feed_csr), '-CA', str(ca), '-CAkey', str(key), '-CAserial', str(work / 'feed.srl'), '-CAcreateserial', '-out', str(feed_cert), '-days', '2', '-extfile', str(feed_ext))
+    feed_cert.chmod(0o444)
+    feed_key.chmod(0o444)
+    feed_paths = {}
+    for name, source in {
+        'starter.json': ROOT / 'rules/starter.json',
+        'release.json': ROOT / 'rules/community/release.json',
+        'community-rules.zip': ROOT / 'rules/community/community-rules.zip',
+    }.items():
+        target = work / name
+        shutil.copyfile(source, target)
+        target.chmod(0o444)
+        feed_paths[name] = target
+    geo_database = work / 'dbip-country-lite.mmdb.gz'
+    geo_database.write_bytes(gzip.compress((ROOT / 'internal/app/testdata/geolocation/GeoIP2-City-Test.mmdb').read_bytes()))
+    geo_database.chmod(0o444)
+    feed_server = work / 'local-feed-server.cjs'
+    shutil.copyfile(ROOT / 'tests/local-feed-server.cjs', feed_server)
+    feed_server.chmod(0o444)
+    feed_hosts = [f'api.github.com:{FEED_ADDRESS}', f'download.db-ip.com:{FEED_ADDRESS}']
     overrides = {'services': {
-        'app': {'image': IMAGE, 'pull_policy': 'never', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro']},
-        'app_alt': {'extends': {'file': str(ROOT / 'compose.yaml'), 'service': 'app'}, 'image': IMAGE, 'pull_policy': 'never', 'user': '23456:23456', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro'], 'networks': {'default': {'aliases': ['app.example.test', 'manual.example.test']}}},
+        'app': {'image': IMAGE, 'pull_policy': 'never', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'extra_hosts': feed_hosts, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro'], 'networks': {'default': {'priority': 100}, 'feednet': {}}},
+        'app_alt': {'extends': {'file': str(ROOT / 'compose.yaml'), 'service': 'app'}, 'image': IMAGE, 'pull_policy': 'never', 'user': '23456:23456', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'extra_hosts': feed_hosts, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro'], 'networks': {'default': {'aliases': ['app.example.test', 'manual.example.test'], 'priority': 100}, 'feednet': {}}},
+        'feed': {'image': 'node:22-alpine', 'user': '10001:10001', 'cap_add': ['NET_BIND_SERVICE'], 'entrypoint': ['node'], 'command': ['/feed/local-feed-server.cjs'], 'environment': {'FEED_CERT': '/feed/feed.pem', 'FEED_KEY': '/feed/feed.key', 'FEED_STARTER': '/feed/starter.json', 'FEED_RELEASE': '/feed/release.json', 'FEED_PACKAGE': '/feed/community-rules.zip', 'FEED_GEO': '/feed/dbip-country-lite.mmdb.gz'}, 'volumes': [f'{feed_server}:/feed/local-feed-server.cjs:ro', f'{feed_cert}:/feed/feed.pem:ro', f'{feed_key}:/feed/feed.key:ro', f'{feed_paths["starter.json"]}:/feed/starter.json:ro', f'{feed_paths["release.json"]}:/feed/release.json:ro', f'{feed_paths["community-rules.zip"]}:/feed/community-rules.zip:ro', f'{geo_database}:/feed/dbip-country-lite.mmdb.gz:ro'], 'read_only': True, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true'], 'networks': {'feednet': {'ipv4_address': FEED_ADDRESS}}, 'healthcheck': {'test': ['CMD', 'node', '-e', "require('net').connect(443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"], 'interval': '2s', 'timeout': '3s', 'retries': '30'}},
         'pebble': {'image': 'ghcr.io/letsencrypt/pebble:latest', 'command': ['-config', '/test/pebble.json', '-strict=false'], 'environment': {'PEBBLE_VA_NOSLEEP': '1', 'PEBBLE_WFE_NONCEREJECT': '0'}, 'ports': ['127.0.0.1:0:15000'], 'volumes': [f'{config}:/test/pebble.json:ro', f'{ca}:/test/pebble.pem:ro', f'{key}:/test/pebble.key:ro']},
         'upstream': {'image': 'node:22-alpine', 'user': '10001:10001', 'entrypoint': ['node'], 'command': ['-e', "require('http').createServer((req,res)=>{if(req.url==='/v1/models'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data:[{id:'test-chat-model'}]}))};res.setHeader('Server','test-upstream');res.setHeader('X-Seen-Client-IP',req.headers['x-forwarded-for']||'');res.setHeader('X-Seen-Test-Header',req.headers['x-aegis-test']||'');res.setHeader('X-Seen-Stripped-Header',req.headers['x-strip-me']||'');res.end('ACME verified application')}).listen(8000,'0.0.0.0')"], 'read_only': True, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true']},
-    }, 'secrets': {name: {'file': str(secret_dir / name)} for name in ('database_url', 'postgres_password', 'encryption_key', 'bootstrap_secret')}}
+    }, 'networks': {'feednet': {'internal': True, 'ipam': {'config': [{'subnet': FEED_SUBNET}]}}}, 'secrets': {name: {'file': str(secret_dir / name)} for name in ('database_url', 'postgres_password', 'encryption_key', 'bootstrap_secret')}}
     overlay = work / 'compose.json'
     overlay.write_text(json.dumps(overrides))
     env = dict(os.environ, HTTP_PUBLISH='127.0.0.1:0', HTTPS_PUBLISH='127.0.0.1:0', MANAGEMENT_PUBLISH='127.0.0.1:0')
@@ -62,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='aegis-acme-ui-') as work:
         return dc('port', service, str(target)).stdout.strip().rsplit(':', 1)[1]
 
     try:
-        dc('up', '--no-build', '--wait', '--wait-timeout', '120', 'db', 'pebble', 'upstream', 'app', 'app_alt')
+        dc('up', '--no-build', '--wait', '--wait-timeout', '120', 'db', 'pebble', 'upstream', 'feed', 'app', 'app_alt')
         # Trust the test authority's HTTPS endpoint, then retrieve its issuing root.
         trust = ssl.create_default_context(cafile=str(ca))
         trust.check_hostname = False
@@ -92,9 +122,10 @@ with tempfile.TemporaryDirectory(prefix='aegis-acme-ui-') as work:
         # Pebble's validation is enabled: its HTTP-01 requests resolve to app_alt.
         logs = dc('logs', '--no-color', 'pebble').stdout
         (ARTIFACTS / 'pebble-validation.log').write_text(logs)
+        (ARTIFACTS / 'local-feed.log').write_text(dc('logs', '--no-color', 'feed').stdout)
         print('PASS: real Pebble account, HTTP-01 validation through the second replica, issuance, trusted HTTPS proxy traffic, and responsive browser flows.', flush=True)
     except BaseException:
-        print(dc('logs', '--no-color', '--tail', '35', 'app', 'app_alt', 'pebble', check=False).stdout, file=sys.stderr)
+        print(dc('logs', '--no-color', '--tail', '35', 'app', 'app_alt', 'pebble', 'feed', check=False).stdout, file=sys.stderr)
         raise
     finally:
         dc('down', '--volumes', '--remove-orphans', check=False)

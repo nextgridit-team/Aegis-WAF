@@ -1,7 +1,8 @@
+/* aegis-browser-suite: {"skip": "manual task-flow audit tool, not part of the CI browser suites"} */
 /* Dashboard task-flow audit walker (issue #248, stage 1).
  *
- * Manual tool — NOT part of the CI browser suites (browser-suites.yml runs an
- * explicit suite list). Use it to re-record the six operator jobs end to end
+ * Manual tool — NOT part of the CI browser suites (tests/browser_suites.py
+ * runs the self-registering `*-ui.cjs` suites). Use it to re-record the six operator jobs end to end
  * against the built bundle with a stubbed management API:
  *
  *   make dashboard                        (so internal/app/assets is current)
@@ -295,8 +296,8 @@ const consoleErrors = [];
       await page.waitForTimeout(600);
       label = "job2-details";
       await shot("03-request-details");
-      try { await page.locator("#editor").first().screenshot({ path: path.join(SHOTS, "03b-request-dialog.png") }); } catch {}
-      fs.writeFileSync(path.join(OUT, "job2-details.txt"), await page.evaluate(() => document.querySelector("#editor")?.innerText.slice(0, 5000) || ""));
+      try { await page.locator("#view").first().screenshot({ path: path.join(SHOTS, "03b-request-dialog.png") }); } catch {}
+      fs.writeFileSync(path.join(OUT, "job2-details.txt"), await page.evaluate(() => document.querySelector("#view")?.innerText.slice(0, 5000) || ""));
       // Job 3 entry: Draft exception from the match row
       try {
         await page.locator('[data-request-rule]').first().click({ timeout: 3000 });
