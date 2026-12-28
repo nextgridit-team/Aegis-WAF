@@ -346,9 +346,9 @@ func tightenManagedDelta(caps agentCaps, oldMS, newMS managedSignatureOptions) e
 		{"response body limit", "response_body_limit_bytes", oldMS.ResponseBodyLimit, newMS.ResponseBodyLimit, false},
 	} {
 		if c.new != c.old && (c.new < c.old) == c.tightenMore {
-			hint := "raise or keep " + c.field
+			hint := "lower or keep " + c.field
 			if c.tightenMore {
-				hint = "lower or keep " + c.field
+				hint = "raise or keep " + c.field
 			}
 			return refused("tighten-only keys cannot loosen the "+c.name, refusalProblem{Code: codeTightenOnly, Field: "spec.managed_signatures." + c.field, Received: c.new, Limit: refusalLimitForField(c.field, c.old), Hint: hint})
 		}

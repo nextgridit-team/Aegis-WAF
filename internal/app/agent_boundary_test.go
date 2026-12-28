@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -428,4 +429,27 @@ func policyRevision(t *testing.T, a *App, id int64) int64 {
 		t.Fatal(e)
 	}
 	return revision
+}
+
+func TestTightenOnlyHintNamesTighteningDirection(t *testing.T) {
+	stored := managedSignatureOptions{Paranoia: 2, Threshold: 5, OutboundThreshold: 5, BodyLimit: 1024, ResponseBodyLimit: 1024}
+	lowered := stored
+	lowered.Paranoia = 1
+	var re *refusalError
+	if !errors.As(tightenManagedDelta(agentCaps{}, stored, lowered), &re) {
+		t.Fatal("lowered paranoia level was accepted")
+	}
+	body := re.payload()
+	if body.Code != codeTightenOnly || body.Field != "spec.managed_signatures.paranoia_level" || body.Hint != "raise or keep paranoia_level" || body.Limit == nil || body.Limit.Minimum != 2 {
+		t.Fatalf("lowered paranoia refusal = %+v", body)
+	}
+	raised := stored
+	raised.Threshold = 6
+	if !errors.As(tightenManagedDelta(agentCaps{}, stored, raised), &re) {
+		t.Fatal("raised inbound threshold was accepted")
+	}
+	body = re.payload()
+	if body.Code != codeTightenOnly || body.Field != "spec.managed_signatures.inbound_threshold" || body.Hint != "lower or keep inbound_threshold" || body.Limit == nil || body.Limit.Maximum != 5 {
+		t.Fatalf("raised threshold refusal = %+v", body)
+	}
 }
