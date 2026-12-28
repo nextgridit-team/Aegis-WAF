@@ -256,25 +256,30 @@ jobs:
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$SOURCE_SHA" >/dev/null
           descriptor_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$DESCRIPTOR?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$DESCRIPTOR" \
-            -f branch="$branch" \
-            -f message="Add the signed release descriptor for $TAG [skip ci]" \
-            -f content="$(base64 -w0 release-assets/release.json)" \
-            -f sha="$descriptor_sha" >/dev/null
+          base64 -w0 release-assets/release.json | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Add the signed release descriptor for $TAG [skip ci]" \
+            --arg sha "$descriptor_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$DESCRIPTOR" --input - >/dev/null
           package_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$PACKAGE?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$PACKAGE" \
-            -f branch="$branch" \
-            -f message="Add the signed release package for $TAG [skip ci]" \
-            -f content="$(base64 -w0 release-assets/community-rules.zip)" \
-            -f sha="$package_sha" >/dev/null
+          base64 -w0 release-assets/community-rules.zip | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Add the signed release package for $TAG [skip ci]" \
+            --arg sha "$package_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$PACKAGE" --input - >/dev/null
           # The assembled changelog and the fragments it consumed ride the same
           # branch, so merging it lands the dated section on main.
           changelog_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
-            -f branch="$branch" \
-            -f message="Assemble the changelog for $TAG [skip ci]" \
-            -f content="$(base64 -w0 CHANGELOG.md)" \
-            -f sha="$changelog_sha" >/dev/null
+          # The changelog is larger than one command argument may be, so its
+          # content goes through standard input.
+          base64 -w0 CHANGELOG.md | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Assemble the changelog for $TAG [skip ci]" \
+            --arg sha "$changelog_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" --input - >/dev/null
           for fragment in $(git diff --name-only --diff-filter=D HEAD -- changelog.d/); do
             fragment_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$fragment?ref=$branch" --jq .sha)"
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$fragment" \
