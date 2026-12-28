@@ -10,3 +10,8 @@ __pycache__/
 /heldout-report.json
 /heldout-report.md
 /gotestwaf.json
+/internal/app/assets/app.js
+/internal/app/assets/help.css
+/internal/app/assets/help.html
+/internal/app/assets/index.html
+/internal/app/assets/style.css
