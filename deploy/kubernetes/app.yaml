@@ -1,0 +1,129 @@
+# Settings mirror compose.yaml. The Secret aegis-waf-secrets is created from
+# the files scripts/bootstrap-secrets.py writes, so no secret is stored here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aegis-waf
+  labels:
+    app.kubernetes.io/name: aegis-waf
+spec:
+  replicas: 1
+  # An update can change the database schema, so the old version stops before
+  # the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aegis-waf
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-database
+          image: ghcr.io/nextgridit-team/aegis-waf
+          imagePullPolicy: Always
+          command: ["sh", "-c", "until nc -z -w 2 db 5432; do echo waiting for the database; sleep 2; done"]
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: aegis-waf
+          image: ghcr.io/nextgridit-team/aegis-waf
+          imagePullPolicy: Always
+          env:
+            - name: DATABASE_URL_FILE
+              value: /run/secrets/aegis-waf/database_url
+            - name: ENCRYPTION_KEY_FILE
+              value: /run/secrets/aegis-waf/encryption_key
+            - name: BOOTSTRAP_SECRET_FILE
+              value: /run/secrets/aegis-waf/bootstrap_secret
+            - name: ENCRYPTION_KEY_ID
+              value: primary
+            - name: HTTP_ADDR
+              value: ":8080"
+            - name: HTTPS_ADDR
+              value: ":8443"
+            # Only reachable from inside the pod and through port-forward.
+            - name: MANAGEMENT_ADDR
+              value: 127.0.0.1:9090
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            exec: &ready
+              command: [aegis-waf, healthcheck]
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 90
+          readinessProbe:
+            exec: *ready
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9090/livez"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 768Mi
+          securityContext: *locked-down
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/aegis-waf
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secrets
+          secret:
+            secretName: aegis-waf-secrets
+            defaultMode: 0444
+            items:
+              - key: database_url
+                path: database_url
+              - key: encryption_key
+                path: encryption_key
+              - key: bootstrap_secret
+                path: bootstrap_secret
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Public traffic only. The management port has no Service on purpose: reach it
+# with "kubectl port-forward".
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-waf
+  labels:
+    app.kubernetes.io/name: aegis-waf
+spec:
+  type: LoadBalancer
+  # Local keeps the visitor's address, which rate limits and blocks depend on.
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: aegis-waf
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: https
+      port: 443
+      targetPort: https
