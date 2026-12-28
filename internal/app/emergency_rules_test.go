@@ -516,7 +516,7 @@ func TestEmergencyRuleMCPSimulationAndApply(t *testing.T) {
 	defer closeServer()
 	proposed, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "propose_rule", Arguments: map[string]any{"input": emergencyPathRule(f.siteA, "MCP virtual patch", "/app/rest/users/", "block")}})
 	if e != nil || proposed.IsError {
-		t.Fatalf("propose_rule failed: %v %+v", e, proposed)
+		t.Fatalf("propose_rule failed: %v %s", e, temporaryToolError(proposed))
 	}
 	var created struct {
 		ID int64 `json:"id"`
@@ -533,7 +533,7 @@ func TestEmergencyRuleMCPSimulationAndApply(t *testing.T) {
 		},
 	}})
 	if e != nil || simulation.IsError {
-		t.Fatalf("simulation rejected: %v %+v", e, simulation)
+		t.Fatalf("simulation rejected: %v %s", e, temporaryToolError(simulation))
 	}
 	var summary simulationSummary
 	if e := json.Unmarshal([]byte(temporaryToolText(t, simulation)), &summary); e != nil {
@@ -544,7 +544,7 @@ func TestEmergencyRuleMCPSimulationAndApply(t *testing.T) {
 	}
 	applied, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "POST", "path": "/api/emergency-rules", "input": input, "simulation_id": summary.ID}})
 	if e != nil || applied.IsError {
-		t.Fatalf("apply failed: %v %+v", e, applied)
+		t.Fatalf("apply failed: %v %s", e, temporaryToolError(applied))
 	}
 	_ = f.api.call("GET", fmt.Sprintf("/api/emergency-rules?site_id=%d", f.siteA), nil, 200)
 	if e := f.a.refresh(ctx); e != nil {

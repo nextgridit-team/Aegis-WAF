@@ -154,7 +154,7 @@ const fixtures = {
     { id: 101, official: true, revision: 1, spec: { name: "Official guard" } },
     { id: 102, official: false, revision: 1, spec: { name: "Custom guard" } },
   ],
-  "/api/policy-capacity": { limit: 8, memory_budget: 4 * 1073741824, estimated_bytes: 44040192, engines: 1, evictions: 0, recompiles: 0, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
+  "/api/policy-capacity": { memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
   "/api/policies": [policy],
   "/api/application-declarations/2": { revision: 1, declarations: [] },
   "/api/policies/7": policy,
