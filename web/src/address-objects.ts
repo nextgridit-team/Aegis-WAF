@@ -1,3 +1,4 @@
+import type { ReadOptions } from "./data-store";
 import { esc } from "./ui";
 import { pageHeader } from "./page-header";
 import {
@@ -51,7 +52,12 @@ export function readAddressPicker(f: FormData, name: string): AddressSelection {
   };
 }
 type C = {
-  api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
+  api: <T>(
+    p: string,
+    m?: string,
+    b?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, fn: (f: FormData) => Promise<void>) => void;
@@ -60,10 +66,10 @@ type C = {
 };
 export function makeAddressObjects(c: C) {
   let inventory: AddressInventory = emptyInventory;
-  async function load() {
+  async function load(options: ReadOptions = {}) {
     const [objects, groups] = await Promise.all([
-      c.api<AddressObject[]>("/address-objects"),
-      c.api<AddressGroup[]>("/address-groups"),
+      c.api<AddressObject[]>("/address-objects", "GET", undefined, options),
+      c.api<AddressGroup[]>("/address-groups", "GET", undefined, options),
     ]);
     inventory = { objects, groups };
     return inventory;

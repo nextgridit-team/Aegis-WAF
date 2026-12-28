@@ -14,6 +14,7 @@ import {
   readBotChallenge,
   type BotChallenge,
 } from "./bot-challenge";
+import type { ReadOptions } from "./data-store";
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
 import { pageHeader } from "./page-header";
 import { localLocationNote } from "./location";
@@ -150,7 +151,12 @@ export type EndpointCostReport = {
   endpoints: EndpointCost[];
 };
 type Deps = {
-  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  api: <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   esc: (v: unknown) => string;
   table: (headers: string[], rows: string[][], label: string) => string;
   openEditor: (title: string, html: string) => void;
@@ -306,7 +312,7 @@ export function makeDashboardUI(d: Deps) {
     };
     await update();
   }
-  async function update() {
+  async function update(options: ReadOptions = {}) {
     const target = document.getElementById("dashboard-data");
     if (!target) return;
     const stamp = ++serial;
@@ -320,6 +326,9 @@ export function makeDashboardUI(d: Deps) {
           ? loadSection("Regional traffic", () =>
               api<RegionReport>(
                 `/dashboard/regions?${query}&country=${country}${hideLocal ? "&exclude_local=true" : ""}${region ? `&region=${encodeURIComponent(region)}` : ""}`,
+                "GET",
+                undefined,
+                options,
               ),
             )
           : Promise.resolve({ ok: true, value: null });
@@ -328,6 +337,9 @@ export function makeDashboardUI(d: Deps) {
           ? loadSection("Cost of protection", () =>
               api<EndpointCostReport>(
                 `/endpoint-costs?site_id=${scope}&hours=1`,
+                "GET",
+                undefined,
+                options,
               ),
             )
           : Promise.resolve({ ok: true, value: null });
@@ -335,6 +347,9 @@ export function makeDashboardUI(d: Deps) {
         loadSection("Traffic overview", () =>
           api<Report>(
             `/dashboard?${query}${hideLocal ? "&map_exclude_local=true" : ""}`,
+            "GET",
+            undefined,
+            options,
           ),
         ),
         regionsPromise,

@@ -1,5 +1,6 @@
 import { esc, field, check } from "./ui";
 import { pageHeader } from "./page-header";
+import type { ReadOptions } from "./data-store";
 import {
   logSettingsMarkup,
   bindLogSettings,
@@ -22,7 +23,12 @@ type Status = {
   backend_failures: number;
 };
 type Context = {
-  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  api: <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   formHandler: (id: string, submit: (data: FormData) => Promise<void>) => void;
   notice: (message: string, error?: boolean) => void;
   handleError: (error: unknown) => Promise<void>;
