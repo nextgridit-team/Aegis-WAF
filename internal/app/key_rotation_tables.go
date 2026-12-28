@@ -203,6 +203,16 @@ var resealedTables = []sealedTable{
 		updateSQL: "UPDATE certificates SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
 	},
 	{
+		name: "management_auto_certificate",
+		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
+			return countByKid(ctx, db, "SELECT key_id,count(*) FROM management_auto_certificate GROUP BY key_id")
+		},
+		list: func(ctx context.Context, db *pgxpool.Pool, q listQuery) ([]reseedTarget, error) {
+			return listSingleRow(ctx, db, q, "SELECT key_id,key_cipher FROM management_auto_certificate WHERE key_id=ANY($1)", managementAutoCertAAD)
+		},
+		updateSQL: "UPDATE management_auto_certificate SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
+	},
+	{
 		name: "dns_credentials",
 		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
 			return countByKid(ctx, db, "SELECT key_id,count(*) FROM dns_credentials GROUP BY key_id")
