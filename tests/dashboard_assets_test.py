@@ -266,7 +266,7 @@ class RepositoryWiring(unittest.TestCase):
         text = (WORKFLOWS / "pr-integration.yml").read_text(encoding="utf-8")
         build = text.index("npm --prefix web run build")
         self.assertLess(text.index("npm --prefix web ci"), build)
-        self.assertLess(build, text.index("go test -race -count=1 -timeout=25m ./..."))
+        self.assertLess(build, text.index("go test -race"))
         self.assertIn("cache-dependency-path: web/package-lock.json", text)
 
     def test_image_workflow_builds_the_dashboard_before_the_go_tests(self) -> None:
@@ -274,7 +274,7 @@ class RepositoryWiring(unittest.TestCase):
         build = text.index("Check and build dashboard")
         self.assertLess(build, text.index("Formatting and static checks"))
         after = text[build:]
-        self.assertLess(after.index("Check and build dashboard"), after.index("PostgreSQL integration and race checks"))
+        self.assertLess(after.index("Check and build dashboard"), after.index("go test -race"))
         step = after[: after.index("Formatting and static checks")]
         for command in ("npm --prefix web ci", "npm --prefix web audit --audit-level=high", "npm --prefix web run build"):
             self.assertIn(command, step)
