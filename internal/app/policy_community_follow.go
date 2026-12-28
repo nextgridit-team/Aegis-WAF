@@ -47,7 +47,7 @@ func normalizeCommunityUpdateMode(mode string) (string, error) {
 // publisher-curated recommended default or the explicit all-available set.
 func normalizeCommunitySelection(selection string) (string, error) {
 	if selection != "" && selection != "recommended" && selection != "all" {
-		return "", invalid("community selection must be recommended or all")
+		return "", refused("community selection must be recommended or all", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.selection", Received: selection, Allowed: []string{"recommended", "all"}, Hint: "set selection to recommended or all"})
 	}
 	return selection, nil
 }
