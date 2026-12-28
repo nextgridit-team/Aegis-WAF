@@ -113,6 +113,8 @@ is in [body inspection controls](body-inspection.md).
 | Verified-crawler lookups | 8,192 cache entries, 6 h TTL, 4 lookups/s, 3 s timeout | fixed |
 | Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
 
+The request limits count in one order, narrowest budget first: the client's own budgets (its address and a per-client endpoint override, charged together), then the fingerprint budget, then a site-wide endpoint override, then the application-wide budget. A request is counted against the application-wide limits only after the client's own limits allow it, and a budget the request never reached reports nothing. Observe counts exactly like Block. Both the local and the shared Redis/Dragonfly backend apply the same order in one atomic step.
+
 ## State tables
 
 These per-replica tables fold or drop beyond their caps instead of growing
