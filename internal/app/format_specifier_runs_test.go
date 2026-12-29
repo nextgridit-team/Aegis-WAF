@@ -74,6 +74,20 @@ var formatSpecifierRunAttacks = []string{
 	"%-w32d%-w32d",
 	"%*w16d%*w16d",
 	"%.2w64x%.2w64x",
+	"%w32b%w32b",
+	"%w32B%w32B",
+	"%w8b%w8b",
+	"%w16b%w16b",
+	"%w64b%w64b",
+	"%wf8b%wf8b",
+	"%wf16B%wf16B",
+	"%wf32b%wf32b",
+	"%wf64B%wf64B",
+	"%w32b%w32d",
+	"%d%w64b",
+	"%-w32b%-w32b",
+	"%*w16b%*w16b",
+	"%.2w64b%.2w64b",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -108,6 +122,7 @@ var formatSpecifierRunOrdinaryText = []string{
 	"10% d'énergie en plus",
 	"a 5%Cost cut and a 3%Surplus after",
 	"labels ending in 5%w32d or 3%w64u keep passing",
+	"labels ending in 5%w32b or 3%w64b keep passing",
 	"an alloy of 5% Zinc and 3% Zirconium",
 }
 
@@ -258,7 +273,7 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 	// letter behind it, so the member carries no weight in any placement,
 	// including the one that hands the value over with the outer layer still
 	// closed.
-	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%3C%3C", "%5D%5D", "%5S%5S", "%1$C%1$C", "%12$U%12$U", "%5Z%5Z", "%1$Z%1$Z", "%20w32d%20w32d", "%05wS%05wS"} {
+	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%3C%3C", "%5D%5D", "%5S%5S", "%1$C%1$C", "%12$U%12$U", "%5Z%5Z", "%1$Z%1$Z", "%20w32d%20w32d", "%05wS%05wS", "%20w32b%20w32b", "%05w64b%05w64b"} {
 		for _, request := range formatSpecifierRunRequests(t, value) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {

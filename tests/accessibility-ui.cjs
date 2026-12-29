@@ -637,8 +637,10 @@ async function waitForRoute(page, route) {
     assert.ok(recent.hasWrap, "the recent-requests client cell has a single inline wrapper");
     assert.equal(recent.wrapWhiteSpace, "nowrap", "the client cell stays one line");
     assert.ok(
-      recent.smallDisplays.every((display) => display === "inline"),
-      `client notes render inline rather than stacked: ${recent.smallDisplays.join(",")}`,
+      recent.smallDisplays.every(
+        (display) => display === "inline" || display === "none",
+      ),
+      `client notes render inline or yield at narrow widths, never stacked: ${recent.smallDisplays.join(",")}`,
     );
     assert.ok(
       recent.wrapHeight < 36,

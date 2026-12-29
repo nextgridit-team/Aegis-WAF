@@ -214,7 +214,7 @@ export function makeActivityPage(c: Context) {
             ],
             accessRows.map((row) => [
               esc(dateTime(row.at)),
-              `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
+              `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small class="cell-detail">${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
               `${esc(row.method)} · ${row.status}`,
               [
                 ...(row.rule_results || []).map(
