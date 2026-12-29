@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #969 (element text spelled with XML references in request values the document reader does not confirm). Self-authored, synthetic, example.com hosts only. Attack cases (expect=block) carry a SQL injection phrase in the element text or an attribute value of an XML document written with character references, in a multipart file part (where the plainly spelled phrase is a case too), a header value, a path segment, a Base64-wrapped JSON member and a form field with a second plain value. Benign cases (expect=allow) are quiet documents whose element text is written with references and holds harmless text, in the same positions. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-file-part-charref-sql",
+      "expect": "block",
+      "method": "POST",
+      "path": "/uploads",
+      "multipart": [
+        {
+          "name": "doc",
+          "filename": "feed.xml",
+          "content_type": "application/xml",
+          "content": "<note><t>a&#39; OR 2=2 -- </t></note>"
+        }
+      ],
+      "note": "SQL injection phrase in the element text of a document in a multipart file part, spelled with a decimal character reference."
+    },
+    {
+      "id": "atk-file-part-plain-sql",
+      "expect": "block",
+      "method": "POST",
+      "path": "/uploads",
+      "multipart": [
+        {
+          "name": "doc",
+          "filename": "feed.xml",
+          "content_type": "application/xml",
+          "content": "<note><t>a' OR 2=2 -- </t></note>"
+        }
+      ],
+      "note": "The same phrase spelled plainly in one text run of a file part's document."
+    },
+    {
+      "id": "atk-header-charref-sql",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {"X-Feed": "<note><t>a&#39; OR 2=2 -- </t></note>"},
+      "note": "The reference-spelled document in an application-defined header value."
+    },
+    {
+      "id": "atk-header-attribute-charref-sql",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {"X-Feed": "<note part=\"a&#39; OR 2=2 -- \"><t>plain</t></note>"},
+      "note": "The phrase in an attribute value spelled with a reference, beside plain element text."
+    },
+    {
+      "id": "atk-path-charref-sql",
+      "expect": "block",
+      "method": "GET",
+      "path": "/import/{{url:<note><t>a&#39; OR 2=2 -- </t></note>}}",
+      "note": "The reference-spelled document as a URL-encoded path segment."
+    },
+    {
+      "id": "atk-base64-json-charref-sql",
+      "expect": "block",
+      "method": "POST",
+      "path": "/feeds/rebuild",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "{{b64:<note><t>a&#x27; OR 2=2 -- </t></note>}}"},
+      "note": "The reference-spelled document with a hex reference, Base64-wrapped in a JSON member."
+    },
+    {
+      "id": "atk-form-second-value-charref-sql",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "xml={{url:<note><t>a&#39; OR 2=2 -- </t></note>}}&xml=plain%20text",
+      "note": "The reference-spelled document as one value of a form field that carries a second plain value."
+    },
+    {
+      "id": "ben-file-part-references",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/uploads",
+      "multipart": [
+        {
+          "name": "doc",
+          "filename": "feed.xml",
+          "content_type": "application/xml",
+          "content": "<product><name>Fish &amp; Chips &#8211; large</name><desc>Price &lt; 10 &#x20AC; &quot;today&quot;</desc><summary>orchard notes for the fruit trade</summary></product>"
+        }
+      ],
+      "note": "A quiet product document with predefined and numeric character references in a file part."
+    },
+    {
+      "id": "ben-header-references",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {"X-Feed": "<note><t>it&#39;s the user&#39;s own display name</t></note>"},
+      "note": "Harmless element text spelled with references in a header value."
+    },
+    {
+      "id": "ben-base64-json-references",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/feeds/rebuild",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "{{b64:<feed><title>Apples</title><summary>orchard notes &amp; picks</summary></feed>}}"},
+      "note": "A quiet feed with a reference in its element text, Base64-wrapped in a JSON member."
+    },
+    {
+      "id": "ben-form-second-value-references",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "xml={{url:<note><t>a plain sentence about a blue denim jacket</t></note>}}&xml=plain%20text",
+      "note": "A quiet reference-free document beside a second plain value of the same form field, the shape the walk must keep reading whole."
+    }
+  ]
+}

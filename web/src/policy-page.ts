@@ -1,4 +1,5 @@
 import { mountPolicyForm } from "./policy-sections/form";
+import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
 import { makeTemporaryBlocks } from "./temporary-blocks";
@@ -59,6 +60,33 @@ export type {
 // An access row inspected with the detection pack records the derived set
 // identifier <set>+pack:<digest>; compare the stored curated set id behind it.
 const storedSetID = (id: string) => id.split("+pack:")[0];
+const applicationCount = (applications: { site_id: number }[]) =>
+  new Set(applications.map((assignment) => assignment.site_id)).size;
+const applicationCountText = (count: number) =>
+  `${count} application${count === 1 ? "" : "s"}`;
+const applicationImpactText = (count: number) =>
+  count === 0
+    ? "Affects 0 applications"
+    : `Shared by ${applicationCountText(count)}`;
+// Compare scoped exceptions by their typed scope fields so a reordered key or
+// a normalized empty field still reads as the same exception on save.
+function scopedExceptionFingerprint(list: unknown): string {
+  if (!Array.isArray(list)) return "[]";
+  return JSON.stringify(
+    list.map((entry: unknown) => {
+      const value =
+        entry && typeof entry === "object"
+          ? (entry as Record<string, unknown>)
+          : {};
+      return [
+        value.rule_ids ?? [],
+        value.path_prefix ?? "",
+        value.parameters ?? [],
+        value.client_cidrs ?? [],
+      ];
+    }),
+  );
+}
 
 type RuleSetExclusionDrop = {
   rule_id: number;
@@ -536,8 +564,43 @@ export function makePoliciesPage(c: C) {
         managed: managedRecord,
         request,
       } = mounted.read(f);
-      const policyMode = String(nextSpec.mode);
+      const policyModeBefore = String(nextSpec.mode);
       const managedSignatures = managedRecord as unknown as ManagedSignatures;
+      const assignments = Array.isArray(request.applications)
+        ? (request.applications as { site_id: number }[])
+        : [];
+      const scopedExceptions = managedSignatures.scoped_exclusions || [];
+      let policyMode = policyModeBefore;
+      let observeFirst = false;
+      if (
+        policyMode === "block" &&
+        managedSignatures.mode === "block" &&
+        scopedExceptionFingerprint(scopedExceptions) !==
+          scopedExceptionFingerprint(p?.spec.managed_signatures?.scoped_exclusions)
+      ) {
+        const affected = applicationImpactText(
+          applicationCount(assignments),
+        ).toLowerCase();
+        const choice = await chooseDialog({
+          title: "Save with Observe first?",
+          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and ${affected}. The scoped-exception change takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block once the change is verified.</p>`,
+          choices: [
+            { value: "block", label: "Save in Block mode" },
+            {
+              value: "observe",
+              label: "Save in Observe mode",
+              tone: "primary",
+            },
+          ],
+          initialFocus: 1,
+        });
+        if (!choice) return;
+        if (choice === "observe") {
+          nextSpec.mode = "observe";
+          policyMode = "observe";
+          observeFirst = true;
+        }
+      }
       // A new distinct managed-signature configuration compiles an engine
       // per replica under a memory budget: warn before save, and name the
       // nearest reusable one. Over-budget is guidance, not a save gate.
@@ -555,19 +618,18 @@ export function makePoliciesPage(c: C) {
           const nearest = check.nearest_policy
             ? ` The nearest reusable configuration is policy "${check.nearest_policy}", differing only by ${check.differing_fields.join(", ")}.`
             : "";
-          if (check.blocked) {
-            if (
-              !confirm(
-                `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.${nearest} Save anyway?`,
-              )
-            )
-              return;
-          } else if (
-            !confirm(
-              `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.${nearest} Save anyway?`,
-            )
-          )
-            return;
+          const summary = check.blocked
+            ? `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.`
+            : `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.`;
+          const confirmed = await confirmDialog({
+            title: check.blocked
+              ? "Save over the engine memory budget"
+              : "Save a new signature configuration",
+            body: `<p>${esc(summary)}${nearest ? ` ${esc(nearest.trim())}` : ""}</p>`,
+            action: "Save anyway",
+            tone: "primary",
+          });
+          if (!confirmed) return;
         }
       }
       await api(`/policies${p ? `/${p.id}` : ""}`, p ? "PUT" : "POST", {
@@ -578,7 +640,11 @@ export function makePoliciesPage(c: C) {
         applications: request.applications,
       });
       await c.closeEditor();
-      c.notice("Policy saved. Assigned applications update automatically.");
+      c.notice(
+        observeFirst
+          ? "Policy saved in Observe mode. Switch to Block once the change is verified."
+          : "Policy saved. Assigned applications update automatically.",
+      );
     });
   }
   async function history(id: number) {
@@ -711,11 +777,18 @@ export function makePoliciesPage(c: C) {
       case "rollback-rule-set": {
         const rollback = p?.rule_set_rollback;
         if (!p || !rollback) return true;
-        if (
-          confirm(
-            `Return this policy to ${rollback.from_version} with its previous set and settings?`,
-          )
-        ) {
+        const choice = await chooseDialog({
+          title: `Return to ${rollback.from_version}`,
+          body: `<p>Return <strong>${esc(p.spec.name)}</strong> to ${esc(rollback.from_version)} with its previous set and settings?</p>`,
+          choices: [
+            {
+              value: "return",
+              label: `Return to ${rollback.from_version}`,
+              tone: "primary",
+            },
+          ],
+        });
+        if (choice === "return") {
           await api(`/policies/${id}/rule-set/rollback`, "POST", {
             revision: p.revision,
           });
@@ -756,34 +829,46 @@ export function makePoliciesPage(c: C) {
         c.notice("Trap-path and canary-trip weights kept off for this policy.");
         return true;
       }
-      case "rollback-policy":
-        if (
-          p &&
-          confirm("Restore this policy version for its current applications?")
-        ) {
+      case "rollback-policy": {
+        if (!p) return true;
+        const target = Number(button.dataset.version);
+        const affected = applicationImpactText(
+          applicationCount(p.applications),
+        );
+        const choice = await chooseDialog({
+          title: `Restore version ${target}`,
+          body: `<p>Restore <strong>${esc(p.spec.name)}</strong> to this version? Protection and rule snapshots change for its current applications; assignments stay as they are.</p><p class="muted">${affected}.</p>`,
+          choices: [
+            { value: "restore", label: "Restore version", tone: "primary" },
+          ],
+        });
+        if (choice === "restore") {
           await api(`/policies/${id}/rollback`, "POST", {
             revision: p.revision,
-            target_revision: Number(button.dataset.version),
+            target_revision: target,
           });
-          c.closeEditor();
+          await c.closeEditor();
           await c.refresh();
           c.notice(
             "Policy version restored. Current application assignments were retained.",
           );
         }
         return true;
-      case "delete-policy":
-        if (
-          p &&
-          confirm(
-            "Delete this policy and its assignments? Applications without policies return to local protection settings.",
-          )
-        ) {
+      }
+      case "delete-policy": {
+        if (!p) return true;
+        const confirmed = await confirmDialog({
+          title: "Delete policy",
+          body: `<p>Delete <strong>${esc(p.spec.name)}</strong>? Applications without a policy return to local protection settings.</p>`,
+          action: "Delete policy",
+        });
+        if (confirmed) {
           await api(`/policies/${id}`, "DELETE", { revision: p.revision });
           await c.refresh();
           c.notice("Policy removed.");
         }
         return true;
+      }
       default:
         return false;
     }
