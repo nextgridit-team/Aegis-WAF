@@ -703,6 +703,7 @@ main {
 }
 .table-shell {
   position: relative;
+  min-width: 0;
 }
 .table-wrap {
   overflow-x: auto;
@@ -2137,6 +2138,7 @@ input[type="checkbox"] {
 .health-notice--warning a { color:var(--warning); }
 .response-status-panel table { min-width:0; }
 .response-status-panel th, .response-status-panel td { padding:var(--space-1) var(--space-2); }
+.response-status-panel th { white-space:normal; }
 @media(max-width:1150px) { .response-status-panel table { min-width:520px; } }
 .response-status-panel td:first-child small { display:block; max-width:110px; overflow:hidden; text-overflow:ellipsis; }
 .dashboard-protection .protection-totals { gap:var(--space-2); }
