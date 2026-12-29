@@ -42,7 +42,7 @@ func TestSimulateRuleImpactWebsocketMessage(t *testing.T) {
 	allow := true
 	policy := policyInput{
 		Spec: policySpecInput{
-			Name: "WebSocket sim policy", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000,
+			Name: "WebSocket sim policy", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000,
 			Websocket: &websocketSettings{Mode: "observe", Allow: &allow, MaxMessageBytes: 65536, MaxMessagesPerSecond: 100, MaxOpenPerClient: 10},
 			ManagedSignatures: managedSignatureOptions{
 				Mode: "off", Exclusions: []int{},
@@ -66,7 +66,6 @@ func TestSimulateRuleImpactWebsocketMessage(t *testing.T) {
 	wsBlock.Mode = "block"
 	candidate := policy
 	candidate.Revision = 1
-	candidate.Spec.Mode = "block"
 	candidate.Spec.Websocket = &wsBlock
 	payload := map[string]any{"host": "wssim.test", "path": "/socket", "websocket_message": "hello wstoken <x>", "expected": "block"}
 	text := bc.mustCall("simulate_rule_impact", map[string]any{
