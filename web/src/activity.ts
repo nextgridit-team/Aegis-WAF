@@ -3,7 +3,8 @@ import { clientAddress } from "./response-status";
 import { confirmDialog } from "./confirm-dialog";
 import { managedSignatureSummary } from "./signature-sets";
 import { auditActionLabel, ruleActionLabel, ruleResultLabel, exemptionLabel } from "./plain-labels";
-import { button, dateTime, esc, heading, icon, table } from "./ui";
+import { button, dateTime, esc, table } from "./ui";
+import { pageHeader } from "./page-header";
 import {
   drawSection,
   loadArray,
@@ -364,11 +365,12 @@ export function makeActivityPage(c: Context) {
   // forms from the page.
   function viewMarkup(): string {
     return (
-      heading(
-        "Audit & requests",
-        "Administrative changes and requests to your applications, filtered by the investigation view.",
-        button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-      ) +
+      pageHeader({
+        title: "Audit & requests",
+        description:
+          "Administrative changes and requests to your applications, filtered by the investigation view.",
+        refresh: true,
+      }) +
       `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
       drawSection(
         "Administrative audit",
@@ -474,11 +476,12 @@ export function makeActivityPage(c: Context) {
     const stamp = ++serial;
     const target = currentView;
     target.innerHTML =
-      heading(
-        "Audit & requests",
-        "Administrative changes and requests to your applications.",
-        button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-      ) + '<div class="loading">Loading activity…</div>';
+      pageHeader({
+        title: "Audit & requests",
+        description:
+          "Administrative changes and requests to your applications.",
+        refresh: true,
+      }) + '<div class="loading">Loading activity…</div>';
     try {
       const [
         auditResult,

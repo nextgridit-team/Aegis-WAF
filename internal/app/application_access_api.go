@@ -338,3 +338,5 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(applicationAccessAPI) }

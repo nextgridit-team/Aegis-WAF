@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-lines",
+      "reason": "`confirm (hotel, train)` in a to-do list is read as JavaScript by 941390 (#459)."
+    },
+    {
+      "id": "ben-bare",
+      "reason": "`Import (optional)` is read as JavaScript by 941390 (#459)."
+    }
+  ]
+}

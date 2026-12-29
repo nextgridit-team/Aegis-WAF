@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-embed-video",
+      "reason": "Pasted video iframe embed is read by the markup and command rules 932235, 941100 and 941160 (#242)."
+    }
+  ]
+}
