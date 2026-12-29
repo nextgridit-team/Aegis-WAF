@@ -12,15 +12,18 @@ import (
 
 // The operations field of a multipart GraphQL upload (the GraphQL multipart
 // request specification) arrives as an ordinary form argument whose value is
-// JSON text: one operations object, or an array of them for a batched upload,
-// whose array elements may be arrays in turn. The document the application
-// runs sits inside that JSON, so the reader the GraphQL confirmation runs on
-// argument values never sees it as a document. This reader unwraps the JSON
-// and joins two of its members to the literal pass that reader already
-// feeds: the string literals of the documents its query members carry, and
-// the text values of its variables members. The members are read in the
-// order the JSON writes them, so an object that writes a member name more
-// than once contributes every one of its values.
+// JSON text: one operations object, or an array of them for a batched upload.
+// The document the application runs sits inside that JSON, so the reader the
+// GraphQL confirmation runs on argument values never sees it as a document.
+// This reader unwraps the JSON and joins two of its members to the literal
+// pass that reader already feeds: the string literals of the documents its
+// query members carry, and the text values of its variables members. Every
+// object the value holds is read, whatever container it sits in — an array
+// element at any array depth, or a member value of another operations object
+// at any depth of both container kinds — because the application that
+// receives the value decides its own shape, not the specification. The
+// members are read in the order the JSON writes them, so an object that
+// writes a member name more than once contributes every one of its values.
 // Nothing is confirmed and no weight is waived — the raw argument keeps
 // scoring exactly as before; the unwrapped values are only inspected on
 // their own, in the same bounded batches (literal_limit, Block rejects).
@@ -68,126 +71,159 @@ type operationsMember struct {
 }
 
 // appendOperationsValue reads one operations value as JSON: an object, or
-// an array of them for a batched upload, whose array elements may be arrays
-// in turn — every operations object the value holds, at any array depth, is
-// read. A value that is not JSON of that shape is left to the raw pass, like
-// a value that is not an operations object at all.
+// an array of them for a batched upload — every operations object the value
+// holds, whatever container it sits in, is read. A value that is not JSON of
+// that shape is left to the raw pass, like a value that is not an operations
+// object at all.
 func appendOperationsValue(candidates []decodeCandidate, read map[string]bool, key, value string) []decodeCandidate {
-	objects, ok := readOperationsJSON([]byte(value))
+	members, ok := readOperationsValue([]byte(value))
 	if !ok {
 		return candidates
 	}
-	for _, members := range objects {
-		for _, member := range members {
-			switch member.name {
-			case "query":
-				candidates = appendOperationsQuery(candidates, read, key, member.value)
-			case "variables":
-				candidates = appendVariablesTextValues(candidates, read, key, member.value)
-			}
+	for _, member := range members {
+		switch member.name {
+		case "query":
+			candidates = appendOperationsQuery(candidates, read, key, member.value)
+		case "variables":
+			candidates = appendVariablesTextValues(candidates, read, key, member.value)
 		}
 	}
 	return candidates
 }
 
-// readOperationsJSON reads one operations value into the member lists of
-// its objects, in the order the JSON writes them: every repetition of a
-// member name is kept, where a decode into a map would keep only the last.
-// ok is false when the value is not one complete JSON object or array.
-func readOperationsJSON(data []byte) (objects [][]operationsMember, ok bool) {
-	head := bytes.TrimLeft(data, " \t\r\n")
+// operationsFrame is one open container of the operations walk: whether the
+// container is an object and, for an object, whether the next string it
+// writes is a member name rather than the value of the member it read.
+type operationsFrame struct {
+	object     bool
+	expectName bool
+}
+
+// operationsWalk is one token walk over an operations value: the decoder it
+// reads, the containers it is inside of, whether the value's own text has
+// ended, and the query and variables members it has surfaced so far.
+type operationsWalk struct {
+	dec      *json.Decoder
+	frames   []operationsFrame
+	complete bool
+	members  []operationsMember
+}
+
+// readOperationsValue reads one operations value with a single token walk
+// over its whole text, surfacing the query and variables members of every
+// object the value holds: the value itself, its array elements at any array
+// depth, and the member values of its objects at any depth of both container
+// kinds — a member value that is an object or an array is descended in the
+// same walk, so the reading work stays proportional to the value's size at
+// every nesting depth, inside the JSON decoder's own nesting bound. The
+// members are surfaced in the order the JSON writes them, so an object that
+// writes a member name more than once contributes every one of its values,
+// where a decode into a map would keep only the last. ok is false when the
+// value is not one complete JSON object or array the walk can read.
+func readOperationsValue(data []byte) (members []operationsMember, ok bool) {
+	head := bytes.TrimLeft(data, " 	\r\n")
 	if len(head) == 0 {
 		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(head))
-	switch head[0] {
-	case '{':
-		members, ok := readOperationsMembers(dec)
-		if !ok {
-			return nil, false
-		}
-		objects = [][]operationsMember{members}
-	case '[':
-		if objects, ok = readOperationsArray(dec); !ok {
-			return nil, false
-		}
-	default:
+	if head[0] != '{' && head[0] != '[' { // the walk opens the value's own container
 		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(head))
+	dec.UseNumber() // numbers are read as written, so no number refuses the walk
+	walk := operationsWalk{dec: dec}
+	for !walk.complete {
+		token, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		if !walk.step(token) {
+			return nil, false
+		}
 	}
 	if _, err := dec.Token(); err != io.EOF { // nothing may follow the value
 		return nil, false
 	}
-	return objects, true
+	return walk.members, true
 }
 
-// readOperationsArray reads the elements of one operations array with a
-// single token walk over the value: an element that is an object contributes
-// its member list, an element that is an array is descended at any depth, and
-// an element of any other shape is skipped. One walk over the whole value
-// keeps the reading work proportional to the value's size at every nesting
-// depth, inside the JSON decoder's own nesting bound.
-func readOperationsArray(dec *json.Decoder) (objects [][]operationsMember, ok bool) {
-	if _, err := dec.Token(); err != nil { // the opening bracket
-		return nil, false
-	}
-	depth := 1 // arrays the walk is inside of
-	for {
-		token, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		switch token {
-		case json.Delim('['):
-			depth++
-		case json.Delim(']'):
-			if depth--; depth == 0 {
-				return objects, true // the value's last array closed
-			}
-		case json.Delim('{'):
-			members, complete := readOperationsMembersRest(dec)
-			if !complete {
-				return nil, false
-			}
-			objects = append(objects, members)
-		case json.Delim('}'):
-			return nil, false // a brace no object opened
-		default: // a string, number, bool or null element is skipped
-		}
+// step reads one token of the walk: a delimiter opens or closes a container,
+// and a string in an object is a member name or a member value. ok is false
+// when the value's text is not JSON the walk can read.
+func (w *operationsWalk) step(token json.Token) bool {
+	switch token := token.(type) {
+	case json.Delim:
+		return w.stepDelimiter(token)
+	case string:
+		return w.stepString(token)
+	default: // a number, bool or null
+		w.stepScalar()
+		return true
 	}
 }
 
-// readOperationsMembers reads the members of one operations object as the
-// JSON writes them, keeping every repetition of a member name. ok is false
-// when the text is not one complete object.
-func readOperationsMembers(dec *json.Decoder) (members []operationsMember, ok bool) {
-	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
-		return nil, false
+// stepDelimiter reads one brace or bracket token of the walk: an opening one
+// opens a container frame — descending an array element or member value that
+// is a container — and a closing one pops the innermost frame.
+func (w *operationsWalk) stepDelimiter(token json.Delim) bool {
+	switch token {
+	case '{':
+		w.frames = append(w.frames, operationsFrame{object: true, expectName: true})
+	case '[':
+		w.frames = append(w.frames, operationsFrame{})
+	default: // the closing brace or bracket of the innermost container
+		w.frames = w.frames[:len(w.frames)-1]
+		if len(w.frames) == 0 {
+			w.complete = true // the value's last container closed
+			return true
+		}
+		w.closeMemberValue()
 	}
-	return readOperationsMembersRest(dec)
+	return true
 }
 
-// readOperationsMembersRest reads the members of one operations object whose
-// opening brace the reader already consumed, up to its closing brace.
-func readOperationsMembersRest(dec *json.Decoder) (members []operationsMember, ok bool) {
-	for dec.More() {
-		token, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		name, isString := token.(string)
-		if !isString {
-			return nil, false
-		}
-		var value json.RawMessage
-		if dec.Decode(&value) != nil {
-			return nil, false
-		}
-		members = append(members, operationsMember{name: name, value: value})
+// stepString reads one string token of the walk: a string array element, or
+// the value of a member the walk does not read, is passed over; every other
+// string in an object is a member name, whose value the walk reads next.
+func (w *operationsWalk) stepString(text string) bool {
+	top := &w.frames[len(w.frames)-1]
+	if !top.object {
+		return true // a string array element is passed over
 	}
-	if _, err := dec.Token(); err != nil { // the closing brace
-		return nil, false
+	if !top.expectName {
+		w.closeMemberValue() // the value of a member the walk does not read
+		return true
 	}
-	return members, true
+	top.expectName = false
+	if text == "query" || text == "variables" {
+		return w.readMemberValue(text)
+	}
+	return true // the member's value is read by the walk's own steps
+}
+
+// stepScalar reads one number, bool or null token of the walk: it is passed
+// over, and an object's next string is a member name again.
+func (w *operationsWalk) stepScalar() {
+	w.closeMemberValue()
+}
+
+// closeMemberValue notes that the value the innermost object was reading has
+// ended: the object's next string is a member name again.
+func (w *operationsWalk) closeMemberValue() {
+	if top := &w.frames[len(w.frames)-1]; top.object {
+		top.expectName = true
+	}
+}
+
+// readMemberValue captures the raw JSON text of one query or variables
+// member's value. ok is false when the value is not one complete JSON value.
+func (w *operationsWalk) readMemberValue(name string) bool {
+	var value json.RawMessage
+	if w.dec.Decode(&value) != nil {
+		return false
+	}
+	w.members = append(w.members, operationsMember{name: name, value: value})
+	w.frames[len(w.frames)-1].expectName = true
+	return true
 }
 
 // appendOperationsQuery appends the string literals of the GraphQL document
