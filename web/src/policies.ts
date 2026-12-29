@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
 import { modeBadge } from "./status";
 import {
   drawSection,
@@ -106,8 +107,6 @@ const ruleStatusBadge = (value: string) =>
     : `<span class="badge neutral">${esc(value)}</span>`;
 const table = (columns: string[], rows: string[][], label: string) =>
   `<div class="table-wrap" tabindex="0" role="region" aria-label="${label}"><table><thead><tr>${columns.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-const heading = (title: string, text: string, buttons: string) =>
-  `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
 const empty = (title: string, text: string) =>
   `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
@@ -186,12 +185,13 @@ export function makePolicyUI(c: Context) {
         )
       : sectionFailure(result.kind, "Rules", "section");
     return (
-      heading(
-        "Rules",
-        "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
-        btn("import-rule", "Import JSON", "secondary") +
-          btn("new-rule", "Create rule", "primary"),
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
+        secondary: [btn("import-rule", "Import JSON", "secondary")],
+        primary: btn("new-rule", "Create rule", "primary"),
+      }) +
       ruleTabs() +
       info +
       rulesBody +
@@ -276,11 +276,12 @@ export function makePolicyUI(c: Context) {
         )
       : sectionFailure(eventsResult.kind, "Recent evidence", "section");
     return (
-      heading(
-        "Traffic",
-        "Opt-in, bounded samples for investigating requests and testing rule proposals.",
-        btn("refresh", "Refresh", "secondary"),
-      ) +
+      pageHeader({
+        title: "Traffic",
+        description:
+          "Opt-in, bounded samples for investigating requests and testing rule proposals.",
+        refresh: true,
+      }) +
       info +
       settingsMarkup +
       evidenceMarkup
