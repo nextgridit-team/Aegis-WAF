@@ -39,6 +39,10 @@ const path = require("node:path");
     });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     const original = {
       name: "Shared posture",
       description: "",
@@ -225,12 +229,23 @@ const path = require("node:path");
     await expand("Advanced signature tuning");
     await form().locator("[name=signature_threshold]").fill("9");
     const dialogs = [];
-    page.on("dialog", (dialog) => {
-      dialogs.push(dialog.message());
-      dialog.accept();
-    });
     await page
       .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const newConfigDialog = page.getByRole("dialog", {
+      name: "Save a new signature configuration",
+    });
+    await newConfigDialog
+      .getByRole("heading", { name: "Save a new signature configuration" })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.textContent),
+      "Cancel",
+      "focus starts on the safe choice",
+    );
+    dialogs.push(await newConfigDialog.innerText());
+    await newConfigDialog
+      .getByRole("button", { name: "Save anyway", exact: true })
       .click();
     await form().waitFor({ state: "detached" });
     assert.equal(checkCalls.length, 2);
@@ -258,6 +273,16 @@ const path = require("node:path");
     await form().locator("[name=signature_threshold]").fill("9");
     await page
       .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const budgetDialog = page.getByRole("dialog", {
+      name: "Save over the engine memory budget",
+    });
+    await budgetDialog
+      .getByRole("heading", { name: "Save over the engine memory budget" })
+      .waitFor();
+    dialogs.push(await budgetDialog.innerText());
+    await budgetDialog
+      .getByRole("button", { name: "Save anyway", exact: true })
       .click();
     await form().waitFor({ state: "detached" });
     assert.equal(checkCalls.length, 3);

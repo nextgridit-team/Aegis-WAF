@@ -14,6 +14,13 @@ export type DialogOptions = {
   initialFocus?: number;
 };
 
+export type ConfirmOptions = {
+  title: string;
+  body: string;
+  action: string;
+  tone?: "primary" | "danger";
+};
+
 function dialogMarkup(
   titleID: string,
   bodyID: string,
@@ -96,4 +103,21 @@ export function chooseDialog(options: DialogOptions): Promise<string | null> {
           );
     focus?.focus();
   });
+}
+
+// confirmDialog asks one question with a single action button that names what
+// happens. Focus starts on Cancel so Enter never runs the action, Escape
+// cancels, and it resolves true only when the action is chosen.
+export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
+  return chooseDialog({
+    title: options.title,
+    body: options.body,
+    choices: [
+      {
+        value: "confirmed",
+        label: options.action,
+        tone: options.tone || "danger",
+      },
+    ],
+  }).then((choice) => choice === "confirmed");
 }

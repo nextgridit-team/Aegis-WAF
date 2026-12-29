@@ -55,6 +55,7 @@ import {
   UserError,
 } from "./failure";
 import { makeCertificateForms } from "./certificate-forms";
+import { confirmDialog } from "./confirm-dialog";
 import { makePoliciesPage } from "./policy-page";
 import { makeAlertsPage } from "./alerts";
 import { makeSystemPage } from "./system";
@@ -932,13 +933,21 @@ root.addEventListener("click", async (e) => {
       case "edit-dns":
         dnsCredentialForm(state.dns.find((d) => d.id === id));
         break;
-      case "delete-dns":
-        if (confirm("Delete this Cloudflare credential?")) {
+      case "delete-dns": {
+        const credential = state.dns.find((d) => d.id === id);
+        if (!credential) break;
+        const confirmed = await confirmDialog({
+          title: "Delete Cloudflare credential",
+          body: `<p>Delete <strong>${esc(credential.name)}</strong>? Certificates that renew through it need another DNS provider.</p>`,
+          action: "Delete credential",
+        });
+        if (confirmed) {
           await api(`/dns/credentials/${id}`, "DELETE");
           await refresh();
           notice("Cloudflare credential deleted.");
         }
         break;
+      }
       case "cancel":
         void closeEditor();
         break;
@@ -1026,14 +1035,23 @@ root.addEventListener("click", async (e) => {
         notice("Retry queued. Progress will update automatically.");
         break;
       case "delete-site":
-      case "delete-cert":
-        if (
-          confirm(
-            action === "delete-site"
-              ? "Delete this application and stop routing its traffic?"
-              : "Delete this certificate? Attached certificates must be disconnected first.",
-          )
-        ) {
+      case "delete-cert": {
+        const site = state.sites.find((s) => s.id === id);
+        const cert = state.certs.find((c) => c.id === id);
+        const confirmed = await confirmDialog(
+          action === "delete-site"
+            ? {
+                title: "Delete application",
+                body: `<p>Delete <strong>${esc(site?.name || `application #${id}`)}</strong> and stop routing its traffic?</p>`,
+                action: "Delete application",
+              }
+            : {
+                title: "Delete certificate",
+                body: `<p>Delete <strong>${esc(cert?.name || `certificate #${id}`)}</strong>? Attached certificates must be disconnected first.</p>`,
+                action: "Delete certificate",
+              },
+        );
+        if (confirmed) {
           await api(
             `/${action === "delete-site" ? "sites" : "certificates"}/${id}`,
             "DELETE",
@@ -1047,6 +1065,7 @@ root.addEventListener("click", async (e) => {
           );
         }
         break;
+      }
       case "reconnect":
         await start();
         break;
