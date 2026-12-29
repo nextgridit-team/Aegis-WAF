@@ -25,6 +25,14 @@ Protection states (computed by the gateway for each application; see [Applicatio
 | `off`         | The application is disabled.                                          | neutral                        | power             | Off                |
 | `unavailable` | The protection state could not be computed.                           | neutral                        | alert triangle    | Status unavailable |
 
+Health verdict states (the overview's first panel; derived from replica reporting, dropped logs, protection totals, blocked share and certificate state):
+
+| Outcome    | Meaning                                                     | Colour          | Icon               | Text            |
+| ---------- | ----------------------------------------------------------- | --------------- | ------------------ | --------------- |
+| `healthy`  | Nothing on the view needs attention right now.              | success (green) | shield with check  | Healthy         |
+| `degraded` | One or more warning items may need attention.               | warning (amber) | shield with alert  | Degraded        |
+| `attention`| At least one item needs attention now.                      | danger (red)    | shield with cross  | Needs attention |
+
 Policy modes (configuration on a policy or component; neutral square chips so a mode never looks like a request outcome):
 
 | Outcome        | Meaning                                                         | Colour  | Icon  | Text    |
@@ -51,3 +59,5 @@ The request detail heading uses the outcome of the same record, so a refused req
 Certificate requests now use one form: domains, email, and Cloudflare API token. Let's Encrypt production and DNS-01 are the defaults. Saved account/contact and credential metadata are reused without exposing tokens. Advanced options contain staging/custom authorities, HTTP-01, and certificate naming. CA registration and credential persistence happen on submit, with inline progress and recovery of confirmed setup after errors. Terms remain explicit. The advanced authority/provider pages remain management tools rather than onboarding prerequisites.
 
 Recent controls follow the same form patterns: per-host Website/API/SSE profiles, a collapsed **CIDR access and Geo blocking** section in policy editing, selective CAPTCHA settings and a separate System page for local/shared rate state and Prometheus discovery. System and Agent access inline forms are not replaced by general background polling while being edited. Native management remains separate from protected application listeners.
+
+Suggestions are a page in the Alerts group beside Alerts. Each open suggestion is one card: its short sentence, the evidence numbers, the copy-ready addresses, ports and end time (or the prepared limit change), a link to the matching requests on Activity, and **Mark done** and **Dismiss** actions that ask for a reason. Decided suggestions sit below in one table with who decided and why. The list is the same data the management API and MCP return; nothing on the page changes traffic.

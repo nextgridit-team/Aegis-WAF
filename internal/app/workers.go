@@ -29,6 +29,7 @@ func (a *App) StartWorkers(ctx context.Context) func() {
 		{"notification-delivery", a.NotificationWorker},
 		{"log-maintenance", a.LogMaintenanceWorker},
 		{"traffic-minutes", a.TrafficMinuteWorker},
+		{"suggestions", a.SuggestionWorker},
 	}
 	var wg sync.WaitGroup
 	for _, worker := range workers {
