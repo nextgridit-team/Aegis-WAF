@@ -754,7 +754,7 @@ td {
 }
 .table-wrap tbody tr.row-open:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: calc(-0.5 * var(--space-1));
 }
 .table-actions .row-action-group {
   display: inline-flex;
@@ -795,7 +795,7 @@ button.row-action:hover {
   position: fixed;
   z-index: 60;
   display: grid;
-  gap: 2px;
+  gap: calc(var(--space-1) * 0.5);
   min-width: 168px;
   padding: var(--space-1);
   border: 1px solid var(--line);
@@ -834,7 +834,7 @@ button.row-action:hover {
   position: absolute;
   right: var(--space-2);
   bottom: var(--space-2);
-  padding: 2px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
   background: var(--surface-raised);
