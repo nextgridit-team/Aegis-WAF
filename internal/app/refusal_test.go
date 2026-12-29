@@ -121,6 +121,7 @@ func TestSimulationLimitProblemsNameEachBound(t *testing.T) {
 
 func TestSimulationPayloadProblemsCarryIndexAndBounds(t *testing.T) {
 	payloads := []simulationPayload{{
+		Name:     strings.Repeat("n", maxSimulationTestNameBytes+1),
 		Path:     "relative",
 		ClientIP: "not-an-ip",
 		Body:     strings.Repeat("b", maxInspectionBytes+1),
@@ -132,6 +133,7 @@ func TestSimulationPayloadProblemsCarryIndexAndBounds(t *testing.T) {
 		fields[p.Field] = p.Code
 	}
 	for wantField, wantCode := range map[string]string{
+		"test_payloads[0].name":      codeTooLarge,
 		"test_payloads[0].body":      codeTooLarge,
 		"test_payloads[0].path":      codeInvalidValue,
 		"test_payloads[0].client_ip": codeInvalidValue,
@@ -389,7 +391,7 @@ func TestSimulationWithheldReceiptAndCoverageFields(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,blocked) VALUES(now(),$1,'GET',200,0,'198.51.100.7',false)", site); e != nil {
 		t.Fatal(e)
 	}
-	failed := map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/protection-settings/%d", site), "input": settings, "test_payloads": []any{map[string]any{"host": "refusal.test", "path": "/", "expected": "block"}}}
+	failed := map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/protection-settings/%d", site), "input": settings, "test_payloads": []any{map[string]any{"name": "home page", "host": "refusal.test", "path": "/", "expected": "block"}}}
 	text, isErr = session.call("simulate_rule_impact", failed)
 	if isErr {
 		t.Fatalf("failed-test simulation errored: %s", text)
@@ -400,6 +402,9 @@ func TestSimulationWithheldReceiptAndCoverageFields(t *testing.T) {
 	}
 	if failedSummary.ReceiptWithheld == nil || failedSummary.ReceiptWithheld.Code != codeReceiptFailedTest || len(failedSummary.ReceiptWithheld.FailedTestIndexes) != 1 || failedSummary.ReceiptWithheld.FailedTestIndexes[0] != 0 {
 		t.Fatalf("failed receipt_withheld = %+v", failedSummary.ReceiptWithheld)
+	}
+	if len(failedSummary.Harness) != 1 || failedSummary.Harness[0].Name != "home page" || failedSummary.Harness[0].Expected != "block" || failedSummary.Harness[0].Outcome == "block" {
+		t.Fatalf("failed test result did not echo name, expected and outcome: %+v", failedSummary.Harness)
 	}
 
 	// A block-mode application makes metadata-only samples unknown; with no

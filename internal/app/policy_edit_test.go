@@ -137,9 +137,10 @@ func policyFullDiff(before, after map[string]string) []string {
 // policyEditExpectation declares which part of the stored spec may change
 // and verifies the named target took effect.
 type policyEditExpectation struct {
-	prefix  string
-	changed []string
-	check   func(t *testing.T, spec policySpec)
+	prefix   string
+	prefixes []string
+	changed  []string
+	check    func(t *testing.T, spec policySpec)
 }
 
 func runPolicyEdit(t *testing.T, api testAPI, id int64, edit map[string]any, want policyEditExpectation) {
@@ -172,9 +173,13 @@ func runPolicyEdit(t *testing.T, api testAPI, id int64, edit map[string]any, wan
 		t.Fatalf("edit changed assignments: %v -> %v", row.Applications, next.Applications)
 	}
 	diff := policyFullDiff(before, policyLeaves(t, next.Spec))
+	allowed := want.prefixes
+	if len(allowed) == 0 {
+		allowed = []string{want.prefix}
+	}
 	for _, path := range diff {
-		if path != want.prefix && !strings.HasPrefix(path, want.prefix+".") && !strings.HasPrefix(path, want.prefix+"[") {
-			t.Fatalf("edit %v changed %q outside %q", edit, path, want.prefix)
+		if !editPathAllowed(path, allowed) {
+			t.Fatalf("edit %v changed %q outside %v", edit, path, allowed)
 		}
 	}
 	var spec policySpec
@@ -182,6 +187,17 @@ func runPolicyEdit(t *testing.T, api testAPI, id int64, edit map[string]any, wan
 		t.Fatal(e)
 	}
 	want.check(t, spec)
+}
+
+// editPathAllowed reports whether one changed leaf path lies under one of the
+// prefixes an edit may change.
+func editPathAllowed(path string, allowed []string) bool {
+	for _, prefix := range allowed {
+		if path == prefix || strings.HasPrefix(path, prefix+".") || strings.HasPrefix(path, prefix+"[") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestPolicyNamedEditsPreserveEveryOtherField(t *testing.T) {
@@ -262,6 +278,55 @@ func TestPolicyNamedEditsPreserveEveryOtherField(t *testing.T) {
 			}
 		},
 	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_signature_mode", "mode": "block"}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			if spec.ManagedSignatures.Mode != "block" || spec.Mode != "block" {
+				t.Fatalf("signature mode = %q, policy mode = %q", spec.ManagedSignatures.Mode, spec.Mode)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_enforcement_mode", "mode": "observe"}, policyEditExpectation{
+		prefixes: []string{"mode", "managed_signatures"}, changed: []string{"managed_signatures", "mode"},
+		check: func(t *testing.T, spec policySpec) {
+			if spec.Mode != "observe" || spec.ManagedSignatures.Mode != "observe" {
+				t.Fatalf("enforcement modes = %q/%q", spec.Mode, spec.ManagedSignatures.Mode)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_paranoia_level", "value": 3}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			if spec.ManagedSignatures.Paranoia != 3 {
+				t.Fatalf("paranoia = %d", spec.ManagedSignatures.Paranoia)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_body_limit", "value": 131072, "action": "process_partial"}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			if spec.ManagedSignatures.BodyLimit != 131072 || spec.ManagedSignatures.BodyLimitAction != "process_partial" {
+				t.Fatalf("body limit = %d %q", spec.ManagedSignatures.BodyLimit, spec.ManagedSignatures.BodyLimitAction)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_flood_limits", "requests_per_second": 25, "burst": 75, "site_requests_per_second": 1500, "site_burst": 2500}, policyEditExpectation{
+		prefixes: []string{"requests_per_second", "burst", "site_requests_per_second", "site_burst"},
+		changed:  []string{"burst", "requests_per_second", "site_burst", "site_requests_per_second"},
+		check: func(t *testing.T, spec policySpec) {
+			if spec.RequestsPerSecond != 25 || spec.Burst != 75 || spec.SiteRequestsPerSecond != 1500 || spec.SiteBurst != 2500 {
+				t.Fatalf("flood limits = %d/%d/%d/%d", spec.RequestsPerSecond, spec.Burst, spec.SiteRequestsPerSecond, spec.SiteBurst)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_detection_pack", "enabled": true}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			if !spec.ManagedSignatures.DetectionPack {
+				t.Fatal("detection pack not enabled")
+			}
+		},
+	})
 	runPolicyEdit(t, api, id, map[string]any{"kind": "add_rule", "group": "Scoped rules", "rule_id": rule2}, policyEditExpectation{
 		prefix: "groups", changed: []string{"groups"},
 		check: func(t *testing.T, spec policySpec) {
@@ -292,10 +357,10 @@ func TestPolicyNamedEditsPreserveEveryOtherField(t *testing.T) {
 	})
 	// An edit that sets the current value still saves a revision and reports
 	// an empty change list.
-	runPolicyEdit(t, api, id, map[string]any{"kind": "set_mode", "mode": "block"}, policyEditExpectation{
+	runPolicyEdit(t, api, id, map[string]any{"kind": "set_mode", "mode": "observe"}, policyEditExpectation{
 		prefix: "mode", changed: []string{},
 		check: func(t *testing.T, spec policySpec) {
-			if spec.Mode != "block" {
+			if spec.Mode != "observe" {
 				t.Fatalf("mode = %q", spec.Mode)
 			}
 		},
@@ -309,6 +374,17 @@ func TestPolicyNamedEditsPreserveEveryOtherField(t *testing.T) {
 	}
 	for name, body := range map[string]any{
 		"unknown kind":       map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "rename"}},
+		"signature mode":     map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_signature_mode", "mode": "enabled"}},
+		"enforcement mode":   map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_enforcement_mode"}},
+		"paranoia range":     map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_paranoia_level", "value": 5}},
+		"paranoia missing":   map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_paranoia_level"}},
+		"body limit range":   map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_body_limit", "value": 1024}},
+		"body limit action":  map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_body_limit", "action": "drop"}},
+		"body limit neither": map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_body_limit"}},
+		"flood limit range":  map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_flood_limits", "requests_per_second": 1000000}},
+		"flood burst below":  map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_flood_limits", "requests_per_second": 100}},
+		"flood limits empty": map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_flood_limits"}},
+		"detection missing":  map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_detection_pack"}},
 		"extra field":        map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_mode", "mode": "observe", "rule_id": 5}},
 		"missing value":      map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_threshold", "threshold": "inbound_threshold"}},
 		"threshold range":    map[string]any{"revision": current.Revision, "edit": map[string]any{"kind": "set_threshold", "threshold": "inbound_threshold", "value": 0}},
@@ -482,6 +558,9 @@ func TestPolicyNamedEditScopeAndTightenOnly(t *testing.T) {
 	}
 	if text, refused := runKeyEdit(map[string]any{"kind": "set_mode", "mode": "observe"}); !refused || !strings.Contains(text, "cannot change the policy outside its managed signature settings") {
 		t.Fatalf("tighten-only set_mode: refused=%v %.300s", refused, text)
+	}
+	if text, refused := runKeyEdit(map[string]any{"kind": "set_enforcement_mode", "mode": "observe"}); !refused || !strings.Contains(text, "cannot change the policy outside its managed signature settings") {
+		t.Fatalf("tighten-only set_enforcement_mode: refused=%v %.300s", refused, text)
 	}
 	if text, refused := runKeyEdit(map[string]any{"kind": "add_scoped_exclusion", "scoped_exclusion": map[string]any{"rule_ids": []int{942100}, "path_prefix": "/search"}}); !refused || !strings.Contains(text, "must give every added scoped exclusion an expiry") {
 		t.Fatalf("tighten-only standing exclusion: refused=%v %.300s", refused, text)
