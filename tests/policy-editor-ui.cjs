@@ -145,7 +145,8 @@ const path = require("node:path");
         { id: 1, revision: 3, spec: structuredClone(original), applications },
       ],
       saved,
-      failSave = false;
+      failSave = false,
+      rollbacks = [];
     await page.route("**/api/**", async (route) => {
       const request = route.request(),
         p = new URL(request.url()).pathname;
@@ -228,6 +229,15 @@ const path = require("node:path");
           },
         ];
       if (p === "/api/policies") json = policies;
+      if (p === "/api/policies/1/history")
+        json = [
+          { revision: 4, at: "2026-12-28T10:00:00Z", actor: "operator", spec: policies[0].spec },
+          { revision: 3, at: "2026-12-27T10:00:00Z", actor: "operator", spec: structuredClone(original) },
+        ];
+      if (p === "/api/policies/1/rollback" && request.method() === "POST") {
+        rollbacks.push(request.postDataJSON());
+        json = {};
+      }
       if (p === "/api/emergency-rules")
         json = [
           {
@@ -355,6 +365,25 @@ const path = require("node:path");
       }
     }
     await open();
+    const saveAction = page.getByRole("button", {
+      name: "Save policy",
+      exact: true,
+    });
+    const saveImpact = form().locator("[data-save-applications]");
+    assert.equal(
+      await saveImpact.textContent(),
+      "Shared by 2 applications",
+      "the save action names the affected application count",
+    );
+    assert.equal(
+      await saveImpact.evaluate(
+        (el) =>
+          el.nextElementSibling ===
+          el.parentElement?.querySelector('button[type="submit"]'),
+      ),
+      true,
+      "the affected-application count sits beside the save button",
+    );
     // Policy editing is a routed page, deep-linkable and reload-stable, with
     // focus moved into the view instead of a modal.
     assert.equal(
@@ -1192,6 +1221,194 @@ const path = require("node:path");
       Object.hasOwn(saved.spec.managed_signatures, "detection_pack"),
       false,
     );
+    // Observe-first save: adding a scoped exception on a Block policy asks
+    // before enforcing it, and a cancelled choice leaves the policy untouched.
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    await open();
+    await section("Application assignments");
+    assert.match(
+      await form().locator("[data-save-applications]").textContent(),
+      /^Affects 0 applications$/,
+      "a new policy with no assignments shows zero affected applications",
+    );
+    await form()
+      .getByRole("button", { name: "Add application", exact: true })
+      .click();
+    const firstName = await form()
+      .locator("[data-policy-assignment]")
+      .first()
+      .locator("[data-assignment-site]")
+      .inputValue();
+    const impactLabel = await form()
+      .locator("[data-save-applications]")
+      .textContent();
+    const affectedCount = Number(impactLabel.match(/(\d+)/)[1]);
+    assert.equal(affectedCount, 1);
+    const affectedApplications = `${affectedCount} application${affectedCount === 1 ? "" : "s"}`;
+    await form()
+      .getByRole("button", { name: "Add application", exact: true })
+      .click();
+    const duplicateAssignment = form()
+      .locator("[data-policy-assignment]")
+      .last();
+    await duplicateAssignment
+      .getByLabel("Assignment application", { exact: true })
+      .selectOption(firstName);
+    assert.equal(
+      await form().locator("[data-save-applications]").textContent(),
+      impactLabel,
+      "the count names distinct applications, not assignment rows",
+    );
+    await duplicateAssignment
+      .getByRole("button", { name: "Remove assignment", exact: true })
+      .click();
+    await section("Policy basics");
+    await form()
+      .getByRole("radiogroup", { name: "Policy mode", exact: true })
+      .getByRole("radio", { name: /^Block/ })
+      .click();
+    await section("Signature protection");
+    await form()
+      .locator("[name=signature_mode]")
+      .selectOption("block", { force: true });
+    await expand("Signature exceptions");
+    await form()
+      .getByRole("button", { name: "Add scoped exception", exact: true })
+      .click();
+    const observeRow = form().locator(".policy-exception-row").last();
+    await observeRow
+      .getByLabel("Signature rule IDs", { exact: true })
+      .fill("942100");
+    await observeRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/observe-check");
+    const savedBeforeChoice = JSON.stringify(saved);
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const observeDialog = page.getByRole("dialog", {
+      name: "Save with Observe first?",
+    });
+    await observeDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    assert.match(
+      await observeDialog.innerText(),
+      new RegExp(`shared by ${affectedApplications}`),
+      "the choice names the affected applications",
+    );
+    assert.deepEqual(
+      await observeDialog
+        .getByRole("button")
+        .evaluateAll((buttons) =>
+          buttons.map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
+        ),
+      ["Close dialog", "Cancel", "Save in Block mode", "Save in Observe mode"],
+    );
+    assert.equal(
+      await page.locator("dialog.confirm-dialog[open]").count(),
+      1,
+      "the choice is a styled in-system dialog",
+    );
+    assert.equal(await form().count(), 1, "the editor stays open behind the choice");
+    await page.keyboard.press("Escape");
+    await observeDialog.waitFor({ state: "detached" });
+    await page.waitForFunction(
+      () => document.activeElement?.textContent === "Save policy",
+    );
+    assert.equal(
+      JSON.stringify(saved),
+      savedBeforeChoice,
+      "cancelling the choice saves nothing",
+    );
+    assert.equal(await form().count(), 1);
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await observeDialog
+      .getByRole("button", { name: "Save in Observe mode", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.mode,
+      "observe",
+      "Observe-first saves the policy in Observe mode",
+    );
+    assert.deepEqual(saved.spec.managed_signatures.scoped_exclusions.at(-1), {
+      rule_ids: [942100],
+      path_prefix: "/observe-check",
+    });
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    assert.match(
+      await page.locator("tbody tr").first().innerText(),
+      /Observe/,
+      "the policy list reflects the Observe-first save",
+    );
+    // Restoring a version opens a styled, labelled dialog; Escape returns
+    // focus to the Restore control and only the confirmation rolls back.
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.locator('[data-action="policy-history"]').first().click();
+    await page
+      .locator("#editor[open]")
+      .getByRole("heading", { name: /history/ })
+      .waitFor();
+    const restoreButton = page.locator(
+      '[data-action="rollback-policy"][data-version="3"]',
+    );
+    await restoreButton.click();
+    const restoreDialog = page.getByRole("dialog", {
+      name: "Restore version 3",
+    });
+    await restoreDialog
+      .getByRole("heading", { name: "Restore version 3" })
+      .waitFor();
+    assert.deepEqual(
+      await restoreDialog.evaluate((dialog) => {
+        const heading = dialog.querySelector("h2");
+        const body = dialog.querySelector(".confirm-body");
+        return {
+          styled: dialog.classList.contains("confirm-dialog") && dialog.open,
+          labelled: dialog.getAttribute("aria-labelledby") === heading?.id,
+          described: dialog.getAttribute("aria-describedby") === body?.id,
+          rounded: getComputedStyle(dialog).borderRadius !== "0px",
+          parentHidden: document
+            .querySelector("#editor")
+            .classList.contains("dialog-behind"),
+        };
+      }),
+      {
+        styled: true,
+        labelled: true,
+        described: true,
+        rounded: true,
+        parentHidden: true,
+      },
+      "the restore dialog is styled, described and hides the dialog behind it",
+    );
+    assert.match(
+      await restoreDialog.innerText(),
+      new RegExp(`Shared by ${affectedApplications}\\.`),
+    );
+    await page.keyboard.press("Escape");
+    await restoreDialog.waitFor({ state: "detached" });
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.dataset?.version === "3" &&
+        !document.querySelector("#editor").classList.contains("dialog-behind"),
+    );
+    assert.equal(rollbacks.length, 0, "dismissing Restore does not roll back");
+    await restoreButton.click();
+    await restoreDialog
+      .getByRole("button", { name: "Restore version", exact: true })
+      .click();
+    await page
+      .locator("#message")
+      .getByText(/Policy version restored/)
+      .waitFor();
+    assert.equal(rollbacks.length, 1);
+    assert.deepEqual(rollbacks[0], { revision: 4, target_revision: 3 });
     assert.deepEqual(errors, []);
     console.log(
       "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults; detection pack",
