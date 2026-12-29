@@ -8,7 +8,9 @@ real public interaction-service domains as plain text, with made-up labels, so
 the OAST callback rule can be tested; nothing ever contacts them.
 `tests/efficacy.py` replays every case against the running
 stack and reports blocked/allowed counts per class. The harness never asserts
-on these results; it is a measurement lane, not a gate.
+on these results; it is a measurement lane, not a gate. The engine check in
+`internal/app/heldout_legit_refused_test.go` is the gate for legitimate cases
+and runs with the Go tests on every pull request.
 
 Conventions (shared with the base64 set from #154):
 
@@ -32,3 +34,32 @@ Conventions (shared with the base64 set from #154):
 Sets recorded before the #149 detection pack (converted to this schema without
 changing any request): nosql-operator, ldap-filter, mail-command, ssti-ssi,
 modern-xss.
+
+## Refused legitimate cases
+
+A set directory carries a `refused-legit.json` beside its `cases.json` when
+some of its legitimate cases (`expect: "allow"`) are refused by the engine
+today. The file lists each such case id with the reason the refusal is
+accepted:
+
+```json
+{
+  "schema_version": 1,
+  "cases": [
+    {"id": "ben-...", "reason": "why this refusal is accepted"}
+  ]
+}
+```
+
+- `TestHeldOutLegitCasesMatchRefusedList` walks every legitimate case of
+  every set through the engine. A refused case outside the list fails the
+  test, naming the set, the case and the matched rules; a listed case that
+  is allowed now fails too, so the list only gets shorter. An attack that is
+  no longer blocked still fails the pack walker or the set's own mechanism
+  test, as before.
+- Extending the list needs a reason for every entry, and the pull request
+  shows it. A new legitimate case that is known to be refused may be added
+  the same way. Remove an entry only when its case is allowed now; never
+  remove one to hide a refusal.
+- A set with no refused legitimate case has no `refused-legit.json`. When
+  the last entry of a set is removed, delete the file.

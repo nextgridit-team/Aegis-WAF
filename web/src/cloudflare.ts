@@ -1,4 +1,5 @@
-import { esc, heading, badge, icon } from "./ui";
+import { esc, badge, icon } from "./ui";
+import { pageHeader } from "./page-header";
 import { inlineCopy } from "./failure";
 
 export type CloudflarePermissionDef = {
@@ -194,10 +195,10 @@ export function makeCloudflarePage(c: Context) {
       ? `<form id="cloudflare-connect-form"><label class="field">Cloudflare edge token<input name="api_token" type="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label><small>Tested before saving, stored encrypted and never shown again.</small><div class="form-actions"><button type="submit" class="secondary" data-label="Check token">Check token${icon("arrow")}</button></div></form>`
       : `<p class="muted">An operator or administrator can connect Cloudflare.</p>`;
     return (
-      heading(
-        "Cloudflare",
-        "Enforce Aegis blocks at Cloudflare's edge.",
-      ) +
+      pageHeader({
+        title: "Cloudflare",
+        description: "Enforce Aegis blocks at Cloudflare's edge.",
+      }) +
       `<section class="dashboard-panel"><h2>Required permissions</h2><p>Create a separate Cloudflare API token with only these permissions:</p>${requiredPermissionsTable(state.required_permissions)}<p><a href="${tokenUrl}" target="_blank" rel="noopener noreferrer">Create a Cloudflare API token ↗</a></p><p class="muted">Use a separate token, not your certificate DNS token: that one only has DNS permissions.</p></section>` +
       `<section class="dashboard-panel"><h2>Connect the edge token</h2>${connectForm}<p class="muted">This connection is read-only at Cloudflare: Aegis checks the token and reads DNS records, and creates or changes nothing there.</p></section>` +
       connectResult()
@@ -231,8 +232,8 @@ export function makeCloudflarePage(c: Context) {
     const status = tokenTone[state.token_status || "unchecked"] || "neutral";
     const account = state.account_name || state.account_id || "Unknown account";
     const actions = canManage
-      ? `<div class="heading-actions"><button type="button" class="secondary" data-action="cloudflare-check">Check again</button><button type="button" class="danger" data-action="cloudflare-disconnect">Disconnect</button></div>`
-      : "";
+      ? ['<button type="button" class="secondary" data-action="cloudflare-check">Check again</button>', '<button type="button" class="danger" data-action="cloudflare-disconnect">Disconnect</button>']
+      : [];
     const permissions =
       report && report.permissions.length
         ? `<section class="dashboard-panel"><h2>Token permissions</h2>${permissionsTable(report.permissions)}</section>`
@@ -245,11 +246,11 @@ export function makeCloudflarePage(c: Context) {
       ? `<details class="advanced"><summary>Replace API token</summary><form id="cloudflare-token-form"><label class="field">New Cloudflare edge token<input name="api_token" type="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label><small>The replacement token is tested with the saved application selection before it replaces the stored token.</small><div class="form-actions"><button type="submit" class="secondary" data-label="Replace token">Replace token${icon("arrow")}</button></div></form></details>`
       : "";
     return (
-      heading(
-        "Cloudflare",
-        "Enforce Aegis blocks at Cloudflare's edge.",
-        actions,
-      ) +
+      pageHeader({
+        title: "Cloudflare",
+        description: "Enforce Aegis blocks at Cloudflare's edge.",
+        secondary: actions,
+      }) +
       (testError
         ? `<section class="info-panel"><h3>Cloudflare check unavailable</h3><p>${esc(testError)}</p></section>`
         : "") +

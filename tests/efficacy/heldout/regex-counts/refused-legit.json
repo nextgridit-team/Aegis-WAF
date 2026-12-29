@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-space-count",
+      "reason": "Regular expression ` {2,}` is read as brace expansion by 932280 (#397)."
+    },
+    {
+      "id": "ben-letter-count",
+      "reason": "Regular expression `x{2,3}` is read as brace expansion by 932280 (#397)."
+    }
+  ]
+}
