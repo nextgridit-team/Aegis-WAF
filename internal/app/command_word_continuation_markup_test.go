@@ -34,3 +34,22 @@ func TestCommandWordContinuationInlineMarkupCommands(t *testing.T) {
 		requireStarterWordCommandsBlocked(t, a, runtime, options, formURLEncodedRequest(body))
 	}
 }
+
+// TestCommandWordContinuationBracketRunCommands checks that the restored
+// continuation still reaches a command word after an inline bracket run that
+// ends at white space or a shell separator.
+func TestCommandWordContinuationBracketRunCommands(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{
+		"time <x whoami",
+		"time <<x whoami",
+		"time <x.y whoami",
+		"command <x cat passwd",
+		"watch <x cat passwd",
+		"time <x; whoami",
+		"time <x;whoami",
+	} {
+		body := "note=x&text=" + url.QueryEscape(value)
+		requireStarterWordCommandsBlocked(t, a, runtime, options, formURLEncodedRequest(body))
+	}
+}
