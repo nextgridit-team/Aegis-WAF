@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-hall",
+      "reason": "`select another one` behind the semicolon is read as SQL by 600152 and 942350 (#445)."
+    },
+    {
+      "id": "ben-option",
+      "reason": "`remove it` behind the semicolon is read as SQL by 600152 and 942350 (#445)."
+    },
+    {
+      "id": "ben-polite",
+      "reason": "`update it` behind the semicolon is read as SQL and a Windows command by 942350, 600152 and 932370 (#445)."
+    },
+    {
+      "id": "ben-file",
+      "reason": "`rename the file` behind the semicolon is read as SQL and a Unix command by 942350, 600152 and 932235 (#445)."
+    },
+    {
+      "id": "ben-json-review",
+      "reason": "`select one of them` and `create a short summary` after semicolons are read as SQL by 600152 and 942350 (#445)."
+    }
+  ]
+}

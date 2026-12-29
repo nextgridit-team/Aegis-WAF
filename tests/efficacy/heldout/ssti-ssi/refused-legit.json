@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ssti-b1",
+      "reason": "Arithmetic prose `7*7=49 and 3*4=12` is read as SQL by 942100."
+    },
+    {
+      "id": "ssti-b3",
+      "reason": "JavaScript template literal snippet `const total = ${a + b}; console.log(total);` is read as script and template injection by 932130, 933135, 934100 and 941390."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-japanese",
+      "reason": "Japanese sentence naming PowerShell is read as a PowerShell command by 932120 (#325)."
+    }
+  ]
+}
