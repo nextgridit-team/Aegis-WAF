@@ -1046,7 +1046,7 @@ td small {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-top: var(--space-3);
 }
-.rule-set-watch-notice .field {
+.rule-set-watch-notice .field-group {
   margin: 0;
 }
 .rule-set-watch-notice small {
@@ -1222,6 +1222,89 @@ dialog > #form-message:not(:empty) {
   font-weight: 550;
   color: var(--text-secondary);
   margin: var(--space-5) 0 var(--space-2);
+}
+/* Shared field component: caption row with help beside the label, the
+   control, and one short hint. Every page and dialog mounts this shape. */
+.field-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: var(--space-5) 0 var(--space-2);
+}
+.field-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.field-head > .field {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.field-head > .context-help-trigger {
+  position: static;
+  flex: 0 0 auto;
+}
+.field-group > input,
+.field-group > select,
+.field-group > textarea {
+  width: 100%;
+  max-width: 40rem;
+  min-width: 0;
+  margin-top: 0;
+}
+.field-group > input[type="number"] {
+  max-width: 9rem;
+}
+.field-group > .field-hint,
+.field-group > .field-note {
+  max-width: 40rem;
+  margin: 0;
+  font-weight: 400;
+}
+.field-group[hidden] {
+  display: none;
+}
+.field-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 9rem);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+}
+.field-pair > .field-group {
+  margin: 0;
+}
+.field-pair > .field-group[hidden] {
+  display: none;
+}
+.field-pair:has(> .field-group[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.form-grid {
+  display: grid;
+  gap: var(--space-4) var(--space-5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.form-grid > .field-group {
+  margin: 0;
+}
+.field-action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+@media (max-width: 600px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .field-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 input,
 select,
@@ -1907,7 +1990,7 @@ summary {
   align-items: end;
   gap: var(--space-3);
 }
-.condition-top > .field {
+.condition-top > .field-group {
   flex: 1;
   min-width: 0;
   margin-top: 0;
@@ -1962,7 +2045,7 @@ summary {
   .condition-top {
     flex-wrap: wrap;
   }
-  .condition-top > .field {
+  .condition-top > .field-group {
     flex-basis: 40%;
   }
   .condition-top > button {
@@ -2012,7 +2095,8 @@ summary {
 #dashboard-data .dashboard-panel { padding:var(--space-3); }
 #dashboard-data .dashboard-panel > * + * { margin-top:var(--space-3); }
 .dashboard-controls { display:flex; align-items:center; gap:var(--space-3) var(--space-4); flex-wrap:wrap; }
-.dashboard-controls label { display:flex; align-items:center; gap:var(--space-2); white-space:nowrap; color:var(--text-muted); font-size:var(--text-xs); font-weight:600; }
+.dashboard-controls .field-group { display:flex; align-items:center; gap:var(--space-2); margin: 0; }
+.dashboard-controls .field-group > select { width:auto; }
 .dashboard-controls .check { display:flex; align-items:center; gap:var(--space-2); margin:0; font-weight:400; color:var(--text-secondary); }
 .dashboard-controls .check input { margin:0; }
 .dashboard-controls select { min-width:180px; }
@@ -2077,9 +2161,10 @@ summary {
 .status-grid > div { display:grid; gap:var(--space-1); padding:var(--space-3); border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface-raised); min-width:0; }
 .status-grid dt { color:var(--text-muted); font-size:var(--text-xs); }
 .status-grid dd { margin:0; font-size:var(--text-sm); overflow-wrap:anywhere; }
-.log-retention-fields { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--space-3) var(--space-4); }
+.log-retention-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3) var(--space-4); }
 .rate-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3) var(--space-4); }
 .log-retention-fields .field, .rate-fields .field { margin:0; }
+.log-retention-fields .field-group, .rate-fields .field-group { margin:0; }
 .log-status-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3); }
 .log-status-head h3 { margin:0; font-size:var(--text-md); }
 .system-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--space-4); align-items:start; }
@@ -2122,7 +2207,7 @@ input[type="file"]::file-selector-button { margin-right:var(--space-3); min-heig
  .metric-card { padding:var(--space-3); }
  .metric-card > strong { font-size:var(--text-xl); }
  .dashboard-panel { padding:var(--space-3); }
- .dashboard-controls label { width:100%; }
+ .dashboard-controls .field-group { width:100%; }
  .dashboard-controls select { width:100%; }
  .dashboard-controls #dashboard-freshness { margin-left:0; }
  .chart-labels { flex-wrap:wrap; }
@@ -2168,7 +2253,7 @@ input[type="file"]::file-selector-button { margin-right:var(--space-3); min-heig
 }
 
 .signature-filters { display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:var(--space-3); margin-top:var(--space-4); }
-.signature-filters .field { min-width:0; }
+.signature-filters .field-group { min-width:0; margin:0; }
 .signature-filters input,.signature-filters select { width:100%; min-width:0; }
 .signature-pagination { display:flex; align-items:center; justify-content:space-between; gap:var(--space-3); margin:var(--space-4) 0; }
 [data-policy-signature-browser] { margin:var(--space-4) 0; }
@@ -2346,7 +2431,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 
 #policy-form .policy-editor-nav { min-width:0;max-width:100%; }
 #policy-form .policy-editor-content { overflow-wrap:anywhere; }
-#policy-form input,#policy-form textarea,#policy-form select { min-width:0;max-width:100%; }
+#policy-form input,#policy-form textarea,#policy-form select { min-width:0; }
 /* A select narrower than its value ends with an ellipsis; the open list still shows full option text. */
 #policy-form select { text-overflow:ellipsis; }
 /* Contextual help preserves native form labels and never changes control values. */
@@ -2405,7 +2490,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 .application-traffic-totals span { color: var(--text-muted); font-size: var(--text-xs); }
 .application-list-region { container-type: inline-size; }
 .application-toolbar { display: flex; align-items: end; gap: var(--space-5); margin-bottom: var(--space-5); }
-.application-toolbar label { display: grid; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-xs); font-weight: 600; }
+.application-toolbar .field-group { margin: 0; }
 .application-search { flex: 1 1 240px; min-width: 240px; max-width: 460px; }
 .application-toolbar input,
 .application-toolbar select { margin: 0; width: 100%; font-size: var(--text-md); }
@@ -2493,6 +2578,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 /* Investigation history: filter bars on the Activity page. */
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-3) var(--space-4); align-items: end; padding: var(--space-1) 0 var(--space-2); }
 .filter-grid .field { margin: 0; }
+.filter-grid .field-group { margin: 0; }
 .filter-grid input, .filter-grid select { width: 100%; }
 /* Saved-search names longer than the field end with an ellipsis; the open
    field still scrolls and the value edits in place. */

@@ -62,7 +62,7 @@ func TestCompileWebsocketModeCapping(t *testing.T) {
 }
 
 func TestWebsocketParserFramesAndFragments(t *testing.T) {
-	p := newWSFrameParser(100)
+	p := newWSFrameParser(100, false)
 	data := append(clientFrame(0x80, 1, []byte("hello")), clientFrame(0x80, 9, []byte("ping"))...)
 	data = append(data, clientFrame(0, 1, []byte("frag"))...)
 	data = append(data, clientFrame(0x80, 0, []byte("ment"))...)
@@ -83,7 +83,7 @@ func TestWebsocketParserFramesAndFragments(t *testing.T) {
 	if starts != 2 || dataBytes != len("hellofragment") || closes != 1 {
 		t.Fatalf("starts=%d bytes=%d closes=%d", starts, dataBytes, closes)
 	}
-	bad := newWSFrameParser(100)
+	bad := newWSFrameParser(100, false)
 	data = clientFrame(0x80, 1, []byte("x"))
 	data[1] &^= 0x80 // unmasked client frame
 	events := bad.feed(data)

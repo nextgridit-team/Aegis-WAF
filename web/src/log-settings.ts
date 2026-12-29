@@ -60,6 +60,8 @@ export function logStatusMarkup(s: LogSettings) {
     )}</dl>${s.export_error ? `<p role="alert" class="error-text">${esc(s.export_error)}</p>` : ""}${s.cleanup_error ? `<p role="alert" class="error-text">${esc(s.cleanup_error)}</p>` : ""}<p class="muted">Cleanup totals are shared across replicas; drop counters are since this replica started.</p>`;
 }
 export function logSettingsMarkup(s: LogSettings) {
+  const trafficCustom = !windows.includes(s.retention_hours);
+  const auditCustom = !auditWindows.includes(s.audit_retention_hours);
   const windowOptions = (list: number[], current: number, preset: number) =>
     list
       .map(
@@ -67,7 +69,7 @@ export function logSettingsMarkup(s: LogSettings) {
           `<option value="${h}" ${current === h ? "selected" : ""}>${h < 24 ? `${h} hours` : h === 24 ? "1 day" : `${h / 24} days`}${h === preset ? " · default" : ""}</option>`,
       )
       .join("");
-  return `<section class="dashboard-panel logs-panel"><div class="section-heading"><h2>Logs &amp; retention</h2><span class="muted">Retention and export status</span></div><form id="log-settings-form"><div class="form-grid log-retention-fields"><label class="field">Traffic log retention<select name="retention_preset" aria-label="Traffic log retention">${windowOptions(windows, s.retention_hours, 24)}<option value="custom" ${!windows.includes(s.retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field">Retention hours<input name="retention_hours" type="number" min="1" max="8760" step="1" required value="${s.retention_hours}"></label><label class="field">Administrative audit retention<select name="audit_retention_preset" aria-label="Administrative audit retention">${windowOptions(auditWindows, s.audit_retention_hours, 720)}<option value="custom" ${!auditWindows.includes(s.audit_retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field">Audit retention hours<input name="audit_retention_hours" type="number" min="1" max="8760" step="1" required value="${s.audit_retention_hours}"></label></div><p class="muted">Requests and audits export to stdout as JSON before cleanup removes older rows. A shorter window deletes older records after export; a failing stdout sink holds them.</p><div class="form-actions"><button type="submit" class="primary" data-label="Save log retention">Save log retention</button></div></form><div class="log-status-head"><h3>Logging status</h3><button type="button" class="secondary compact" id="refresh-log-status">Refresh logging status</button></div><div id="log-retention-status" class="stack" aria-live="polite">${logStatusMarkup(s)}</div></section>`;
+  return `<section class="dashboard-panel logs-panel"><div class="section-heading"><h2>Logs &amp; retention</h2><span class="muted">Retention and export status</span></div><form id="log-settings-form"><div class="form-grid log-retention-fields"><div class="field-pair"><label class="field">Traffic log retention<select name="retention_preset" aria-label="Traffic log retention">${windowOptions(windows, s.retention_hours, 24)}<option value="custom" ${!windows.includes(s.retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${trafficCustom ? "" : " hidden"}>Retention hours<input name="retention_hours" type="number" min="1" max="8760" step="1" required value="${s.retention_hours}"${trafficCustom ? "" : " disabled"}></label></div><div class="field-pair"><label class="field">Administrative audit retention<select name="audit_retention_preset" aria-label="Administrative audit retention">${windowOptions(auditWindows, s.audit_retention_hours, 720)}<option value="custom" ${!auditWindows.includes(s.audit_retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${auditCustom ? "" : " hidden"}>Audit retention hours<input name="audit_retention_hours" type="number" min="1" max="8760" step="1" required value="${s.audit_retention_hours}"${auditCustom ? "" : " disabled"}></label></div></div><p class="muted">Requests and audits export to stdout as JSON before cleanup removes older rows. A shorter window deletes older records after export; a failing stdout sink holds them.</p><div class="form-actions"><button type="submit" class="primary" data-label="Save log retention">Save log retention</button></div></form><div class="log-status-head"><h3>Logging status</h3><button type="button" class="secondary compact" id="refresh-log-status">Refresh logging status</button></div><div id="log-retention-status" class="stack" aria-live="polite">${logStatusMarkup(s)}</div></section>`;
 }
 export function bindLogSettings(
   view: HTMLElement,
@@ -99,28 +101,35 @@ export function bindLogSettings(
   const auditHours = form.elements.namedItem(
     "audit_retention_hours",
   ) as HTMLInputElement;
+  const syncCustom = (select: HTMLSelectElement, input: HTMLInputElement) => {
+    const custom = select.value === "custom";
+    const group = input.closest<HTMLElement>(".field-group");
+    if (group) group.hidden = !custom;
+    input.disabled = !custom;
+    return custom;
+  };
   preset.addEventListener("change", () => {
-    if (preset.value !== "custom") hours.value = preset.value;
-    else hours.focus();
+    if (syncCustom(preset, hours)) hours.focus();
+    else hours.value = preset.value;
   });
   hours.addEventListener("input", () => {
-    preset.value = windows.includes(Number(hours.value))
-      ? hours.value
-      : "custom";
+    preset.value = "custom";
+    syncCustom(preset, hours);
   });
   auditPreset.addEventListener("change", () => {
-    if (auditPreset.value !== "custom") auditHours.value = auditPreset.value;
-    else auditHours.focus();
+    if (syncCustom(auditPreset, auditHours)) auditHours.focus();
+    else auditHours.value = auditPreset.value;
   });
   auditHours.addEventListener("input", () => {
-    auditPreset.value = auditWindows.includes(Number(auditHours.value))
-      ? auditHours.value
-      : "custom";
+    auditPreset.value = "custom";
+    syncCustom(auditPreset, auditHours);
   });
-  c.formHandler("log-settings-form", async (data) => {
+  const chosen = (select: HTMLSelectElement, input: HTMLInputElement) =>
+    select.value === "custom" ? Number(input.value) : Number(select.value);
+  c.formHandler("log-settings-form", async () => {
     await c.api("/log-settings", "PUT", {
-      retention_hours: Number(data.get("retention_hours")),
-      audit_retention_hours: Number(data.get("audit_retention_hours")),
+      retention_hours: chosen(preset, hours),
+      audit_retention_hours: chosen(auditPreset, auditHours),
       revision: s.revision,
     });
     await reload();

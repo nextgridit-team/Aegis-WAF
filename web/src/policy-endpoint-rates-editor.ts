@@ -1,3 +1,4 @@
+import { fieldGroupFor } from "./field-layout";
 type EndpointRate = {
   path_pattern: string;
   match?: string;
@@ -24,7 +25,7 @@ export function mountPolicyEndpointRates(
   c: Context,
 ) {
   const raw = form.elements.namedItem("endpoint_rates") as HTMLTextAreaElement;
-  const label = raw.closest("label")!;
+  const label = fieldGroupFor(raw);
   const originalHelp = label.nextElementSibling;
   const root = document.createElement("section");
   root.className = "policy-endpoint-rates-editor";
