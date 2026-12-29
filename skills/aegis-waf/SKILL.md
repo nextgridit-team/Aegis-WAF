@@ -69,3 +69,10 @@ Give the affected application, policy and object IDs, the change and reason, ver
 ## Network and policy semantics
 
 Read the "Network and policy semantics" section of `references/playbooks.md` before changing routing, proxy trust, Geo, exemptions or rate-state settings.
+
+## WebSocket protection
+
+A policy's `spec.websocket` block controls upgrades, allowed origins, message size, message rate and open sockets with `mode` `off`, `observe` or `block` (existing policies are `off`; new policies start in `observe`; policy Off pauses it and policy Observe caps Block to Observe).
+In Observe and Block, client text messages are checked with the policy's managed signatures and custom rules after a cheap first check (up to 10 full checks per second per socket); matches appear in the request record without message content, Observe records what it would close, and Block closes the socket. Off does not inspect messages, and binary messages are limited by size and rate only.
+Scoped signature exceptions apply by handshake path and, for JSON messages, by `json.<field>` parameter name (or `websocket_message` for the message text).
+`simulate_rule_impact` test payloads accept `websocket_message` (a GET handshake with `host`, `path`, `client_ip`, `headers` and no `body`) and return the same allow or block decision as the live WebSocket check; `protection_status` on `list_applications`/`GET /api/sites` reports each application's effective WebSocket `mode` and `messages_checked`.

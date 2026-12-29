@@ -21,20 +21,34 @@ const (
 
 // protectionStatus is the server-side verdict for one application. State is
 // one of the five stable values; Reason is a short plain sentence; Scopes
-// describes each client scope the gateway can select.
+// describes each client scope the gateway can select; WebSocket reports the
+// effective WebSocket control mode and whether messages are inspected.
 type protectionStatus struct {
-	State  string                  `json:"state"`
-	Reason string                  `json:"reason"`
-	Scopes []protectionScopeStatus `json:"scopes"`
+	State     string                    `json:"state"`
+	Reason    string                    `json:"reason"`
+	Scopes    []protectionScopeStatus   `json:"scopes"`
+	WebSocket protectionWebsocketStatus `json:"websocket"`
+}
+
+// protectionWebsocketStatus reports whether WebSocket messages are checked and
+// under which effective mode. Mode is off (messages pass without inspection),
+// observe (messages are checked and would-block matches are recorded), block
+// (messages are checked and a match or inspection failure closes the socket),
+// or mixed when client scopes differ (MessagesChecked is true when at least
+// one scope inspects messages).
+type protectionWebsocketStatus struct {
+	Mode            string `json:"mode"`
+	MessagesChecked bool   `json:"messages_checked"`
 }
 
 // protectionScopeStatus is one client scope: its source CIDRs (empty means
 // every client without a more specific scope), effective level and policies.
 type protectionScopeStatus struct {
-	Addresses []string                `json:"addresses"`
-	Level     string                  `json:"level"`
-	Reason    string                  `json:"reason,omitempty"`
-	Policies  []protectionScopePolicy `json:"policies"`
+	Addresses []string                  `json:"addresses"`
+	Level     string                    `json:"level"`
+	Reason    string                    `json:"reason,omitempty"`
+	Policies  []protectionScopePolicy   `json:"policies"`
+	WebSocket protectionWebsocketStatus `json:"websocket"`
 	evalError bool
 }
 
@@ -268,7 +282,7 @@ func (e *protectionEvaluator) application(site statusSite, inputs []protectionSc
 		scopes = append(scopes, e.scope(site.id, &inputs[n], &total, site.technologies))
 	}
 	if !site.enabled {
-		return protectionStatus{State: protectionStateOff, Reason: "Application is disabled.", Scopes: scopes}
+		return protectionStatus{State: protectionStateOff, Reason: "Application is disabled.", Scopes: scopes, WebSocket: summarizeWebsocketScopes(scopes)}
 	}
 	trusted := local.trustedPeer && hasScopedAddresses(scopes)
 	if len(scopes) > 0 && !hasDefaultScope(scopes) {
@@ -276,10 +290,10 @@ func (e *protectionEvaluator) application(site statusSite, inputs []protectionSc
 		if trusted {
 			reason = "Clients outside the listed ranges or with an unresolved identity have no policy."
 		}
-		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: reason, Policies: []protectionScopePolicy{}})
+		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: reason, Policies: []protectionScopePolicy{}, WebSocket: protectionWebsocketStatus{Mode: "off"}})
 	}
 	if len(scopes) == 0 {
-		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: "No policy is assigned.", Policies: []protectionScopePolicy{}})
+		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: "No policy is assigned.", Policies: []protectionScopePolicy{}, WebSocket: protectionWebsocketStatus{Mode: "off"}})
 	}
 	if trusted {
 		qualifyIdentityScopes(scopes)
@@ -342,7 +356,34 @@ func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, tot
 		return status
 	}
 	status.Level, status.Reason = scopeProtectionLevel(binding)
+	status.WebSocket = websocketStatusFor(binding.Protection)
 	return status
+}
+
+func websocketStatusFor(policy *protectionPolicy) protectionWebsocketStatus {
+	if policy == nil || policy.websocket == nil || policy.websocket.Mode == "" || policy.websocket.Mode == "off" {
+		return protectionWebsocketStatus{Mode: "off"}
+	}
+	return protectionWebsocketStatus{Mode: policy.websocket.Mode, MessagesChecked: true}
+}
+
+func summarizeWebsocketScopes(scopes []protectionScopeStatus) protectionWebsocketStatus {
+	if len(scopes) == 0 {
+		return protectionWebsocketStatus{Mode: "off"}
+	}
+	mode := scopes[0].WebSocket.Mode
+	checked := scopes[0].WebSocket.MessagesChecked
+	mixed := false
+	for _, scope := range scopes[1:] {
+		if scope.WebSocket.Mode != mode {
+			mixed = true
+		}
+		checked = checked || scope.WebSocket.MessagesChecked
+	}
+	if mixed {
+		return protectionWebsocketStatus{Mode: "mixed", MessagesChecked: checked}
+	}
+	return protectionWebsocketStatus{Mode: mode, MessagesChecked: checked}
 }
 
 // validateManagedSet checks that an active managed-signature binding names a
@@ -421,22 +462,23 @@ func countScopeLevels(scopes []protectionScopeStatus) scopeCounts {
 
 func summarizeProtectionStatus(scopes []protectionScopeStatus, local localProtectionState) protectionStatus {
 	counts := countScopeLevels(scopes)
+	websocket := summarizeWebsocketScopes(scopes)
 	if counts.inspected == 0 {
-		return protectionStatus{State: protectionStateUnprotected, Reason: unprotectedReason(scopes, local, counts.errReason), Scopes: scopes}
+		return protectionStatus{State: protectionStateUnprotected, Reason: unprotectedReason(scopes, local, counts.errReason), Scopes: scopes, WebSocket: websocket}
 	}
 	if counts.inspected == len(scopes) && counts.errors == 0 {
 		if counts.blocking == len(scopes) {
-			return protectionStatus{State: protectionStateProtected, Reason: "Request inspection blocks attacks for every client.", Scopes: scopes}
+			return protectionStatus{State: protectionStateProtected, Reason: "Request inspection blocks attacks for every client.", Scopes: scopes, WebSocket: websocket}
 		}
 		if counts.watching == len(scopes) {
-			return protectionStatus{State: protectionStateWatching, Reason: "Request inspection records matches and allows traffic for every client.", Scopes: scopes}
+			return protectionStatus{State: protectionStateWatching, Reason: "Request inspection records matches and allows traffic for every client.", Scopes: scopes, WebSocket: websocket}
 		}
 	}
 	reason := partialReason(counts.inspected, len(scopes), counts.blocking, counts.watching, counts.errReason)
 	if local.trustedPeer && hasScopedAddresses(scopes) {
 		reason += " Scoped policies apply only to reliably resolved client identities."
 	}
-	return protectionStatus{State: protectionStatePartial, Reason: reason, Scopes: scopes}
+	return protectionStatus{State: protectionStatePartial, Reason: reason, Scopes: scopes, WebSocket: websocket}
 }
 
 func partialReason(inspected, total, blocking, watching int, errReason string) string {

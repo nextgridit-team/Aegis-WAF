@@ -368,7 +368,8 @@ func simulationTestPayloadSchema() map[string]any {
 				},
 				"required": []string{"subject"},
 			},
-			"expected": map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"expected":          map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"websocket_message": map[string]any{"type": "string", "maxLength": maxInspectionBytes, "description": "One client-to-server WebSocket text message to check against the candidate WebSocket control and message inspection; omit body with it"},
 		},
 	}
 }

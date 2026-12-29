@@ -126,9 +126,10 @@ Draft creation and unused address creation do not require a receipt.
    A change to anything in that dependency requires a new simulation; an unrelated change, such as creating an unused address object or editing another application, leaves the receipt valid.
    Missing/invalid receipts fail with HTTP 428 through the management operation.
 
-Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`).
-Bodies are capped at 64 KiB.
+Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, `websocket_message` (one client-to-server WebSocket text message, GET handshake, no body), and `expected` (`allow`, `block`, `challenge`, `unroutable`).
+Bodies and WebSocket messages are capped at 64 KiB.
 Synthetic rate state starts empty; response-stage inspection runs only when a response is supplied.
+A `websocket_message` test returns the same allow/block decision as the live WebSocket check and reports the effective mode (`off`, `observe`, `block`) in its explanation; `protection_status` on `list_applications`/`GET /api/sites` also reports `websocket:{mode,messages_checked}`.
 A key limited to certain applications samples traffic, evaluates test payloads and reports composed scopes for its own applications only; a test payload naming another application's host is not evaluable.
 Include representative valid and attack cases: a passing test harness is not a proof that a policy is safe.
 Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion.
