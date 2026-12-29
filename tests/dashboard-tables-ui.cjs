@@ -483,15 +483,34 @@ const fixture = (p) => {
       .locator(".row-menu .row-menu-item")
       .allInnerTexts();
     assert.deepEqual(menuLabels, ["Assign applications", "History", "Delete"]);
-    let deletePrompt = "";
-    page.once("dialog", async (dialog) => {
-      deletePrompt = dialog.message();
-      await dialog.dismiss();
-    });
     await deleteItem.click();
-    await page.waitForFunction(() => document.querySelector(".row-menu")?.hidden === true);
-    assert.match(deletePrompt, /Delete this policy/i, "Delete asks before acting");
+    const deleteDialog = page.getByRole("dialog", { name: "Delete policy" });
+    await deleteDialog
+      .getByRole("heading", { name: "Delete policy" })
+      .waitFor();
+    assert.match(
+      await deleteDialog.innerText(),
+      /External traffic baseline/,
+      "Delete names the policy it removes",
+    );
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.textContent),
+      "Cancel",
+      "focus starts on the safe choice",
+    );
+    await page.keyboard.press("Escape");
+    await deleteDialog.waitFor({ state: "detached" });
     assert.deepEqual(deletes, [], "a dismissed Delete sends no request");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("data-action") ===
+          "delete-policy" &&
+        document.querySelector(".row-menu")?.hidden === false,
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(
+      () => document.querySelector(".row-menu")?.hidden === true,
+    );
 
     // Activity: one-line audit rows are compact; request rows show path.
     await go("activity");

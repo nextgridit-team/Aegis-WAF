@@ -96,7 +96,6 @@ export type TableAction = {
   attrs?: Record<string, string | undefined>;
   danger?: boolean;
   visible?: boolean;
-  confirm?: string;
 };
 export type TableRow = {
   cells: string[];
@@ -129,7 +128,6 @@ function actionMarkup(action: TableAction) {
   if (action.action) parts.push(attribute("data-action", action.action));
   if (action.id !== undefined)
     parts.push(attribute("data-id", String(action.id)));
-  if (action.confirm) parts.push(attribute("data-confirm", action.confirm));
   if (action.attrs)
     for (const [name, value] of Object.entries(action.attrs))
       if (value !== undefined && /^[a-z0-9-]+$/.test(name))
@@ -150,7 +148,6 @@ function visibleActionMarkup(action: TableAction) {
   if (action.action) parts.push(attribute("data-action", action.action));
   if (action.id !== undefined)
     parts.push(attribute("data-id", String(action.id)));
-  if (action.confirm) parts.push(attribute("data-confirm", action.confirm));
   if (action.attrs)
     for (const [name, value] of Object.entries(action.attrs))
       if (value !== undefined && /^[a-z0-9-]+$/.test(name))

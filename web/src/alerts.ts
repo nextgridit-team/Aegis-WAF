@@ -1,4 +1,5 @@
 import type { ReadOptions } from "./data-store";
+import { confirmDialog } from "./confirm-dialog";
 import { esc, heading, field, check, table, dateTime } from "./ui";
 import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
@@ -247,7 +248,6 @@ export function makeAlertsPage(c: Context) {
               attrs: { "data-alert-delete": "rule" },
               id: r.id,
               danger: true,
-              confirm: `Delete the alert rule “${r.name}”?`,
             },
           ],
         })),
@@ -279,7 +279,6 @@ export function makeAlertsPage(c: Context) {
               attrs: { "data-alert-delete": "channel" },
               id: ch.id,
               danger: true,
-              confirm: `Delete the destination “${ch.name}”?`,
             },
           ],
         })),
@@ -388,8 +387,19 @@ export function makeAlertsPage(c: Context) {
       (b) =>
         (b.onclick = run(async () => {
           const kind = b.dataset.alertDelete!;
+          const id = Number(b.dataset.id);
+          const name =
+            kind === "rule"
+              ? rules.find((r) => r.id === id)?.name
+              : channels.find((c) => c.id === id)?.name;
+          const confirmed = await confirmDialog({
+            title: kind === "rule" ? "Delete alert rule" : "Delete destination",
+            body: `<p>Delete <strong>${esc(name || `#${id}`)}</strong>? Its delivery history stays in this inbox.</p>`,
+            action: kind === "rule" ? "Delete alert rule" : "Delete destination",
+          });
+          if (!confirmed) return;
           await c.api(
-            `/${kind === "rule" ? "alert-rules" : "notification-channels"}/${b.dataset.id}`,
+            `/${kind === "rule" ? "alert-rules" : "notification-channels"}/${id}`,
             "DELETE",
             {},
           );

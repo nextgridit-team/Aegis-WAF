@@ -1,5 +1,6 @@
 import qrcode from "qrcode-generator";
 import { esc, heading, field, button, badge, table } from "./ui";
+import { confirmDialog } from "./confirm-dialog";
 import { APIError } from "./api-error";
 import {
   classifyFailure,
@@ -153,7 +154,6 @@ export function makeAccountPage(c: Context) {
                 label: "Revoke",
                 attrs: { "data-revoke": String(s.id) },
                 danger: true,
-                confirm: "Revoke this session? Its browser must sign in again.",
               },
             ],
       })),
@@ -261,6 +261,12 @@ export function makeAccountPage(c: Context) {
       .querySelectorAll<HTMLButtonElement>("[data-revoke]")
       .forEach((button) => {
         button.addEventListener("click", async () => {
+          const confirmed = await confirmDialog({
+            title: "Revoke session",
+            body: "<p>Revoke this session? Its browser must sign in again.</p>",
+            action: "Revoke session",
+          });
+          if (!confirmed) return;
           button.disabled = true;
           try {
             await c.api(`/sessions/${button.dataset.revoke}`, "DELETE");

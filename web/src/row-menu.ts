@@ -70,21 +70,6 @@ function isRowOpenTarget(target: HTMLElement) {
 }
 
 export function installRowMenus() {
-  // Confirm destructive actions before any click handler runs, including
-  // buttons whose action is bound directly rather than through data-action.
-  document.addEventListener(
-    "click",
-    (event) => {
-      const target = event.target as HTMLElement | null;
-      const confirmTarget = target?.closest<HTMLElement>("[data-confirm]");
-      if (!confirmTarget) return;
-      if (!window.confirm(confirmTarget.dataset.confirm || "Are you sure?")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    },
-    true,
-  );
   document.addEventListener("click", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
@@ -93,12 +78,23 @@ export function installRowMenus() {
       toggleMenu(toggle);
       return;
     }
+    // A menu action that opens the in-system confirm dialog keeps its menu
+    // open, so focus can return to the item that opened the dialog. A click on
+    // a dialog button has already detached that button by the time it reaches
+    // the document, and closing the menu is left to the action's own render.
+    if (
+      target.closest(".row-menu-item") &&
+      document.querySelector("dialog.confirm-dialog[open]")
+    )
+      return;
+    if (!target.isConnected) return;
     closeMenus();
   });
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
     if (event.key === "Escape") {
+      if (target.closest("dialog[open]")) return; // Let the modal close itself.
       const open = document.querySelector<HTMLElement>(
         "[data-row-menu][aria-expanded='true']",
       );
