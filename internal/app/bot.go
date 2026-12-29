@@ -182,7 +182,7 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	result := botRequestHeuristics(p, r, profile...)
 	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
 	var decisions [1]bool
-	saturated, err := takeRateState(r.Context(), &a.botRates, []rateLimit{{Key: key, Rate: p.BotChallenge.RequestsPerSecond, Burst: p.BotChallenge.Burst}}, decisions[:], now)
+	saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, ip.String()), local: &a.botRates, limits: []rateLimit{{Key: key, Rate: p.BotChallenge.RequestsPerSecond, Burst: p.BotChallenge.Burst}}, out: decisions[:]}, now)
 	if err != nil {
 		result.StateUnavailable = true
 		result.Reasons = append(result.Reasons, "rate_state_unavailable")

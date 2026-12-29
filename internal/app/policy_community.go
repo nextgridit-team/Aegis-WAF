@@ -199,7 +199,7 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	if id == nil || revision != 0 {
 		return nil
 	}
-	raw, e := community.Files.ReadFile("release.json")
+	raw, e := community.Files.ReadFile("release-v5.json")
 	if e != nil {
 		return e
 	}
