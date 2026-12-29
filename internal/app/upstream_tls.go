@@ -159,32 +159,56 @@ var (
 	v4CompatiblePrefix = netip.MustParsePrefix("::/96")     // IPv4-compatible, RFC 4291
 )
 
-// wrappedEmbedded extracts the IPv4 destination any wrapped IPv6 spelling
-// embeds, judging the wrapped form by that address the way nat64Embedded
-// does for the NAT64 ranges. 6to4 carries the embedded address in bits 16-47
-// and leaves the remaining bits to the sender's host suffix, so every
-// spelling in the range has the same embedded reading. Teredo carries the
-// client's IPv4 address obfuscated — each of the final 32 bits inverted —
-// in its suffix. The deprecated IPv4-compatible spelling carries the address
-// in the final 32 bits; the unspecified and loopback spellings carry their
-// own meanings and keep their own verdicts.
-func wrappedEmbedded(ip netip.Addr) (netip.Addr, bool) {
+// markerEmbedded extracts the IPv4 destination a marker-based wrapped
+// spelling carries in its interface identifier: the marker sits at bytes
+// 10-11 behind a zero pair at bytes 8-9, under any prefix, with the embedded
+// address in the final 32 bits. The interface identifier's own low bits at
+// byte 8 do not take part in the embedded reading, so they are ignored.
+// Judging by the embedded address keeps such spellings of legitimate public
+// and private endpoints dialable.
+func markerEmbedded(ip netip.Addr) (netip.Addr, bool) {
+	b := ip.As16()
+	if b[8]&0xfc != 0 || b[9] != 0 || b[10] != 0x5e || b[11] != 0xfe {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+}
+
+// wrappedEmbedded reports every IPv4 destination a wrapped IPv6 spelling
+// can embed, so a caller judges the wrapped form by all of them and refuses
+// when any reading is refused: a single spelling can carry several readings
+// at once, because the marker-based spelling sits in the interface
+// identifier under any prefix, including inside the ranges below. The NAT64
+// ranges keep their own reading first and exclusively, the way nat64Embedded
+// does: a non-canonical NAT64 form's reading cannot be trusted and keeps
+// its refusal. 6to4 carries the embedded address in bits 16-47 and leaves
+// the remaining bits to the sender's host suffix, so every spelling in the
+// range has the same embedded reading. Teredo carries the client's IPv4
+// address obfuscated — each of the final 32 bits inverted — in its suffix.
+// The deprecated IPv4-compatible spelling carries the address in the final
+// 32 bits; the unspecified and loopback spellings carry their own meanings
+// and keep their own verdicts.
+func wrappedEmbedded(ip netip.Addr) []netip.Addr {
 	if embedded, ok := nat64Embedded(ip); ok {
-		return embedded, true
+		return []netip.Addr{embedded}
+	}
+	var readings []netip.Addr
+	if embedded, ok := markerEmbedded(ip); ok {
+		readings = append(readings, embedded)
 	}
 	if sixToFourPrefix.Contains(ip) {
 		b := ip.As16()
-		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+		readings = append(readings, netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
 	}
 	if teredoPrefix.Contains(ip) {
 		b := ip.As16()
-		return netip.AddrFrom4([4]byte{b[12] ^ 0xff, b[13] ^ 0xff, b[14] ^ 0xff, b[15] ^ 0xff}), true
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12] ^ 0xff, b[13] ^ 0xff, b[14] ^ 0xff, b[15] ^ 0xff}))
 	}
 	if v4CompatiblePrefix.Contains(ip) && !ip.IsLoopback() && !ip.IsUnspecified() {
 		b := ip.As16()
-		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
 	}
-	return netip.Addr{}, false
+	return readings
 }
 
 // probeAddressRefused reports destinations no legitimate upstream uses. The
@@ -192,8 +216,8 @@ func wrappedEmbedded(ip netip.Addr) (netip.Addr, bool) {
 // backends, so RFC1918 and unique-local addresses stay reachable — matching
 // the forwarding path's own posture. Link-local addresses (which include
 // every cloud metadata endpoint), multicast and unspecified addresses are
-// refused: they are reconnaissance targets, never upstreams. Wrapped forms
-// are refused when the embedded IPv4 destination is itself refused or
+// are refused: they are reconnaissance targets, never upstreams. Wrapped forms
+// are refused when any embedded IPv4 destination is itself refused or
 // sits in reserved space no upstream uses — a translating gateway or tunnel
 // can otherwise reach cloud metadata through an embedded form, the same gap
 // the feed guard closes by blocking the wrapped ranges outright.
@@ -202,10 +226,12 @@ func probeAddressRefused(ip netip.Addr) bool {
 	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
 	}
-	if embedded, ok := wrappedEmbedded(ip); ok {
-		return probeAddressRefused(embedded) ||
+	for _, embedded := range wrappedEmbedded(ip) {
+		if probeAddressRefused(embedded) ||
 			netip.MustParsePrefix("240.0.0.0/4").Contains(embedded) ||
-			netip.MustParsePrefix("0.0.0.0/8").Contains(embedded)
+			netip.MustParsePrefix("0.0.0.0/8").Contains(embedded) {
+			return true
+		}
 	}
 	return false
 }

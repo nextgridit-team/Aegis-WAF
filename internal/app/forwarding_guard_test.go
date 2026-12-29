@@ -120,6 +120,8 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 		"64:ff9b::a9fe:a9fe", "64:ff9b:1:a9fe:a9:fe00::", "64:ff9b:1:a9fe:a9:fe00:808:808",
 		"64:ff9b::f000:0", "64:ff9b:1:808:108:800::",
 		"2002:a9fe:a9fe::", "2002:a9fe:a9fe::1", "2001::5601:5601", "::a9fe:a9fe",
+		"::5efe:a9fe:a9fe", "::0200:5efe:a9fe:a9fe", "2001:db8::5efe:a9fe:a9fe", "fd00::5efe:a9fe:a9fe",
+		"2002:808:808::5efe:a9fe:a9fe", "2002:a9fe:a9fe::5efe:808:808", "2001::5efe:5601:5601",
 	} {
 		if (forwardingAddressClass(netip.MustParseAddr(raw)) != "") != probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("forwarding guard and probe disagree on %s", raw)
@@ -128,6 +130,7 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 	for _, raw := range []string{
 		"8.8.8.8", "192.168.100.8", "10.0.0.1", "fd00::1", "127.0.0.1", "::1",
 		"64:ff9b::808:808", "2002:808:808::", "2002:c0a8:101::", "2001::f7f7:f7f7", "::808:808",
+		"::5efe:808:808", "::0200:5efe:808:808", "fd00::5efe:a00:1", "2002:808:808::5efe:c0a8:101",
 	} {
 		if forwardingAddressClass(netip.MustParseAddr(raw)) != "" || probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("allowed upstream refused by a guard: %s", raw)
@@ -139,10 +142,13 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 // spelling produced it, and carries the embedded destination's own class.
 func TestForwardingGuardNamesWrappedRefusalClasses(t *testing.T) {
 	for _, raw := range []string{
-		"64:ff9b::a9fe:a9fe", // NAT64 form of the metadata endpoint
-		"2002:a9fe:a9fe::",   // 6to4 form of the metadata endpoint
-		"2001::5601:5601",    // Teredo form of the metadata endpoint
-		"::a9fe:a9fe",        // IPv4-compatible form of the metadata endpoint
+		"64:ff9b::a9fe:a9fe",           // NAT64 form of the metadata endpoint
+		"2002:a9fe:a9fe::",             // 6to4 form of the metadata endpoint
+		"2001::5601:5601",              // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",                  // IPv4-compatible form of the metadata endpoint
+		"::5efe:a9fe:a9fe",             // marker spelling of the metadata endpoint
+		"::0200:5efe:a9fe:a9fe",        // marker spelling of the metadata endpoint, identifier bits set
+		"2002:808:808::5efe:a9fe:a9fe", // marker reading of the metadata endpoint under a 6to4 prefix
 	} {
 		if class := forwardingAddressClass(netip.MustParseAddr(raw)); class != "wrapped_link_local" {
 			t.Fatalf("wrapped refusal class for %s: %q", raw, class)

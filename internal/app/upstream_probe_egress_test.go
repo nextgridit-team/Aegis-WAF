@@ -95,26 +95,39 @@ func TestUpstreamProbeNAT64Prefix48Positions(t *testing.T) {
 	}
 }
 
-// Every wrapped spelling the shared unwrap covers is judged by the IPv4
+// Every wrapped spelling the shared unwrap covers is judged by every IPv4
 // address it embeds: wrapped forms of refused destinations are refused, while
 // wrapped forms of legitimate upstreams and the IPv6 loopback stay reachable.
 func TestUpstreamProbeRefusesWrappedTranslationSpellings(t *testing.T) {
 	for _, raw := range []string{
-		"2002:a9fe:a9fe::",  // 6to4 form of the metadata endpoint
-		"2002:a9fe:a9fe::1", // 6to4 host suffix
-		"2001::5601:5601",   // Teredo form of the metadata endpoint
-		"::a9fe:a9fe",       // IPv4-compatible form of the metadata endpoint
+		"2002:a9fe:a9fe::",              // 6to4 form of the metadata endpoint
+		"2002:a9fe:a9fe::1",             // 6to4 host suffix
+		"2001::5601:5601",               // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",                   // IPv4-compatible form of the metadata endpoint
+		"::5efe:a9fe:a9fe",              // wrapped metadata endpoint, marker under a zero prefix
+		"::0200:5efe:a9fe:a9fe",         // marker spelling, identifier bits set
+		"::0300:5efe:a9fe:a9fe",         // marker spelling, identifier bits set
+		"2001:db8::5efe:a9fe:a9fe",      // marker under a global prefix
+		"2001:db8::0100:5efe:a9fe:a9fe", // marker under a global prefix, identifier bit set
+		"fd00::5efe:a9fe:a9fe",          // marker under a unique-local prefix
+		"2002:808:808::5efe:a9fe:a9fe",  // marker reading of the metadata endpoint under a 6to4 prefix
+		"2002:a9fe:a9fe::5efe:808:808",  // 6to4 reading of the metadata endpoint beside an allowed marker reading
+		"2001::5efe:5601:5601",          // Teredo reading of the metadata endpoint beside an allowed marker reading
 	} {
 		if !probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("wrapped form not refused: %s", raw)
 		}
 	}
 	for _, raw := range []string{
-		"2002:808:808::",  // 6to4 form of a public upstream
-		"2002:c0a8:101::", // 6to4 form of a private upstream
-		"2001::f7f7:f7f7", // Teredo form of a public upstream
-		"::808:808",       // IPv4-compatible form of a public upstream
-		"::1",             // IPv6 loopback keeps its own verdict
+		"2002:808:808::",              // 6to4 form of a public upstream
+		"2002:c0a8:101::",             // 6to4 form of a private upstream
+		"2001::f7f7:f7f7",             // Teredo form of a public upstream
+		"::808:808",                   // IPv4-compatible form of a public upstream
+		"::1",                         // IPv6 loopback keeps its own verdict
+		"::5efe:808:808",              // public upstream, marker spelling
+		"::0200:5efe:808:808",         // public upstream, marker spelling, identifier bits set
+		"fd00::5efe:a00:1",            // private upstream, marker spelling
+		"2002:808:808::5efe:c0a8:101", // 6to4 and marker readings both allowed
 	} {
 		if probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("wrapped form of a legitimate upstream refused: %s", raw)
@@ -125,6 +138,14 @@ func TestUpstreamProbeRefusesWrappedTranslationSpellings(t *testing.T) {
 		t.Fatalf("wrapped metadata probe not refused: %+v", result)
 	}
 	result = probeUpstream(context.Background(), "http://[::a9fe:a9fe]/", upstreamTLSSettings{}, "")
+	if result.Reachable || result.Stage != "refused" {
+		t.Fatalf("wrapped metadata probe not refused: %+v", result)
+	}
+	result = probeUpstream(context.Background(), "http://[::5efe:a9fe:a9fe]/", upstreamTLSSettings{}, "")
+	if result.Reachable || result.Stage != "refused" {
+		t.Fatalf("wrapped metadata probe not refused: %+v", result)
+	}
+	result = probeUpstream(context.Background(), "http://[::0200:5efe:a9fe:a9fe]/", upstreamTLSSettings{}, "")
 	if result.Reachable || result.Stage != "refused" {
 		t.Fatalf("wrapped metadata probe not refused: %+v", result)
 	}
