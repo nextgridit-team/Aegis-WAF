@@ -60,15 +60,12 @@ func TestExplainRequestSuggestsNarrowScopedException(t *testing.T) {
 // row stores a suggestion only when its managed result ran in block mode.
 func TestExplainRecordedSuggestionRequiresManagedBlockMode(t *testing.T) {
 	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
-	if got := recordedManagedSuggestion(true, blockRaw, "/search", true); got == nil || got.PathPrefix != "/search" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
+	if got := recordedManagedSuggestion(blockRaw, "/search"); got == nil || got.PathPrefix != "/search" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
 		t.Fatalf("block-mode managed result suggestion = %+v", got)
 	}
 	observeRaw := []byte(`{"mode":"observe","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
-	if got := recordedManagedSuggestion(true, observeRaw, "/search", true); got != nil {
+	if got := recordedManagedSuggestion(observeRaw, "/search"); got != nil {
 		t.Fatalf("observe-mode managed matches suggested an exception: %+v", got)
-	}
-	if got := recordedManagedSuggestion(false, blockRaw, "/search", true); got != nil {
-		t.Fatalf("unblocked row suggested an exception: %+v", got)
 	}
 }
 
