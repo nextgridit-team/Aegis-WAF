@@ -212,14 +212,23 @@ const fixtures = () => ({
       );
       // The client identity stays in the cell; secondary detail lines move to
       // the request details view.
-      const client = await panel.locator("tbody tr").first().locator("td").nth(2).evaluate((td) => ({
+      const clientIndex = await panel.locator("thead th").evaluateAll((ths) =>
+        ths.findIndex((th) => th.textContent.trim() === "Client"),
+      );
+      assert.ok(clientIndex >= 0, "the recent requests table has a Client column");
+      const client = await panel.locator("tbody tr").first().locator("td").nth(clientIndex).evaluate((td) => {
+        // The table scrolls sideways at phone width; bring the client cell into
+        // the visible window before measuring that its identity fits inside.
+        td.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return {
         identity: td.querySelector("strong")?.textContent || td.textContent.trim(),
         hiddenDetails: [...td.querySelectorAll("small.cell-detail")].filter(
           (s) => getComputedStyle(s).display === "none",
         ).length,
         identityRight: (td.querySelector("strong") || td).getBoundingClientRect().right,
         windowRight: td.closest(".table-wrap").getBoundingClientRect().right,
-      }));
+        };
+      });
       assert.equal(client.identity, "Office VPN", "client identity stays visible at 390 px");
       assert.ok(client.hiddenDetails >= 3, "secondary cell detail lines yield at 390 px");
       assert.ok(
@@ -233,8 +242,13 @@ const fixtures = () => ({
     await goto("dashboard");
     {
       const panel = page.locator("section.dashboard-panel").filter({ has: page.getByRole("heading", { name: "Recent requests" }) }).first();
-      await waitFor(panel.locator("tbody tr").first().locator("td").nth(2), "the recent requests table");
-      const visible = await panel.locator("tbody tr").first().locator("td").nth(2).evaluate((td) =>
+      await waitFor(panel.locator("thead th").first(), "the recent requests table header");
+      const clientIndex = await panel.locator("thead th").evaluateAll((ths) =>
+        ths.findIndex((th) => th.textContent.trim() === "Client"),
+      );
+      assert.ok(clientIndex >= 0, "the recent requests table has a Client column");
+      await waitFor(panel.locator("tbody tr").first().locator("td").nth(clientIndex), "the recent requests table");
+      const visible = await panel.locator("tbody tr").first().locator("td").nth(clientIndex).evaluate((td) =>
         [...td.querySelectorAll("small.cell-detail")].filter(
           (s) => getComputedStyle(s).display !== "none",
         ).length,
@@ -276,7 +290,13 @@ const fixtures = () => ({
         clips: input.clientWidth < 180 && input.placeholder.length > 24,
       }));
       assert.equal(save.overflow, "ellipsis", "the save form's name field ellipsizes overflowing values");
-      await page.locator('[data-activity-action="saved-search-rename"]').click();
+      // Rename sits in the saved search row's menu behind the three-dot button.
+      await page
+        .locator('[aria-label="Saved searches"] tbody tr')
+        .first()
+        .locator("[data-row-menu]")
+        .click();
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
       const rename = await page.locator("#saved-search-rename input[name=name]").evaluate((input) => ({
         overflow: getComputedStyle(input).textOverflow,
         clippedValue: input.scrollWidth > input.clientWidth,
