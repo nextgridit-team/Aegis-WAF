@@ -128,8 +128,12 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 			value: `{"payload":"{\"first name\":\"a\"}"}`,
 			want:  []string{"first name"},
 		},
-		"document nested past the depth bound is fed as text": {
+		"document three members deep": {
 			value: `{"a":"{\"b\":\"{\\\"first name\\\":\\\"x\\\"}\"}"}`,
+			want:  []string{"first name"},
+		},
+		"document nested past the depth bound is fed as text": {
+			value: `{"a":"{\"b\":\"{\\\"c\\\":\\\"{\\\\\\\"first name\\\\\\\":\\\\\\\"x\\\\\\\"}\\\"}\"}"}`,
 			want:  []string{`{"first name":"x"}`},
 		},
 		"over-long member is left to the raw pass": {
@@ -138,6 +142,34 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 		},
 		"leading white space before the document": {
 			value: "  	 {\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"document behind a byte order mark": {
+			value: "\ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"byte order mark after leading white space": {
+			value: "  \t \ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"document behind a mark nested in a string member": {
+			value: `{"payload":"` + "\ufeff" + `{\"first name\":\"a\"}"}`,
+			want:  []string{"first name"},
+		},
+		"marked ordinary document adds nothing": {
+			value: "\ufeff{\"userName\":\"a\",\"address.line1\":\"b\",\"created-at\":\"c\"}",
+			want:  nil,
+		},
+		"mark without a document is left to the raw pass": {
+			value: "\ufeffThe \"quoted\" text: stays",
+			want:  nil,
+		},
+		"document behind a run of marks": {
+			value: "\ufeff\ufeff\ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"marks interleaved with white space": {
+			value: " \ufeff \t\ufeff{\"first name\":\"a\"}",
 			want:  []string{"first name"},
 		},
 	} {

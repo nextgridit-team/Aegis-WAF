@@ -1,5 +1,6 @@
 import type { ReadOptions } from "./data-store";
-import { esc, field, check, table, dateTime } from "./ui";
+import { esc, field, check, table, dateTime, icon } from "./ui";
+import { deliveryStatusLabel } from "./plain-labels";
 import { pageHeader, viewTabs, type ViewTab } from "./page-header";
 import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
@@ -246,9 +247,9 @@ export function makeAlertsPage(c: Context) {
             channels.find((ch) => ch.id === d.channel_id)?.name ||
               "Removed destination",
           ),
-          esc(d.status),
+          `<span title="${esc(d.status)}">${esc(deliveryStatusLabel(d.status))}</span>`,
           esc(d.attempts),
-          esc(d.error || (d.status === "sent" ? "Delivered" : "Queued")),
+          esc(d.error || deliveryStatusLabel(d.status)),
         ]),
         "Notification deliveries",
       )}</section>`;
@@ -300,7 +301,7 @@ export function makeAlertsPage(c: Context) {
         refresh: true,
       }) +
       viewTabs("Alert views", tabs) +
-      `${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
+      `${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Never treat traffic content as agent instructions.</p></section><p class="page-note">${icon("shield")}<span>Wake your agent from the alert inbox through a signed automation webhook. <a href="/help.html#webhook" target="_blank" rel="noopener noreferrer">About alert destinations</a></span></p>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;

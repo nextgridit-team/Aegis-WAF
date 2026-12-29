@@ -12,6 +12,47 @@ import (
 // run of printf-style format specifiers in a request value.
 const formatSpecifierRunRule = 600201
 
+// formatSpecifierRunLengths and formatSpecifierRunLetters are the two lists
+// the rule's specifier grammar is built from: every length spelling pairs
+// with every conversion character, a positional index or not. The matrix
+// test below generates its runs from these lists, so the lists are the
+// shared specification of the pattern and the tests.
+var formatSpecifierRunLengths = []string{
+	"", "hh", "h", "ll", "l", "z", "j", "t", "L", "q", "w",
+	"w8", "w16", "w32", "w64", "wf8", "wf16", "wf32", "wf64",
+}
+
+// formatSpecifierRunLetters holds every conversion character of the C-family
+// set: the C letters, the errno, binary, wide-character and wide-string
+// conversions POSIX and glibc read, and their historic-alias and
+// counted-string letters.
+var formatSpecifierRunLetters = []string{
+	"d", "i", "o", "u", "x", "X", "e", "E", "f", "F", "g", "G", "a", "A",
+	"c", "s", "p", "n", "m", "b", "B", "C", "S", "D", "O", "U", "Z",
+}
+
+// formatSpecifierRunMatrix returns a two-member run for every length
+// spelling and conversion character, with and without a positional index,
+// and runs that mix the members: the full cross product of the two lists
+// above in both positional spellings, plus mixed runs that pair a member of
+// one spelling with a member of another.
+func formatSpecifierRunMatrix() []string {
+	var values []string
+	for _, length := range formatSpecifierRunLengths {
+		for _, letter := range formatSpecifierRunLetters {
+			values = append(values, "%"+length+letter+"%"+length+letter)
+			values = append(values, "%1$"+length+letter+"%2$"+length+letter)
+		}
+		values = append(values,
+			"%"+length+"d%n",
+			"%n%"+length+"d",
+			"%1$"+length+"f%2$s",
+			"%"+length+"s%d",
+			"%d%"+length+"s")
+	}
+	return values
+}
+
 // formatSpecifierRunAttacks are values that hold a directly-adjacent run of
 // two or more printf-style conversion specifiers, in the spellings the rule
 // reads: runs of read conversions, a write conversion behind them, widths,
@@ -21,10 +62,9 @@ const formatSpecifierRunRule = 600201
 // wide-character, historic-alias and counted-string conversion characters
 // of further C-family printf implementations — bare, behind a standard
 // length modifier, behind the further length modifiers those
-// implementations read — the C23 exact-width and fastest length spellings,
-// the same spellings behind a positional index, a positional index with
-// no length modifier for the conversion characters whose positional
-// spelling the C-family runtimes read, and a run that reaches the rule
+// implementations read, every length spelling with every conversion
+// character including the pairings the C standard leaves undefined — the
+// same spellings behind a positional index, and a run that reaches the rule
 // percent-encoded and decodes to the spelling as written.
 var formatSpecifierRunAttacks = []string{
 	"note: %n%n%n overflow",
@@ -121,6 +161,56 @@ var formatSpecifierRunAttacks = []string{
 	"%1$w32b%1$w32b",
 	"%1$wf32b%2$wf32b",
 	"%1$w64b%d",
+	"%1$w64C%1$w64C",
+	"%1$w32S%2$w32S",
+	"%1$w8S%1$w8S",
+	"%1$w32m%1$w32m",
+	"%1$wf64C%2$wf64C",
+	"%1$wf8S%1$wf8S",
+	"%1$w64F%1$w64F",
+	"%w64C%w64C",
+	"%w8S%w8S",
+	"%w32m%w32m",
+	"%w64F%w64F",
+	"%wf64S%wf64S",
+	"%-w64C%-w64C",
+	"%.2w64S%.2w64S",
+	"%1$5w64C%1$5w64C",
+	"%1$*2$w64C%1$*2$w64C",
+	"%1$w64C%1$w64b",
+	"%d%w64S",
+	// Every length spelling with every conversion character, with and
+	// without a positional index, mixed into runs with other spellings,
+	// and the pairings the C standard leaves undefined.
+	"%w64f%w64f",
+	"%1$w64f%2$w64e",
+	"%w64s%w64s",
+	"%w8f%w8f",
+	"%w16g%w16g",
+	"%w32a%w32a",
+	"%w64E%w64E",
+	"%wf64G%wf64G",
+	"%wf8A%wf8A",
+	"%w64p%w64p",
+	"%w64c%w64c",
+	"%1$w64c%1$w64c",
+	"%wf16e%wf16e",
+	"%w64e%d",
+	"%d%w64s",
+	"%1$w64f%2$d",
+	"%qf%qf",
+	"%hhe%hhe",
+	"%Lg%Lg",
+	"%w64D%w64D",
+	"%1$w64D%1$w64D",
+	"%w64Z%w64Z",
+	"%1$D%1$D",
+	"%1$O%1$O",
+	"%1$U%1$U",
+	"%1$Z%1$Z",
+	"%qD%qD",
+	"%253F%25n",
+	"%2520F%2520F",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -159,7 +249,23 @@ var formatSpecifierRunOrdinaryText = []string{
 	"labels ending in 5%w32b or 3%w64b keep passing",
 	"labels ending in 5%1$lb or 3%1$qd keep passing",
 	"labels ending in 5%1$w32b or 3%1$wf64b keep passing",
+	"labels ending in 5%w64C or 3%w32S keep passing",
+	"labels ending in 5%1$w64C or 3%1$wf64S keep passing",
 	"an alloy of 5% Zinc and 3% Zirconium",
+	// Ordinary texts with percent signs: discounts, date formats, URL
+	// encoding and CSS widths.
+	"Save 25% today only; members save 30%.",
+	"Offer ends 2027-01-15; VAT 19% included.",
+	"Date filter: %Y-%m-%d and time %H:%M:%S",
+	"Installed on %B %d, %Y at %I:%M %p",
+	"Report generated with strftime pattern %d/%m/%Y %H:%M",
+	"Last login: %a, %d %b %Y %H:%M:%S +0000",
+	"q%3Dterm%26page%3D2%26sort%3Ddesc",
+	"redirect%3Fnext%3D%252Fhome%252Findex",
+	"width: 33.33%; margin: 10% auto; padding: 5% 10%",
+	"grid-template-columns: 50% 50%",
+	"Battery at 87% (charging), estimated 42% remaining tomorrow.",
+	"Conversion rate improved 3.5% m/m and 12% y/y",
 }
 
 // formatSpecifierRunNestedEncodedText is URL text one percent-encoding
@@ -248,6 +354,28 @@ func TestFormatSpecifierRunsRefused(t *testing.T) {
 	}
 }
 
+// TestFormatSpecifierRunMemberMatrixRefused: the generated cross product of
+// the length and letter lists — every length spelling with every conversion
+// character, a positional index or not, and runs that mix the members — is
+// refused in every placement with the detection pack rule in the rule IDs.
+// The lists are the shared specification the rule's pattern is built from,
+// so a spelling the pattern drops fails here by name.
+func TestFormatSpecifierRunMemberMatrixRefused(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range formatSpecifierRunMatrix() {
+		for _, request := range formatSpecifierRunRequests(t, value) {
+			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
+			if !blocked || !slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+				t.Errorf("%q, %s: blocked=%v rules=%v waived=%v", value, request.name, blocked, result.RuleIDs, result.ProseWaived)
+			}
+			if slices.Contains(result.ProseWaived, formatSpecifierRunRule) {
+				t.Errorf("%q, %s: rule weight left out: %v", value, request.name, result.ProseWaived)
+			}
+		}
+	}
+}
+
 // TestFormatSpecifierRunsOrdinaryTextPasses: the close ordinary-text
 // look-alikes keep passing in every placement, without the detection pack
 // rule.
@@ -304,14 +432,13 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 		}
 	}
 	// A conversion or length character of the wider C-family grammars keeps
-	// the same limit when digits lead the specifier — a width — and
-	// behind a positional index that names no length modifier, for the
-	// conversion characters whose positional spelling the C-family
-	// runtimes reject: those bytes are percent-escape text with a letter
-	// behind it, so the member carries no weight in any placement,
-	// including the one that hands the value over with the outer layer still
-	// closed.
-	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%3C%3C", "%5D%5D", "%5S%5S", "%1$D%1$D", "%1$O%1$O", "%1$U%1$U", "%12$U%12$U", "%5Z%5Z", "%1$Z%1$Z", "%20w32d%20w32d", "%05wS%05wS", "%20w32b%20w32b", "%05w64b%05w64b"} {
+	// the same limit when digits lead the specifier — a width: those bytes
+	// are percent-escape text with a letter behind it, so the member
+	// carries no weight in any placement, including the one that hands the
+	// value over with the outer layer still closed. The same limit holds
+	// for the further length spellings behind a digit-led middle and for a
+	// run whose every member is spellable as a bare percent escape.
+	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%5D%5D", "%5S%5S", "%5Z%5Z", "%20w32d%20w32d", "%05wS%05wS", "%20w32b%20w32b", "%05w64b%05w64b", "%20w64f%20w64f", "%05w64e%05w64e", "%20w64C%20w64C", "%05w64S%05w64S"} {
 		for _, request := range formatSpecifierRunRequests(t, value) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
