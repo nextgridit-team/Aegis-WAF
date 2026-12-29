@@ -68,11 +68,20 @@ const protection = {
   mode: "block", requests_per_second: 20, burst: 60, site_requests_per_second: 200, site_burst: 600,
   bot_mode: "observe", bot_challenge: { enabled: true, score_threshold: 65, clearance_minutes: 30, risk_requests_per_second: 30, risk_burst: 90 },
 };
+const protectionStatus = {
+  state: "protected",
+  reason: "Request inspection blocks attacks for every client.",
+  scopes: [{ addresses: [], level: "protected", reason: "Request inspection blocks attacks for every client.", policies: [sitePolicySummary] }],
+};
 const sites = [
-  { id: 2, name: "Portal", hostnames: ["portal.example.com"], upstream: "http://10.0.0.10:8080", enabled: true, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
-  { id: 3, name: "Admin", hostnames: ["admin.example.com"], upstream: "http://10.0.0.11:8080", enabled: true, redirect_https: true, preserve_host: false, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
-  { id: 4, name: "Payments API", hostnames: ["api.example.com"], upstream: "http://10.0.0.12:8080", enabled: true, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
+  { id: 2, name: "Portal", hostnames: ["portal.example.com"], upstream: "http://10.0.0.10:8080", enabled: true, certificate_id: 1, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], protection_status: protectionStatus, headers: { response_set: {}, response_remove: [], request_set: {} } },
+  { id: 3, name: "Admin", hostnames: ["admin.example.com"], upstream: "http://10.0.0.11:8080", enabled: true, certificate_id: 1, redirect_https: true, preserve_host: false, protection, policies: [sitePolicySummary], protection_status: protectionStatus, headers: { response_set: {}, response_remove: [], request_set: {} } },
+  { id: 4, name: "Payments API", hostnames: ["api.example.com"], upstream: "http://10.0.0.12:8080", enabled: true, certificate_id: 1, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], protection_status: protectionStatus, headers: { response_set: {}, response_remove: [], request_set: {} } },
 ];
+const fixtureCertificate = {
+  id: 1, name: "Fixture certificate", origin: "upload", domains: ["portal.example.com", "admin.example.com", "api.example.com"],
+  issuer: "Fixture CA", not_before: "2020-01-01T00:00:00Z", not_after: "2099-01-01T00:00:00Z", validity: "valid", assigned_sites: [],
+};
 const accessRow = (id, over = {}) => ({
   id, at: now, site_id: 2, method: "GET", status: 200, duration_ms: 12,
   peer: "198.51.100.7", blocked: false, request_id: "req-" + id,
@@ -132,7 +141,7 @@ const fixtures = {
   "/api/me": { username: "operator", csrf: "fixture" },
   "/api/status": { database_available: true, configuration_version: 41, management_plaintext_non_loopback: false },
   "/api/sites": sites,
-  "/api/certificates": [], "/api/acme/accounts": [], "/api/acme/jobs": [], "/api/dns/credentials": [],
+  "/api/certificates": [fixtureCertificate], "/api/acme/accounts": [], "/api/acme/jobs": [], "/api/dns/credentials": [],
   "/api/address-objects": [
     { id: 1, name: "Office VPN", value: "192.0.2.0/24" },
     { id: 2, name: "Remote team", value: "203.0.113.0/24" },
@@ -215,7 +224,15 @@ const fixtures = {
       accessRow(32, { site_id: 4, peer: "192.0.2.9", path: "/v1/charge", country: "US" }),
       accessRow(33, { status: 429, blocked: true, path: "/login", peer: "203.0.113.9", signals: ["flood"], rule_results: [{ rule_id: "flood", message: "Client rate exceeded", action: "block" }] }),
       accessRow(34, { status: 502, path: "/api/export", country: "DE" }),
+      accessRow(35, { site_id: 3, peer: "198.51.100.21", path: "/admin", country: "US" }),
+      accessRow(36, { peer: "198.51.100.22", path: "/search", country: "BR" }),
+      accessRow(37, { site_id: 4, peer: "198.51.100.23", path: "/v1/charge", country: "DE" }),
+      accessRow(38, { peer: "198.51.100.24", path: "/index.html", country: "US" }),
+      accessRow(39, { peer: "198.51.100.25", status: 403, blocked: true, response_source: "waf", signals: ["bot_challenge_required"], bot: { decision: "challenge" } }),
+      accessRow(40, { site_id: 3, peer: "198.51.100.26", status: 200, country: "US" }),
     ],
+    protection_totals: { protected: 3, watching: 0, partial: 0, unprotected: 0, off: 0 },
+    application_statuses: sites.map((s) => ({ site_id: s.id, name: s.name, protection_status: protectionStatus })),
     systems: [
       { id: "aegis-1", cpu_percent: 22.5, cpu_cores: 8, memory_bytes: 512 * 1048576, memory_limit_bytes: 2 * 1073741824, source: "cgroup" },
       { id: "aegis-2", cpu_percent: 18.1, cpu_cores: 8, memory_bytes: 480 * 1048576, memory_limit_bytes: 2 * 1073741824, source: "cgroup" },
@@ -273,11 +290,22 @@ const consoleErrors = [];
     };
     const body = () => page.evaluate(() => document.body.innerText.slice(0, 4000));
 
-    // Landing / job 6 health
+    // Landing / job 6 health: health verdict first, shared panel rows, eight
+    // recent rows and a link to the full list, short unselected cost hint.
     label = "dashboard";
     await page.goto(base + "/");
     await page.waitForTimeout(1500);
     await shot("01-landing-dashboard");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(300);
+    const overview = await page.evaluate(() => ({
+      docHeight: document.documentElement.scrollHeight,
+      health: document.querySelector(".health-verdict")?.getAttribute("data-health"),
+      recentRows: document.querySelectorAll(".dashboard-recent tbody tr").length,
+      recentLink: document.querySelector(".dashboard-recent a.text-button")?.getAttribute("href"),
+      costPanel: [...document.querySelectorAll(".dashboard-panel h2")].some((h) => h.textContent === "Cost of protection"),
+    }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
 
     // Focus order probe
     const focusSeq = [];
@@ -364,10 +392,18 @@ const consoleErrors = [];
     await shot("15-agent-access");
     fs.writeFileSync(path.join(OUT, "job5-agent-access.txt"), await body());
 
-    // Job 6: system
+    // Job 6: system grouped into logging, shared counters, backup and monitoring.
     await goto("system", "job6-system");
     await shot("16-system");
     fs.writeFileSync(path.join(OUT, "job6-system.txt"), await body());
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(250);
+    const overviewSystem = await page.evaluate(() => ({
+      docHeight: document.documentElement.scrollHeight,
+      statusGrid: document.querySelectorAll(".status-grid > div").length,
+      groups: [...document.querySelectorAll("#view h2")].map((h) => h.textContent),
+    }));
+    await page.setViewportSize({ width: 1440, height: 1000 });
 
     // Themes + responsive + empty
     await goto("dashboard", "dark");
@@ -388,6 +424,7 @@ const consoleErrors = [];
     await page.waitForTimeout(800);
     await shot("19-applications-empty");
 
+    fs.writeFileSync(path.join(OUT, "overview.json"), JSON.stringify({ dashboard: overview, system: overviewSystem }, null, 1));
     fs.writeFileSync(path.join(OUT, "focus-order.json"), JSON.stringify(focusSeq, null, 1));
     fs.writeFileSync(path.join(OUT, "walk.json"), JSON.stringify({
       apiCallsPerPage: Object.fromEntries(Object.entries(apiLog).map(([k, v]) => [k, { count: v.length, calls: v }])),

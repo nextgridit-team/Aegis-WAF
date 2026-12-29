@@ -408,7 +408,12 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		// budget. A group that refuses the request stops every broader
 		// group from being charged, so a refusal never draws on budgets
 		// wider than the one that refused it.
-		limits := []rateLimit{{rateKey{site, budgetPrefix + ip.String()}, p.RequestsPerSecond, p.Burst, rateGroupClient}}
+		// The client's own budgets are keyed on the per-client limit
+		// identity (clientLimitKey), not the exact address: an IPv6
+		// sender can use any address in its /64, so per-address state
+		// would count one sender as many clients.
+		clientKey := clientLimitKey(ip)
+		limits := []rateLimit{{rateKey{site, budgetPrefix + clientKey}, p.RequestsPerSecond, p.Burst, rateGroupClient}}
 		// A matching endpoint override adds one more budget underneath the
 		// client and site budgets: first matching pattern wins, keyed by
 		// client for per-client scope or by site for site-wide scope. The
@@ -416,7 +421,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		rule, endpointMatched := p.matchEndpoint(r.URL.Path)
 		endpointIndex := -1
 		if endpointMatched && !rule.SiteWide {
-			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + ip.String() + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupClient})
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + clientKey + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupClient})
 			endpointIndex = len(limits) - 1
 		}
 		// A site that opted into client fingerprinting adds one more shared
@@ -440,7 +445,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		}
 		limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst, rateGroupApplication})
 		var decisions [4]bool
-		saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, ip.String()), local: &a.flood, limits: limits, out: decisions[:]}, now)
+		saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, clientKey), local: &a.flood, limits: limits, out: decisions[:]}, now)
 		client, total, endpoint, identified := true, true, true, true
 		if err != nil {
 			signals = append(signals, "rate_state_unavailable")
