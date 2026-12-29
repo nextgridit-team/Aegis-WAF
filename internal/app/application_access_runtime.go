@@ -146,7 +146,10 @@ func verifiedClientIP(r *http.Request) string {
 	return peer
 }
 func (a *App) applicationLoginLimit(r *http.Request, provider int64, username string) error {
-	peer := verifiedClientIP(r)
+	// The peer bucket counts the per-client limit identity, so an IPv6
+	// client cannot reset its sign-in budget by changing address within
+	// its /64; the username bucket is unchanged.
+	peer := clientLimitText(verifiedClientIP(r))
 	if e := a.throttle(r.Context(), "application-auth-peer:"+hash(peer), 30, 5*time.Minute); e != nil {
 		return e
 	}

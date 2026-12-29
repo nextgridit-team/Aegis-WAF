@@ -569,10 +569,10 @@ export function makeDashboardUI(d: Deps) {
                requestCell(event.method, event.path_class),
                clientAddress(event.peer, event.client_objects) +
                  (localLocationNote(event)
-                   ? `<small>${esc(localLocationNote(event))}</small>`
+                   ? `<small class="cell-detail">${esc(localLocationNote(event))}</small>`
                    : "") +
                  (event.policy_name
-                   ? `<small>${esc(event.policy_name)} · v${event.policy_revision}</small>`
+                   ? `<small class="cell-detail">${esc(event.policy_name)} · v${event.policy_revision}</small>`
                    : "") +
                  managedSignatureSummary(event.managed_signatures, esc),
                String(event.status),

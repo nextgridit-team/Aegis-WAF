@@ -39,7 +39,7 @@ export const navGroups: NavGroup[] = [
     icon: "activity",
     pages: [
       { id: "traffic", label: "Traffic", icon: "activity" },
-      { id: "activity", label: "Activity", icon: "history" },
+      { id: "activity", label: "Audit & requests", icon: "history" },
     ],
   },
   {
