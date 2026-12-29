@@ -2039,7 +2039,8 @@ input[type="checkbox"] {
 #dashboard-data .dashboard-panel { padding:var(--space-3); }
 #dashboard-data .dashboard-panel > * + * { margin-top:var(--space-3); }
 .dashboard-controls { display:flex; align-items:center; gap:var(--space-3) var(--space-4); flex-wrap:wrap; }
-.dashboard-controls .field-group { margin: 0; }
+.dashboard-controls .field-group { display:flex; align-items:center; gap:var(--space-2); margin: 0; }
+.dashboard-controls .field-group > select { width:auto; }
 .dashboard-controls .check { display:flex; align-items:center; gap:var(--space-2); margin:0; font-weight:400; color:var(--text-secondary); }
 .dashboard-controls .check input { margin:0; }
 .dashboard-controls select { min-width:180px; }
