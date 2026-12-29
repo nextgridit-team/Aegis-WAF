@@ -204,6 +204,7 @@ class RuleRevisionTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
     def test_unsigned_old_channel_change_fails(self):
         document = json.loads(self.channel('release.json').read_text())
+        document.pop('signature', None)
         document['revision'] += 1
         self.write_json(self.channel('release.json'), document)
         code, text = self.check_text()
