@@ -106,6 +106,10 @@ type managedInspection struct {
 	// body carries the bounded body prefix an earlier pass read, so a
 	// re-inspection inspects the same bytes without reading the body again.
 	body *managedInspectionBody
+	// jsonDocuments feeds the members of JSON documents carried inside the
+	// request's text values as arguments (nested_json_inspection.go); one
+	// feeder serves the whole pass, so its bound covers every carrier.
+	jsonDocuments *jsonDocumentFeeder
 }
 
 // managedInspectionBody is the bounded request body prefix one inspection pass
@@ -340,6 +344,11 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 		return nil, nil, true, http.StatusServiceUnavailable
 	}
 	d.feedRequestHeaders(d.transaction)
+	// Cookie values the engine parsed join the walk once the header feed
+	// has read them (nested_json_inspection.go); over a bound fails closed.
+	if reject, code := d.feedCookieJSONDocuments(d.transaction); reject {
+		return nil, nil, true, code
+	}
 	if reject, code := d.inspectHeaders(d.transaction); reject {
 		return nil, nil, true, code
 	}
@@ -488,7 +497,10 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 			}
 		}
 	}
-	return false, 0
+	// JSON documents carried inside the request's text values are unwrapped
+	// and their members inspected as arguments (nested_json_inspection.go);
+	// over a bound fails closed.
+	return d.feedRequestJSONDocuments(tx)
 }
 
 // feedRequestHeaders copies the request headers and framing into the
@@ -588,6 +600,12 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	// body is written, so the phase-2 rules read them with the body's own
 	// values; over a bound fails closed.
 	if reject, code := d.feedJSONKeyArguments(tx, inspected); reject {
+		return prefix, nil, true, code
+	}
+	// JSON documents carried inside the body's text values are unwrapped and
+	// their members inspected the same way (nested_json_inspection.go); over
+	// a bound fails closed.
+	if reject, code := d.feedBodyJSONDocuments(tx, inspected); reject {
 		return prefix, nil, true, code
 	}
 	interruption, _, e := tx.WriteRequestBody(inspected)
@@ -693,19 +711,10 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	return false, 0
 }
 
-// decideThreshold applies the per-transaction threshold decision that
-// replaces the engine's own 949110 block for every policy now that engines
-// are shared: the engine compiles 949110 as pass unconditionally (the
-// engine is shared across tuning, so the denial cannot live in it), CRS
-// computes and logs the anomaly score, and the threshold set above (before
-// any phase-1 rule ran) makes 949110's match carry this policy's limit.
-// With no confirmation switch enabled no weight is waived, so the decision
-// is exactly the engine's own deny. It returns the outcome so the literal
-// pass can examine the confirmed values.
-func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []byte) (waiverOutcome, bool, int) {
-	if !d.runtime.HasBlockingRule {
-		return waiverOutcome{}, false, 0
-	}
+// waiverModes builds the confirmation families and options for one request:
+// prose confirmation with the set-derived command and mail patterns, and the
+// other confirmation switches the managed inspection options enable.
+func (d *managedInspection) waiverModes(inspected []byte) waiverModes {
 	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
 	// The set-derived command and mail patterns ride the shared runtime
 	// ungated (every policy with this engine key sees the same set), so the
@@ -718,12 +727,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	if proseConfirm {
 		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
 	}
-	score, scoreKnown := inboundAnomalyScore(tx)
-	if scoreKnown {
-		d.result.AnomalyScore = score
-		d.result.AnomalyScoreKnown = true
-	}
-	modes := waiverModes{
+	return waiverModes{
 		prose:               proseConfirm,
 		decoded:             proseConfirm && d.options.ProseDecoded == "on",
 		unixCommands:        unixCommands,
@@ -745,6 +749,27 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		windowsCommands:     windowsCommands,
 		jsonSQL:             d.runtime.JSONSQL,
 	}
+}
+
+// decideThreshold applies the per-transaction threshold decision that
+// replaces the engine's own 949110 block for every policy now that engines
+// are shared: the engine compiles 949110 as pass unconditionally (the
+// engine is shared across tuning, so the denial cannot live in it), CRS
+// computes and logs the anomaly score, and the threshold set above (before
+// any phase-1 rule ran) makes 949110's match carry this policy's limit.
+// With no confirmation switch enabled no weight is waived, so the decision
+// is exactly the engine's own deny. It returns the outcome so the literal
+// pass can examine the confirmed values.
+func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []byte) (waiverOutcome, bool, int) {
+	if !d.runtime.HasBlockingRule {
+		return waiverOutcome{}, false, 0
+	}
+	score, scoreKnown := inboundAnomalyScore(tx)
+	if scoreKnown {
+		d.result.AnomalyScore = score
+		d.result.AnomalyScoreKnown = true
+	}
+	modes := d.waiverModes(inspected)
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived
