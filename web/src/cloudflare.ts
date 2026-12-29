@@ -408,7 +408,7 @@ export function makeCloudflarePage(c: Context) {
       c.notice("Cloudflare API token replaced.");
     });
     c.formHandler("cloudflare-blocklist-form", async (form) => {
-      await c.api("/cloudflare/blocklist", "PUT", {
+      const saved = await c.api<CloudflareView>("/cloudflare/blocklist", "PUT", {
         block_group_ids: form.getAll("block_group_id").map(Number),
         allow_group_ids: form.getAll("allow_group_id").map(Number),
         allowlist_only: form.has("allowlist_only"),
@@ -417,7 +417,11 @@ export function makeCloudflarePage(c: Context) {
       preview = null;
       previewError = "";
       await c.refresh();
-      c.notice("Blocklist saved. Aegis is enforcing it and the Cloudflare list was updated.");
+      c.notice(
+        saved.blocklist_sync_error
+          ? "Blocklist saved. Aegis is enforcing it; the Cloudflare list could not be updated."
+          : "Blocklist saved. Aegis is enforcing it and the Cloudflare list was updated.",
+      );
     });
   }
 
