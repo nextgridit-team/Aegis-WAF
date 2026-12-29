@@ -111,6 +111,16 @@ const recent = Array.from({ length: 10 }, (_, index) => {
       signals: ["client_rate"],
       response_source: "waf",
     });
+  if (index === 3)
+    return row(id, {
+      peer: "198.51.100.13",
+      managed_signatures: {
+        set_id: "crs-fixture",
+        version: "4.30.0",
+        mode: "block",
+        inspection: "complete",
+      },
+    });
   return row(id, { peer: `198.51.100.${10 + index}` });
 });
 const healthyReport = {
@@ -302,6 +312,17 @@ function reportFor(mode) {
       off: 0,
     };
   }
+  if (mode === "crowded") {
+    report.dropped_logs = 3;
+    report.reporting_replicas = 1;
+    report.protection_totals = {
+      protected: 1,
+      watching: 2,
+      partial: 1,
+      unprotected: 1,
+      off: 0,
+    };
+  }
   return report;
 }
 
@@ -351,6 +372,15 @@ function reportFor(mode) {
         };
       }
       if (routePath === "/api/dashboard") json = reportFor(healthMode);
+      if (routePath === "/api/certificates" && healthMode === "crowded") {
+        json = [
+          {
+            ...certificate,
+            validity: "expired",
+            not_after: "2020-01-02T00:00:00Z",
+          },
+        ];
+      }
       if (json === undefined) json = [];
       await route.fulfill({ json });
     });
@@ -429,6 +459,14 @@ function reportFor(mode) {
           recentRows: document.querySelectorAll(
             ".dashboard-recent tbody tr",
           ).length,
+          matchCells: Object.fromEntries(
+            [...document.querySelectorAll(".dashboard-recent tbody tr")].map(
+              (tr) => [
+                tr.querySelector("[data-action=request-details]")?.getAttribute("data-id"),
+                (tr.children[5]?.textContent || "").trim(),
+              ],
+            ),
+          ),
           recentLink: document
             .querySelector(".dashboard-recent a.text-button")
             ?.getAttribute("href"),
@@ -499,6 +537,16 @@ function reportFor(mode) {
         `${value}: blocked and flagged figures differ`,
       );
       assert.equal(overview.recentRows, 8, `${value}: recent requests shows 8 rows`);
+      assert.match(
+        overview.matchCells["100"],
+        /External traffic baseline · 2 matched/,
+        `${value}: matched request shows its policy and match count`,
+      );
+      assert.equal(
+        overview.matchCells["103"],
+        "",
+        `${value}: inspected clean request makes no match claim`,
+      );
       assert.equal(overview.recentLink, "#activity", `${value}: link to the full list`);
       assert.equal(overview.costHeadings, 0, `${value}: unselected cost is not a card`);
       assert.equal(overview.costHint, true, `${value}: unselected cost is a short hint`);
@@ -596,6 +644,51 @@ function reportFor(mode) {
       assert.notEqual(backgrounds.degraded[value], backgrounds.attention[value]);
       assert.notEqual(backgrounds.healthy[value], backgrounds.attention[value]);
     }
+
+    // A list longer than the cap keeps every danger item, including the last.
+    await open("dashboard", "crowded");
+    const crowded = await page.evaluate(() => {
+      const verdict = document.querySelector(".health-verdict");
+      return {
+        level: verdict?.getAttribute("data-health"),
+        notices: [...verdict.querySelectorAll(".health-notice")].map((item) => ({
+          tone: item.classList.contains("health-notice--danger")
+            ? "danger"
+            : "warning",
+          text: (item.textContent || "").trim(),
+          href: item.querySelector("a")?.getAttribute("href"),
+        })),
+      };
+    });
+    assert.equal(crowded.level, "attention", "crowded: danger verdict");
+    assert.ok(crowded.notices.length <= 4, `crowded: list stays bounded (${crowded.notices.length})`);
+    const dangers = crowded.notices.filter((item) => item.tone === "danger");
+    const dangerTexts = dangers.map((item) => item.text);
+    for (const expected of [
+      "3 access logs were dropped since start",
+      "1 application is not protected",
+      "3 application certificates expired or unavailable",
+    ])
+      assert.ok(
+        dangerTexts.includes(expected),
+        `crowded: danger notice kept (${expected} in ${JSON.stringify(dangerTexts)})`,
+      );
+    assert.ok(
+      dangers.some(
+        (item) =>
+          item.href === "#applications" &&
+          item.text === "3 application certificates expired or unavailable",
+      ),
+      "crowded: certificate danger links to Applications",
+    );
+    assert.ok(
+      crowded.notices.some(
+        (item) =>
+          item.tone === "warning" &&
+          item.text === "1 application is partly protected",
+      ),
+      "crowded: warning shown beside the dangers",
+    );
 
     // 390 px: no sideways scroll and the verdict remains on the screen edge-free.
     await open("dashboard", "attention");

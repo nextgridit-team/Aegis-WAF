@@ -174,6 +174,8 @@ export function healthVerdict(input: HealthInput): HealthVerdict {
     : notices.length
       ? "degraded"
       : "healthy";
+  const dangers = notices.filter((notice) => notice.tone === "danger");
+  const warnings = notices.filter((notice) => notice.tone === "warning");
   return {
     level,
     summary:
@@ -182,7 +184,11 @@ export function healthVerdict(input: HealthInput): HealthVerdict {
         : level === "degraded"
           ? "Some items may need your attention."
           : "Items need attention now.",
-    notices: notices.slice(0, MAX_NOTICES),
+    // Every danger item stays listed; the cap only trims warning items.
+    notices: [
+      ...dangers,
+      ...warnings.slice(0, Math.max(0, MAX_NOTICES - dangers.length)),
+    ],
   };
 }
 

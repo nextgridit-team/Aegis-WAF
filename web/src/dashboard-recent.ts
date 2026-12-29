@@ -65,8 +65,9 @@ function matchCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
   const parts: string[] = [];
   if (event.policy_name) parts.push(event.policy_name);
   const matched = event.managed_signatures?.matched_count || 0;
-  if (matched > 0) parts.push(`${matched} matched`);
-  else if (event.managed_signatures?.set_id) parts.push("Detection rule match");
+  const rules = event.managed_signatures?.rule_ids?.length || 0;
+  const count = matched > 0 ? matched : rules;
+  if (count > 0) parts.push(`${count} matched`);
   return parts.length ? `<small>${esc(parts.join(" · "))}</small>` : "";
 }
 
