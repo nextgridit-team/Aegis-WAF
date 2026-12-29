@@ -24,7 +24,7 @@ func (e errForwardingAddressRefused) Error() string {
 
 // forwardingAddressClass reports why the forwarding path must not dial an
 // address, mirroring the upstream probe's guard (probeAddressRefused — both
-// share nat64Embedded, and TestForwardingGuardMatchesProbe locks the two
+// share wrappedEmbedded, and TestForwardingGuardMatchesProbe locks the two
 // predicates together). Link-local addresses — which include every cloud
 // metadata endpoint — multicast and unspecified destinations are refused;
 // private, unique-local and loopback upstreams are the normal WAF topology
@@ -40,12 +40,12 @@ func forwardingAddressClass(ip netip.Addr) string {
 	if ip.IsLinkLocalUnicast() {
 		return "link_local"
 	}
-	if embedded, ok := nat64Embedded(ip); ok {
+	if embedded, ok := wrappedEmbedded(ip); ok {
 		if class := forwardingAddressClass(embedded); class != "" {
-			return "nat64_" + class
+			return "wrapped_" + class
 		}
 		if netip.MustParsePrefix("240.0.0.0/4").Contains(embedded) || netip.MustParsePrefix("0.0.0.0/8").Contains(embedded) {
-			return "nat64_reserved"
+			return "wrapped_reserved"
 		}
 	}
 	return ""

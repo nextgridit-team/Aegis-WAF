@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-ampersand",
+      "reason": "Filename `Women's & men's sizes.xlsx` is read as a header injection by 920120 (#252)."
+    },
+    {
+      "id": "ben-semicolon-name",
+      "reason": "Filename `Smith; John - lease.pdf` is read as a header injection by 920120 (#252)."
+    },
+    {
+      "id": "ben-semicolon-word",
+      "reason": "Filename `report;final.csv` is read as a header injection by 920120 (#252)."
+    },
+    {
+      "id": "ben-equals",
+      "reason": "Filename `test run n=20.xlsx` is read as a header injection by 920120 (#252)."
+    }
+  ]
+}

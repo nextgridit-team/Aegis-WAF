@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-company",
+      "reason": "`Moss (& Sons)` in a comment is read as an LDAP filter by pack rule 600010 (#415)."
+    },
+    {
+      "id": "ben-rooms",
+      "reason": "`Room 12 (first floor)(garden side)` is read as an LDAP filter by pack rule 600010 (#415)."
+    },
+    {
+      "id": "ben-regex-words",
+      "reason": "The regular expression `^(red|green)(light|dark)$` is read as an LDAP filter by pack rule 600010 (#415)."
+    },
+    {
+      "id": "ben-json-sql",
+      "reason": "`COUNT(*)` in a JSON question is read as an LDAP filter by pack rule 600010 (#415)."
+    }
+  ]
+}

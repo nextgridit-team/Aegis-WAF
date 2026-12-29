@@ -401,18 +401,27 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		if p.budgetScope != 0 {
 			budgetPrefix = "policy:" + strconv.FormatInt(p.budgetScope, 10) + ":"
 		}
-		limits := []rateLimit{{rateKey{site, budgetPrefix + ip.String()}, p.RequestsPerSecond, p.Burst}, {rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst}}
+		// Limits are charged narrowest first, in groups: the client's own
+		// budgets (address and a per-client endpoint override) form one
+		// group and are charged together, then the fingerprint budget,
+		// then a site-wide endpoint override, then the application-wide
+		// budget. A group that refuses the request stops every broader
+		// group from being charged, so a refusal never draws on budgets
+		// wider than the one that refused it.
+		// The client's own budgets are keyed on the per-client limit
+		// identity (clientLimitKey), not the exact address: an IPv6
+		// sender can use any address in its /64, so per-address state
+		// would count one sender as many clients.
+		clientKey := clientLimitKey(ip)
+		limits := []rateLimit{{rateKey{site, budgetPrefix + clientKey}, p.RequestsPerSecond, p.Burst, rateGroupClient}}
 		// A matching endpoint override adds one more budget underneath the
 		// client and site budgets: first matching pattern wins, keyed by
 		// client for per-client scope or by site for site-wide scope. The
 		// override can only tighten enforcement, never widen it.
+		rule, endpointMatched := p.matchEndpoint(r.URL.Path)
 		endpointIndex := -1
-		if rule, ok := p.matchEndpoint(r.URL.Path); ok {
-			subject := ip.String()
-			if rule.SiteWide {
-				subject = "*"
-			}
-			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + subject + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst})
+		if endpointMatched && !rule.SiteWide {
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + clientKey + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupClient})
 			endpointIndex = len(limits) - 1
 		}
 		// A site that opted into client fingerprinting adds one more shared
@@ -427,11 +436,16 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		fingerprint, _ := r.Context().Value(clientFingerprintKey{}).(string)
 		fingerprintIndex := -1
 		if fingerprint != "" {
-			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "fp:" + fingerprint}, p.RequestsPerSecond, p.Burst})
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "fp:" + fingerprint}, p.RequestsPerSecond, p.Burst, rateGroupFingerprint})
 			fingerprintIndex = len(limits) - 1
 		}
+		if endpointMatched && rule.SiteWide {
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupSiteEndpoint})
+			endpointIndex = len(limits) - 1
+		}
+		limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst, rateGroupApplication})
 		var decisions [4]bool
-		saturated, err := takeRateState(r.Context(), &a.flood, limits, decisions[:], now)
+		saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, clientKey), local: &a.flood, limits: limits, out: decisions[:]}, now)
 		client, total, endpoint, identified := true, true, true, true
 		if err != nil {
 			signals = append(signals, "rate_state_unavailable")
@@ -439,7 +453,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 				return signals, true, http.StatusServiceUnavailable
 			}
 		} else {
-			client, total = decisions[0], decisions[1]
+			client, total = decisions[0], decisions[len(limits)-1]
 			if endpointIndex >= 0 {
 				endpoint = decisions[endpointIndex]
 			}

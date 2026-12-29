@@ -7,6 +7,7 @@ import type {
   LiveAddressCount,
 } from "./live-types";
 import { esc } from "./ui";
+import { requestOutcome, statusBadge } from "./status";
 
 export const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
 export const many = (n: number, one: string, other = one + "s") =>
@@ -33,11 +34,6 @@ export const STATUS_WORDS: Record<string, string> = {
   blocked_from_lan: "Blocked from LAN",
   normal: "Working normally",
   disabled: "Disabled",
-};
-export const RESULT_WORDS: Record<string, string> = {
-  allowed: "Allowed",
-  blocked: "Blocked",
-  observed: "Watched only",
 };
 export const STATE_WORDS: Record<string, string> = {
   quiet: "Quiet",
@@ -124,21 +120,22 @@ export function eventSentence(
   return `${who} used ${app}.`;
 }
 
-export function resultIcon(result: string): string {
-  const icon =
-    result === "blocked"
-      ? "M4 4l8 8M12 4l-8 8"
-      : result === "observed"
-        ? "M8 3v6M8 12v.5"
-        : "M3 8.5 6.5 12 13 4.5";
-  return `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icon}"/></svg>`;
-}
-
-export function resultMarkup(result: string): string {
-  const tone =
-    result === "blocked" ? "danger" : result === "observed" ? "warn" : "accent";
-  const label = RESULT_WORDS[result] || result;
-  return `<span class="live-res" style="--c:var(--${tone})">${resultIcon(result)}${esc(label)}</span>`;
+// resultMarkup draws one Live log outcome with the shared classifier, from
+// the same inputs the request lists pass, so a record shows the same outcome
+// and colour on the Live page as on Dashboard and Applications.
+export function resultMarkup(event: LiveEvent): string {
+  return statusBadge(
+    requestOutcome({
+      blocked: event.blocked,
+      signals: event.signals,
+      observed: event.observed,
+      status: event.status,
+      response_source: event.response_source,
+      bot: event.bot_decision ? { decision: event.bot_decision } : null,
+      rule_results: event.rule_results,
+    }),
+    "live-res",
+  );
 }
 
 export function statusWord(status: string): string {

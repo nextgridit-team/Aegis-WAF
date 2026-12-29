@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#500, #600 sentences: ordinary words such as time or make that 932230, 932235, 932250 and 932340 read as commands, not pack rules"
+}

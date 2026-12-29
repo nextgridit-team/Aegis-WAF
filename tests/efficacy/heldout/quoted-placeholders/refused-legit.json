@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-square-brackets",
+      "reason": "Quoted placeholder `[first_name]` is read as an SQL array subscript by 942550 (#308)."
+    }
+  ]
+}

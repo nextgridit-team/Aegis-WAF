@@ -15,6 +15,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Install with one line and protect your first application                    | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
+| Install on Unraid with Community Apps | [Unraid template and guide](unraid.md) |
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
@@ -29,7 +30,9 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Require visitor sign-in and restrict application groups | [OIDC and LDAP application access](application-access.md)                                                                                                                                                                                   |
 | Coordinate flood/bot budgets across replicas            | [Optional shared counters](shared-rate-state.md)                                                                                                                                                                                            |
+| Connect Cloudflare to prepare edge blocking             | [Cloudflare edge connection](cloudflare-edge.md)                                                                                                                                                                                             |
 | Assign policies and source-specific protection          | [Policies](policies.md) · [Temporary blocks](temporary-blocks.md) · [Emergency rules](emergency-rules.md)                                                                                                                                     |
+| Say when an attack is better stopped outside Aegis       | [Suggestions](suggestions.md)                                                                                                                                                                                                              |
 | Validate API requests against an imported OpenAPI contract | [API contract validation](api-contract.md)                                                                                                                                                                                                  |
 | Load CRS, curate detection sets and tune sensitivity    | [Managed signatures](managed-signatures.md)                                                                                                                                                                                                 |
 | Author rules and synchronize external rule sources      | [Custom rules](rules.md) · [Shared catalogues and rule feeds](rule-feeds.md) · [Packaged distribution](rule-feed-distribution.md) · [Contribute a rule](rule-contributions.md) · [Retirement and selection design](rule-feed-retirement.md) |
@@ -65,6 +68,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md)                                                                                  |
 | List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
+| Know what visitors see during a flood and what one replica can handle | [Flood test and capacity](flood-results.md)                             |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Update Coraza or the bundled OWASP CRS with a before/after comparison | [Protection updates](protection-updates.md)                                  |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |

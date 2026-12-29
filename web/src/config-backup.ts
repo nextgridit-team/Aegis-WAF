@@ -1,4 +1,5 @@
 import { esc, table } from "./ui";
+import { UserError } from "./failure";
 import type { RecoveryDependency } from "./types";
 
 export type ImportChange = {
@@ -71,8 +72,8 @@ const reportMarkup = (report: ImportReport) => {
 };
 
 export const configBackupMarkup = () =>
-  `<section class="dashboard-panel" id="config-backup"><h2>Configuration backup</h2>
-    <p class="muted">Download a secret-free bundle, or restore one into this deployment. Check a bundle first to review its plan and recovery list.</p>
+  `<section class="dashboard-panel backup-panel" id="config-backup"><div class="section-heading"><h2>Configuration backup</h2><span class="muted">Export or restore</span></div>
+    <p class="muted">Download a secret-free bundle, or check one before restoring it.</p>
     <p><a href="/api/config-export" download="aegis-config-bundle.json">Download configuration bundle</a></p>
     <form id="config-import-form">
       <label class="field">Bundle file<input type="file" name="bundle" accept="application/json,.json" required></label>
@@ -92,13 +93,13 @@ export function bindConfigBackup(view: HTMLElement, c: Context) {
   let busy = false;
   const read = async () => {
     const file = fileInput.files?.[0];
-    if (!file) throw new Error("Choose a bundle file first.");
+    if (!file) throw new UserError("Choose a bundle file first.");
     if (file.size > 32 * 1024 * 1024)
-      throw new Error("Bundle file is larger than the 32 MiB limit.");
+      throw new UserError("Bundle file is larger than the 32 MiB limit.");
     try {
       return JSON.parse(await file.text()) as unknown;
     } catch {
-      throw new Error("The bundle file is not valid JSON.");
+      throw new UserError("The bundle file is not valid JSON.");
     }
   };
   const run = async (dry: boolean) => {

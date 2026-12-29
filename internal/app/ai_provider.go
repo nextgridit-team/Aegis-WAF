@@ -114,8 +114,19 @@ func (a *App) aiCredentials(ctx context.Context, input aiProviderInput) (aiProvi
 	}
 	return input, previous, nil
 }
+
+// aiTargetIP reports whether the AI provider dialer may connect to an
+// address. A wrapped destination — any IPv6 spelling that embeds an IPv4
+// destination — is judged by the address it embeds, the same unwrapping the
+// upstream probe and the forwarding guard share: a translating gateway or
+// tunnel reaches the metadata endpoint and every other refused destination
+// through its wrapped form. Non-canonical NAT64 forms unwrap to the zero
+// address and are refused with it.
 func aiTargetIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
+	if embedded, ok := wrappedEmbedded(ip); ok {
+		ip = embedded
+	}
 	return ip.IsValid() && (ip.IsGlobalUnicast() || ip.IsLoopback()) && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && ip.String() != "100.100.100.200" && ip.String() != "fd00:ec2::254"
 }
 func discoverAIModels(ctx context.Context, base, key string) ([]string, error) {
@@ -321,3 +332,5 @@ func aiAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(aiAPI) }

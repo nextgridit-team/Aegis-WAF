@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test memory-check docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test flood-test memory-check docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -13,6 +13,9 @@ integration: dashboard
 container-test:
 	docker build -t aegis-waf:verification .
 	python3 tests/container-smoke.py
+unraid-test:
+	docker build -t aegis-waf:unraid-test .
+	python3 tests/unraid-template.py aegis-waf:unraid-test
 production-test:
 	docker build -t aegis-waf:verification .
 	python3 tests/production-deploy.py --image aegis-waf:verification
@@ -22,9 +25,14 @@ memory-check:
 resource-test:
 	docker build -t aegis-waf:exhaustion .
 	python3 tests/resource-exhaustion.py --short --no-build --out /tmp/aegis-resource-exhaustion
+flood-test:
+	docker build -t aegis-waf:flood-test .
+	python3 tests/flood-test.py --short --no-build --image aegis-waf:flood-test --out /tmp/aegis-flood-test
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py
+browser-suites: dashboard
+	npm --prefix tests run test:suites
 rehearsal:
 	@test -n "$(AEGIS_IMAGE)" || (echo 'AEGIS_IMAGE=<registry reference pinned by digest> is required' && exit 1)
 	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)

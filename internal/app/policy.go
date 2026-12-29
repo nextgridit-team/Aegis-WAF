@@ -1153,6 +1153,8 @@ func policyAPI(a *App, m *http.ServeMux) {
 	}))
 }
 
+func init() { registerRoutes(policyAPI) }
+
 // historyLimit reads the shared revision-history paging parameter: 1..100,
 // defaulting to 20. Malformed or out-of-range values return 400.
 func historyLimit(r *http.Request) (int, error) {

@@ -65,9 +65,11 @@ func TestXMLJoinedTextMultipartFileParts(t *testing.T) {
 		})
 	}
 	// The same document as a multipart form field (no filename) is an
-	// argument already: it blocks with the argument's evidence.
+	// argument already: it blocks with the argument's evidence. The split
+	// element is an ordinary HTML tag, so the value is no confirmed XML
+	// document and the walk is what carries its joined text (issue #952).
 	t.Run("form field control", func(t *testing.T) {
-		r := xmlFilePartRequest(`form-data; name="doc"`, "", xmlJoinedTextDocuments["child element"])
+		r := xmlFilePartRequest(`form-data; name="doc"`, "", `<rss version="2.0"><channel><description>docu<b>ment</b>.cookie</description></channel></rss>`)
 		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		if !blocked || !slices.Contains(result.RuleIDs, 941180) {
 			t.Errorf("form field joined text not inspected: blocked=%v ids=%v", blocked, result.RuleIDs)

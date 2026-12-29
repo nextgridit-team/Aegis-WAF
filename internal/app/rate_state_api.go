@@ -64,6 +64,9 @@ func rateStateAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/rate-state", a.wrap(true, a.saveRateState))
 	m.HandleFunc("POST /api/rate-state/test", a.wrap(true, a.testRateState))
 }
+
+func init() { registerRoutes(rateStateAPI) }
+
 func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identity) error {
 	var input rateStateInput
 	if e := decode(w, r, &input); e != nil {

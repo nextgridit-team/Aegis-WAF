@@ -79,6 +79,9 @@ func alertAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/alert-deliveries", a.wrap(true, a.listAlertDeliveries))
 	alertSetupAPI(a, m)
 }
+
+func init() { registerRoutes(alertAPI) }
+
 func (a *App) listNotificationChannels(w http.ResponseWriter, r *http.Request, _ identity) error {
 	rows, err := a.db.Query(r.Context(), "SELECT id,name,provider,enabled,revision FROM notification_channels ORDER BY id")
 	if err != nil {
@@ -287,6 +290,7 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"acme_failure":                      normalizeCountAlertRule,
 	"inspection_saturation":             normalizeCountAlertRule,
 	"flood_capacity_exceeded":           normalizeCountAlertRule,
+	"connection_limit_reached":          normalizeConnectionLimitAlertRule,
 	"canary_trip":                       normalizeCountAlertRule,
 	"certificate_expiry":                normalizeCertificateExpiryRule,
 	"feed_stale":                        normalizeFeedStaleRule,
@@ -294,12 +298,13 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"access_log_loss":                   normalizeAccessLossAlertRule,
 	"storage_pressure":                  normalizeStoragePressureRule,
 	"storage_growth":                    normalizeStorageGrowthRule,
+	"suggestion_opened":                 normalizeCountAlertRule,
 }
 
 func normalizeAlertKind(in *alertRule) error {
 	validator, ok := alertKindValidators[in.Kind]
 	if !ok {
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure or storage_growth")
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, connection_limit_reached, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure, storage_growth or suggestion_opened")
 	}
 	return validator(in)
 }
@@ -343,6 +348,16 @@ func normalizeManagementPlaintextAlertRule(in *alertRule) error {
 	}
 	if in.SiteID != 0 {
 		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeConnectionLimitAlertRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.SiteID != 0 {
+		return invalid("connection limit alerts are per replica, not per application; do not scope them to an application")
 	}
 	return nil
 }

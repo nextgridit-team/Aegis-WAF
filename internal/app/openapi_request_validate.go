@@ -227,11 +227,43 @@ func (cv *contractValidation) validateParameter(r *http.Request, param contractP
 	if param.Schema == nil {
 		return
 	}
-	value, ok := cv.coerceParameter(field, param, raw)
-	if !ok {
+	cv.validateParameterValues(field, param, raw)
+}
+
+func (cv *contractValidation) validateParameterValues(field string, param contractParamValidator, raw []string) {
+	role := contractTypeRole(contractSchemaTypes(param.Schema))
+	if role == "object" {
+		cv.failAnomaly(field, "object parameters are not supported")
 		return
 	}
-	cv.validateValue(field, value, param.Schema)
+	if role == "array" {
+		value, ok := cv.coerceArrayParameter(field, param, raw)
+		if !ok {
+			return
+		}
+		cv.validateValue(field, value, param.Schema)
+		return
+	}
+	// Every serialized value is inspected on its own: readers differ on
+	// whether they take the first line, the last or the comma join, so each
+	// value must satisfy the schema by itself. A path parameter is always a
+	// single captured segment.
+	for _, text := range raw {
+		if !cv.validateScalarParameterValue(field, role, text, param.Schema) {
+			return
+		}
+	}
+}
+
+func (cv *contractValidation) validateScalarParameterValue(field, role, text string, schema *contractSchema) bool {
+	value, ok := contractParseScalar(text, role)
+	if !ok {
+		cv.record(field, "type", role)
+		return false
+	}
+	before := len(cv.violations)
+	cv.validateValue(field, value, schema)
+	return len(cv.violations) == before && !cv.halted()
 }
 
 func contractParameterRaw(r *http.Request, param contractParamValidator, captured map[string]string, query url.Values) ([]string, bool) {
@@ -302,35 +334,6 @@ func contractParameterExtendedForm(param contractParamValidator) bool {
 	}
 	itemRole := contractTypeRole(contractSchemaTypes(contractArrayItemSchema(param.Schema)))
 	return itemRole == "object" || itemRole == "array"
-}
-
-// coerceParameter turns raw serialized parameter values into the typed value
-// its declared schema expects. A parse failure is a type violation; an
-// unsupported parameter shape is an anomaly.
-func (cv *contractValidation) coerceParameter(field string, param contractParamValidator, raw []string) (any, bool) {
-	types := contractSchemaTypes(param.Schema)
-	role := contractTypeRole(types)
-	if role == "object" {
-		cv.failAnomaly(field, "object parameters are not supported")
-		return nil, false
-	}
-	if role == "array" {
-		return cv.coerceArrayParameter(field, param, raw)
-	}
-	text := contractScalarRaw(param, raw)
-	value, ok := contractParseScalar(text, role)
-	if !ok {
-		cv.record(field, "type", role)
-		return nil, false
-	}
-	return value, true
-}
-
-func contractScalarRaw(param contractParamValidator, raw []string) string {
-	if param.In == "query" || param.In == "cookie" {
-		return raw[0]
-	}
-	return strings.Join(raw, ",")
 }
 
 func (cv *contractValidation) coerceArrayParameter(field string, param contractParamValidator, raw []string) (any, bool) {
@@ -450,12 +453,15 @@ func contractParseInteger(text string) (any, bool) {
 	return value, true
 }
 
+// contractParseNumber keeps the exact text of a serialized number, so the
+// validator judges values the float64 conversion cannot represent the same
+// way JSON body numbers are judged.
 func contractParseNumber(text string) (any, bool) {
 	value, e := strconv.ParseFloat(text, 64)
 	if e != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, false
 	}
-	return value, true
+	return json.Number(text), true
 }
 
 func contractParseBoolean(text string) (any, bool) {
@@ -719,11 +725,24 @@ func (cv *contractValidation) validateFormBody(payload []byte, schema *contractS
 		cv.failAnomaly("body", "form value limit")
 		return
 	}
+	for key, list := range values {
+		if len(list) > 1 && !contractFormFieldIsArray(schema, key) {
+			cv.record("body", "invalid_form", "duplicate key")
+			return
+		}
+	}
 	object := make(map[string]any, len(values))
 	for key, list := range values {
 		object[key] = contractFormFieldValue(schema, key, list)
 	}
 	cv.validateValue("body", object, schema)
+}
+
+// contractFormFieldIsArray reports whether a repeated form key is the declared
+// encoding of an array property rather than a duplicate scalar key.
+func contractFormFieldIsArray(schema *contractSchema, key string) bool {
+	property := contractPropertySchema(schema, key)
+	return contractTypeRole(contractSchemaTypes(property)) == "array"
 }
 
 func contractFormFieldValue(schema *contractSchema, key string, values []string) any {

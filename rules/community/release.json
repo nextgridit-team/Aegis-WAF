@@ -1,61 +1,20 @@
 {
-  "schema_version": 5,
+  "schema_version": 4,
   "name": "Aegis community mitigation rules",
-  "revision": 62,
+  "revision": 43,
   "package": {
     "path": "community-rules.zip",
-    "sha256": "ca7d5218bc831d8b1e75947e328523460e055368a3397b5253bbcc7d7d2d2231",
+    "sha256": "5cc310380189971808ff93d3c870ab73601a2f15de14083abc7c975c9cbdffbe",
     "rule_count": 100,
-    "size_bytes": 175130,
+    "size_bytes": 157475,
     "detections": {
-      "file_count": 25
+      "file_count": 18
     }
   },
-  "selection": {
-    "recommended": [
-      "kev-ahsay-fromservlet-bypass",
-      "kev-artifactory-aws-token-slash",
-      "kev-atlassian-double-colon-traversal",
-      "kev-biotime-file-traversal",
-      "kev-cisco-webvpn-traversal",
-      "kev-craft-configpath-directive",
-      "kev-forticlient-client-verify-bypass",
-      "kev-forticlient-site-sql",
-      "kev-fortisandbox-tracer-shell",
-      "kev-fortiweb-admin-traversal",
-      "kev-freepbx-endpoint-brand-sql",
-      "kev-freepbx-filestore-shell",
-      "kev-gitea-diffpatch-hooks",
-      "kev-gitlab-file-path-traversal",
-      "kev-gladinet-storage-traversal",
-      "kev-grafana-plugin-traversal",
-      "kev-hikvision-auth-bypass-marker",
-      "kev-ivanti-dscgi-header",
-      "kev-ivanti-featureusage-expression",
-      "kev-ivanti-remotecontrol-logintype",
-      "kev-langflow-code-execution-markers",
-      "kev-loadmaster-json-shell",
-      "kev-magicinfo-upload-traversal",
-      "kev-meteobridge-template-shell",
-      "kev-n8n-workflow-process-expression",
-      "kev-oracle-iam-semicolon-wadl",
-      "kev-papercut-keepalive-suffix",
-      "kev-rails-accept-traversal",
-      "kev-roundcube-upload-serialization",
-      "kev-smartermail-admin-reset",
-      "kev-solarwinds-jsonrpc-jndi",
-      "kev-teamcity-public-prefix-traversal",
-      "kev-unifi-sso-path-traversal",
-      "kev-versa-hop-header-bypass",
-      "kev-vite-filesystem-probe",
-      "kev-wordpress-batch-route-confusion",
-      "kev-wordpress-template-traversal",
-      "kev-xwiki-solr-groovy",
-      "kev-zimbra-servlet-include",
-      "kev-zimbra-webex-ssrf-url",
-      "node-brotli-request-guard",
-      "php-multipart-request-guard"
-    ],
-    "rationale": "Compatible defaults: request-pattern mitigations and the technology-scoped Brotli and multipart guards. Temporary endpoint-containment guards and broad HTTP-containment guards are excluded because they disable legitimate operations; select them per application."
+  "signature": {
+    "algorithm": "cosign-keyless-v1",
+    "certificate": "-----BEGIN CERTIFICATE-----\nMIIHIjCCBqmgAwIBAgIUWI9Ised7HSaEVXEj5VtTSapXl3UwCgYIKoZIzj0EAwMw\nNzEVMBMGA1UEChMMc2lnc3RvcmUuZGV2MR4wHAYDVQQDExVzaWdzdG9yZS1pbnRl\ncm1lZGlhdGUwHhcNMjYxMjI4MjMzNTI4WhcNMjYxMjI4MjM0NTI4WjAAMFkwEwYH\nKoZIzj0CAQYIKoZIzj0DAQcDQgAEr1j2Ovh76x8al4dRNmiLMcacjbJW36VNit9E\njPXSwLKsb+G+JCQ+Robh44qSyqJRDnevkMHzJGqMNoyG9dbpM6OCBcgwggXEMA4G\nA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDAzAfBgNVHSMEGDAWgBTf\n0+nPViQRlvmo2OkoVaLGLhhkPzBpBgNVHREBAf8EXzBdhltodHRwczovL2dpdGh1\nYi5jb20vbmV4dGdyaWRpdC10ZWFtL0FlZ2lzLVdBRi8uZ2l0aHViL3dvcmtmbG93\ncy9yZWxlYXNlLnltbEByZWZzL3RhZ3MvdjEuMC4wMDkGCisGAQQBg78wAQEEK2h0\ndHBzOi8vdG9rZW4uYWN0aW9ucy5naXRodWJ1c2VyY29udGVudC5jb20wEgYKKwYB\nBAGDvzABAgQEcHVzaDA2BgorBgEEAYO/MAEDBChmYTU1ZTllYThhNTEzY2YzODY3\nNGZhZjUyYzY5NjRjMzU5ZGM5YmQ4MBwGCisGAQQBg78wAQQEDlRhZ2dlZCByZWxl\nYXNlMCcGCisGAQQBg78wAQUEGW5leHRncmlkaXQtdGVhbS9BZWdpcy1XQUYwHgYK\nKwYBBAGDvzABBgQQcmVmcy90YWdzL3YxLjAuMDA7BgorBgEEAYO/MAEIBC0MK2h0\ndHBzOi8vdG9rZW4uYWN0aW9ucy5naXRodWJ1c2VyY29udGVudC5jb20wawYKKwYB\nBAGDvzABCQRdDFtodHRwczovL2dpdGh1Yi5jb20vbmV4dGdyaWRpdC10ZWFtL0Fl\nZ2lzLVdBRi8uZ2l0aHViL3dvcmtmbG93cy9yZWxlYXNlLnltbEByZWZzL3RhZ3Mv\ndjEuMC4wMDgGCisGAQQBg78wAQoEKgwoZmE1NWU5ZWE4YTUxM2NmMzg2NzRmYWY1\nMmM2OTY0YzM1OWRjOWJkODAdBgorBgEEAYO/MAELBA8MDWdpdGh1Yi1ob3N0ZWQw\nPAYKKwYBBAGDvzABDAQuDCxodHRwczovL2dpdGh1Yi5jb20vbmV4dGdyaWRpdC10\nZWFtL0FlZ2lzLVdBRjA4BgorBgEEAYO/MAENBCoMKGZhNTVlOWVhOGE1MTNjZjM4\nNjc0ZmFmNTJjNjk2NGMzNTlkYzliZDgwIAYKKwYBBAGDvzABDgQSDBByZWZzL3Rh\nZ3MvdjEuMC4wMBoGCisGAQQBg78wAQ8EDAwKMTQyNzQ3NzQxMTAyBgorBgEEAYO/\nMAEQBCQMImh0dHBzOi8vZ2l0aHViLmNvbS9uZXh0Z3JpZGl0LXRlYW0wGQYKKwYB\nBAGDvzABEQQLDAkyNzY0Mzg4NTEwawYKKwYBBAGDvzABEgRdDFtodHRwczovL2dp\ndGh1Yi5jb20vbmV4dGdyaWRpdC10ZWFtL0FlZ2lzLVdBRi8uZ2l0aHViL3dvcmtm\nbG93cy9yZWxlYXNlLnltbEByZWZzL3RhZ3MvdjEuMC4wMDgGCisGAQQBg78wARME\nKgwoZmE1NWU5ZWE4YTUxM2NmMzg2NzRmYWY1MmM2OTY0YzM1OWRjOWJkODAUBgor\nBgEEAYO/MAEUBAYMBHB1c2gwYAYKKwYBBAGDvzABFQRSDFBodHRwczovL2dpdGh1\nYi5jb20vbmV4dGdyaWRpdC10ZWFtL0FlZ2lzLVdBRi9hY3Rpb25zL3J1bnMvNTI0\nMDI2NjczMTEvYXR0ZW1wdHMvMTAWBgorBgEEAYO/MAEWBAgMBnB1YmxpYzBYBgor\nBgEEAYO/MAEYBEoMSHJlcG86bmV4dGdyaWRpdC10ZWFtQDI3NjQzODg1MS9BZWdp\ncy1XQUZAMTQyNzQ3NzQxMTpyZWY6cmVmcy90YWdzL3YxLjAuMDCBiQYKKwYBBAHW\neQIEAgR7BHkAdwB1AN09MGrGxxEyYxkeHJlnNwKiSl643jyt/4eKcoAvKe6OAAAB\nor8CTeIAAAQDAEYwRAIgcu5AlHEvM7/WKZCC9utODtXv5MK5i3dCcDUhDxreQr4C\nIACK96OjBhg4/7j0yH8oefe068jg9YsooeYRSpsDUVTjMAoGCCqGSM49BAMDA2cA\nMGQCME6xs4tBJ/a9jEi1lB4MX5Ojwpc8LsdlqI34+nIp0IV9gkySfsTWTKRqkRmO\nD8wQ8gIwfMd3tJdoVx3Sf60RvskKIPu6g8CyUJtOTlidK/spYVAz7oWREjZcrBtU\nQ2XFSdqJ\n-----END CERTIFICATE-----\n",
+    "value": "MEUCIB6TqL5UovebHWnzXjv5jCEE+78VjDeAhN/B63N3NJmvAiEAuMdDw876Q9AofBL1IKMBxLBN2AJPj/hViz+/2NkI96Y=",
+    "integrated_time_ms": 1798500929000
   }
 }

@@ -393,7 +393,7 @@ export function mountLiveMap(
         if (activeSource === pin.id) className += " on";
         node.style.setProperty(
           "--h",
-          `var(--${pin.blocked * 2 > pin.count ? "danger" : pin.observed * 2 > pin.count ? "warning" : "accent"})`,
+          `var(--${pin.blocked * 2 > pin.count ? "danger" : pin.observed * 2 > pin.count ? "warning" : "success"})`,
         );
         node.style.setProperty(
           "--k",
@@ -419,7 +419,7 @@ export function mountLiveMap(
         R: node.R,
       };
       lanes.set(pin.id, lane);
-      arcMarkup += `<path class="live-arc${away}" style="--h:var(--${pin.blocked ? "danger" : pin.observed ? "warning" : lan ? "lan" : "accent"})" d="M${lane.x},${lane.y}Q${lane.a},${lane.b} ${Hh.x},${Hh.y}"/>`;
+      arcMarkup += `<path class="live-arc${away}" style="--h:var(--${pin.blocked ? "danger" : pin.observed ? "warning" : lan ? "lan" : "success"})" d="M${lane.x},${lane.y}Q${lane.a},${lane.b} ${Hh.x},${Hh.y}"/>`;
       const v = node.R - 2;
       const circumference = 2 * Math.PI * v;
       const fraction = pin.count ? pin.blocked / pin.count : 0;
@@ -542,7 +542,7 @@ export function mountLiveMap(
             ? ink("--warning")
             : dot.src === "LAN"
               ? ink("--lan")
-              : ink("--accent");
+              : ink("--success");
         let px = x,
           py = y;
         for (let i = 1; i <= 4; i++) {

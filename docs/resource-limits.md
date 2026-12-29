@@ -17,6 +17,10 @@ where noted. Checked by the connection- and parser-level attacks in
 
 | Limit | Default | How to change |
 | --- | --- | --- |
+| Open public connections (both public listeners together) | `min(container memory / 4 / 128 KiB, 75% of the open-file limit)`: the memory-derived budget is clamped 64–1,000,000, then the 75% open-file cap is applied and can lower the total further, even below 64; 4096 when neither limit is readable (a 2 GiB container with an unlimited file count gives 4096). A 1,000-connection heap measurement of idle loopback connections is 79.0 KiB each plaintext and 94.0 KiB each TLS, so the budget holds about 1,000 idle connections in 125 MiB. The management listener is never counted and keeps its own reserve | `MAX_OPEN_CONNECTIONS` env var |
+| Open public connections per client address | one eighth of the total limit, clamped 64–1024 and never above the total; addresses in any application's trusted-proxy list are exempt because one proxy address carries many visitors | `MAX_CONNECTIONS_PER_ADDRESS` env var |
+| Container memory pressure guard | new public connections are refused at 90% of the container memory limit (cgroup v2 `memory.max`, v1 fallback) and admitted again below 85%; the Go runtime memory limit is lowered to 85% of the same limit unless `GOMEMLIMIT` is set | fixed (`internal/app/memory_guard.go`) |
+| Connection admission refusals | counted by cause (`total`, `per_address`, `memory`) in metrics, `GET /api/status` and the `connection_limit_reached` alert trigger; no log line is written per refused connection | fixed |
 | Request-header read timeout (also the TLS handshake timeout) | 10 s | fixed (`internal/app/listener_chain.go`) |
 | Whole-request read timeout (slow bodies) | 60 s | fixed |
 | Idle keep-alive timeout | 90 s | fixed |
@@ -51,7 +55,7 @@ is in [body inspection controls](body-inspection.md).
 | Request body argument limit | 1,000 values (1–10,000); rule 200005 bodies, 200004 query strings | policy `managed_signatures.argument_limit` |
 | Multipart body part limit | Policy argument limit: 1,000 parts by default, fields and file parts counted together; a streaming count past the limit is rejected with rule 200005 before the engine parses the body | policy `managed_signatures.argument_limit` |
 | Multipart pre-scan allocation | Bounded by the part limit: a sub-1 MiB body with 12,000 parts stays under 32 MiB per request (measured about 3 MiB in Block and 6 MiB in Observe); guard test `internal/app/multipart_limit_test.go` | fixed |
-| Literal-envelope batch bound | GraphQL string literals, upload names and decoded values are inspected in batches that each stay under the policy's argument limit; a pass needing more than sixteen batches records inspection `literal_limit` and rejects in Block. The largest documented batch (16 GraphQL documents, 4,096 literals) needs five batches under the default limit (measured in `BenchmarkGraphQLLiteralBatch` and `BenchmarkGraphQLUnwaivedLiteralBatch`); a GraphQL batch over the document cap has the literals of its parsing values inspected under the same bound, and so do the literals the `operations` field of a multipart GraphQL upload contributes (its query member's document literals and its variables member's text values, one JSON parse over each field value bounded by the request body limit) | batch size: policy `managed_signatures.argument_limit`; batch count: fixed |
+| Literal-envelope batch bound | GraphQL string literals, upload names and decoded values are inspected in batches that each stay under the policy's argument limit; a pass needing more than sixteen batches records inspection `literal_limit` and rejects in Block. The largest documented batch (16 GraphQL documents, 4,096 literals) needs five batches under the default limit (measured in `BenchmarkGraphQLLiteralBatch` and `BenchmarkGraphQLUnwaivedLiteralBatch`); a GraphQL batch over the document cap has the literals of its parsing values inspected under the same bound, and so do the literals the `operations` field of a multipart GraphQL upload contributes (its query members' document literals and its variables members' text values, every member the JSON writes, one JSON read over each field value bounded by the request body limit) | batch size: policy `managed_signatures.argument_limit`; batch count: fixed |
 | Oversized request action | Reject with 413 in Block; `process_partial` inspects the prefix and forwards the full body | policy `managed_signatures.body_limit_action` |
 | CRS paranoia level | 1 (range 1–4) | policy `managed_signatures.paranoia_level` |
 | Inbound / outbound anomaly threshold | 5 / 4 (range 1–100) | policy `managed_signatures.inbound_threshold`, `managed_signatures.outbound_threshold` |
@@ -107,7 +111,9 @@ is in [body inspection controls](body-inspection.md).
 | Shared-backend rate state | 100,000 live buckets per namespace; lookup deadline 20–250 ms, default 100 ms; pool 32 connections | UI: System → Rate-limit state |
 | Bot challenge and clearance state | 10,000 live challenges, 100,000 clearances, 10,000 cached clearances per replica; 10 challenges per client-IP/application per minute, 20 media reads per challenge; 5-minute expiry, 5 attempts | policy `bot_challenge`; state caps fixed |
 | Verified-crawler lookups | 8,192 cache entries, 6 h TTL, 4 lookups/s, 3 s timeout | fixed |
-| Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
+| Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); one static-asset flag per application; 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
+
+The request limits count in one order, narrowest budget first: the client's own budgets (its address and a per-client endpoint override, charged together), then the fingerprint budget, then a site-wide endpoint override, then the application-wide budget. A request is counted against the application-wide limits only after the client's own limits allow it, and a budget the request never reached reports nothing. Observe counts exactly like Block. Both the local and the shared Redis/Dragonfly backend apply the same order in one atomic step.
 
 ## State tables
 
@@ -118,7 +124,7 @@ with attacker-chosen cardinality.
 | --- | --- | --- |
 | Client-risk records | 100,000 per limiter; further clients are admitted unscored and tagged `risk_capacity_exceeded`; TTL is ten half-lives bounded to 1–72 h | fixed; [client risk scoring](client-risk-scoring.md) settings: mode, weights 0–100, half-life 300–86,400 s (default 1,800), thresholds 1–100,000 (log 10, challenge 25, block 50, long block 100), block minutes 1–1,440 (default 10), escalation factor 1–10 (default 2) |
 | Client-risk list reads | 100 rows per page, 256-row window, 5,120-row scan cap | fixed |
-| Field-learning inventory | 256 applications, 256 endpoints per application, 64 fields per endpoint, 128 distinct clients per field, 32 captured fields per request, 128-byte names, 4,096-byte value prefix, 16 shape buckets per field, 24 h TTL; one review decision per proposed draft id, bounded by the observed field inventory | policy `field_learning` mode (off/observe) and thresholds (min_samples 1–100000, min_clients 2–128, window_seconds 60–86400) |
+| Field-learning inventory | 256 applications, 256 endpoints per application, 64 fields per endpoint, 128 distinct clients per field, 32 captured fields per request, 128-byte names, 4,096-byte value prefix, 16 shape buckets per field, 24 h TTL; one review decision per proposed draft id, bounded by the observed field inventory; the drift report is derived from those summaries and declarations, with no stored state of its own | policy `field_learning` mode (off/observe) and thresholds (min_samples 1–100000, min_clients 2–128, window_seconds 60–86400) |
 | Path-class inventory | 256 classes per application, 256 applications, 256-byte class text, 64-byte segment prefix; overflow folds into `other` | fixed |
 | Request metric series | 4,096 status/rule pairs plus up to 501 overflow series | fixed |
 | Canary evaluation queue | 256 records | fixed |
@@ -159,6 +165,13 @@ the request failed closed or reached the upstream. The short mode is suitable
 for CI; the default long mode waits long enough to observe the 60 s read and
 90 s idle timeouts and the 100,000-entry state caps.
 
+`tests/flood-test.py` extends that harness with floods against two applications
+while normal visitors use both, recording visitor success and wait times,
+memory, CPU, open connections, database growth, lost log entries, recovery
+time and dashboard/API/MCP availability; see
+[Flood test and capacity](flood-results.md) for the measured results and goals
+in plain words.
+
 ```sh
 # Short run (about three minutes); needs Docker, Node and Python 3.
 python3 tests/resource-exhaustion.py --short --out /tmp/exhaustion-short
@@ -178,3 +191,9 @@ while known findings stay tracked. Limits that cannot be configured from the
 operator surface are listed above as fixed; changing one is a code change
 reviewed against the
 [engineering standard](engineering-standards.md#3-input-is-validated-at-trust-boundaries-and-request-sized-work-is-bounded).
+
+The connection admission default is measured separately without Docker:
+`AEGIS_CONNECTION_MEMORY_CHECK=1 go test ./internal/app -run '^TestConnectionAdmissionIdleMemory$' -count=1 -v`
+opens 1,000 idle loopback connections and reports the live-heap delta per
+connection (about 79 KiB plaintext and 94 KiB TLS on amd64). The 128 KiB
+sizing budget leaves headroom for runtime and TLS state per connection.

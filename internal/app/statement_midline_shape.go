@@ -79,11 +79,11 @@ var (
 	dataspace ddl default definition delete drop encryption encryption_key_admin endpoint event
 	exec execute external federated file firewall_admin firewall_exempt firewall_user
 	flush_optimizer_costs flush_privileges flush_status flush_tables flush_user_resources format
-	fulltext function governor group group_replication_admin group_replication_stream history
+	fulltext function governor grant group group_replication_admin group_replication_stream history
 	impersonate index innodb_redo_log_archive innodb_redo_log_enable insert key kill library
 	linked list lock log login maintain mask masking_dictionaries_admin master message monitor
 	ndb_stored_user notification notifications only operations optimize_local_table option
-	ownership passwordless_user_admin performance persist_ro_variables_admin policy privilege
+	ownership password passwordless_user_admin performance persist_ro_variables_admin policy privilege
 	privileges procedure process property proxy query queue read read_only receive references
 	reload remote replay replica replication replication_applier replication_slave_admin resource
 	resource_group_admin resource_group_user resources role role_admin route routine rule schema
@@ -92,7 +92,7 @@ var (
 	set_any_definer set_optimizer_costs set_user_id settings show show_routine showplan shutdown
 	skip_query_rewrite slave source specification sql state stoplist subscribe super symmetric
 	synonym system system_user system_variables_admin table table_encryption_admin tables
-	tablespace take temp temporary tp_connection_admin trace tracking transaction_gtid_tag trigger
+	tablespace take telemetry_log_admin temp temporary tp_connection_admin trace tracking transaction_gtid_tag trigger
 	truncate type unmask unsafe update usage user version_token_admin view xa_recover_admin xml`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
@@ -1511,9 +1511,13 @@ func grantGranteeListEnd(tokens []stmtToken, i int) (int, bool) {
 	return end, true
 }
 
-// grantGranteeEnd returns the end of one grantee: a name or quoted name,
-// optionally followed by @ and a second name or quoted name.
+// grantGranteeEnd returns the end of one grantee: the GROUP keyword of a
+// role specification before a name or quoted name, or a name or quoted name
+// alone, optionally followed by @ and a second name or quoted name.
 func grantGranteeEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "group") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		i++ // the group keyword of a role specification before the name
+	}
 	if i >= len(tokens) || tokens[i].kind != stmtString && !isIdent(tokens[i]) {
 		return 0, false
 	}
@@ -1575,13 +1579,20 @@ func grantClauseEnds(tokens []stmtToken, i int) bool {
 }
 
 // grantClauseEnd returns the end of one clause behind the grantees: the
-// options behind WITH, or the grantor clause AS one name.
+// options behind WITH, the grantor clause behind AS, the grantor clause
+// behind GRANTED BY, or the tls options behind REQUIRE.
 func grantClauseEnd(tokens []stmtToken, i int) (int, bool) {
 	if hasWordAt(tokens, i, "with") {
 		return grantWithEnd(tokens, i)
 	}
 	if hasWordAt(tokens, i, "as") {
 		return grantGrantorEnd(tokens, i)
+	}
+	if hasWordAt(tokens, i, "granted") {
+		return grantGrantedByEnd(tokens, i)
+	}
+	if hasWordAt(tokens, i, "require") {
+		return grantRequireEnd(tokens, i)
 	}
 	return 0, false
 }
@@ -1592,7 +1603,9 @@ var grantResourceOptions = wordSet(`max_queries_per_hour max_updates_per_hour ma
 
 // grantWithEnd returns the end of the options behind WITH: the grant option,
 // the role-admin option of MariaDB role grants, or the resource options, one
-// or more of them behind one WITH as MySQL and MariaDB read them.
+// or more of them behind one WITH as MySQL and MariaDB read them, and the
+// role membership options of PostgreSQL role grants as a comma-separated
+// list behind one WITH as its grammar reads them.
 func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 	i++ // behind with
 	read := 0
@@ -1603,6 +1616,12 @@ func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 		}
 		i = next
 		read++
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			if _, ok := grantWithOptionEnd(tokens, i+1); !ok {
+				break // a trailing comma joins no further option
+			}
+			i++
+		}
 	}
 	if read == 0 {
 		return 0, false
@@ -1611,12 +1630,16 @@ func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 }
 
 // grantWithOptionEnd returns the end of one option behind WITH: the grant
-// option, the role-admin option of MariaDB role grants, or one resource
-// option with its number.
+// option, a role option of a role grant with its fixed value word (the
+// admin, inherit and set options), or one resource option with its number.
 func grantWithOptionEnd(tokens []stmtToken, i int) (int, bool) {
-	if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") ||
-		hasWordAt(tokens, i, "admin") && hasWordAt(tokens, i+1, "option") {
+	if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") {
 		return i + 2, true
+	}
+	for _, word := range []string{"admin", "inherit", "set"} {
+		if hasWordAt(tokens, i, word) && roleOptionValueAt(tokens, i+1) {
+			return i + 2, true
+		}
 	}
 	if i < len(tokens) && tokens[i].kind == stmtWord && grantResourceOptions[tokens[i].lower] {
 		if i+1 >= len(tokens) || tokens[i+1].kind != stmtNumber {
@@ -1625,6 +1648,17 @@ func grantWithOptionEnd(tokens []stmtToken, i int) (int, bool) {
 		return i + 2, true
 	}
 	return 0, false
+}
+
+// roleOptionValueAt reports whether tokens[i] is one of the fixed value
+// words a role option of a role grant carries.
+func roleOptionValueAt(tokens []stmtToken, i int) bool {
+	for _, word := range []string{"option", "true", "false"} {
+		if hasWordAt(tokens, i, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // grantGrantorEnd returns the end of the grantor clause behind AS: one name
@@ -1663,6 +1697,64 @@ func grantDomainNameEnd(tokens []stmtToken, i int) int {
 		i += 2
 	}
 	return i
+}
+
+// grantGrantedByEnd returns the end of the grantor clause behind GRANTED BY:
+// one name or quoted name in the spellings the grantee reader accepts, the
+// same principal reader the REVOKE grammar carries behind FROM.
+func grantGrantedByEnd(tokens []stmtToken, i int) (int, bool) {
+	if !hasWordAt(tokens, i+1, "by") {
+		return 0, false
+	}
+	return grantGranteeEnd(tokens, i+2)
+}
+
+// grantRequireEnd returns the end of the tls options behind REQUIRE: NONE
+// alone, or one or more of the option words, each reading its own operand,
+// joined by AND as MySQL and MariaDB read them.
+func grantRequireEnd(tokens []stmtToken, i int) (int, bool) {
+	i++ // behind require
+	if hasWordAt(tokens, i, "none") {
+		return i + 1, true
+	}
+	read := 0
+	for i < len(tokens) {
+		next, ok := grantRequireOptionEnd(tokens, i)
+		if !ok {
+			break
+		}
+		i = next
+		read++
+		if hasWordAt(tokens, i, "and") {
+			if _, ok := grantRequireOptionEnd(tokens, i+1); !ok {
+				break // a trailing and joins no further option
+			}
+			i++
+		}
+	}
+	if read == 0 {
+		return 0, false
+	}
+	return i, true
+}
+
+// grantRequireOptionEnd returns the end of one tls option behind REQUIRE:
+// one of the fixed words, or ISSUER, SUBJECT or CIPHER with its string.
+func grantRequireOptionEnd(tokens []stmtToken, i int) (int, bool) {
+	for _, word := range []string{"ssl", "x509"} {
+		if hasWordAt(tokens, i, word) {
+			return i + 1, true
+		}
+	}
+	for _, word := range []string{"issuer", "subject", "cipher"} {
+		if hasWordAt(tokens, i, word) {
+			if i+1 >= len(tokens) || tokens[i+1].kind != stmtString {
+				return 0, false
+			}
+			return i + 2, true
+		}
+	}
+	return 0, false
 }
 
 // grantRoleListEnd returns the end of the role list behind WITH ROLE: one of

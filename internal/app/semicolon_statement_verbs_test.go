@@ -62,6 +62,8 @@ var semicolonStatementVerbSentences = []string{
 	"a; set charset", "a; lock only",
 	"The permit expired; revoke file copies from the handbook",
 	"The door is closed; lock only the front desk",
+	"Everyone left; lock up, then check the doors again",
+	"The night shift arrives at nine; lock only the side gate, front door and shed in turn",
 }
 
 // semicolonStatementVerbStatements are complete statements of the new verbs,
@@ -104,6 +106,9 @@ var semicolonStatementVerbStatements = []string{
 	"1; revoke select on t from u@'h'",
 	"1; revoke all on x from 'u'@%",
 	"1; revoke select on t from u, 'v'@'h'",
+	"1; revoke role from group u",
+	"1; revoke select on t from group u, v",
+	"1; revoke role from u granted by group root",
 	"1; revoke all privileges, grant option from u",
 	"1;--\nrevoke--\nselect--\non--\nt--\nfrom--\nu",
 	"1; restore database db from disk = 'C:\\x.bak'",
@@ -168,6 +173,9 @@ var semicolonStatementVerbStatements = []string{
 	"1; set charset default",
 	"1; lock only t in share mode",
 	"1; lock only t in access exclusive mode nowait",
+	"1; lock t, u",
+	"1; lock only t nowait",
+	"1; lock t*, u",
 	"1; revoke file on db.* from u",
 	"1; revoke super on *.* from u",
 	"1; revoke create temporary tables on db.* from u",
@@ -244,6 +252,7 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"The deal closed; set transaction not to repeat",
 		"The permit expired; revoke file copies from the handbook",
 		"The door is closed; lock only the front desk",
+		"Everyone left; lock up, then check the doors again",
 	}
 	for _, value := range sentences {
 		for _, kind := range []string{"form", "json", "query"} {
@@ -282,6 +291,8 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"1; grant truncate on t to u",
 		"1; set charset utf8",
 		"1; lock only t in share mode",
+		"1; lock t, u",
+		"1; lock only t nowait",
 	}
 	for _, value := range attacks {
 		for _, kind := range []string{"form", "json", "query"} {

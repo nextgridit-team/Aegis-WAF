@@ -21,10 +21,15 @@ They do not require rule simulation.
 - `DELETE /notification-channels/{id}`: requires removing rule references first.
   `POST /notification-channels/{id}/test` with `{}` explicitly sends a saved-destination test, even if disabled.
 - `POST /alert-rules`, `PUT /alert-rules/{id}`: `{name,enabled,kind,site_id,threshold,critical_threshold?,window_minutes,cooldown_minutes,channel_ids,revision?}`.
-  Kinds: `blocked_volume,upstream_errors,certificate_expiry,acme_failure,inspection_saturation,feed_stale,flood_capacity_exceeded,management_plaintext_non_loopback,access_log_loss,canary_trip,storage_pressure,storage_growth`.
+  Kinds: `blocked_volume,upstream_errors,certificate_expiry,acme_failure,inspection_saturation,feed_stale,flood_capacity_exceeded,connection_limit_reached,management_plaintext_non_loopback,access_log_loss,canary_trip,storage_pressure,storage_growth,suggestion_opened`.
   `site_id:0` means global.
   Counts 1–1000000, expiry days 1–90, feed-stale hours 1–2160, window 1–60 minutes, cooldown 1–10080 minutes.
-  Flood-capacity counts `flood_capacity_exceeded` access-log signals in the window; management-plaintext is a replica-level condition (never application-scoped, fires on any occurrence); access-log-loss is also replica-level (never application-scoped) and fires on any events a replica dropped in the window — `queue_full`, `database_unavailable` or `crash_recovery` — with per-replica counts and causes in the details; canary-trip counts access rows carrying a canary trip in the window and its details name the placement(s) harvested.
+  Flood-capacity counts `flood_capacity_exceeded` access-log signals in the window.
+  Connection-limit-reached counts public connections refused by `total`, `per_address` or `memory` admission in the window from replica heartbeats and is replica-level (never application-scoped), with each replica's counts by cause in the details.
+  Management-plaintext is a replica-level condition (never application-scoped, fires on any occurrence).
+  Access-log-loss is also replica-level (never application-scoped) and fires on any events a replica dropped in the window — `queue_full`, `database_unavailable` or `crash_recovery` — with per-replica counts and causes in the details.
+  Canary-trip counts access rows carrying a canary trip in the window and its details name the placement(s) harvested.
+  `suggestion_opened` counts attack-stopping suggestions whose `opened_at` is in the window (`31-suggestions.md`), naming up to ten in its details, and does not count them again while they stay open.
   `storage_pressure` takes `threshold` and optional `critical_threshold` as percent of the disk in use (1–99; omitted thresholds default to warning 80 and critical 90, and the critical threshold must be greater than the warning): it raises a warning alert at `threshold` and a separate critical alert at `critical_threshold`, each once, and records `cleared_at` once usage falls a hysteresis margin below that threshold (5 points, halved below 10).
   `storage_growth` takes `threshold` hours to fill (1–8760) and uses the shared storage samples.
   Both storage kinds are deployment-wide (never application-scoped), do not fire or clear while free space is unavailable, and their `count` is the percent in use or forecast hours.

@@ -4,13 +4,13 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Install with the script
 
-For Docker on Linux or macOS, the one-line installer is the standard way:
+The one-line installer is the standard way for Docker on Linux or macOS and for a Kubernetes, OKD or OpenShift cluster:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
 ```
 
-It checks the system, Docker, Docker Compose v2, the free disk space and ports 80, 443 and 9090 before it downloads anything. It downloads `compose.yaml` for one build into `~/aegis-waf`, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, starts Aegis and waits until it is healthy. It does not install Docker and never calls `sudo`. [Read the script first](../install.sh).
+With Docker it checks the system, Docker, Docker Compose v2, the free disk space and ports 80, 443 and 9090 before it downloads anything. It downloads `compose.yaml` for one build into `~/aegis-waf`, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, starts Aegis and waits until it is healthy. It does not install Docker and never calls `sudo`. [Read the script first](../install.sh).
 
 The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
 
@@ -19,14 +19,40 @@ The dashboard is published on this computer's private network address over HTTPS
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
-| `--version <tag>` | `latest` | Image tag to install; it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
-| `--http-port <port>` | `80` | Host port for web traffic |
-| `--https-port <port>` | `443` | Host port for secure web traffic |
-| `--management-port <port>` | `9090` | Host port for the dashboard |
-| `--local-only` | off | Keep the dashboard on this computer (localhost only) |
+| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; for Docker it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
+| `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
+| `--yes` | off | Do not ask before installing into a cluster |
+| `--http-port <port>` | `80` | Host port for web traffic, Docker only |
+| `--https-port <port>` | `443` | Host port for secure web traffic, Docker only |
+| `--management-port <port>` | `9090` | Host port for the dashboard, Docker only |
+| `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
 
-The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. It never overwrites existing keys or data: a second run changes nothing and prints the update command. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as an older release candidate, is refused unless `--local-only` is given.
+The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as `v1.0.0`, is refused unless `--local-only` is given: with `v1.0.0`, Docker installs work with `--local-only` (the dashboard stays on `http://localhost`), together with `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run`; cluster installs work with `--target` and `--yes`, and refuse the Docker-only port options and `--local-only`.
+
+### Install into a cluster
+
+Use the same line with a cluster target. `--target kubernetes` installs `deploy/kubernetes`; `--target okd` and `--target openshift` install `deploy/okd`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --target kubernetes
+```
+
+**Docker is the standard on every platform.** When Docker is available the script uses it without asking about clusters, and ends with one line saying how to install into a cluster instead. A cluster is used only when `--target kubernetes`, `--target okd` or `--target openshift` is given; `--target docker` always means Docker. A computer without Docker but with a reachable cluster stops before changing anything and explains both ways: install Docker, or run the same command again with the target the script detected. The port options and `--local-only` apply to Docker only and are refused with a cluster target.
+
+The script reads the current `kubectl` or `oc` context, recognizes Kubernetes and OKD or OpenShift by their API groups, and refuses a target that does not match the cluster. It prints the cluster name, the context and the namespace `aegis-waf`, and needs a `yes` answer or `--yes` before it changes anything, because the selected cluster may be someone's production system.
+
+Before it creates or changes anything it checks that your user may create the namespace (or project) and its resources in namespace `aegis-waf`, that the cluster has a default storage class, and that Aegis is not already installed. A second run prints the existing installation and the `port-forward` command and changes nothing.
+
+It then downloads `deploy/kubernetes` and, for OKD or OpenShift, `deploy/okd` for the chosen image version into the install folder, sets the image tag to match, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, and creates the Secret `aegis-waf-secrets` from those files. Existing keys, the cluster Secret and database data are never overwritten; an existing local `secrets/` folder is reused. Keep a copy of `secrets/` somewhere safe: it is needed to restore a backup. Keys never appear on a command line or in a log.
+
+The script waits until Aegis is ready, then shows how to open the dashboard. In a cluster the dashboard has no Service or Route and stays private: open it with
+
+```sh
+kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090
+```
+
+and browse to `http://localhost:9090/` on the same computer. When the installer creates the namespace, `deploy/okd` removes the fixed database user and group so OKD or OpenShift assigns its own IDs. OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster. [Public address, updates and storage](kubernetes.md).
 
 ### Update the script installation
 
@@ -107,7 +133,7 @@ To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version fi
 2. **Connect the upstream.** When issuance succeeds, choose **Connect site**, enter the application's reachable HTTP(S) upstream URL and save. Choose **Endpoint type → API** for machine clients, **SSE / streaming API** for streaming services, or **Website** for browser applications. API/SSE use JSON denials and no browser CAPTCHA; policies still control body checks and signatures. In **Applications**, set its exact hostnames, certificate, redirect and header options. Point client DNS and your port mappings/load balancer at Aegis. The upstream's `localhost` would mean the Aegis container itself.
 3. **Choose baseline protection.** New installations and upgrades include an editable **Baseline protection** policy with CRS already loaded: Block mode, paranoia level 1, anomaly threshold 5 and a 1 MiB request-body limit. Select it under **Initial protection policy** while adding an application, or assign it from Policies. Bot/flood controls remain off until tuned. Existing applications are not assigned automatically. New applications otherwise start with the Observe baseline.
 4. **Inspect or customize signatures.** In **Rules → Signature sets**, choose **View signatures** for searchable rule IDs, descriptions and metadata. **Apply to policy** configures a new or existing policy with the set selected. In **Policies**, open **Signature protection → Signature exceptions** for guided scoped exceptions or **Browse signatures and exclusions** for global exclusions. New custom policies start with the latest loaded original set, **2 · Standard** sensitivity and **Observe**. Use the Sensitivity slider for presets, or adjust paranoia/inbound values under **Advanced signature tuning** and outbound values under **Body and response inspection**, then assign applications. The section navigation also provides rate scales, address/country pickers and application assignments. For a reusable detection subset, use **Create curated set** in Signature sets before choosing it in a policy. Add custom rule groups and bot/flood settings as needed. Assign a default policy before adding higher-priority CIDR policies. If Aegis is behind a proxy, configure its trusted addresses and client-IP header first.
-5. **Review, then enforce.** Check the Dashboard and Activity for matches. Tune exclusions, body limits and rates, then explicitly choose **Block**. Policy Observe caps managed signatures at Observe; Off disables them. Policy assignments replace that application's standalone rule activation and local bot/flood settings.
+5. **Review, then enforce.** Check the Dashboard and Audit & requests for matches. Tune exclusions, body limits and rates, then explicitly choose **Block**. Policy Observe caps managed signatures at Observe; Off disables them. Policy assignments replace that application's standalone rule activation and local bot/flood settings.
 
 Replicas check configuration versions every **2 seconds**; compilation/loading can add time for new managed signature configurations. Local bot/flood controls are Off and evidence capture is disabled. The included baseline enforces CRS only after you explicitly assign it. Deleting or editing that baseline is preserved across restarts; upgrades do not overwrite it. A wildcard certificate covers TLS names; proxy routes still require exact configured hostnames.
 
@@ -115,7 +141,7 @@ Replicas check configuration versions every **2 seconds**; compilation/loading c
 
 Open **Dashboard → Live traffic** for the Live page: status first, then the world map, what traffic reaches, the trend, ranked lists and the request log. Switch between **Simple** and **Analyst** for the rules that fired and the full request table; [the Live page guide](dashboard.md#live-page) shows both views and the phone layout. Select a country, your network, an application, an address, a kind or a rule to filter everything together. LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
 
-In **Applications → Open → Recent traffic**, Dashboard or Activity, choose **View details** on any listed request to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
+In **Applications → Open → Recent traffic**, Dashboard or Audit & requests, choose **View details** on any listed request to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
 
 ## Enable additional protection and monitoring
 

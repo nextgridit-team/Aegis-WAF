@@ -99,6 +99,14 @@ type Config struct {
 	// today because the field has no operator surface; if it ever gains one,
 	// config validation should reject them instead.
 	BcryptCost int
+
+	// MaxOpenConnections bounds open connections across both public listeners
+	// (HTTP and HTTPS) on this replica. MaxConnectionsPerAddress bounds them
+	// per transport peer address, except addresses configured as trusted
+	// proxies. Zero values derive the documented defaults from the container
+	// memory limit and the open-file limit.
+	MaxOpenConnections       int
+	MaxConnectionsPerAddress int
 }
 
 func secret(name string) (string, error) {
@@ -199,6 +207,7 @@ func loadEncryptionKey(c *Config) error {
 func loadRuntimeSettings(c *Config) error {
 	for _, load := range []func(*Config) error{
 		loadListenerSettings,
+		loadConnectionLimitSettings,
 		loadEngineBudget,
 		loadCatalogueBudget,
 		loadAccessSpoolSettings,
@@ -224,6 +233,16 @@ func loadListenerSettings(c *Config) error {
 	if e != nil {
 		return errors.New("PROXY_PROTOCOL must be true or false")
 	}
+	return nil
+}
+
+func loadConnectionLimitSettings(c *Config) error {
+	total, perAddress, e := parseConnectionLimitEnv()
+	if e != nil {
+		return e
+	}
+	c.MaxOpenConnections = total
+	c.MaxConnectionsPerAddress = perAddress
 	return nil
 }
 
@@ -287,8 +306,54 @@ func loadPathSettings(c *Config) error {
 	return checkCacheFileCollisions(c.SnapshotCacheFile, c.ConfigDir)
 }
 
+// resolveCacheCollisionPath returns the spelling of a path used for
+// snapshot-cache collision checks: its real location with every symbolic
+// link resolved, so two spellings that reach the same file compare equal.
+// A path whose final component does not exist yet resolves its parent
+// directory and keeps the base name; a path that cannot be resolved at all
+// falls back to its cleaned spelling, which still catches direct, dotted
+// and doubled-separator spellings.
+func resolveCacheCollisionPath(path string) string {
+	clean := filepath.Clean(path)
+	if resolved, e := filepath.EvalSymlinks(clean); e == nil {
+		return resolved
+	}
+	if parent, e := filepath.EvalSymlinks(filepath.Dir(clean)); e == nil {
+		return filepath.Join(parent, filepath.Base(clean))
+	}
+	return clean
+}
+
+// samePathEntry reports whether two path spellings name the same directory
+// entry, so that a file written through one spelling replaces what the
+// other spelling names. The resolved spellings are compared first; where
+// both files exist they are compared by identity on the filesystem, which
+// also holds for one file reachable under two spellings that no path
+// resolution can join; and where a final component does not exist yet, as
+// on a first start, the directories that would hold it are compared by
+// identity together with the base name.
+func samePathEntry(a, b string) bool {
+	resolvedA, resolvedB := resolveCacheCollisionPath(a), resolveCacheCollisionPath(b)
+	if resolvedA == resolvedB {
+		return true
+	}
+	infoA, statA := os.Stat(resolvedA) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	infoB, statB := os.Stat(resolvedB) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	if statA == nil && statB == nil {
+		return os.SameFile(infoA, infoB)
+	}
+	if statA == nil || statB == nil {
+		// One spelling names an existing entry and the other does not,
+		// so the two cannot name the same entry.
+		return false
+	}
+	dirA, dirStatA := os.Stat(filepath.Dir(resolvedA)) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	dirB, dirStatB := os.Stat(filepath.Dir(resolvedB)) //nolint:gosec // G703: operator-configured absolute path, validated by the caller; not request-derived
+	return dirStatA == nil && dirStatB == nil &&
+		os.SameFile(dirA, dirB) && filepath.Base(resolvedA) == filepath.Base(resolvedB)
+}
+
 func checkCacheFileCollisions(cacheFile, configDir string) error {
-	cleanCache := filepath.Clean(cacheFile)
 	for _, name := range []string{"DATABASE_URL_FILE", "DATABASE_PASSWORD_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
 		source := os.Getenv(name)
 		if source == "" {
@@ -298,7 +363,7 @@ func checkCacheFileCollisions(cacheFile, configDir string) error {
 		if e != nil {
 			return fmt.Errorf("resolve %s: %w", name, e)
 		}
-		if filepath.Clean(absolute) == cleanCache {
+		if samePathEntry(cacheFile, absolute) {
 			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}
@@ -310,7 +375,7 @@ func checkCacheFileCollisions(cacheFile, configDir string) error {
 		if e != nil {
 			return fmt.Errorf("resolve %s: %w", fileName, e)
 		}
-		if filepath.Clean(absolute) == cleanCache {
+		if samePathEntry(cacheFile, absolute) {
 			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}

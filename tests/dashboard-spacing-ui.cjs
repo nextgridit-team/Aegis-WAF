@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "spacing"} */
 /* Dashboard spacing suite (issue #464): production bundle, stubbed management API.
 
    Renders every page at 1440 and 390 px in light and dark and asserts the shared
@@ -117,6 +118,19 @@ const fixtures = {
   "/api/status": { database_available: true, configuration_version: 41, management_plaintext_non_loopback: false },
   "/api/sites": sites,
   "/api/certificates": [], "/api/acme/accounts": [], "/api/acme/jobs": [], "/api/dns/credentials": [],
+  "/api/cloudflare": {
+    configured: false,
+    account_id: "",
+    account_name: "",
+    token_status: "",
+    token_expires_on: null,
+    verified_at: null,
+    revision: 0,
+    application_ids: [],
+    applications: [],
+    required_permissions: [],
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  },
   "/api/address-objects": [
     { id: 1, name: "Office VPN", value: "192.0.2.0/24" },
     { id: 2, name: "Remote team", value: "203.0.113.0/24" },
@@ -138,13 +152,15 @@ const fixtures = {
     { id: 101, official: true, revision: 1, spec: { name: "Official guard" } },
     { id: 102, official: false, revision: 1, spec: { name: "Custom guard" } },
   ],
-  "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
+  "/api/policy-capacity": { memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
   "/api/policies": [policy],
   "/api/policies/7": policy,
+  // GET /api/policies/{id}/history returns each revision's full stored spec
+  // in its default form; the history dialog reads spec.mode from every entry.
   "/api/policies/7/history": [
-    { revision: 12, at: "2026-12-22T14:58:10Z", actor: "agent-key:3", summary: "Activate rule 44" },
-    { revision: 11, at: "2026-12-22T13:12:00Z", actor: "operator", summary: "Tune exception for /search" },
-    { revision: 10, at: "2026-12-21T09:00:00Z", actor: "operator", summary: "Initial baseline" },
+    { revision: 12, at: "2026-12-22T14:58:10Z", actor: "agent-key:3", spec: policySpec },
+    { revision: 11, at: "2026-12-22T13:12:00Z", actor: "operator", spec: policySpec },
+    { revision: 10, at: "2026-12-21T09:00:00Z", actor: "operator", spec: policySpec },
   ],
   "/api/emergency-rules": [
     { id: 1, site_id: 2, rule_id: 44, rule_name: "Virtual patch for CVE-2023-42793", rule_action: "block", reason: "Virtual patch while the CVE is unpatched", created_by: "agent-key:3", created_at: "2026-12-22T14:40:00Z", expires_at: "2026-12-22T15:10:00Z", permanent: false, status: "active", remaining_seconds: 300, warning: true },
@@ -169,6 +185,27 @@ const fixtures = {
   },
   "/api/protection-settings": sites.map((s) => ({ site_id: s.id, settings: protection })),
   "/api/traffic-settings": [],
+  "/api/suggestions": [
+    {
+      id: 1, site_id: 2, site_name: "Portal", type: "block_at_firewall", severity: "warning", state: "open",
+      title: "Block these addresses at your firewall",
+      summary: "Aegis refuses requests from 2 addresses for Portal: 60 blocked requests since 2026-12-22 14:50 UTC.",
+      action: "Add 203.0.113.7, 203.0.113.9 to the blocklist on your firewall or router until 2026-12-22 18:50 UTC. Aegis keeps refusing them meanwhile.",
+      details: { addresses: ["203.0.113.7", "203.0.113.9"], ports: [80, 443], suggested_end_time: "2026-12-22T18:50:00Z", activity: "#activity?blocked=true&site_id=2" },
+      evidence: { window_minutes: 15, blocked_requests: 60, addresses: 2, traffic_data_is_untrusted: true, request_examples: [{ untrusted: true, host: "portal.example.com", method: "POST", path_class: "/search", at: "2026-12-22T14:58:00Z" }] },
+      first_seen: "2026-12-22T14:50:00Z", last_seen: "2026-12-22T14:59:00Z", opened_at: "2026-12-22T15:00:00Z", updated_at: "2026-12-22T15:00:00Z",
+    },
+    {
+      id: 2, site_id: 2, site_name: "Portal", type: "tighten_limit", severity: "warning", state: "dismissed",
+      title: "Tighten a limit in Aegis",
+      summary: "Aegis refused 300 requests from 25 addresses for Portal since 2026-12-22 14:50 UTC while policy \"External traffic baseline\" has HTTP flood protection off.",
+      action: "Simulate the prepared change to policy \"External traffic baseline\" first, then save it.",
+      details: { kind: "http_flood", policy_id: 7, policy_name: "External traffic baseline", policy_revision: 12, simulate_tool: "simulate_rule_impact", change: { method: "PUT", path: "/api/policies/7", input: { revision: 12, spec: { name: "External traffic baseline" }, applications: [] } }, observed: { window_minutes: 15 }, activity: "#activity?blocked=true&site_id=2" },
+      evidence: { window_minutes: 15, blocked_requests: 300, addresses: 25, traffic_data_is_untrusted: true },
+      first_seen: "2026-12-22T14:50:00Z", last_seen: "2026-12-22T14:59:00Z", opened_at: "2026-12-22T15:00:00Z",
+      state_at: "2026-12-22T15:10:00Z", state_by: "operator", state_reason: "Expected load test", updated_at: "2026-12-22T15:10:00Z",
+    },
+  ],
   "/api/endpoint-costs": {
     site_id: 2, hours: 1,
     endpoints: [
@@ -215,6 +252,7 @@ const ROUTES = [
   "alerts",
   "ai",
   "policies",
+  "cloudflare",
   "address-objects",
   "application-access",
   "activity",
@@ -223,6 +261,7 @@ const ROUTES = [
   "system",
   "account",
   "proposals",
+  "suggestions",
   "signature-sets",
   "rule-feeds",
   "rules",
@@ -297,10 +336,10 @@ function measurePage() {
     ".stack",
   ])
     for (const el of view.querySelectorAll(sel)) checkChildren(el, 12, "card");
-  // Neighbouring buttons keep 8 px: heading actions, row actions, tab bars,
+  // Neighbouring buttons keep 8 px: heading actions, row actions, view tabs,
   // form actions and table cells.
   for (const btn of view.querySelectorAll(
-    "button, a.secondary, .heading-actions > *, .row-actions > *, .tab-bar > *, .form-actions > *",
+    "button, a.secondary, .heading-actions > *, .row-actions > *, nav.workspace-tabs a, .form-actions > *",
   )) {
     const rect = visible(btn);
     if (!rect) continue;
@@ -400,11 +439,12 @@ function measureDashboard() {
   return problems;
 }
 
-// Dialog geometry: request details blocks and dialog button spacing.
-function measureDialog() {
+// Routed request-details geometry: detail blocks and their button spacing.
+function measureRequestDetails() {
   const problems = [];
-  const root = document.querySelector("#editor .dialog-body");
-  if (!root) return [{ what: "dialog did not open" }];
+  const root = document.getElementById("view");
+  if (!root || !root.querySelector(".request-detail"))
+    return [{ what: "request page did not open" }];
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -516,22 +556,19 @@ function measureDialog() {
               failures.push(`${route} ${viewport.width}px ${theme}: ${p.what}`);
           }
         }
-        // Request details dialog keeps its blocks apart.
-        await page.evaluate(() => {
-          const dialog = document.getElementById("editor");
-          if (dialog && dialog.open) dialog.close();
-        });
+        // Routed request details keep their blocks apart.
         await page.goto(base + "/#dashboard");
         await page.waitForTimeout(800);
         try {
           const detailsButton = page.locator('[data-action="request-details"]').first();
           await detailsButton.waitFor({ state: "visible", timeout: 10000 });
           await detailsButton.click({ timeout: 10000 });
-          await page.locator(".request-detail").waitFor({ timeout: 10000 });
+          await page.locator("#view .request-detail").waitFor({ timeout: 10000 });
           await page.waitForTimeout(300);
-          for (const p of await page.evaluate(measureDialog))
+          for (const p of await page.evaluate(measureRequestDetails))
             failures.push(`request-details ${viewport.width}px ${theme}: ${p.what}`);
-          await page.keyboard.press("Escape");
+          await page.locator("#view [data-request-back]").click({ timeout: 10000 });
+          await page.waitForFunction(() => location.hash === "#dashboard", null, { timeout: 10000 });
         } catch (e) {
           failures.push(`request-details ${viewport.width}px ${theme}: could not open (${e.message.split("\n")[0]})`);
         }

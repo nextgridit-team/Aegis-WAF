@@ -21,7 +21,10 @@ sequence must produce:
 Each scenario with `client: helper` runs its request sequence from its own
 helper container on the compose network, so every sequence has its own source
 address and session state; the pass-through scenario runs from the harness
-host through the published port (the mapped gateway address).
+host through the published port (the mapped gateway address). A scenario's
+optional `warmup` requests run from the harness host before its sequence, to
+establish site state such as a static asset fetch (the scripted scraper warms
+up the application's stylesheet so the site is known to serve static assets).
 
 Every scenario with `fp_check: legit-corpus` also replays the whole
 legitimate corpus (tests/efficacy/legit/corpus.json) twice under that
@@ -257,6 +260,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
             container, so each sequence has its own source address and
             session state."""
             put_policy(scenario["policy"])
+            # The warm-up requests run from the harness host first: they are
+            # not part of the expected rows, they only establish site state
+            # (a static asset fetch) for the sequence that follows.
+            for index, req in enumerate(scenario.get("warmup") or []):
+                status, request_id = public_request(req["method"], req["path"],
+                    headers={"Host": scenario["host"], "User-Agent": BROWSER_UA,
+                             "X-Efficacy-Id": f"bot-{scenario['id']}-warmup-{index}"})
+                assert status == 200 and request_id, f"{scenario['id']}: warm-up request answered {status}, id {request_id!r}"
             sent = []
             prepared = []
             for index, req in enumerate(scenario["requests"]):
