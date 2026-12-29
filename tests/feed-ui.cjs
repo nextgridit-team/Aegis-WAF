@@ -40,6 +40,10 @@ const path = require("node:path");
     });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     let sources = [];
     let syncFails = true;
     let capped = false;
@@ -254,8 +258,19 @@ const path = require("node:path");
         `feed overflow ${width}`,
       );
     }
-    page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Remove", exact: true }).click();
+    const removeDialog = page.getByRole("dialog", { name: "Remove rule source" });
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis starter rules/,
+      "the remove dialog names the rule source it removes",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
     await page
       .getByRole("heading", { name: "No rule sources yet", exact: true })
       .waitFor();
@@ -308,8 +323,18 @@ const path = require("node:path");
     assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
-    page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis community mitigations/,
+      "the remove dialog names the official source",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
     await page
       .getByRole("heading", { name: "No rule sources yet", exact: true })
       .waitFor();
