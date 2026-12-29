@@ -127,3 +127,42 @@ func TestBotIntelligenceEnumerationWalkSignal(t *testing.T) {
 		t.Fatalf("the eighth incrementing request must report the walk: %v", last.signals)
 	}
 }
+
+func TestBotIntelligenceAssetRatioNeedsSiteAssetProfile(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	createBotIntelSite(t, api, up)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	pages := []string{"/", "/pricing", "/about", "/docs", "/contact"}
+	// An all-inline application: a browser reading its pages records no ratio
+	// signal because the application has never served a static asset.
+	inline := botIntelSiteProbe{app: a, client: "198.51.100.9:3000"}
+	for _, path := range pages {
+		if _, event := inline.send(t, "GET", path, ""); botSignalPresent(event.signals, "bot_asset_ratio") {
+			t.Fatalf("an all-inline site must not record the ratio signal on %s: %v", path, event.signals)
+		}
+	}
+	// A stylesheet fetched by another client shows the application serves
+	// static assets; a fresh browser session reading five pages trips it.
+	asset := botIntelSiteProbe{app: a, client: "198.51.100.10:3000"}
+	if w, event := asset.send(t, "GET", "/static/site.css", ""); w.Code != 200 || len(event.signals) != 0 {
+		t.Fatalf("the stylesheet request must forward without a signal: %d %v", w.Code, event.signals)
+	}
+	next := botIntelSiteProbe{app: a, client: "198.51.100.11:3000"}
+	var last accessEvent
+	for _, path := range pages {
+		_, last = next.send(t, "GET", path, "")
+	}
+	if !botSignalPresent(last.signals, "bot_asset_ratio") {
+		t.Fatalf("the fifth page read on an asset-serving site must report the ratio: %v", last.signals)
+	}
+}

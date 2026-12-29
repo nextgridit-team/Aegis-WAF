@@ -18,7 +18,7 @@ import (
 //   - bot_form_submit_without_load: a form (urlencoded or multipart) was
 //     posted to a path the session never read;
 //   - bot_asset_ratio: the session read five pages and fetched no static
-//     asset;
+//     asset, while the application is known to serve static assets;
 //   - bot_uniform_cadence: eight requests arrived at a near-constant
 //     interval (mean at most 5 s, standard deviation at most 10% of it).
 //
@@ -54,7 +54,8 @@ const (
 )
 
 // botIntelSite is one application's behavioural state: its session table,
-// the learned endpoint transitions and the bot reputation records.
+// the learned endpoint transitions, whether the application serves static
+// assets and the bot reputation records.
 type botIntelSite struct {
 	at         time.Time
 	sessions   map[string]*botIntelSession
@@ -68,6 +69,10 @@ type botIntelSite struct {
 	// sessCleaned bounds how often expired sessions are swept, so the idle
 	// retention holds below the entry cap as well as at it.
 	sessCleaned time.Time
+	// servesAssets is set once an allowed, unflagged request fetched a static
+	// asset path. A site that serves none (all-inline pages) never sets it,
+	// so a browser reading its pages is not scored for fetching no assets.
+	servesAssets bool
 }
 
 func newBotIntelSite() *botIntelSite {
@@ -98,6 +103,15 @@ func (s *botIntelSite) sweepSessions(now time.Time) {
 		if now.Sub(session.at) > botSessionIdleTTL {
 			delete(s.sessions, key)
 		}
+	}
+}
+
+// learnAssetProfile records that the application serves the static asset
+// path this request asked for, so the asset-to-page ratio can judge later
+// sessions; a mutating request or a non-asset path teaches nothing.
+func (s *botIntelSite) learnAssetProfile(req botIntelRequest) {
+	if !botMutationMethod(req.method) && botAssetPath(req.path) {
+		s.servesAssets = true
 	}
 }
 
@@ -203,14 +217,19 @@ func (s *botIntelSession) updateWalk(path string, now time.Time) bool {
 
 // behaviourSignals evaluates the session behaviour heuristics against the
 // state before this request is recorded, for a client claiming a browser.
-func (s *botIntelSession) behaviourSignals(req botIntelRequest, now time.Time) []string {
+// The asset-to-page ratio is scored only on an application known to serve
+// static assets (servesAssets): a site without static assets gives a
+// legitimate browser nothing to fetch.
+func (s *botIntelSite) behaviourSignals(session *botIntelSession, req botIntelRequest, now time.Time) []string {
 	if !req.browser {
 		return nil
 	}
-	out := s.orderSignals(req)
-	out = append(out, s.ratioSignals(req)...)
-	if !s.flags["bot_uniform_cadence"] && s.uniformCadence(now) {
-		out = append(out, s.flag("bot_uniform_cadence"))
+	out := session.orderSignals(req)
+	if s.servesAssets {
+		out = append(out, session.ratioSignals(req)...)
+	}
+	if !session.flags["bot_uniform_cadence"] && session.uniformCadence(now) {
+		out = append(out, session.flag("bot_uniform_cadence"))
 	}
 	return out
 }
@@ -229,7 +248,8 @@ func (s *botIntelSession) orderSignals(req botIntelRequest) []string {
 }
 
 // ratioSignals evaluates the asset-to-page ratio: the request is the fifth
-// page read and the session fetched no static asset.
+// page read and the session fetched no static asset; the caller scores it
+// only on an application known to serve static assets.
 func (s *botIntelSession) ratioSignals(req botIntelRequest) []string {
 	if botMutationMethod(req.method) || botAssetPath(req.path) || s.assets != 0 || s.flags["bot_asset_ratio"] {
 		return nil
