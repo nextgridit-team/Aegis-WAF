@@ -22,6 +22,7 @@ A dismissed suggestion stays dismissed for the same cause and never reopens.
 `details` by type:
 - `block_at_firewall`: `addresses` (copy-ready), `address_detail` with each address's blocked count, first and last time and an Activity link, `ports`, `suggested_end_time` and an `activity` link.
 - `cloudflare_connection`: the same fields, for an application whose protection settings trust Cloudflare proxies with the `cf-connecting-ip` client header.
+  When the application is already selected into the configured Cloudflare edge connection, the server-authored text asks only for the Cloudflare block rule and never asks to turn on the connection.
 - `put_in_front`: `blocked_requests`, `addresses`, `connection_limit_requests`, `ports`, `window_minutes` and the `activity` link.
 - `cloudflare_bypass`: `allow_cidrs` (Cloudflare's published proxy ranges to allow), `direct_requests`, `window_minutes` and the `activity` link.
 - `tighten_limit`: `kind` (`http_flood` or `connection_limits`), optional `policy_id`, `policy_name` and `policy_revision`, `change` `{method, path, input}` — the exact management change ready for `simulate_rule_impact` and then `management_operation` — `simulate_tool`, `observed` and the `activity` link.
