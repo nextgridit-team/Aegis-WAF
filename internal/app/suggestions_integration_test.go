@@ -516,3 +516,68 @@ func TestSuggestionCloudflareBehindIntegration(t *testing.T) {
 		t.Fatalf("no cloudflare_bypass suggestion in %+v", rows)
 	}
 }
+
+// A behind-Cloudflare application with no Cloudflare connection gets the
+// turn-on advice; once the connection is configured and the application is
+// selected into it, the same suggestion asks only for the Cloudflare block
+// rule and never for a connection the owner already has; removing the
+// selection restores the turn-on advice (#1045).
+func TestSuggestionCloudflareConnectionStateIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	settings := defaultProtection()
+	settings.TrustedProxies = []string{"173.245.48.0/20"}
+	settings.ClientIPHeader = "cf-connecting-ip"
+	f.api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", f.siteA), settings, 200)
+	if e := f.a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	suggestionBlockRows(t, f.a, f.siteA, "203.0.113.7", 40)
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	rows := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(rows) != 1 || rows[0].Type != suggestionTypeCloudflareConnection {
+		t.Fatalf("suggestions = %+v, want one cloudflare_connection", rows)
+	}
+	if rows[0].Title != "Turn on the Cloudflare connection" {
+		t.Fatalf("without a connection the title is wrong: %q", rows[0].Title)
+	}
+	// The evaluator never reads the token; a placeholder cipher is enough to
+	// record that the connection is configured.
+	if _, e := f.a.db.Exec(ctx, "INSERT INTO cloudflare_connections(id,token_cipher,key_id,account_id,account_name,token_status,verified_at,revision) VALUES(true,$1,'key-1','account-1','Example account','active',now(),1)", []byte{0}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.a.db.Exec(ctx, "INSERT INTO cloudflare_applications(site_id,connection_id,zone_id,zone_name,proxied) VALUES($1,true,'zone-1','example.com',true)", f.siteA); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	connected := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(connected) != 1 || connected[0].ID != rows[0].ID {
+		t.Fatalf("selection did not update the same suggestion: %+v", connected)
+	}
+	if connected[0].Title != "Block these addresses at Cloudflare" {
+		t.Fatalf("connected application title wrong: %q", connected[0].Title)
+	}
+	for _, text := range []string{connected[0].Summary, connected[0].Action} {
+		if strings.Contains(strings.ToLower(text), "turn on") {
+			t.Fatalf("connected application still told to turn on the connection: %q", text)
+		}
+	}
+	if !strings.Contains(connected[0].Summary, "Cloudflare connection") || !strings.Contains(connected[0].Action, "Cloudflare block rule") {
+		t.Fatalf("connected wording missing the connection or the block rule: %q %q", connected[0].Summary, connected[0].Action)
+	}
+	if _, e := f.a.db.Exec(ctx, "DELETE FROM cloudflare_applications WHERE site_id=$1", f.siteA); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	removed := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(removed) != 1 || removed[0].Title != "Turn on the Cloudflare connection" {
+		t.Fatalf("removing the selection did not restore the turn-on advice: %+v", removed)
+	}
+}
