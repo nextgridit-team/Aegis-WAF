@@ -33,6 +33,10 @@ func TestAegisXMLValueLimitStartTag(t *testing.T) {
 		wantAttrs     []string
 		wantContent   []string
 		wantTruncated bool
+		// wantJoined, when set, is how many joined values the read keeps:
+		// the top-level element's join is kept past the value limit, so a
+		// run-dense body keeps exactly one.
+		wantJoined int
 		// maxRead, when set, is the most bytes of the body that may be read.
 		maxRead int
 	}{
@@ -76,12 +80,21 @@ func TestAegisXMLValueLimitStartTag(t *testing.T) {
 			maxRead:       8192,
 		},
 		{
-			name:          "a body of many small elements is not read to its end",
+			name:          "a body of many small elements keeps only the limit's values",
 			body:          "<r>" + strings.Repeat("<a>1</a>", 50000) + "</r>",
 			limit:         3,
 			wantContent:   []string{"1", "1", "1"},
 			wantTruncated: true,
-			maxRead:       8192,
+			wantJoined:    1,
+		},
+		{
+			name:          "a cut inside a later start tag keeps the top-level element's partial join",
+			body:          `<r><t>docu</t><t>ment.cookie</t><x a b c d e f/>`,
+			limit:         3,
+			wantAttrs:     []string{"a"},
+			wantContent:   []string{"docu", "ment.cookie"},
+			wantTruncated: true,
+			wantJoined:    1,
 		},
 	}
 	for _, tt := range tests {
@@ -96,6 +109,9 @@ func TestAegisXMLValueLimitStartTag(t *testing.T) {
 			}
 			if !slices.Equal(read.content, tt.wantContent) {
 				t.Errorf("text values: got %q, want %q", read.content, tt.wantContent)
+			}
+			if tt.wantJoined > 0 && len(read.joined) != tt.wantJoined {
+				t.Errorf("joined values: got %d, want %d", len(read.joined), tt.wantJoined)
 			}
 			if read.truncated != tt.wantTruncated {
 				t.Errorf("truncated: got %v, want %v", read.truncated, tt.wantTruncated)
