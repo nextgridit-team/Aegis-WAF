@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-steps",
+      "reason": "`Unpack the parts` and `Install the shelf` lines are read as commands by 932125 and 932235 (#334)."
+    },
+    {
+      "id": "ben-bug-report",
+      "reason": "`Sort the table` and `Replace nothing` lines are read as commands by 932235 and 932370 (#334)."
+    }
+  ]
+}
