@@ -128,8 +128,12 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 			value: `{"payload":"{\"first name\":\"a\"}"}`,
 			want:  []string{"first name"},
 		},
-		"document nested past the depth bound is fed as text": {
+		"document three members deep": {
 			value: `{"a":"{\"b\":\"{\\\"first name\\\":\\\"x\\\"}\"}"}`,
+			want:  []string{"first name"},
+		},
+		"document nested past the depth bound is fed as text": {
+			value: `{"a":"{\"b\":\"{\\\"c\\\":\\\"{\\\\\\\"first name\\\\\\\":\\\\\\\"x\\\\\\\"}\\\"}\"}"}`,
 			want:  []string{`{"first name":"x"}`},
 		},
 		"over-long member is left to the raw pass": {
@@ -160,9 +164,13 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 			value: "\ufeffThe \"quoted\" text: stays",
 			want:  nil,
 		},
-		"document behind two marks is left to the raw pass": {
-			value: "\ufeff\ufeff{\"first name\":\"a\"}",
-			want:  nil,
+		"document behind a run of marks": {
+			value: "\ufeff\ufeff\ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"marks interleaved with white space": {
+			value: " \ufeff \t\ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
 		},
 	} {
 		feeder, added := newFeeder(1000)

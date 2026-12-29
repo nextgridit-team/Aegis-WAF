@@ -69,10 +69,13 @@ func TestSimulationTestPayloadSchema(t *testing.T) {
 		t.Fatal("test payload schema must reject unknown fields")
 	}
 	props := schemaProps(t, schema)
-	for _, field := range []string{"host", "method", "path", "client_ip", "headers", "body", "response", "identity", "expected"} {
+	for _, field := range []string{"name", "host", "method", "path", "client_ip", "headers", "body", "response", "identity", "expected"} {
 		if _, ok := props[field]; !ok {
 			t.Fatalf("test payload schema lacks %q", field)
 		}
+	}
+	if name, ok := props["name"].(map[string]any); !ok || name["maxLength"] != maxSimulationTestNameBytes {
+		t.Fatalf("test payload name schema = %v", props["name"])
 	}
 	expected, ok := props["expected"].(map[string]any)
 	if !ok {
@@ -136,8 +139,8 @@ func TestSimulationPayloadDecodeNamesFields(t *testing.T) {
 	if e != nil || input.TestPayloads != nil {
 		t.Fatalf("null test_payloads: %v %+v", e, input.TestPayloads)
 	}
-	input, e = decode("{" + base + `,"test_payloads":[{"host":"trial.example.com","expected":"block"}]}`)
-	if e != nil || len(input.TestPayloads) != 1 || input.TestPayloads[0].Expected != "block" {
+	input, e = decode("{" + base + `,"test_payloads":[{"name":"benign home","host":"trial.example.com","expected":"block"}]}`)
+	if e != nil || len(input.TestPayloads) != 1 || input.TestPayloads[0].Name != "benign home" || input.TestPayloads[0].Expected != "block" {
 		t.Fatalf("payload list decode: %v %+v", e, input.TestPayloads)
 	}
 }
@@ -191,7 +194,7 @@ func TestMCPInputSchemasPublished(t *testing.T) {
 		t.Fatal("test_payloads publishes no item schema")
 	}
 	itemProps := schemaProps(t, items)
-	for _, field := range []string{"host", "method", "path", "client_ip", "headers", "body", "response", "identity", "expected"} {
+	for _, field := range []string{"name", "host", "method", "path", "client_ip", "headers", "body", "response", "identity", "expected"} {
 		if _, ok := itemProps[field]; !ok {
 			t.Fatalf("published test payload schema lacks %q", field)
 		}

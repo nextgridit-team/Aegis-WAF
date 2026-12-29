@@ -159,8 +159,28 @@ func syntheticRateBlocked(blocked bool, status int, signal string) bool {
 
 func (b *decisionBuilder) recordRateBlock(reason string, status int) {
 	b.addLayer(explainLayer{Layer: "rate_limit", Outcome: "block", Mode: b.policy.Mode, Reason: reason})
+	if field := rateBlockMatchField(reason); field != "" {
+		b.addMatched(explainMatch{Field: field})
+	}
 	b.addBlock("rate_limit", reason, status)
 	b.protectionBlocked = true
+}
+
+// rateBlockMatchField names the request part each rate-limit denial was
+// keyed on. An outage denial matched no request part at all.
+func rateBlockMatchField(reason string) string {
+	switch reason {
+	case "endpoint_rate":
+		return "path"
+	case "application_rate":
+		return "host"
+	case "fingerprint_rate":
+		return "client_fingerprint"
+	case "rate_state_unavailable":
+		return ""
+	default:
+		return "client_ip"
+	}
 }
 
 func firstLegacyBotSignal(signals []string) string {
@@ -318,6 +338,8 @@ func botReasonMatches(reasons []string) []explainMatch {
 			out = append(out, explainMatch{Field: "header", Key: "accept"}, explainMatch{Field: "header", Key: "accept-language"})
 		case "sensitive_path_probe":
 			out = append(out, explainMatch{Field: "path"})
+		case "request_frequency":
+			out = append(out, explainMatch{Field: "client_ip"})
 		}
 	}
 	return out

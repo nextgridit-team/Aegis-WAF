@@ -1033,13 +1033,29 @@ CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updat
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
 INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;
 
--- Version 70: Cloudflare edge blocklist and allowlist (#907, stage 2). The
+-- Version 70: optional API contract enforcement per application (#593 stage 2).
+-- Each application carries one settings row: whether schema violations and
+-- undeclared endpoints are blocked or only observed (default observe), plus a
+-- bounded list of endpoint-scoped exceptions. Existing applications get no row
+-- and keep the Observe-only behavior; no stored row changes on upgrade.
+-- Numbered 70 because the attack-stopping suggestions work (#920) claimed 69
+-- on the default branch.
+CREATE TABLE IF NOT EXISTS api_contract_enforcement(
+  site_id bigint PRIMARY KEY REFERENCES sites ON DELETE CASCADE,
+  schema_violations text NOT NULL DEFAULT 'observe' CHECK(schema_violations IN ('observe','block')),
+  undeclared_endpoints text NOT NULL DEFAULT 'observe' CHECK(undeclared_endpoints IN ('observe','block')),
+  exceptions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  revision bigint NOT NULL DEFAULT 1
+);
+INSERT INTO schema_version VALUES (70) ON CONFLICT DO NOTHING;
+
+-- Version 71: Cloudflare edge blocklist and allowlist (#907, stage 2). The
 -- connection stores the chosen address groups and whether the allowlist is
 -- the only entry; list_id and the two tables remember only the Cloudflare IP
 -- list and per-zone custom rule Aegis created, so it never edits the owner's
 -- own lists or rules and repairs drift. cloudflare_blocklist_entries mirrors
--- the entries Aegis last pushed to the Cloudflare list. Numbered 70 because
--- the attack-stopping suggestions migration (#920) claimed 69 on the default
+-- the entries Aegis last pushed to the Cloudflare list. Numbered 71 because
+-- the API contract enforcement migration (#593) claimed 70 on the default
 -- branch.
 ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS block_group_ids bigint[] NOT NULL DEFAULT '{}';
 ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS allow_group_ids bigint[] NOT NULL DEFAULT '{}';
@@ -1061,4 +1077,4 @@ CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(connection_id, zone_id)
 );
-INSERT INTO schema_version VALUES (70) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (71) ON CONFLICT DO NOTHING;

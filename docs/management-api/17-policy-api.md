@@ -64,8 +64,10 @@ Policy `spec.websocket` optionally accepts `{mode,allow,allowed_origins,max_mess
 `allow` (default true) refuses WebSocket upgrades when false; `allowed_origins` lists up to 32 exact `http`/`https` origins, and an empty list allows only the request's own origin (requests without an `Origin` header pass).
 `max_message_bytes` is 1024–16777216 (default 65536) of wire payload bytes per message, `max_messages_per_second` is 1–100000 (default 100) per socket per second, and `max_open_per_client` is 1–10000 (default 10) per application, selected policy and replica.
 Block refuses a disallowed or cross-origin upgrade with 403 and a socket-cap handshake with 429, then closes a violating socket with close code 1009, 1008 or 1002 (1007 for an invalid text payload); Observe records the matching would-close or origin signal and continues.
-Client text messages are reassembled, unmasked and decoded within the message-size bound (including `permessage-deflate`); a cheap first check sends suspicious messages to the policy's managed signatures and custom rules within a per-socket full-check budget, and matches are recorded in `managed_signatures` and `rule_results` with the `websocket_message_would_block` signal.
-Message inspection is observe-only in this stage: a message match never closes a socket, and Block records matches the same way while its connection limits still close.
+Client text messages are reassembled, unmasked and decoded within the message-size bound (including `permessage-deflate`); a cheap first check sends suspicious messages to the policy's managed signatures and custom rules within a per-socket full-check budget, and matches are recorded in `managed_signatures` and `rule_results` with the `websocket_message_blocked` signal in Block or `websocket_message_would_block` in Observe.
+In Block a message is held until its check finishes before any of its bytes are delivered; a match closes the socket with close code 1008, an exhausted full-check budget with 1008, an inspection-bound hit with 1009, an unavailable or erroring signature engine with 1011, and a held message that does not complete within 5 seconds or exceeds twice the message-size limit plus 4 KiB of held frame bytes with 1008, marking the access row blocked.
+Observe records the same signals and unchecked counts without closing.
+Message content is never recorded.
 The `websocket_message` custom-rule field selects the message text, and scoped exceptions apply by handshake path and, for JSON messages, by `json.<field>` parameter name.
 Access rows carry `websocket` (`opened`, `close_reason`, `messages`, `bytes`, `outbound_bytes`, `duration_ms`, `full_checks`, `unchecked`, `binary_messages`, `matched_messages`) without message content.
 These policy changes require the normal exact simulation receipt for agents.
@@ -136,7 +138,13 @@ The body is `{revision, edit}`: `revision` is the stored revision the edit is ba
 
 - `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs in any order and spelling, ignoring its expiry).
 - `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.
+- `set_enforcement_mode` with `mode` (`off`, `observe` or `block`) moves the policy mode and, when the policy carries a managed signature set, the managed-signature mode together, so an application moves from Observe to Block for both in one edit.
+- `set_signature_mode` with `mode` (`off`, `observe` or `block`) for the managed-signature mode only.
 - `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value` (1–100) for the managed-signature anomaly thresholds.
+- `set_paranoia_level` with `value` (1–4) for the managed-signature paranoia level.
+- `set_body_limit` with `value` (4096–1048576 bytes) and/or `action` (`reject` or `process_partial`) for the inspected request body limit and its action.
+- `set_flood_limits` with one or more of `requests_per_second` (1–100000), `burst` (at least `requests_per_second`, at most 1000000), `site_requests_per_second` (1–1000000) and `site_burst` (at least `site_requests_per_second`, at most 2000000); the resulting values are checked together.
+- `set_detection_pack` with `enabled` (`true` or `false`) for the policy's detection pack switch.
 - `add_rule` or `remove_rule` with `group` (the stored group name) and `rule_id` (a library rule ID).
 
 Each edit rebuilds the stored spec and its unchanged application assignments inside one transaction and saves them through the same code as `PUT /api/policies/{id}`, so validation, assignment composition, permission checks, the MCP simulation receipt requirement, tighten-only classification and the `policy.saved` audit apply unchanged.

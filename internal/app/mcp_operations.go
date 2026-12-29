@@ -158,6 +158,7 @@ func agentOperations() []agentOperation {
 		"GET /api/sites",
 		"GET /api/sites/{id}/api-contract",
 		"GET /api/sites/{id}/api-contract/endpoints",
+		"GET /api/sites/{id}/api-contract/enforcement",
 		"GET /api/status",
 		"GET /api/traffic-events",
 		"GET /api/traffic-settings",
@@ -217,6 +218,7 @@ func agentOperations() []agentOperation {
 		"PUT /api/rules/{id}",
 		"PUT /api/saved-searches/{id}",
 		"PUT /api/sites/{id}",
+		"PUT /api/sites/{id}/api-contract/enforcement",
 		"PUT /api/traffic-settings/{id}",
 	}
 	out := []agentOperation{}

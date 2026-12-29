@@ -2,6 +2,7 @@
 // match summary (policy and detection rules) in another, at most eight rows
 // with a link to the full request list in Activity.
 import { localLocationNote } from "./location";
+import { exemptionLabel } from "./plain-labels";
 import type { ManagedSignatureResult } from "./signature-sets";
 import { outcomeBadge } from "./status";
 
@@ -37,13 +38,6 @@ export type RecentHelpers = {
 };
 
 export const RECENT_ROWS = 8;
-
-const exemptionLabel = (value: string) =>
-  value === "http_flood"
-    ? "HTTP flood exempt"
-    : value === "anti_bot"
-      ? "Anti-bot exempt"
-      : value;
 
 function clientCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
   const note = localLocationNote(event);
