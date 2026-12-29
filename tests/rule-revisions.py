@@ -43,6 +43,15 @@ class RuleRevisionTests(unittest.TestCase):
         self.update(description='Changed applicability without review revision')
         self.generate()
         self.assertNotEqual(self.check(), 0)
+    def descriptor(self, **fields):
+        path = self.root / 'rules/community/release.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), **fields}, indent=2) + '\n')
+    def test_signing_same_revision_passes(self):
+        self.descriptor(signature={'algorithm': 'cosign-keyless-v1', 'certificate': 'certificate', 'value': 'dmFsdWU=', 'integrated_time_ms': 1700000000000})
+        self.assertEqual(self.check(), 0)
+    def test_signed_content_change_same_revision_fails(self):
+        self.descriptor(name='Changed without a release revision', signature={'algorithm': 'cosign-keyless-v1', 'certificate': 'certificate', 'value': 'dmFsdWU=', 'integrated_time_ms': 1700000000000})
+        self.assertNotEqual(self.check(), 0)
     def test_revision_without_release_bump_fails(self):
         self.update(revision=self.next_revision)
         self.assertNotEqual(self.check(), 0)
