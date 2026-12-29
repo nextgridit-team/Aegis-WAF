@@ -252,3 +252,115 @@ func TestSharedFloodCountsIPv6PerPrefix(t *testing.T) {
 		t.Fatal("a visitor in another /64 was refused by the shared budget")
 	}
 }
+
+// TestConnectionAdmissionCountsIPv6PerPrefix holds the accept-time
+// per-address connection cap across rotating addresses from one /64.
+func TestConnectionAdmissionCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	l := &connectionAdmission{app: &App{}, maxTotal: 100000, maxPerAddress: 2, perAddress: map[netip.Addr]int{}}
+	admitted := 0
+	for i := 0; i < 10; i++ {
+		if l.admit(netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%d", i+1))) {
+			admitted++
+		}
+	}
+	if admitted != l.maxPerAddress {
+		t.Fatalf("rotating addresses from one /64 admitted %d of 10 connections, want the per-address cap %d", admitted, l.maxPerAddress)
+	}
+	l.release(netip.MustParseAddr("2001:db8:1:1::1"))
+	if !l.admit(netip.MustParseAddr("2001:db8:1:1::99")) {
+		t.Fatal("releasing one connection did not return the shared allowance")
+	}
+	if !l.admit(netip.MustParseAddr("2001:db8:2:2::1")) {
+		t.Fatal("a visitor in another /64 was refused by the loud sender's cap")
+	}
+}
+
+// TestWebsocketSocketsCountIPv6PerPrefix holds the per-client open-socket
+// cap across rotating addresses from one /64.
+func TestWebsocketSocketsCountIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var l websocketSocketLimiter
+	key := connectionBucketKey{1, 7}
+	releases := []func(){}
+	for i := 0; i < 2; i++ {
+		release, over := l.acquire(key, netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%d", i+1)), 2, "block")
+		if over || release == nil {
+			t.Fatalf("socket %d inside the per-client cap was refused", i+1)
+		}
+		releases = append(releases, release)
+	}
+	if _, over := l.acquire(key, netip.MustParseAddr("2001:db8:1:1::ffff"), 2, "block"); !over {
+		t.Fatal("a third address from the same /64 passed the per-client socket cap")
+	}
+	release, over := l.acquire(key, netip.MustParseAddr("2001:db8:9:9::1"), 2, "block")
+	if over || release == nil {
+		t.Fatal("a visitor in another /64 was refused by the loud sender's socket cap")
+	}
+	release()
+	for _, release := range releases {
+		release()
+	}
+}
+
+// TestTarpitCountsIPv6PerPrefix holds the tarpit per-client concurrency cap
+// across rotating addresses from one /64.
+func TestTarpitCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var d deceptionRuntime
+	held := []func(){}
+	for i := 0; i < 2; i++ {
+		release := d.tarpitBegin(netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%d", i+1)), 100, 2)
+		if release == nil {
+			t.Fatalf("tarpit %d inside the per-client cap was refused", i+1)
+		}
+		held = append(held, release)
+	}
+	if d.tarpitBegin(netip.MustParseAddr("2001:db8:1:1::ffff"), 100, 2) != nil {
+		t.Fatal("a third address from the same /64 entered the tarpit past the per-client cap")
+	}
+	other := d.tarpitBegin(netip.MustParseAddr("2001:db8:9:9::1"), 100, 2)
+	if other == nil {
+		t.Fatal("a visitor in another /64 was refused the tarpit")
+	}
+	other()
+	for _, release := range held {
+		release()
+	}
+}
+
+// TestDivertWindowCountsIPv6PerPrefix keeps a client's sticky divert window
+// across its next address in the same /64, and only there.
+func TestDivertWindowCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var d deceptionRuntime
+	now := time.Now()
+	d.markDiverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:1::1")}, time.Minute, now)
+	if !d.diverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:1::2")}, now.Add(time.Second)) {
+		t.Fatal("the divert window did not follow the client's next address in the same /64")
+	}
+	if d.diverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:2::1")}, now.Add(time.Second)) {
+		t.Fatal("the divert window followed a client in another /64")
+	}
+}
+
+// TestFieldLearningCountsIPv6PerPrefix keeps the distinct-client evidence
+// count honest: two addresses from one /64 are one client, a client in
+// another /64 is a second one.
+func TestFieldLearningCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	a := &App{cfg: Config{Key: []byte("learning-limit-identity-test-key")}}
+	store := a.learning()
+	observe := func(raw string) {
+		store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: a.learningClientKey(1, netip.MustParseAddr(raw)), fields: []learningField{{source: "query", name: "q", value: "status:ok"}}, window: time.Hour})
+	}
+	observe("2001:db8:1:1::1")
+	observe("2001:db8:1:1::2")
+	if summary := store.snapshot(1).Endpoints[0].Fields["query:q"]; summary.Clients != 1 {
+		t.Fatalf("addresses in one /64 counted as %d clients, want 1", summary.Clients)
+	}
+	observe("2001:db8:2:2::1")
+	if summary := store.snapshot(1).Endpoints[0].Fields["query:q"]; summary.Clients != 2 {
+		t.Fatalf("a client in another /64 left the count at %d, want 2", summary.Clients)
+	}
+}
