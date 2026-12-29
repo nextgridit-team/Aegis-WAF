@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-xhtml-mirror",
+      "reason": "XHTML page's sentence with the SQLi keyword risk phrase is read as SQL by 942190 without the line-broken sentence check (#1101)."
+    }
+  ]
+}
