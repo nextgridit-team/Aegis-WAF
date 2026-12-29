@@ -571,17 +571,40 @@ const fixture = (p) => {
       const shell = wrap?.closest(".table-shell");
       const cue = shell?.querySelector(".table-scroll-cue");
       const style = cue ? getComputedStyle(cue) : null;
+      const wrapBox = wrap?.getBoundingClientRect();
+      const cueBox = cue?.getBoundingClientRect();
+      const rows = wrap
+        ? [...wrap.querySelectorAll("tbody tr")].map((row) =>
+            row.getBoundingClientRect(),
+          )
+        : [];
+      const overlaps = (a, b) =>
+        a.left < b.right &&
+        b.left < a.right &&
+        a.top < b.bottom &&
+        b.top < a.bottom;
       return {
         overflowing: !!wrap && wrap.scrollWidth > wrap.clientWidth + 1,
         cueShown: !!cue && style.display !== "none" && style.visibility !== "hidden",
         cueText: cue?.textContent || "",
         pageWidth: document.documentElement.scrollWidth,
         viewport: innerWidth,
+        cueHitsRows:
+          !!cueBox && rows.some((row) => overlaps(cueBox, row)),
+        cueHitsWrap: !!cueBox && !!wrapBox && overlaps(cueBox, wrapBox),
+        cueInViewport:
+          !!cueBox &&
+          cueBox.left >= 0 &&
+          cueBox.right <= innerWidth + 1 &&
+          cueBox.top >= 0,
       };
     });
     assert.equal(phone.overflowing, true, "the table overflows at phone width");
     assert.equal(phone.cueShown, true, "an overflowing table shows a scroll sign");
     assert.match(phone.cueText, /Scroll/i);
+    assert.equal(phone.cueHitsRows, false, "the scroll sign covers no table row");
+    assert.equal(phone.cueHitsWrap, false, "the scroll sign sits outside the table frame");
+    assert.equal(phone.cueInViewport, true, "the scroll sign is fully in view");
     assert.ok(
       phone.pageWidth <= phone.viewport + 1,
       `the page itself does not scroll sideways (${phone.pageWidth} > ${phone.viewport})`,

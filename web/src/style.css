@@ -833,9 +833,9 @@ button.row-action:hover {
   background: var(--danger-tint);
 }
 .table-scroll-cue {
-  position: absolute;
-  right: var(--space-2);
-  bottom: var(--space-2);
+  display: block;
+  width: fit-content;
+  margin: var(--space-2) 0 0 auto;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
