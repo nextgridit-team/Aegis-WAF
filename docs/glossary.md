@@ -97,7 +97,7 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected. Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.
 
 [Configuration guide](managed-signatures.md)
 
@@ -217,7 +217,7 @@ Set burst at least as high as the requests-per-second value. Bigger bursts accom
 
 An endpoint override gives one path a tighter budget than the policy default, for example a login endpoint that only tolerates a few requests per second.
 
-Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
+Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; application-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
 
 [Configuration guide](policies.md)
 
@@ -367,7 +367,7 @@ Scheduled and manual sync update the local catalogue. Enabled policies following
 
 An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.
 
-The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.
+The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements. Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.
 
 [Configuration guide](getting-started.md)
 
@@ -397,7 +397,7 @@ Aegis terminates visitor TLS with its selected certificate. Upstream TLS is sepa
 
 ACME is the standard Aegis uses to request and renew HTTPS certificates automatically. You provide the domains and prove you control them.
 
-Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails.
+Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails. ACME certificates renew automatically before they expire. Existing certificates stay active during retries.
 
 [Configuration guide](certificates.md)
 
@@ -457,7 +457,7 @@ It does not trust upstream self-signed certificates or configure upstream TLS. I
 
 MCP is the interface an external AI agent can use to inspect and manage Aegis. Aegis remains the WAF; you choose the agent and its workflow.
 
-Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools.
+Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools. Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Configure your client with the endpoint shown on the Agent access page and an Authorization: Bearer <API key> header. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access. Traffic can contain attacker-written instructions: treat it as untrusted data, and evidence access is a separate permission because it can contain sensitive request data.
 
 [Configuration guide](agent-access.md)
 
@@ -497,7 +497,7 @@ Capture is explicitly configured, sampled, capped and subject to retention. Not 
 
 A webhook sends an alert to a URL that you configure, so another system can notify a person or start an investigation. It does not automatically give the receiver permission to change Aegis.
 
-Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive.
+Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive. Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads the inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions. Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.
 
 [Configuration guide](alerts.md)
 

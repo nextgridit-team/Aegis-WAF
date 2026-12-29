@@ -23,6 +23,7 @@ import {
   type AddressInventory,
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
+import { certificateValidityLabel } from "./plain-labels";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
 import type {
@@ -506,9 +507,17 @@ function certStatus(c: Certificate) {
   if (job?.status === "retry") return badge("Needs attention", "danger");
   if (job?.status === "running") return badge("Issuing", "info");
   return badge(
-    c.validity === "pending" ? "Queued" : c.validity,
+    certificateValidityLabel(c.validity),
     c.validity === "pending" ? "info" : "danger",
   );
+}
+function certificateExpiry(c: Certificate): string {
+  if (!c.not_after) return "";
+  const remaining = new Date(c.not_after).getTime() - Date.now();
+  if (c.validity === "expired" || remaining <= 0)
+    return `Expired on ${date(c.not_after)}`;
+  const days = Math.ceil(remaining / 86400000);
+  return days <= 1 ? "Expires today" : `${days} days remaining`;
 }
 function renewalSourceLabel(c: Certificate) {
   if (c.renewal_source === "ca") return "CA suggestion";
@@ -523,13 +532,13 @@ function certificateList() {
     state.certs.map((c) => {
       const job = newestJob(c.id);
       return [
-        `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "site" : "sites"}</small>` : ""}</div></div>`,
+        `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "application" : "applications"}</small>` : ""}</div></div>`,
         `${certStatus(c)}${job?.status === "retry" ? `<small class="error-text">${esc(job.error)}</small>` : ""}`,
-        `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${Math.max(0, Math.ceil((new Date(c.not_after).getTime() - Date.now()) / 86400000))} days remaining</small>` : ""}`,
+        `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${esc(certificateExpiry(c))}</small>` : ""}`,
         c.origin === "acme"
           ? `<span class="renewal">${icon("refresh")}Automatic</span><small>${c.renewal_due_at ? `Planned ${esc(date(c.renewal_due_at))} · ${renewalSourceLabel(c)}` : c.renew_before_days == null ? "Default window" : `${c.renew_before_days} days before expiry`}</small>`
           : "<span>Manual</span><small>Uploaded PEM</small>",
-        `<div class="row-actions">${c.validity === "valid" && !c.assigned_sites.length ? button("connect", "Connect site", "secondary compact", c.id) : ""}${job?.status === "retry" ? button("retry", "Retry", "secondary compact", job.id) : ""}${button("view-cert", "Details", "subtle compact", c.id)}</div>`,
+        `<div class="row-actions">${c.validity === "valid" && !c.assigned_sites.length ? button("connect", "Connect application", "secondary compact", c.id) : ""}${job?.status === "retry" ? button("retry", "Retry", "secondary compact", job.id) : ""}${button("view-cert", "Details", "subtle compact", c.id)}</div>`,
       ];
     }),
     "Certificates",
@@ -635,7 +644,7 @@ async function render() {
         primary: button("issue", `${icon("plus")}Request certificate`),
       }) +
       onboarding() +
-      `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}ACME certificates renew automatically before they expire. Existing certificates stay active during retries.</div>`;
+      `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}<span>Issue and renew TLS certificates for your applications. <a href="/help.html#acme" target="_blank" rel="noopener noreferrer">About certificate renewal</a></span></div>`;
   if (page === "authorities")
     view.innerHTML =
       pageHeader({
