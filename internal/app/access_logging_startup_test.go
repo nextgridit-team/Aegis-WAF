@@ -93,18 +93,6 @@ func TestAccessStoreWaitsForSchemaReady(t *testing.T) {
 func TestAccessSpoolReplayWaitsForSchemaReady(t *testing.T) {
 	cfg := testDB(t)
 	ctx := context.Background()
-	// This branch's testDB gives a fresh empty schema, unlike the prepared
-	// template database on the default branch; lay the schema first so the
-	// test starts where it expects to.
-	setup, e := New(ctx, cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = setup.initialize(ctx); e != nil {
-		setup.Close()
-		t.Fatal(e)
-	}
-	setup.Close()
 	a, e := New(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
