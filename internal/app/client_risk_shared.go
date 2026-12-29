@@ -15,12 +15,12 @@ local now=tonumber(t[1])*1000+tonumber(t[2])/1000
 local half=tonumber(ARGV[1])
 local ttl=tonumber(ARGV[2])
 local ip=ARGV[3]
-local w={tonumber(ARGV[4]),tonumber(ARGV[5]),tonumber(ARGV[6]),tonumber(ARGV[7]),tonumber(ARGV[8]),tonumber(ARGV[9]),tonumber(ARGV[10]),tonumber(ARGV[11]),tonumber(ARGV[12]),tonumber(ARGV[13])}
-local th={tonumber(ARGV[14]),tonumber(ARGV[15]),tonumber(ARGV[16]),tonumber(ARGV[17])}
-local site=ARGV[18]
-local enforce=tonumber(ARGV[19])
-local blockmin=tonumber(ARGV[20])
-local escf=tonumber(ARGV[21])
+local w={tonumber(ARGV[4]),tonumber(ARGV[5]),tonumber(ARGV[6]),tonumber(ARGV[7]),tonumber(ARGV[8]),tonumber(ARGV[9]),tonumber(ARGV[10]),tonumber(ARGV[11]),tonumber(ARGV[12]),tonumber(ARGV[13]),tonumber(ARGV[14])}
+local th={tonumber(ARGV[15]),tonumber(ARGV[16]),tonumber(ARGV[17]),tonumber(ARGV[18])}
+local site=ARGV[19]
+local enforce=tonumber(ARGV[20])
+local blockmin=tonumber(ARGV[21])
+local escf=tonumber(ARGV[22])
 local registry=KEYS[3]
 local dead=redis.call('ZRANGE',registry,0,127)
 for _,member in ipairs(dead) do
@@ -30,7 +30,7 @@ local card=redis.call('ZCARD',registry)
 local overflow=0
 local scores={}
 for i=0,1 do
- local kind=ARGV[22+i*11]
+ local kind=ARGV[23+i*12]
  if kind~='' then
   local key=KEYS[1+i]
   local existed=redis.call('ZSCORE',registry,key)
@@ -42,7 +42,7 @@ for i=0,1 do
     scores[#scores+1]='0'
    end
   else
-   local prev=redis.call('HMGET',key,'score','at','half','c1','c2','c3','c4','c5','c6','c7','c8','c9','c10','p1','p2','p3','p4','p5','p6','p7','p8','p9','p10','bu','esc','us')
+   local prev=redis.call('HMGET',key,'score','at','half','c1','c2','c3','c4','c5','c6','c7','c8','c9','c10','c11','p1','p2','p3','p4','p5','p6','p7','p8','p9','p10','p11','bu','esc','us')
    local score=0
    if prev[1] and prev[2] then
     local phalf=half
@@ -52,27 +52,24 @@ for i=0,1 do
     score=tonumber(prev[1])*0.5^(elapsed/phalf)
    end
    local fields={'score',tostring(score),'at',now,'half',half,'kind',kind,'ip',ip,'site',site,'t1',th[1],'t2',th[2],'t3',th[3],'t4',th[4]}
-   for j=1,10 do
-    local c=tonumber(ARGV[23+i*11+(j-1)]) or 0
+   for j=1,11 do
+    local c=tonumber(ARGV[23+i*12+j]) or 0
     if c>0 then
      score=score+c*w[j]
      fields[#fields+1]='c'..j
      fields[#fields+1]=tostring((tonumber(prev[3+j]) or 0)+c)
      fields[#fields+1]='p'..j
-     fields[#fields+1]=tostring((tonumber(prev[13+j]) or 0)+c*w[j])
+     fields[#fields+1]=tostring((tonumber(prev[14+j]) or 0)+c*w[j])
     end
    end
    if not existed then fields[#fields+1]='first' fields[#fields+1]=now end
-   -- Stage 3 tier ladder on the evaluated record (writes[0] is KEYS[1]):
-   -- the contributions above are already in score. action: 0 none, 1
-   -- challenge, 2 block. The ladder mirrors enforceRiskTier in Go.
    local action=0
    local remain=0
    if enforce==1 and i==0 then
     local eps=0.001
-    local bu=tonumber(prev[24]) or 0
-    local esc=tonumber(prev[25]) or 0
-    local us=tonumber(prev[26]) or 0
+    local bu=tonumber(prev[26]) or 0
+    local esc=tonumber(prev[27]) or 0
+    local us=tonumber(prev[28]) or 0
     if bu>now then
      action=2
      remain=bu-now
@@ -160,8 +157,8 @@ func (s *sharedRateState) riskUpdate(ctx context.Context, op riskOperation) (ris
 }
 
 // riskScriptArgs flattens one operation into the EVALSHA argument vector: the
-// half-life, TTL and identity, ten weights, four thresholds, the site, then
-// the two write slots (kind plus ten counts each, blank when unused).
+// half-life, TTL and identity, eleven weights, four thresholds, the site, then
+// the two write slots (kind plus eleven counts each, blank when unused).
 func riskScriptArgs(op riskOperation) []any {
 	args := make([]any, 0, 46)
 	args = append(args, int(op.halfLife.Seconds()), int(riskRecordTTL(op.halfLife).Milliseconds()), op.ip)

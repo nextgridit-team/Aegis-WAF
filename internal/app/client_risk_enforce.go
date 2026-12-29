@@ -204,6 +204,10 @@ func clientRiskRequestCounts(path string, managedRuleHits int, signals []string)
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":
 			counts[riskSignalRateDenials]++
+		case "trap_path":
+			counts[riskSignalTrapPaths]++
+		case "robots_ignored":
+			counts[riskSignalRobotsIgnored]++
 		}
 	}
 	return counts
