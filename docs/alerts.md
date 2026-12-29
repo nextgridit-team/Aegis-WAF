@@ -1,6 +1,6 @@
 # Alerts and notification destinations
 
-Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. No destination is enabled automatically; a new installation starts with three cautious trigger rules and alerts without a destination only appear in this inbox — nobody is notified. Aegis runs no AI model or agent.
+Open **Alerts** in the sidebar. The **Inbox** tab records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts; each tab has its own address (`#alerts`, `#alerts/rules`, `#alerts/destinations`). No destination is enabled automatically; a new installation starts with three cautious trigger rules and alerts without a destination only appear in this inbox — nobody is notified. Aegis runs no AI model or agent.
 
 ![Alert inbox with a recorded WAF block and administrator acknowledgement](screenshots/alerts.png)
 
@@ -60,6 +60,7 @@ An emergency rule raises one inbox `emergency_rule_expiring` warning by itself w
 | Harvested canary credential          | At least threshold access rows carrying a canary trip in the traffic window (1–60 minutes); the details name the placement(s) harvested |
 | Database storage pressure            | Disk usage reaches threshold percent of the configured database volume (1–99, default warning 80); `critical_threshold` raises a separate critical alert (1–99, default 90); deployment-wide, never application-scoped |
 | Database growth forecast             | The projected time to fill the configured database volume is within threshold hours (1–8760); deployment-wide, never application-scoped |
+| New attack-stopping suggestion       | At least threshold suggestions whose `opened_at` falls in the traffic window, optionally scoped to one application; counted once when a suggestion opens and naming up to ten in the details (see [Suggestions](suggestions.md)) |
 
 Threshold counts accept 1–1,000,000. Cooldowns accept 1–10,080 minutes. All rules are evaluated about every ten seconds while PostgreSQL is available. New or edited volume rules begin at save time, and later volume alerts count events newer than their previous emission within the rolling window. Cooldown suppresses repeat notifications from that trigger; it does not suppress WAF enforcement. Persistent certificate/ACME conditions can alert again after cooldown. Older triggers have no automatic recovery notification; the storage triggers instead record a cleared time (see below). There are no per-signature filters or built-in severity/escalation rules in this first implementation.
 
@@ -74,6 +75,8 @@ Connection limit reached means public connection admission refused new sockets b
 Plaintext management listener means this replica serves the management interface over plaintext on a non-loopback bind — admin sessions, API keys and MCP tokens cross the network unencrypted. The condition clears only with a loopback bind or `MANAGEMENT_TLS` enabled (`true` or `auto`); a TLS-terminating proxy in front does not clear it.
 
 Access-log loss means the access pipeline dropped recorded events — the replica queue was full, the database was unavailable, or crash recovery dropped records. It is an operational health signal rather than an attack indicator, and the alert details carry per-replica counts and causes.
+
+New attack-stopping suggestion means Aegis opened a suggestion for stopping an attack outside itself — at the owner's firewall, through Cloudflare, in front of the gateway or by tightening a limit. The existing alerts inbox and destinations carry it, so there is no second notification system; the count is the suggestions whose `opened_at` falls in the window, and a suggestion staying open is not counted again.
 
 Harvested canary credential means a request carried a canary credential the policy minted as decoy content — the value exists nowhere but the planted content, so a trip is evidence someone harvested it. The alert details name the placement(s) that were harvested; a revoked canary keeps naming its placement, and a policy deleted with its canaries leaves only the count. Canary credentials are minted and revoked per policy; see [canary credentials](management-api/22-canary-credentials.md).
 

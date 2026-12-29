@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "investigation"} */
 /* Activity investigation fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/investigation-ui.cjs */
 const { chromium } = require("playwright");
@@ -81,11 +82,66 @@ const assert = require("node:assert/strict"),
         seenQueries.push("audit" + url.search);
         json = {
           rows: [
-            { id: 5, at: "2026-11-17T12:00:02Z", actor: "admin", action: "policy.saved", resource: "policy:7" },
+            { id: 6, at: "2026-11-17T12:00:03Z", actor: "agent-key:3", action: "policy.saved", resource: "7" },
+            { id: 5, at: "2026-11-17T12:00:02Z", actor: "admin", action: "policy.saved", resource: "policy:7 revision 4" },
           ],
           next_cursor: "",
         };
       }
+      if (p === "/api/agent-keys")
+        json = [
+          { id: 3, name: "nudge", prefix: "ae_live_fixture", scopes: ["read"], allowed_addresses: { object_ids: [], group_ids: [] }, expires_at: "2027-06-01T00:00:00Z", revoked_at: null },
+        ];
+      if (p === "/api/policies")
+        json = [
+          {
+            id: 7,
+            revision: 2,
+            spec: {
+              name: "External policy",
+              description: "",
+              mode: "block",
+              flood_enabled: false,
+              bot_enabled: false,
+              block_empty_user_agent: false,
+              requests_per_second: 20,
+              burst: 60,
+              site_requests_per_second: 1000,
+              site_burst: 2000,
+              groups: [],
+              managed_signatures: {
+                set_id: "crs-fixture",
+                mode: "block",
+                paranoia_level: 1,
+                inbound_threshold: 5,
+                body_limit_bytes: 1048576,
+                body_limit_action: "reject",
+                response_mode: "block",
+                response_body_limit_bytes: 262144,
+                response_body_limit_action: "reject",
+                outbound_threshold: 4,
+                excluded_rule_ids: [],
+                scoped_exclusions: [],
+              },
+              network_access: {
+                block_cidrs: [],
+                allow_cidrs: [],
+                allow_scope: "all",
+                geo_mode: "off",
+                geo_strategy: "block_selected",
+                countries: [],
+                unknown_country: "allow",
+              },
+              community_mitigations: { enabled: false, rules: [] },
+            },
+            applications: [],
+          },
+        ];
+      if (p === "/api/policies/7/history")
+        json = [
+          { revision: 2, at: "2026-11-17T12:00:03Z", actor: "agent-key:3", summary: "Tune exclusion", spec: { name: "External policy", mode: "block" } },
+          { revision: 1, at: "2026-11-16T09:00:00Z", actor: "admin", summary: "Create policy", spec: { name: "External policy", mode: "observe" } },
+        ];
       if (p === "/api/access-logs") {
         seenQueries.push("access" + url.search);
         const cursor = url.searchParams.get("cursor");
@@ -147,7 +203,21 @@ const assert = require("node:assert/strict"),
     await page.locator("#audit-filters").waitFor();
     await page.getByRole("heading", { name: "Application requests" }).first().waitFor();
     await page.getByText("198.51.100.7").first().waitFor();
-    await page.getByText("policy.saved").waitFor();
+    await page.getByText("policy.saved").first().waitFor();
+    // Audit rows name an agent key by its key name with the id in a tooltip,
+    // and link a policy change to that policy's history.
+    const auditTable = page.getByRole("region", { name: "Administrative audit" });
+    const agentActor = auditTable.getByText("nudge (key 3)");
+    await agentActor.waitFor();
+    assert.equal(await agentActor.getAttribute("title"), "Agent key 3");
+    const historyLink = auditTable.getByRole("link", {
+      name: /External policy · revision 4 · history/,
+    });
+    assert.equal(
+      await historyLink.getAttribute("href"),
+      "#policies?history=7",
+      "audit resource links to the policy history",
+    );
     // The Risk column renders each row's client-risk signals: tier signals
     // and the degradation notes, with an em dash for clean rows.
     await page
@@ -159,7 +229,17 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
+    const filteredRequest = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/access-logs" &&
+        url.searchParams.get("site_id") === "2" &&
+        url.searchParams.get("blocked") === "true" &&
+        url.searchParams.get("client_ip") === "198.51.100.0/24"
+      );
+    });
     await page.locator("#access-filters button[type=submit]").click();
+    await filteredRequest;
     await page.waitForFunction(() => location.hash.includes("client_ip="));
     assert.match(
       decodeURIComponent(page.url()),
@@ -273,18 +353,22 @@ const assert = require("node:assert/strict"),
     // The risk tier filter rides the same Apply flow into the URL, the API
     // request and the export link.
     await page.getByLabel("Risk tier", { exact: true }).selectOption("log");
+    const tierRequest = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).searchParams.get("min_risk_tier") === "log",
+    );
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("min_risk_tier=log"));
-    let tierReached = false;
-    for (let i = 0; i < 50 && !tierReached; i++) {
-      tierReached = seenQueries.some((q) => q.includes("min_risk_tier=log"));
-      if (!tierReached) await page.waitForTimeout(100);
-    }
+    await tierRequest;
     assert.ok(
-      tierReached,
+      seenQueries.some((q) => q.includes("min_risk_tier=log")),
       "risk tier filter must reach the API: " + JSON.stringify(seenQueries),
     );
     // The bounded export link carries the active filters.
+    await page.waitForFunction(() => {
+      const link = document.querySelector('a[href*="/access-logs/export"]');
+      return (link?.getAttribute("href") || "").includes("min_risk_tier=");
+    });
     const exportHref = await page
       .getByRole("link", { name: "CSV" })
       .getAttribute("href");
@@ -349,10 +433,10 @@ const assert = require("node:assert/strict"),
     assert.equal(
       await page
         .locator("nav.group-tabs")
-        .getByRole("link", { name: "Activity", exact: true })
+        .getByRole("link", { name: "Audit & requests", exact: true })
         .getAttribute("aria-current"),
       "page",
-      "request details marks the Activity tab current",
+      "request details marks the Audit & requests tab current",
     );
     assert.equal(
       await page.locator("dialog[open]").count(),
@@ -376,6 +460,14 @@ const assert = require("node:assert/strict"),
       await page.evaluate(() => location.hash),
       "#requests/11",
       "reloading keeps the request address",
+    );
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "solid",
+      "the request heading takes the token focus ring, not the user-agent default",
     );
     await page.goBack();
     await page.waitForFunction(() => location.hash.startsWith("#activity?"));
@@ -410,6 +502,27 @@ const assert = require("node:assert/strict"),
         document.activeElement?.dataset.id === "11",
       null,
       { timeout: 5000 },
+    );
+    // The audit link opens the policy's history; closing it drops the query
+    // from the address without leaving the page.
+    await historyLink.click();
+    await page.waitForFunction(() => location.hash === "#policies?history=7");
+    const historyDialog = page.locator("dialog[open]");
+    await historyDialog.getByRole("heading", { name: "External policy · history", exact: true }).waitFor();
+    assert.match(await historyDialog.innerText(), /Block/);
+    assert.match(await historyDialog.innerText(), /Changed by/);
+    const historyRows = historyDialog.locator("tbody tr");
+    assert.match(await historyRows.nth(0).innerText(), /nudge \(key 3\)/);
+    assert.match(await historyRows.nth(1).innerText(), /admin/);
+    await historyDialog.getByRole("button", { name: "Close dialog", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    const policyList = page.getByRole("region", { name: "Protection policies" });
+    await policyList.getByText("External policy").waitFor();
+    assert.equal(
+      await page.locator('[data-section-state="error"]').count(),
+      0,
+      "the Policies page renders its protection policies section",
     );
     assert.deepEqual(errors, []);
     console.log("investigation activity filters and routed request details: PASS");

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-bug-report",
+      "reason": "`Explorer crashes ...` line is read as a Windows command by 932370 (#364)."
+    },
+    {
+      "id": "ben-job",
+      "reason": "`Excel and Word courses` line is read as a Windows command by 932370 (#364)."
+    },
+    {
+      "id": "ben-steps",
+      "reason": "`Unpack`/`Mount`/`Replace` sentence lines are read as commands by 932125, 932235 and 932370 (#364)."
+    },
+    {
+      "id": "ben-sports",
+      "reason": "`FC Example won ...` and `SC Sample lost` lines are read as commands by 932125, 932370 and 932380 (#364)."
+    },
+    {
+      "id": "ben-german",
+      "reason": "German sentence line `Excel folgt morgen.` is read as a Windows command by 932370 (#364)."
+    }
+  ]
+}

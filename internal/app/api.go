@@ -37,6 +37,14 @@ func respond(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
+
+// respondOperatorError answers with a sentence Aegis wrote for the operator.
+// The additive operator_message field marks it so the dashboard shows the
+// sentence on any status, while a proxy page or an unexpected internal
+// failure (which never carries the field) keeps the general message.
+func respondOperatorError(w http.ResponseWriter, status int, message string) {
+	respond(w, status, map[string]any{"error": message, "operator_message": true})
+}
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
 		return refusedAt(415, "Content-Type must be application/json", refusalProblem{Code: codeInvalidValue, Field: "content_type", Hint: "send the request body as application/json"})
@@ -260,7 +268,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 			}
 			var ae apiError
 			if errors.As(e, &ae) {
-				respond(w, ae.status, map[string]string{"error": ae.message})
+				respondOperatorError(w, ae.status, ae.message)
 			} else {
 				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
 			}
@@ -269,99 +277,9 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 }
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
-	applicationAccessAPI(a, m)
-	applicationDeclarationsAPI(a, m)
-	m.Handle("GET /metrics", a.metricsHandler())
-	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
-	alertAPI(a, m)
-	changesAPI(a, m)
-	rateStateAPI(a, m)
-	fieldLearningRoutes(a, m)
-	clientRiskAPI(a, m)
-	canaryAPI(a, m)
-	logSettingsAPI(a, m)
-	dashboardAPI(a, m)
-	signatureAPI(a, m)
-	aiAPI(a, m)
-	cloudflareEdgeAPI(a, m)
-	agentAPI(a, m)
-	agentProposalAPI(a, m)
-	policyAPI(a, m)
-	temporaryBlockAPI(a, m)
-	emergencyRuleAPI(a, m)
-	feedAPI(a, m)
-	catalogueAPI(a, m)
-	m.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]bool{"alive": true}) })
-	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !a.ready() {
-			respond(w, 503, map[string]bool{"ready": false})
-			return
-		}
-		respond(w, 200, map[string]bool{"ready": true})
-	})
-	m.HandleFunc("GET /api/setup", a.wrap(false, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		var count int
-		e := a.db.QueryRow(r.Context(), "SELECT count(*) FROM administrators").Scan(&count)
-		if e != nil {
-			return e
-		}
-		respond(w, 200, map[string]bool{"setup_required": count == 0})
-		return nil
-	}))
-	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
-	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
-	adminAPI(a, m)
-	adminSSORoutes(a, m)
-	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
-	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
-		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
-		return nil
-	}))
-	m.HandleFunc("GET /api/status", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		var v int64
-		if s := a.active.Load(); s != nil {
-			v = s.version
-		}
-		storage := a.storageStatusForEndpoint(r.Context())
-		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback(), "storage": storage, "connections": a.connectionStatus()})
-		return nil
-	}))
-	m.HandleFunc("GET /api/key-rotation", a.wrap(true, a.serveKeyRotation))
-	m.HandleFunc("GET /api/sites", a.wrap(true, a.listSites))
-	m.HandleFunc("GET /api/config-export", a.wrap(true, a.exportConfig))
-	m.HandleFunc("POST /api/config-import", a.wrap(true, a.importConfig))
-	m.HandleFunc("POST /api/upstreams/test", a.wrap(true, a.testUpstream))
-	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
-	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
-	m.HandleFunc("POST /api/sites/{id}/protection/fix", a.wrap(true, a.fixProtection))
-	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
-	m.HandleFunc("POST /api/sites/{id}/recovery/waive", a.wrap(true, a.waiveSiteRecovery))
-	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
-	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
-	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
-	m.HandleFunc("GET /api/certificates", a.wrap(true, a.listCertificates))
-	m.HandleFunc("POST /api/certificates", a.wrap(true, a.upload))
-	m.HandleFunc("PUT /api/certificates/{id}", a.wrap(true, a.upload))
-	m.HandleFunc("DELETE /api/certificates/{id}", a.wrap(true, a.deleteCertificate))
-	m.HandleFunc("GET /api/acme/directory", a.wrap(true, a.directoryTerms))
-	m.HandleFunc("GET /api/acme/accounts", a.wrap(true, a.listAccounts))
-	m.HandleFunc("POST /api/acme/accounts", a.wrap(true, a.registerAccount))
-	m.HandleFunc("POST /api/acme/certificates", a.wrap(true, a.issue))
-	m.HandleFunc("POST /api/certificates/{id}/renew", a.wrap(true, a.renewCertificate))
-	m.HandleFunc("PUT /api/certificates/{id}/renewal", a.wrap(true, a.updateCertificateRenewal))
-	m.HandleFunc("GET /api/acme/jobs", a.wrap(true, a.listJobs))
-	m.HandleFunc("POST /api/acme/jobs/{id}/retry", a.wrap(true, a.retryJob))
-	m.HandleFunc("GET /api/audit", a.wrap(true, a.listAudit))
-	savedSearchAPI(a, m)
-	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
-	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
-	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))
-	explainAPI(a, m)
-	m.HandleFunc("GET /api/endpoint-costs", a.wrap(true, a.endpointCosts))
-	addressAPI(a, m)
-	ruleAPI(a, m)
-	dnsAPI(a, m)
-	m.Handle("GET /", embeddedConsole())
+	for _, register := range routeRegistrars {
+		register(a, m)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -383,7 +301,9 @@ func (a *App) throttle(ctx context.Context, bucket string, limit int, window tim
 }
 func (a *App) authLimit(r *http.Request) error {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if e := a.throttle(r.Context(), "peer:"+hash(peer), 20, 10*time.Minute); e != nil {
+	// The peer bucket counts the per-client limit identity, so an IPv6
+	// peer cannot reset its sign-in budget by changing address within its /64.
+	if e := a.throttle(r.Context(), "peer:"+hash(clientLimitText(peer)), 20, 10*time.Minute); e != nil {
 		return e
 	}
 	return a.throttle(r.Context(), "global", 200, time.Minute)

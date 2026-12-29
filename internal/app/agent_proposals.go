@@ -265,6 +265,8 @@ func agentProposalAPI(a *App, m *http.ServeMux) {
 	}))
 }
 
+func init() { registerRoutes(agentProposalAPI) }
+
 const proposalColumns = `p.id,p.key_id,coalesce(k.name,''),p.status,p.method,p.path,p.operation,p.input,p.reason,p.simulation_params,p.simulation,p.diff,p.config_version,p.created_at,p.expires_at,p.decided_at,p.decided_by`
 
 func scanAgentProposal(row pgx.Row) (agentProposal, error) {

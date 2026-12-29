@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-checklist-release",
+      "reason": "Markdown checklist is read by the line-statement pack rule 600140 and the PATCH request is refused by the default method rule 911100 (#251)."
+    },
+    {
+      "id": "ben-list-shopping",
+      "reason": "Shopping list with CRLF line ends is read by the line-statement pack rule 600140 (#251)."
+    },
+    {
+      "id": "ben-list-numbered",
+      "reason": "Numbered steps are read by the line-statement pack rule 600140 and the SQL statement rule 942360 (#251)."
+    },
+    {
+      "id": "ben-list-star",
+      "reason": "Star-marker list is read by the line-statement pack rule 600140 (#251)."
+    },
+    {
+      "id": "ben-list-apostrophe",
+      "reason": "Checklist with apostrophes is read by the line-statement pack rule 600140 and the SQL statement rule 942360 (#251)."
+    },
+    {
+      "id": "ben-list-international",
+      "reason": "Mixed German and English checklist is read by the line-statement pack rule 600140 (#251)."
+    },
+    {
+      "id": "ben-search-no-exclusion",
+      "reason": "Boolean search `(red OR blue) AND \"running shoes\"` is read as SQL by 942100 (#251)."
+    }
+  ]
+}

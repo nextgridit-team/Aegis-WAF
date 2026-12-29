@@ -22,6 +22,7 @@ const pages = [
   "cloudflare",
   "ai",
   "proposals",
+  "suggestions",
   "rule-feeds",
   "signature-sets",
   "live-map",
@@ -47,12 +48,13 @@ const labels: Record<string, string> = {
   system: "System",
   ai: "Agent access",
   proposals: "Proposals",
+  suggestions: "Suggestions",
   dashboard: "Dashboard",
   certificates: "Certificates",
   applications: "Applications",
   "application-access": "Application access",
   authorities: "Certificate authorities",
-  activity: "Activity",
+  activity: "Audit & requests",
   rules: "Rules",
   traffic: "Traffic",
   account: "Account",
@@ -73,7 +75,8 @@ export function parseRoute(hash: string): AppRoute {
     return { page: "policy-editor", policyID: Number(policy[1]), query, raw };
   if (path === "policies/new" || path === "policies/new/edit")
     return { page: "policy-editor", policyID: null, query, raw };
-  const application = /^applications\/(\d+)$/.exec(path);
+  // Addressed view tabs: applications/<id>/<tab> and alerts/<tab> (#468).
+  const application = /^applications\/(\d+)(?:\/[a-z-]+)?$/.exec(path);
   if (application)
     return {
       page: "applications",
@@ -81,6 +84,7 @@ export function parseRoute(hash: string): AppRoute {
       query,
       raw,
     };
+  if (/^alerts\/[a-z]+$/.test(path)) return { page: "alerts", query, raw };
   const page = aliases[path] || (pages.includes(path) ? path : "dashboard");
   return { page, query, raw: raw || "dashboard" };
 }

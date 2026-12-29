@@ -1,4 +1,8 @@
+import { actorLabel, type AgentKeyName } from "./actor-name";
 import { mountPolicyForm } from "./policy-sections/form";
+import { pageHeader } from "./page-header";
+import { chooseDialog, confirmDialog } from "./confirm-dialog";
+import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
@@ -58,6 +62,33 @@ export type {
 // An access row inspected with the detection pack records the derived set
 // identifier <set>+pack:<digest>; compare the stored curated set id behind it.
 const storedSetID = (id: string) => id.split("+pack:")[0];
+const applicationCount = (applications: { site_id: number }[]) =>
+  new Set(applications.map((assignment) => assignment.site_id)).size;
+const applicationCountText = (count: number) =>
+  `${count} application${count === 1 ? "" : "s"}`;
+const applicationImpactText = (count: number) =>
+  count === 0
+    ? "Affects 0 applications"
+    : `Shared by ${applicationCountText(count)}`;
+// Compare scoped exceptions by their typed scope fields so a reordered key or
+// a normalized empty field still reads as the same exception on save.
+function scopedExceptionFingerprint(list: unknown): string {
+  if (!Array.isArray(list)) return "[]";
+  return JSON.stringify(
+    list.map((entry: unknown) => {
+      const value =
+        entry && typeof entry === "object"
+          ? (entry as Record<string, unknown>)
+          : {};
+      return [
+        value.rule_ids ?? [],
+        value.path_prefix ?? "",
+        value.parameters ?? [],
+        value.client_cidrs ?? [],
+      ];
+    }),
+  );
+}
 
 type RuleSetExclusionDrop = {
   rule_id: number;
@@ -129,7 +160,6 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  heading: (t: string, p: string, b?: string) => string;
   table: (h: string[], r: string[][], label: string) => string;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void | Promise<void>;
@@ -138,6 +168,7 @@ type C = {
   refresh: () => Promise<void>;
   notice: (m: string, e?: boolean) => void;
   canManage: () => boolean;
+  handleError: (error: unknown) => Promise<void>;
 };
 export type PolicyEditorState = {
   assignmentFocus: boolean;
@@ -266,8 +297,8 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
     const inactive =
       w.comparison === "inactive"
         ? w.comparison_reason === "pending_revision_inspects_nothing"
-          ? " The comparison is inactive: the newer set inspects no managed signatures."
-          : " The comparison is inactive: the current policy inspects no managed signatures."
+          ? " The comparison is inactive: the newer set inspects no detection rules."
+          : " The comparison is inactive: the current policy inspects no detection rules."
         : "";
     const dropped =
       latest.dropped > 0
@@ -295,14 +326,33 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
+  // The policy id whose history the current #policies?history=<id> address asked
+  // for; cleared when the dialog closes so the same link can be followed again.
+  let openedHistory = 0;
   const tempBlocks = makeTemporaryBlocks(c);
   const emergencyRules = makeEmergencyRules(c);
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
+    const requestedHistory = Number(
+      new URLSearchParams(location.hash.split("?")[1]).get("history"),
+    );
+    if (!requestedHistory) openedHistory = 0;
+    const result = await loadArray("Protection policies", () =>
+      api<Policy[]>("/policies"),
+    );
+    const tempSection = await tempBlocks.renderSection();
+    const emergencySection = await emergencyRules.renderSection();
+    // Capture after every fetch: edits typed while a response was in flight
+    // are still in the DOM here, and no await sits between this capture and
+    // the swap.
     captureRuleSetWatchDrafts();
-    policies = await api<Policy[]>("/policies");
-    settleRuleSetWatchDrafts(policies);
+    policies = result.ok ? result.value : [];
+    if (result.ok) settleRuleSetWatchDrafts(policies);
+    if (requestedHistory && requestedHistory !== openedHistory) {
+      openedHistory = requestedHistory;
+      void history(requestedHistory).catch(c.handleError);
+    }
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -360,33 +410,44 @@ export function makePoliciesPage(c: C) {
         return `<div class="notice rule-set-rollback-notice" role="status" data-rule-set-rollback-notice="${p.id}"><div><strong>${esc(p.spec.name)} · switched from ${esc(r.from_version)} to ${esc(r.to_version)}</strong><p>Return to the previous set and settings in one step.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="rollback-rule-set" data-id="${p.id}">Return to ${esc(r.from_version)}</button></div></div></div>`;
       })
       .join("");
+    const policiesSection = result.ok
+      ? drawSection(
+          "Protection policies",
+          policies,
+          () =>
+            policies.length
+              ? c.table(
+                  ["Policy", "Mode", "Groups / rules", "Applications", ""],
+                  policies.map((p) => [
+                    `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
+                    modeBadge(p.spec.mode),
+                    `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                    `<span>${p.applications.length} assigned</span>`,
+                    `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
+                  ]),
+                  "Protection policies",
+                )
+              : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>',
+          "section",
+        )
+      : sectionFailure(result.kind, "Protection policies", "section");
     return (
-      c.heading(
-        "Policies",
-        "Reusable protection, rule groups and source-based application assignments.",
-        btn("new-policy", "Create policy"),
-      ) +
+      pageHeader({
+        title: "Policies",
+        description:
+          "Reusable protection, rule groups and source-based application assignments.",
+        primary:
+          '<button type="button" class="primary" data-action="new-policy">Create policy</button>',
+      }) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
       clientRiskNotices +
       ruleSetNotices +
       rollbackNotices +
       watchNotices +
-      (policies.length
-        ? c.table(
-            ["Policy", "Mode", "Groups / rules", "Applications", ""],
-            policies.map((p) => [
-              `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
-              modeBadge(p.spec.mode),
-              `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
-              `<span>${p.applications.length} assigned</span>`,
-              `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
-            ]),
-            "Protection policies",
-          )
-        : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
-      (await tempBlocks.renderSection()) +
-      (await emergencyRules.renderSection())
+      policiesSection +
+      `<section class="section"><h2>Who gets which policy</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and the bypass list remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
+      tempSection +
+      emergencySection
     );
   }
   function exceptionDraftError(p: Policy | undefined, draft: ExceptionDraft) {
@@ -412,12 +473,12 @@ export function makePoliciesPage(c: C) {
     policies = await api<Policy[]>("/policies");
     const p = policies.find((p) => p.id === id);
     if (id !== undefined && !p)
-      throw new Error(
+      throw new UserError(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
     if (exceptionDraft) {
       const problem = exceptionDraftError(p, exceptionDraft);
-      if (problem) throw new Error(problem);
+      if (problem) throw new UserError(problem);
     }
     const [
       localRules,
@@ -489,10 +550,12 @@ export function makePoliciesPage(c: C) {
       ];
     }
     view.innerHTML =
-      c.heading(
-        p ? "Edit policy" : "Create policy",
-        p ? `${p.spec.name} · version ${p.revision}` : "New protection policy",
-      ) +
+      pageHeader({
+        title: p ? "Edit policy" : "Create policy",
+        description: p
+          ? `${p.spec.name} · version ${p.revision}`
+          : "New protection policy",
+      }) +
       '<div id="route-message" aria-live="polite"></div>' +
       '<form id="policy-form"></form>';
     const form = document.getElementById("policy-form") as HTMLFormElement | null;
@@ -523,8 +586,43 @@ export function makePoliciesPage(c: C) {
         managed: managedRecord,
         request,
       } = mounted.read(f);
-      const policyMode = String(nextSpec.mode);
+      const policyModeBefore = String(nextSpec.mode);
       const managedSignatures = managedRecord as unknown as ManagedSignatures;
+      const assignments = Array.isArray(request.applications)
+        ? (request.applications as { site_id: number }[])
+        : [];
+      const scopedExceptions = managedSignatures.scoped_exclusions || [];
+      let policyMode = policyModeBefore;
+      let observeFirst = false;
+      if (
+        policyMode === "block" &&
+        managedSignatures.mode === "block" &&
+        scopedExceptionFingerprint(scopedExceptions) !==
+          scopedExceptionFingerprint(p?.spec.managed_signatures?.scoped_exclusions)
+      ) {
+        const affected = applicationImpactText(
+          applicationCount(assignments),
+        ).toLowerCase();
+        const choice = await chooseDialog({
+          title: "Save with Observe first?",
+          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and ${affected}. The scoped-exception change takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block once the change is verified.</p>`,
+          choices: [
+            { value: "block", label: "Save in Block mode" },
+            {
+              value: "observe",
+              label: "Save in Observe mode",
+              tone: "primary",
+            },
+          ],
+          initialFocus: 1,
+        });
+        if (!choice) return;
+        if (choice === "observe") {
+          nextSpec.mode = "observe";
+          policyMode = "observe";
+          observeFirst = true;
+        }
+      }
       // A new distinct managed-signature configuration compiles an engine
       // per replica under a memory budget: warn before save, and name the
       // nearest reusable one. Over-budget is guidance, not a save gate.
@@ -542,19 +640,18 @@ export function makePoliciesPage(c: C) {
           const nearest = check.nearest_policy
             ? ` The nearest reusable configuration is policy "${check.nearest_policy}", differing only by ${check.differing_fields.join(", ")}.`
             : "";
-          if (check.blocked) {
-            if (
-              !confirm(
-                `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.${nearest} Save anyway?`,
-              )
-            )
-              return;
-          } else if (
-            !confirm(
-              `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.${nearest} Save anyway?`,
-            )
-          )
-            return;
+          const summary = check.blocked
+            ? `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.`
+            : `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.`;
+          const confirmed = await confirmDialog({
+            title: check.blocked
+              ? "Save over the engine memory budget"
+              : "Save a new signature configuration",
+            body: `<p>${esc(summary)}${nearest ? ` ${esc(nearest.trim())}` : ""}</p>`,
+            action: "Save anyway",
+            tone: "primary",
+          });
+          if (!confirmed) return;
         }
       }
       await api(`/policies${p ? `/${p.id}` : ""}`, p ? "PUT" : "POST", {
@@ -565,30 +662,47 @@ export function makePoliciesPage(c: C) {
         applications: request.applications,
       });
       await c.closeEditor();
-      c.notice("Policy saved. Assigned applications update automatically.");
+      c.notice(
+        observeFirst
+          ? "Policy saved in Observe mode. Switch to Block once the change is verified."
+          : "Policy saved. Assigned applications update automatically.",
+      );
     });
   }
   async function history(id: number) {
     const p = policies.find((p) => p.id === id);
     if (!p) return;
-    const versions = await api<
-      { revision: number; spec: Spec; at: string; actor: string }[]
-    >(`/policies/${id}/history`);
+    const [versions, keysResult] = await Promise.all([
+      api<{ revision: number; spec: Spec; at: string; actor: string }[]>(
+        `/policies/${id}/history`,
+      ),
+      loadArray<AgentKeyName>("Agent API keys", () =>
+        api<AgentKeyName[]>("/agent-keys"),
+      ),
+    ]);
+    const keys = keysResult.ok ? keysResult.value : [];
     c.openEditor(
       `${p.spec.name} · history`,
-      c.table(
-        ["Version", "Mode", "Saved", ""],
-        versions.map((v) => [
-          String(v.revision),
-          modeBadge(v.spec.mode),
-          esc(new Date(v.at).toLocaleString()),
-          v.revision === p.revision
-            ? "Current"
-            : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`,
-        ]),
-        "Policy versions",
-      ) +
+      `<div class="table-wrap" tabindex="0" role="region" aria-label="Policy versions"><table class="policy-history-table"><thead><tr><th scope="col">Version</th><th scope="col">Saved</th><th scope="col">Changed by</th><th scope="col"></th></tr></thead><tbody>${versions
+        .map(
+          (v) =>
+            `<tr><td><strong>${esc(v.revision)}</strong> ${modeBadge(v.spec.mode)}</td><td>${esc(new Date(v.at).toLocaleString())}</td><td>${actorLabel(v.actor, keys)}</td><td>${
+              v.revision === p.revision
+                ? "Current"
+                : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`
+            }</td></tr>`,
+        )
+        .join("")}</tbody></table></div>` +
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
+    );
+    document.getElementById("editor")?.addEventListener(
+      "close",
+      () => {
+        openedHistory = 0;
+        if (location.hash.includes("history="))
+          window.history.replaceState(null, "", "#policies");
+      },
+      { once: true },
     );
   }
   async function reviewRuleSetSwitch(id: number) {
@@ -698,11 +812,18 @@ export function makePoliciesPage(c: C) {
       case "rollback-rule-set": {
         const rollback = p?.rule_set_rollback;
         if (!p || !rollback) return true;
-        if (
-          confirm(
-            `Return this policy to ${rollback.from_version} with its previous set and settings?`,
-          )
-        ) {
+        const choice = await chooseDialog({
+          title: `Return to ${rollback.from_version}`,
+          body: `<p>Return <strong>${esc(p.spec.name)}</strong> to ${esc(rollback.from_version)} with its previous set and settings?</p>`,
+          choices: [
+            {
+              value: "return",
+              label: `Return to ${rollback.from_version}`,
+              tone: "primary",
+            },
+          ],
+        });
+        if (choice === "return") {
           await api(`/policies/${id}/rule-set/rollback`, "POST", {
             revision: p.revision,
           });
@@ -743,34 +864,46 @@ export function makePoliciesPage(c: C) {
         c.notice("Trap-path and canary-trip weights kept off for this policy.");
         return true;
       }
-      case "rollback-policy":
-        if (
-          p &&
-          confirm("Restore this policy version for its current applications?")
-        ) {
+      case "rollback-policy": {
+        if (!p) return true;
+        const target = Number(button.dataset.version);
+        const affected = applicationImpactText(
+          applicationCount(p.applications),
+        );
+        const choice = await chooseDialog({
+          title: `Restore version ${target}`,
+          body: `<p>Restore <strong>${esc(p.spec.name)}</strong> to this version? Protection and rule snapshots change for its current applications; assignments stay as they are.</p><p class="muted">${affected}.</p>`,
+          choices: [
+            { value: "restore", label: "Restore version", tone: "primary" },
+          ],
+        });
+        if (choice === "restore") {
           await api(`/policies/${id}/rollback`, "POST", {
             revision: p.revision,
-            target_revision: Number(button.dataset.version),
+            target_revision: target,
           });
-          c.closeEditor();
+          await c.closeEditor();
           await c.refresh();
           c.notice(
             "Policy version restored. Current application assignments were retained.",
           );
         }
         return true;
-      case "delete-policy":
-        if (
-          p &&
-          confirm(
-            "Delete this policy and its assignments? Applications without policies return to local protection settings.",
-          )
-        ) {
+      }
+      case "delete-policy": {
+        if (!p) return true;
+        const confirmed = await confirmDialog({
+          title: "Delete policy",
+          body: `<p>Delete <strong>${esc(p.spec.name)}</strong>? Applications without a policy return to local protection settings.</p>`,
+          action: "Delete policy",
+        });
+        if (confirmed) {
           await api(`/policies/${id}`, "DELETE", { revision: p.revision });
           await c.refresh();
           c.notice("Policy removed.");
         }
         return true;
+      }
       default:
         return false;
     }
@@ -801,13 +934,13 @@ export function makePoliciesPage(c: C) {
     policies = await api<Policy[]>("/policies");
     const p = id === undefined ? undefined : policies.find((p) => p.id === id);
     if (id !== undefined && !p)
-      throw new Error(
+      throw new UserError(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
     const draft = state.exceptionDraft as ExceptionDraft | undefined;
     if (draft) {
       const problem = exceptionDraftError(p, draft);
-      if (problem) throw new Error(problem);
+      if (problem) throw new UserError(problem);
     }
     c.navigate(
       id === undefined ? "policies/new" : `policies/${id}/edit`,

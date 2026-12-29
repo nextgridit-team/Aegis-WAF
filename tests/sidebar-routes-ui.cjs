@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "sidebar-routes"} */
 /* Sidebar route fixture: production bundle, stubbed API.
    The sidebar is grouped by task from the design document: nine group
    entries, related pages as tabs inside their group, every current address
@@ -94,9 +95,12 @@ const fixtures = {
   "/api/rules": [],
   "/api/rule-catalog": [],
   "/api/policy-capacity": {
-    limit: 8,
+    memory_budget: 536870912,
+    estimated_bytes: 0,
     distinct: 0,
-    remaining: 8,
+    engines: 0,
+    evictions: 0,
+    recompiles: 0,
     community_rules: {
       limit: 2000,
       stored: 0,
@@ -165,7 +169,7 @@ const groups = [
     label: "Investigate",
     pages: [
       ["traffic", "Traffic"],
-      ["activity", "Activity"],
+      ["activity", "Audit & requests"],
     ],
   },
   {
@@ -191,7 +195,13 @@ const groups = [
       ["authorities", "Certificate authorities"],
     ],
   },
-  { label: "Alerts", pages: [["alerts", "Alerts"]] },
+  {
+    label: "Alerts",
+    pages: [
+      ["alerts", "Alerts"],
+      ["suggestions", "Suggestions"],
+    ],
+  },
   { label: "System", pages: [["system", "System"]] },
   { label: "Account", pages: [["account", "Account"]] },
 ];
@@ -294,6 +304,11 @@ const groupCurrentValue = (group, id) =>
       await page
         .getByRole("heading", { name: firstLabel, exact: true })
         .waitFor();
+      await page.waitForFunction(
+        () =>
+          !document.querySelector("#view .loading") &&
+          document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+      );
       for (const [id, label] of group.pages) {
         if (id !== firstId) {
           await groupTabs()
@@ -302,6 +317,11 @@ const groupCurrentValue = (group, id) =>
           await page
             .getByRole("heading", { name: label, exact: true })
             .waitFor();
+          await page.waitForFunction(
+            () =>
+              !document.querySelector("#view .loading") &&
+              document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+          );
         }
         assert.equal(
           await page.evaluate(() => location.hash),
@@ -388,8 +408,9 @@ const groupCurrentValue = (group, id) =>
       ["#ai", "Agent access"],
       ["#proposals", "Proposals"],
       ["#traffic", "Traffic"],
-      ["#activity", "Activity"],
+      ["#activity", "Audit & requests"],
       ["#alerts", "Alerts"],
+      ["#suggestions", "Suggestions"],
       ["#system", "System"],
       ["#account", "Account"],
     ];

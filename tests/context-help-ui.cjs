@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "help"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
@@ -60,9 +61,12 @@ const topics = require("../web/src/help-topics.json");
         ];
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 536870912,
+          estimated_bytes: 314572800,
           distinct: 1,
-          remaining: 7,
+          engines: 1,
+          evictions: 2,
+          recompiles: 1,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -98,6 +102,19 @@ const topics = require("../web/src/help-topics.json");
       await page.evaluate(() => location.hash),
       "#policies/new",
       "policy editor opens as a route",
+    );
+    const capacityCaption = await form
+      .locator("[data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
     );
     const initial = await form.evaluate((f) => [...new FormData(f)]);
     const button = form.locator("[data-help-topic=policy]").first();
@@ -317,11 +334,27 @@ const topics = require("../web/src/help-topics.json");
     );
     await upload.getByRole("button", { name: "Cancel", exact: true }).click();
     // The renamed Application captions keep the proxy-host help trigger.
+    // The fixture changes outside the app: a fresh page load starts an empty
+    // shared read store, so the next navigation reads the new response.
     showSite = true;
+    await page.reload();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .waitFor();
     await page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Investigate", exact: true })
       .click();
+    // Clicking the tab of the page that is already open repeats the same
+    // address, which makes the shell refresh and clear the view again. Move
+    // through the neighbouring tab so the Traffic page renders once.
+    await page
+      .locator("nav.group-tabs")
+      .getByRole("link", { name: "Audit & requests", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Audit & requests", exact: true })
+      .waitFor();
     await page
       .locator("nav.group-tabs")
       .getByRole("link", { name: "Traffic", exact: true })
@@ -333,6 +366,7 @@ const topics = require("../web/src/help-topics.json");
       name: "Application",
       exact: true,
     });
+    await applicationHeader.waitFor();
     assert.equal(await applicationHeader.count(), 1);
     assert.equal(
       await applicationHeader.locator('[data-help-topic="proxy-host"]').count(),

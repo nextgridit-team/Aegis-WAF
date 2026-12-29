@@ -1,4 +1,7 @@
-import { esc, heading, field, check, table, dateTime } from "./ui";
+import type { ReadOptions } from "./data-store";
+import { esc, field, check, table, dateTime } from "./ui";
+import { pageHeader, viewTabs, type ViewTab } from "./page-header";
+import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
   id: number;
   name: string;
@@ -73,7 +76,12 @@ type AlertSetup = {
   }[];
 };
 type Context = {
-  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  api: <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   notice: (message: string, error?: boolean) => void;
   handleError: (error: unknown) => Promise<void>;
   openEditor: (title: string, html: string) => void;
@@ -103,25 +111,68 @@ const kinds: Record<string, string> = {
   canary_trip: "Harvested canary credential",
   storage_pressure: "Database storage pressure",
   storage_growth: "Database growth forecast",
+  suggestion_opened: "New attack-stopping suggestion",
   emergency_rule_expiring: "Emergency rule expiring",
 };
+const views = [
+  { key: "inbox", label: "Inbox" },
+  { key: "rules", label: "Trigger rules" },
+  { key: "destinations", label: "Destinations" },
+];
+const viewFromAddress = () => {
+  const part = location.hash.replace(/^#/, "").split("?")[0].split("/")[1] || "";
+  return views.some((view) => view.key === part) ? part : "inbox";
+};
 export function makeAlertsPage(c: Context) {
-  let serial = 0,
-    tab = "inbox";
-  async function render(view: HTMLElement) {
+  let serial = 0;
+  async function render(view: HTMLElement, options: ReadOptions = {}) {
     const stamp = ++serial;
-    const [channels, rules, alerts, deliveries, sites, setup] = await Promise.all([
-      c.api<Channel[]>("/notification-channels"),
-      c.api<Rule[]>("/alert-rules"),
-      c.api<Alert[]>("/alerts"),
-      c.api<Delivery[]>("/alert-deliveries"),
-      c.api<{ id: number; name: string }[]>("/sites"),
-      c.api<AlertSetup>("/alert-setup"),
+    const tab = viewFromAddress();
+    const read = <T>(path: string) => c.api<T>(path, "GET", undefined, options);
+    const [
+      channelsResult,
+      rulesResult,
+      alertsResult,
+      deliveriesResult,
+      sitesResult,
+      setupResult,
+    ] = await Promise.all([
+      loadArray("Notification destinations", () =>
+        read<Channel[]>("/notification-channels"),
+      ),
+      loadArray("Trigger rules", () => read<Rule[]>("/alert-rules")),
+      loadArray("Alert inbox", () => read<Alert[]>("/alerts")),
+      loadArray("Delivery history", () =>
+        read<Delivery[]>("/alert-deliveries"),
+      ),
+      loadArray("Applications", () =>
+        read<{ id: number; name: string }[]>("/sites"),
+      ),
+      loadSection("Alert setup", () => read<AlertSetup>("/alert-setup")),
     ]);
     if (stamp !== serial || !view.isConnected) return;
+    const channels = channelsResult.ok ? channelsResult.value : [];
+    const rules = rulesResult.ok ? rulesResult.value : [];
+    const alerts = alertsResult.ok ? alertsResult.value : [];
+    const deliveries = deliveriesResult.ok ? deliveriesResult.value : [];
+    const sites = sitesResult.ok ? sitesResult.value : [];
+    const setupValue = setupResult.ok ? setupResult.value : null;
+    const setupValid = Boolean(
+      setupValue &&
+        typeof setupValue === "object" &&
+        setupValue.default_rule &&
+        typeof setupValue.default_rule === "object",
+    );
+    const setup = setupValid ? setupValue : null;
+    const setupFailure = setupResult.ok
+      ? setupValid
+        ? null
+        : "internal"
+      : setupResult.kind;
     const siteName = (id: number) =>
       id
-        ? sites.find((s) => s.id === id)?.name || `Removed application #${id}`
+        ? sites.find((s) => s.id === id)?.name ||
+          (sitesResult.ok ? `Removed application #${id}` : `Application #${id}`)
         : "All applications";
     const buttons = (kind: string, id: number) =>
       `<button class="secondary compact" data-alert-edit="${kind}" data-id="${id}">Edit</button> <button class="danger compact" data-alert-delete="${kind}" data-id="${id}">Delete</button>`;
@@ -150,7 +201,7 @@ export function makeAlertsPage(c: Context) {
       const noDestination = undelivered.length
         ? `<div class="notice warning" role="status" data-alert-no-destination><div><strong>No destination is set</strong><p>${undelivered.length === 1 ? `“${esc(undelivered[0].name)}” has` : `${undelivered.length} enabled rules have`} no destination. Alerts appear in this inbox only and nobody is notified until you select a destination on the rule.</p></div></div>`
         : "";
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Trigger rules</h2><button class="primary" data-alert-new="rule">Add alert rule</button></div>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
+      content = `<section class="dashboard-panel"><h2>Trigger rules</h2>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
         [
           "Name",
           "Trigger",
@@ -178,7 +229,7 @@ export function makeAlertsPage(c: Context) {
       )}</section>`;
     }
     if (tab === "destinations")
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Notification destinations</h2><button class="primary" data-alert-new="channel">Add destination</button></div>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
+      content = `<section class="dashboard-panel"><h2>Notification destinations</h2>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
         ["Name", "Provider", "Status", "Actions"],
         channels.map((ch) => [
           esc(ch.name),
@@ -201,32 +252,55 @@ export function makeAlertsPage(c: Context) {
         ]),
         "Notification deliveries",
       )}</section>`;
-    const offer = setup.default_rule_offer
-      ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
-      : "";
-    const certificateOffer = setup.certificate_rules_offer
+    const offer = setup
+      ? setup.default_rule_offer
+        ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
+        : ""
+      : sectionFailure(setupFailure ?? "internal", "Alert setup", "section");
+    if (tab === "inbox" && !alertsResult.ok)
+      content = sectionFailure(alertsResult.kind, "Alert inbox");
+    if (tab === "rules" && !rulesResult.ok)
+      content = sectionFailure(rulesResult.kind, "Trigger rules");
+    if (
+      tab === "destinations" &&
+      (!channelsResult.ok || !deliveriesResult.ok)
+    ) {
+      const split =
+        '<section class="dashboard-panel"><h2>Delivery history</h2>';
+      const at = content.indexOf(split);
+      content =
+        (channelsResult.ok
+          ? content.slice(0, at)
+          : sectionFailure(channelsResult.kind, "Notification destinations")) +
+        (deliveriesResult.ok
+          ? content.slice(at)
+          : sectionFailure(deliveriesResult.kind, "Delivery history"));
+    }
+    const certificateOffer = setup && setup.certificate_rules_offer
       ? `<div class="notice warning" role="status" data-alert-certificate-offer><div><strong>Certificate alert rules are available</strong><p>Add a rule for certificates close to expiry and one for failed renewals. The expiry rule follows each certificate’s renewal schedule. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-certificate-create>Create certificate rules</button><button type="button" class="secondary compact" data-alert-certificate-dismiss>Dismiss</button></div></div></div>`
       : "";
+    const unread = alerts.filter((a) => !a.acknowledged_at).length;
+    const tabs: ViewTab[] = views.map((view) => ({
+      href: view.key === "inbox" ? "#alerts" : `#alerts/${view.key}`,
+      label: view.key === "inbox" ? `${view.label} · ${unread} need review` : view.label,
+      current: view.key === tab,
+    }));
+    const primary =
+      tab === "rules"
+        ? '<button type="button" class="primary" data-alert-new="rule">Add alert rule</button>'
+        : tab === "destinations"
+          ? '<button type="button" class="primary" data-alert-new="channel">Add destination</button>'
+          : "";
     view.innerHTML =
-      heading(
-        "Alerts",
-        "Send actionable notifications to your tools, your team or your own AI agent.",
-      ) +
-      `<div class="tab-bar" role="group" aria-label="Alert views">${[
-        [
-          "inbox",
-          `Inbox · ${alerts.filter((a) => !a.acknowledged_at).length} need review`,
-        ],
-        ["rules", "Trigger rules"],
-        ["destinations", "Destinations"],
-      ]
-        .map(
-          ([key, label]) =>
-            `<button class="${tab === key ? "primary" : "secondary"}" data-alert-tab="${key}" aria-pressed="${tab === key}">${esc(label)}</button>`,
-        )
-        .join(
-          "",
-        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
+      pageHeader({
+        title: "Alerts",
+        description:
+          "Send actionable notifications to your tools, your team or your own AI agent.",
+        primary,
+        refresh: true,
+      }) +
+      viewTabs("Alert views", tabs) +
+      `${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;
@@ -238,15 +312,6 @@ export function makeAlertsPage(c: Context) {
         button.disabled = false;
       }
     };
-    view.querySelectorAll<HTMLButtonElement>("[data-alert-tab]").forEach(
-      (b) =>
-        (b.onclick = run(async () => {
-          tab = b.dataset.alertTab!;
-          await render(view);
-        })),
-    );
-    view.querySelector<HTMLButtonElement>("[data-alert-refresh]")!.onclick =
-      run(() => render(view));
     view.querySelectorAll<HTMLButtonElement>("[data-alert-ack]").forEach(
       (b) =>
         (b.onclick = run(async () => {
@@ -353,7 +418,7 @@ export function makeAlertsPage(c: Context) {
       c.formHandler("alert-channel-form", async (f) => {
         const url = String(f.get("url") || "").trim();
         if (!url && (String(f.get("secret") || "") || f.has("allow_private")))
-          throw new Error(
+          throw new UserError(
             "Supply the destination URL when replacing its settings.",
           );
         await c.api(

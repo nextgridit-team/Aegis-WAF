@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-json-markup-feed",
+      "reason": "Joined element text contains `uptime` and `latency`, and 932235 reads `uptime` as a command (#738)."
+    }
+  ]
+}

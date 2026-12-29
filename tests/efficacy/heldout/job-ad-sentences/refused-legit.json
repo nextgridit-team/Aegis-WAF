@@ -1,0 +1,401 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-job-ad-words-049-form",
+      "reason": "Known false alarm (#767): the everyday word `make` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-049-query",
+      "reason": "Known false alarm (#767): the everyday word `make` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-049-json",
+      "reason": "Known false alarm (#767): the everyday word `make` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-050-form",
+      "reason": "Known false alarm (#767): the everyday word `split` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-050-query",
+      "reason": "Known false alarm (#767): the everyday word `split` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-050-json",
+      "reason": "Known false alarm (#767): the everyday word `split` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-055-form",
+      "reason": "Known false alarm (#767): the everyday word `mail` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-055-query",
+      "reason": "Known false alarm (#767): the everyday word `mail` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-055-json",
+      "reason": "Known false alarm (#767): the everyday word `mail` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-057-form",
+      "reason": "Known false alarm (#767): the everyday word `screen` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-057-query",
+      "reason": "Known false alarm (#767): the everyday word `screen` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-057-json",
+      "reason": "Known false alarm (#767): the everyday word `screen` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-058-form",
+      "reason": "Known false alarm (#767): the everyday word `patch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-058-query",
+      "reason": "Known false alarm (#767): the everyday word `patch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-058-json",
+      "reason": "Known false alarm (#767): the everyday word `patch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-061-form",
+      "reason": "Known false alarm (#767): the everyday word `nice` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-061-query",
+      "reason": "Known false alarm (#767): the everyday word `nice` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-061-json",
+      "reason": "Known false alarm (#767): the everyday word `nice` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-062-form",
+      "reason": "Known false alarm (#767): the everyday word `post` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-062-query",
+      "reason": "Known false alarm (#767): the everyday word `post` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-062-json",
+      "reason": "Known false alarm (#767): the everyday word `post` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-063-form",
+      "reason": "Known false alarm (#767): the everyday word `service` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-063-query",
+      "reason": "Known false alarm (#767): the everyday word `service` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-063-json",
+      "reason": "Known false alarm (#767): the everyday word `service` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-064-form",
+      "reason": "Known false alarm (#767): the everyday word `script` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-064-query",
+      "reason": "Known false alarm (#767): the everyday word `script` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-064-json",
+      "reason": "Known false alarm (#767): the everyday word `script` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-066-form",
+      "reason": "Known false alarm (#767): the everyday word `repeat` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-066-query",
+      "reason": "Known false alarm (#767): the everyday word `repeat` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-066-json",
+      "reason": "Known false alarm (#767): the everyday word `repeat` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-067-form",
+      "reason": "Known false alarm (#767): the everyday word `route` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-067-query",
+      "reason": "Known false alarm (#767): the everyday word `route` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-067-json",
+      "reason": "Known false alarm (#767): the everyday word `route` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-068-form",
+      "reason": "Known false alarm (#767): the everyday word `shred` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-068-query",
+      "reason": "Known false alarm (#767): the everyday word `shred` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-068-json",
+      "reason": "Known false alarm (#767): the everyday word `shred` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-069-form",
+      "reason": "Known false alarm (#767): the everyday word `sleep` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-069-query",
+      "reason": "Known false alarm (#767): the everyday word `sleep` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-069-json",
+      "reason": "Known false alarm (#767): the everyday word `sleep` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-070-form",
+      "reason": "Known false alarm (#767): the everyday word `genie` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-070-query",
+      "reason": "Known false alarm (#767): the everyday word `genie` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-070-json",
+      "reason": "Known false alarm (#767): the everyday word `genie` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-071-form",
+      "reason": "Known false alarm (#767): the everyday word `wall` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-071-query",
+      "reason": "Known false alarm (#767): the everyday word `wall` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-071-json",
+      "reason": "Known false alarm (#767): the everyday word `wall` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-072-form",
+      "reason": "Known false alarm (#767): the everyday word `task` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-072-query",
+      "reason": "Known false alarm (#767): the everyday word `task` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-072-json",
+      "reason": "Known false alarm (#767): the everyday word `task` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-073-form",
+      "reason": "Known false alarm (#767): the everyday word `view` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-073-query",
+      "reason": "Known false alarm (#767): the everyday word `view` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-073-json",
+      "reason": "Known false alarm (#767): the everyday word `view` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-074-form",
+      "reason": "Known false alarm (#767): the everyday word `yarn` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-074-query",
+      "reason": "Known false alarm (#767): the everyday word `yarn` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-074-json",
+      "reason": "Known false alarm (#767): the everyday word `yarn` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-075-form",
+      "reason": "Known false alarm (#767): the everyday word `knife` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-075-query",
+      "reason": "Known false alarm (#767): the everyday word `knife` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-075-json",
+      "reason": "Known false alarm (#767): the everyday word `knife` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-076-form",
+      "reason": "Known false alarm (#767): the everyday word `batch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-076-query",
+      "reason": "Known false alarm (#767): the everyday word `batch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-076-json",
+      "reason": "Known false alarm (#767): the everyday word `batch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-078-form",
+      "reason": "Known false alarm (#767): the everyday word `command` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-078-query",
+      "reason": "Known false alarm (#767): the everyday word `command` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-078-json",
+      "reason": "Known false alarm (#767): the everyday word `command` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-079-form",
+      "reason": "Known false alarm (#767): the everyday word `compress` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-079-query",
+      "reason": "Known false alarm (#767): the everyday word `compress` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-079-json",
+      "reason": "Known false alarm (#767): the everyday word `compress` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-080-form",
+      "reason": "Known false alarm (#767): the everyday word `crash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-080-query",
+      "reason": "Known false alarm (#767): the everyday word `crash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-080-json",
+      "reason": "Known false alarm (#767): the everyday word `crash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-081-form",
+      "reason": "Known false alarm (#767): the everyday word `dash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-081-query",
+      "reason": "Known false alarm (#767): the everyday word `dash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-081-json",
+      "reason": "Known false alarm (#767): the everyday word `dash` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-082-form",
+      "reason": "Known false alarm (#767): the everyday word `dialog` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-082-query",
+      "reason": "Known false alarm (#767): the everyday word `dialog` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-082-json",
+      "reason": "Known false alarm (#767): the everyday word `dialog` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-083-form",
+      "reason": "Known false alarm (#767): the everyday word `install` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-083-query",
+      "reason": "Known false alarm (#767): the everyday word `install` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-083-json",
+      "reason": "Known false alarm (#767): the everyday word `install` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-084-form",
+      "reason": "Known false alarm (#767): the everyday word `done` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-084-query",
+      "reason": "Known false alarm (#767): the everyday word `done` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-084-json",
+      "reason": "Known false alarm (#767): the everyday word `done` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-085-form",
+      "reason": "Known false alarm (#767): the everyday word `echo` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-085-query",
+      "reason": "Known false alarm (#767): the everyday word `echo` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-085-json",
+      "reason": "Known false alarm (#767): the everyday word `echo` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-086-form",
+      "reason": "Known false alarm (#767): the everyday word `java` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-086-query",
+      "reason": "Known false alarm (#767): the everyday word `java` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-086-json",
+      "reason": "Known false alarm (#767): the everyday word `java` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-087-form",
+      "reason": "Known false alarm (#767): the everyday word `expect` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-087-query",
+      "reason": "Known false alarm (#767): the everyday word `expect` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-087-json",
+      "reason": "Known false alarm (#767): the everyday word `expect` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-088-form",
+      "reason": "Known false alarm (#767): the everyday word `export` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-088-query",
+      "reason": "Known false alarm (#767): the everyday word `export` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-088-json",
+      "reason": "Known false alarm (#767): the everyday word `export` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-089-form",
+      "reason": "Known false alarm (#767): the everyday word `fetch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-089-query",
+      "reason": "Known false alarm (#767): the everyday word `fetch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-089-json",
+      "reason": "Known false alarm (#767): the everyday word `fetch` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-090-form",
+      "reason": "Known false alarm (#767): the everyday word `fish` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-090-query",
+      "reason": "Known false alarm (#767): the everyday word `fish` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    },
+    {
+      "id": "ben-job-ad-words-090-json",
+      "reason": "Known false alarm (#767): the everyday word `fish` behind a semicolon is not a read or print command, so the sentence check keeps the command rule's weight."
+    }
+  ]
+}

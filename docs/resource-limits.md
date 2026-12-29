@@ -41,8 +41,9 @@ where noted. Checked by the connection- and parser-level attacks in
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 
-WebSocket frames, binary gRPC and unsupported content types are not
-body-inspected ([protocol coverage](protocol-coverage.md)).
+Binary WebSocket messages, binary gRPC and unsupported content types are not
+body-inspected; client WebSocket text messages are inspected observe-only
+([protocol coverage](protocol-coverage.md)).
 
 ## Request and response inspection
 
@@ -55,7 +56,7 @@ is in [body inspection controls](body-inspection.md).
 | Request body argument limit | 1,000 values (1–10,000); rule 200005 bodies, 200004 query strings | policy `managed_signatures.argument_limit` |
 | Multipart body part limit | Policy argument limit: 1,000 parts by default, fields and file parts counted together; a streaming count past the limit is rejected with rule 200005 before the engine parses the body | policy `managed_signatures.argument_limit` |
 | Multipart pre-scan allocation | Bounded by the part limit: a sub-1 MiB body with 12,000 parts stays under 32 MiB per request (measured about 3 MiB in Block and 6 MiB in Observe); guard test `internal/app/multipart_limit_test.go` | fixed |
-| Literal-envelope batch bound | GraphQL string literals, upload names and decoded values are inspected in batches that each stay under the policy's argument limit; a pass needing more than sixteen batches records inspection `literal_limit` and rejects in Block. The largest documented batch (16 GraphQL documents, 4,096 literals) needs five batches under the default limit (measured in `BenchmarkGraphQLLiteralBatch` and `BenchmarkGraphQLUnwaivedLiteralBatch`); a GraphQL batch over the document cap has the literals of its parsing values inspected under the same bound, and so do the literals the `operations` field of a multipart GraphQL upload contributes (its query member's document literals and its variables member's text values, one JSON parse over each field value bounded by the request body limit) | batch size: policy `managed_signatures.argument_limit`; batch count: fixed |
+| Literal-envelope batch bound | GraphQL string literals, upload names and decoded values are inspected in batches that each stay under the policy's argument limit; a pass needing more than sixteen batches records inspection `literal_limit` and rejects in Block. The largest documented batch (16 GraphQL documents, 4,096 literals) needs five batches under the default limit (measured in `BenchmarkGraphQLLiteralBatch` and `BenchmarkGraphQLUnwaivedLiteralBatch`); a GraphQL batch over the document cap has the literals of its parsing values inspected under the same bound, and so do the literals the `operations` field of a multipart GraphQL upload contributes (its query members' document literals and its variables members' text values, every member the JSON writes, one JSON read over each field value bounded by the request body limit) | batch size: policy `managed_signatures.argument_limit`; batch count: fixed |
 | Oversized request action | Reject with 413 in Block; `process_partial` inspects the prefix and forwards the full body | policy `managed_signatures.body_limit_action` |
 | CRS paranoia level | 1 (range 1–4) | policy `managed_signatures.paranoia_level` |
 | Inbound / outbound anomaly threshold | 5 / 4 (range 1–100) | policy `managed_signatures.inbound_threshold`, `managed_signatures.outbound_threshold` |
@@ -103,7 +104,7 @@ is in [body inspection controls](body-inspection.md).
 | Per-client request rate / burst | policy default 20/s, burst 60 (site defaults 1,000/s, burst 2,000); range 1–100,000/s, burst up to 1,000,000 | policy or application protection settings (UI: Bot & flood protection) |
 | Application-wide request rate / burst | 1,000/s, burst 2,000; range 1–1,000,000/s, burst up to 2,000,000 | same |
 | Concurrent upstream requests (connection limits) | disabled by default; when enabled 100 per application / 10 per client (1–10,000, per client no more than the application cap) | policy `connection_limits` |
-| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000) | policy `websocket` (UI: WebSocket protection) |
+| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000); 10 full message checks/s per socket | policy `websocket` (UI: WebSocket protection) |
 | Maximum upstream request duration / idle time | 900 s (1–86,400) / 60 s (1–3,600) | policy `connection_limits` |
 | Trusted proxies, flood exemptions, bot exemptions | 32 / 128 / 128 CIDR entries | application protection settings |
 | Forwarded `X-Forwarded-For` parts parsed | 32 | fixed |
@@ -111,7 +112,9 @@ is in [body inspection controls](body-inspection.md).
 | Shared-backend rate state | 100,000 live buckets per namespace; lookup deadline 20–250 ms, default 100 ms; pool 32 connections | UI: System → Rate-limit state |
 | Bot challenge and clearance state | 10,000 live challenges, 100,000 clearances, 10,000 cached clearances per replica; 10 challenges per client-IP/application per minute, 20 media reads per challenge; 5-minute expiry, 5 attempts | policy `bot_challenge`; state caps fixed |
 | Verified-crawler lookups | 8,192 cache entries, 6 h TTL, 4 lookups/s, 3 s timeout | fixed |
-| Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
+| Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); one static-asset flag per application; 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
+
+The request limits count in one order, narrowest budget first: the client's own budgets (its address and a per-client endpoint override, charged together), then the fingerprint budget, then a site-wide endpoint override, then the application-wide budget. A request is counted against the application-wide limits only after the client's own limits allow it, and a budget the request never reached reports nothing. Observe counts exactly like Block. Both the local and the shared Redis/Dragonfly backend apply the same order in one atomic step.
 
 ## State tables
 

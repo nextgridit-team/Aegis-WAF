@@ -59,13 +59,16 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 
 ## Getting started
 
+> [!NOTE]
+> This page describes the newest build, `latest`, which has features that are not in v1.0.0. For the finished release, read [the v1.0.0 page](https://github.com/nextgridit-team/Aegis-WAF/blob/v1.0.0/README.md#quickstart).
+
 You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
 ```
 
-It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version (with `v1.0.0` on Docker, add `--local-only`). [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
 It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
 
@@ -216,7 +219,7 @@ No firewall catches everything. Keep your apps up to date and use strong passwor
 
 ## Where the project stands
 
-Aegis is young and under active development. The current versions are **release candidates** for version 1.0: ready to try, but expect changes.
+Aegis is young and under active development. Version 1.0 is **released** — `v1.0.0` is the finished release — but the newest build keeps changing: ready to try, but expect changes.
 
 - **For something you rely on**, [choose `stable` or a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
 - **Before you update**, [make a backup](docs/deployment.md#backups-and-recovery) and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases). Aegis never updates itself.

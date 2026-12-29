@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "status-colours"} */
 /* Status colours: one meaning on every page, over the production bundle with
    stubbed API fixtures. Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/status-colours-ui.cjs */
 const { chromium } = require("playwright");
@@ -248,7 +249,7 @@ const assert = require("node:assert/strict"),
       if (p === "/api/policies") json = policies;
       if (p === "/api/rules") json = rules;
       if (p === "/api/policy-capacity")
-        json = { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] };
+        json = { memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] };
       if (p === "/api/protection-settings") json = sites.map((s) => ({ site_id: s.id, settings: local }));
       if (p === "/api/application-declarations/1") json = { site_id: 1, revision: 0, declarations: [] };
       if (p === "/api/dashboard") {
@@ -420,7 +421,7 @@ const assert = require("node:assert/strict"),
     await checkContrast("dashboard", "light");
     await checkContrast("dashboard", "dark");
 
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
     for (const [id, exp] of Object.entries(expected)) {
       const badge = await rowBadge("#application-traffic", id);
@@ -429,6 +430,10 @@ const assert = require("node:assert/strict"),
       assert.equal(badge.color, dashboardBadges[id].color, `application and dashboard colour agree for ${exp.label}`);
       assert.equal(badge.background, dashboardBadges[id].background, `application and dashboard background agree for ${exp.label}`);
     }
+    await checkContrast("applications traffic", "light");
+    await checkContrast("applications traffic", "dark");
+
+    await go("applications/1/protection");
     const appMode = page.locator("#application-protection .status--mode").filter({ hasText: "Block" }).first();
     await appMode.waitFor();
     const appModeInfo = await modeInfo(appMode);
@@ -438,8 +443,12 @@ const assert = require("node:assert/strict"),
     assert.match(appModeInfo.cls, /status--neutral/);
     assert.equal(appModeInfo.icon, 1);
     assert.notEqual(appModeInfo.radius, dashboardBadges[201].radius, "mode chip is not the outcome pill");
-    await checkContrast("applications detail", "light");
-    await checkContrast("applications detail", "dark");
+    await checkContrast("applications protection", "light");
+    await checkContrast("applications protection", "dark");
+
+    await go("applications/1");
+    await checkContrast("applications connection", "light");
+    await checkContrast("applications connection", "dark");
 
     await go("policies");
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
@@ -499,6 +508,12 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
     const rulesTable = page.getByRole("region", { name: "Rules", exact: true });
     const ruleModes = rulesTable.locator("tbody tr td:nth-child(3) .status--mode");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[role="region"][aria-label="Rules"] tbody tr td:nth-child(3) .status--mode',
+        ).length === 2,
+    );
     assert.equal(await ruleModes.count(), 2, "rule Observe and Block statuses use the shared mode component");
     const ruleModeByKey = {};
     for (let index = 0; index < 2; index++) {
@@ -557,10 +572,16 @@ const assert = require("node:assert/strict"),
     await page.getByRole("region", { name: "Recent requests", exact: true }).waitFor();
     await checkContrast("dashboard", "light");
     await checkContrast("dashboard", "dark");
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
-    await checkContrast("applications detail", "light");
-    await checkContrast("applications detail", "dark");
+    await checkContrast("applications traffic", "light");
+    await checkContrast("applications traffic", "dark");
+    await go("applications/1/protection");
+    await checkContrast("applications protection", "light");
+    await checkContrast("applications protection", "dark");
+    await go("applications/1");
+    await checkContrast("applications connection", "light");
+    await checkContrast("applications connection", "dark");
     await go("policies");
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
     await checkContrast("policies", "light");

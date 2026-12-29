@@ -146,7 +146,13 @@ integer is judged on its exact JSON value: a spelling such as `1.0`, `1e2` or
 range is a `type` violation even when the schema names no format; when `format`
 is `int32` or `int64` the range is reported as a `format` violation, including
 for values beyond the float64 range, where the numeric bounds are still checked
-exactly first. Unknown formats are open per OpenAPI and impose no constraint.
+exactly first. `multipleOf` is evaluated on the exact decimal value there too,
+including a saturated exponent and a fractional value beyond the float64 range.
+A number whose float64 conversion is zero while its written value is not is
+judged on its exact decimal there as well, for the bounds, `multipleOf`,
+`enum`, `const` and `uniqueItems`; serialized `number` parameters and form
+values keep their exact text, so the same judgement applies to them.
+Unknown formats are open per OpenAPI and impose no constraint.
 
 ## Unsupported keywords and fail-closed behavior
 
@@ -171,16 +177,19 @@ stops validating that request. External references are never fetched.
   passes arrays as repeated keys and `explode: false` splits comma-separated
   values. Path and header parameters use `simple` (comma-separated arrays). A
   cookie array may repeat the cookie name, and every repeated value is
-  validated.
+  validated; repeated scalar query, cookie and header values are likewise all
+  validated on their own, so a later value cannot evade the schema.
 - Parameter values are parsed into the declared schema type (`integer`, `number`,
   `boolean`, `string`); a value that cannot be parsed is a `type` violation.
 - Request bodies validate `application/json` and `*+json` as JSON, and
   `application/x-www-form-urlencoded` as a flat form object. Duplicate JSON
   object keys are rejected as `invalid_json` with detail `duplicate key`, the
   way the managed-inspection decoder rejects them, because readers that keep
-  the first value or reject duplicates can see a different body. A declared XML,
-  multipart or other media type that matches a request is recorded as an anomaly
-  because its body schema cannot be validated.
+  the first value or reject duplicates can see a different body. Duplicate form
+  object keys are rejected as `invalid_form` with detail `duplicate key` unless
+  the key names a declared array property, whose repeated keys encode its
+  items. A declared XML, multipart or other media type that matches a request
+  is recorded as an anomaly because its body schema cannot be validated.
 
 ## Bounds
 

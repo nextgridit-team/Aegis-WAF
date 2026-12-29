@@ -17,8 +17,16 @@ const formatSpecifierRunRule = 600201
 // reads: runs of read conversions, a write conversion behind them, widths,
 // precisions, flags, positional indexes and length modifiers, argument-
 // supplied widths and precisions, the locale flags and conversion and
-// length characters of the wider C-family printf grammars, and a run that
-// reaches the rule percent-encoded and decodes to the spelling as written.
+// length characters of the wider C-family printf grammars, the
+// wide-character, historic-alias and counted-string conversion characters
+// of further C-family printf implementations — bare, behind a standard
+// length modifier, behind the further length modifiers those
+// implementations read — the C23 exact-width and fastest length spellings
+// with the further conversion letters the C-family runtimes read behind
+// them, the same spellings behind a positional index, a positional index with
+// no length modifier for the conversion characters whose positional
+// spelling the C-family runtimes read, and a run that reaches the rule
+// percent-encoded and decodes to the spelling as written.
 var formatSpecifierRunAttacks = []string{
 	"note: %n%n%n overflow",
 	"%x%x%x%x%x%x%n",
@@ -45,6 +53,93 @@ var formatSpecifierRunAttacks = []string{
 	"%1$5d%2$5d",
 	"%1$.3d%2$.2d",
 	"%I64d%I64d%n",
+	"%C%C%C",
+	"%S%S%S",
+	"%lC%lC",
+	"%.2S%.2D",
+	"%D%D%D",
+	"%O%O%O",
+	"%U%U%U",
+	"%253a%lC",
+	"%wS%wS",
+	"%wC%wC",
+	"%wZ%wZ",
+	"%Z%Z%Z",
+	"%hZ%hZ",
+	"%lZ%lZ",
+	"%w32d%w32d",
+	"%w8x%w8x",
+	"%w16d%w16d",
+	"%w64u%w64u",
+	"%wf32d%wf32d",
+	"%d%w32n",
+	"%w32n%w32n",
+	"%-w32d%-w32d",
+	"%*w16d%*w16d",
+	"%.2w64x%.2w64x",
+	"%1$C%1$C",
+	"%1$S%1$S",
+	"%1$m%1$m",
+	"%1$F%1$F",
+	"%1$b%1$b",
+	"%1$B%1$B",
+	"%1$d%2$C",
+	"%1$C%2$d",
+	"%1$5C%1$5C",
+	"%1$.2S%1$.2S",
+	"%1$'C%1$'C",
+	"%1$*2$C%1$*2$C",
+	"%251$C%251$C",
+	"%253a%251$C",
+	"%w32b%w32b",
+	"%w32B%w32B",
+	"%w8b%w8b",
+	"%w16b%w16b",
+	"%w64b%w64b",
+	"%wf8b%wf8b",
+	"%wf16B%wf16B",
+	"%wf32b%wf32b",
+	"%wf64B%wf64B",
+	"%w32b%w32d",
+	"%d%w64b",
+	"%-w32b%-w32b",
+	"%*w16b%*w16b",
+	"%.2w64b%.2w64b",
+	"%1$lb%2$lb",
+	"%1$qd%2$qd",
+	"%2$w32d%3$w32d",
+	"%1$wf32d%2$wf32d",
+	"%1$hhm%1$hhm",
+	"%1$lZ%2$lZ",
+	"%1$lb%2$w32d",
+	"%1$d%2$lb",
+	"%1$lb%2$d",
+	"%1$.3lb%2$.3lb",
+	"%1$5lb%2$5lb",
+	"%1$'lb%2$'lb",
+	"%1$*2$lb%1$*2$lb",
+	"%251$lb%252$lb",
+	"%1$w32b%1$w32b",
+	"%1$wf32b%2$wf32b",
+	"%1$w64b%d",
+	"%1$w64C%1$w64C",
+	"%1$w32S%2$w32S",
+	"%1$w8S%1$w8S",
+	"%1$w32m%1$w32m",
+	"%1$wf64C%2$wf64C",
+	"%1$wf8S%1$wf8S",
+	"%1$w64F%1$w64F",
+	"%w64C%w64C",
+	"%w8S%w8S",
+	"%w32m%w32m",
+	"%w64F%w64F",
+	"%wf64S%wf64S",
+	"%-w64C%-w64C",
+	"%.2w64S%.2w64S",
+	"%1$5w64C%1$5w64C",
+	"%1$*2$w64C%1$*2$w64C",
+	"%1$w64C%1$w64b",
+	"%d%w64S",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -77,6 +172,15 @@ var formatSpecifierRunOrdinaryText = []string{
 	"Roughly 5% below and 10% above target.",
 	"margin: 20% q/q and 30% y/y",
 	"10% d'énergie en plus",
+	"a 5%Cost cut and a 3%Surplus after",
+	"labels ending in 5%w32d or 3%w64u keep passing",
+	"labels ending in 5%1$C or 3%1$S keep passing",
+	"labels ending in 5%w32b or 3%w64b keep passing",
+	"labels ending in 5%1$lb or 3%1$qd keep passing",
+	"labels ending in 5%1$w32b or 3%1$wf64b keep passing",
+	"labels ending in 5%w64C or 3%w32S keep passing",
+	"labels ending in 5%1$w64C or 3%1$wf64S keep passing",
+	"an alloy of 5% Zinc and 3% Zirconium",
 }
 
 // formatSpecifierRunNestedEncodedText is URL text one percent-encoding
@@ -221,11 +325,16 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 		}
 	}
 	// A conversion or length character of the wider C-family grammars keeps
-	// the same limit when digits lead the specifier: those bytes are
-	// percent-escape text with a letter behind it, so the member carries no
-	// weight in any placement, including the one that hands the value over
-	// with the outer layer still closed.
-	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B"} {
+	// the same limit when digits lead the specifier — a width — and
+	// behind a positional index that names no length modifier, for the
+	// conversion characters whose positional spelling the C-family
+	// runtimes reject: those bytes are percent-escape text with a letter
+	// behind it, so the member carries no weight in any placement,
+	// including the one that hands the value over with the outer layer still
+	// closed. The conversion letters whose spelling those runtimes reject
+	// behind the exact-width and fastest spellings keep the same limit,
+	// with or without a positional index.
+	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B", "%3C%3C", "%5D%5D", "%5S%5S", "%1$D%1$D", "%1$O%1$O", "%1$U%1$U", "%12$U%12$U", "%5Z%5Z", "%1$Z%1$Z", "%20w32d%20w32d", "%05wS%05wS", "%20w32b%20w32b", "%05w64b%05w64b", "%1$w64D%1$w64D", "%1$w64O%1$w64O", "%1$w64U%1$w64U", "%1$w64Z%1$w64Z", "%w64D%w64D", "%w64Z%w64Z", "%20w64C%20w64C", "%05w64S%05w64S"} {
 		for _, request := range formatSpecifierRunRequests(t, value) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {

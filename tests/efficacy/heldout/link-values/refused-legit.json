@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-relative-link",
+      "reason": "Joined element text of the relative link `?q=perl&amp;page=1` is read as a command by 932235 and 932260 (#338)."
+    }
+  ]
+}

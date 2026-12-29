@@ -6,7 +6,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 
 - [Protection policy](#policy)
 - [Off, Observe and Block](#observe-block)
-- [Managed signatures and OWASP CRS](#signatures)
+- [Detection rules and OWASP CRS](#signatures)
 - [Signature sensitivity](#sensitivity)
 - [CRS paranoia level](#paranoia)
 - [Anomaly score threshold](#anomaly-score)
@@ -25,7 +25,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [IP addresses, CIDRs and subnets](#cidr)
 - [IP address objects and groups](#address-object)
 - [Allow-list bypass](#allow-bypass)
-- [Component protection exemptions](#component-exemptions)
+- [Bypass list](#component-exemptions)
 - [Geo blocking](#geo)
 - [Trusted proxies and client identity](#trusted-proxy)
 - [Forwarded headers](#forwarded-headers)
@@ -93,11 +93,11 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 <a id="signatures"></a>
 
-## Managed signatures and OWASP CRS
+## Detection rules and OWASP CRS
 
-Signatures look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
+Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded managed set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
 
 [Configuration guide](managed-signatures.md)
 
@@ -177,7 +177,7 @@ The allowlist extends the built-in form, JSON and XML families; it never removes
 
 This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.
 
-Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket frames, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
+Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected observe-only with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
 
 [Configuration guide](body-inspection.md)
 
@@ -283,11 +283,11 @@ CIDR block entries take precedence over overlapping allow entries. Geo-only bypa
 
 <a id="component-exemptions"></a>
 
-## Component protection exemptions
+## Bypass list
 
-Exemptions apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
+Bypass list entries apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
 
-IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. These exemptions do not grant Geo-only or full WAF allow-list bypass.
+IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. Bypass list entries do not grant Geo-only or full WAF allow-list bypass.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -377,7 +377,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and WebSocket frames are not response-body inspected.
+Website profiles add browser challenges and browser-header scoring; API and SSE profiles return JSON denials without browser challenges. API responses use optional bounded inspection; SSE forwards chunks immediately and an inspection can stop future output, not recall bytes already sent. SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked observe-only and response bodies of WebSocket frames are not inspected.
 
 [Configuration guide](body-inspection.md)
 
@@ -595,9 +595,9 @@ Budgets belong to the application, selected policy and replica, even when reques
 
 ## WebSocket protection
 
-WebSocket protection controls the upgrade handshake and the client's connection limits. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
+WebSocket protection controls the upgrade handshake, the client's connection limits and observe-only text message inspection. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
 
-Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Each controlled socket logs its duration, message and byte counts and close reason without message content. Frame content is not inspected yet.
+Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message with the same bound on unpacked compressed output, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Client text messages are reassembled within the message-size bound, pass a cheap first check, and suspicious messages run the policy's signatures and custom rules within 10 full checks per second per socket; matches appear in the request record without message content and never close the socket in this observe-only stage. Unchecked text messages are counted. Binary messages are limited by size and rate only. Each controlled socket logs its duration, message and byte counts, full-check and unchecked counts and close reason without message content.
 
 [Configuration guide](body-inspection.md)
 

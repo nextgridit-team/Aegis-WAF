@@ -9,6 +9,7 @@ every negative path without touching a real Docker daemon, cluster or network.
 import base64
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import pty
@@ -44,6 +45,7 @@ REAL_TOOLS = (
     "head",
     "ls",
     "mkdir",
+    "mktemp",
     "mv",
     "od",
     "rm",
@@ -109,7 +111,7 @@ esac
 """
 
 WGET_STUB = """
-if [ -n "${STUB_LOG:-}" ]; then printf 'wget %s\\n' "$*" >> "$STUB_LOG"; fi
+if [ -n "${STUB_LOG:-}" ]; then echo "wget $*" >> "$STUB_LOG"; fi
 out=""
 url=""
 while [ "$#" -gt 0 ]; do
@@ -121,17 +123,50 @@ while [ "$#" -gt 0 ]; do
     *) url=$1; shift ;;
   esac
 done
+if [ -n "${STUB_FAIL_STATUS:-}" ]; then
+  case "$url" in
+    *readyz*) ;;
+    *"${STUB_FAIL_MATCH:-}"*)
+      counter_file="${STUB_COUNTER_DIR:?}/wget-${url##*/}"
+      count=0
+      if [ -f "$counter_file" ]; then count=$(cat "$counter_file"); fi
+      count=$((count + 1))
+      echo "$count" > "$counter_file"
+      if [ "$count" -le "${STUB_FAIL_TIMES:-1}" ]; then
+        if [ -n "${STUB_FAIL_BODY:-}" ] && [ -n "$out" ] && [ "$out" != "-" ]; then echo "partly written body" > "$out"; fi
+        if [ "$STUB_FAIL_STATUS" = "connection" ]; then
+          echo "wget: can't connect to remote host: Connection refused" >&2
+          exit 1
+        fi
+        case "$STUB_FAIL_STATUS" in
+          404) echo "wget: server returned error: HTTP/1.1 404 Not Found" >&2 ;;
+          503) echo "wget: server returned error: HTTP/1.1 503 Service Unavailable" >&2 ;;
+          *) echo "wget: server returned error: HTTP/1.1 $STUB_FAIL_STATUS Error" >&2 ;;
+        esac
+        exit 1
+      fi
+      ;;
+  esac
+fi
 case "$url" in
+  *api.github.com/*/releases*)
+    if [ -n "${STUB_RELEASES_FILE:-}" ] && [ -f "$STUB_RELEASES_FILE" ]; then
+      cat "$STUB_RELEASES_FILE" > "$out"
+    else
+      printf '[]' > "$out"
+    fi
+    exit 0
+    ;;
   *docs/deployment.md*)
     if [ "${STUB_DOCS:-auto}" = "old" ]; then
-      text='MANAGEMENT_TLS true for stored certificates.'
+      text="MANAGEMENT_TLS true for stored certificates."
     else
-      text='Set MANAGEMENT_TLS=auto for HTTPS with the self-signed fallback.'
+      text="Set MANAGEMENT_TLS=auto for HTTPS with the self-signed fallback."
     fi
     if [ -n "$out" ] && [ "$out" != "-" ]; then
-      printf '%s\\n' "$text" > "$out"
+      echo "$text" > "$out"
     else
-      printf '%s\\n' "$text"
+      echo "$text"
     fi
     exit 0
     ;;
@@ -147,7 +182,7 @@ case "$url" in
     case "${STUB_DEPLOY_MODE:-ok}" in
       fail) exit 1 ;;
       empty) : > "$out"; exit 0 ;;
-      broken) printf 'not a manifest\\n' > "$out"; exit 0 ;;
+      broken) echo "not a manifest" > "$out"; exit 0 ;;
     esac
     rel=${url#*/deploy/}
     cp "$STUB_DEPLOY_SOURCE/deploy/$rel" "$out"
@@ -158,28 +193,64 @@ esac
 """
 
 SLEEP_STUB = """
+if [ -n "${STUB_LOG:-}" ]; then echo "sleep $*" >> "$STUB_LOG"; fi
 if [ "${STUB_SLEEP_ZERO:-}" = "1" ]; then exit 0; fi
 exec @SLEEP@ "$@"
 """
 
 CURL_STUB = """
-if [ -n "${STUB_LOG:-}" ]; then printf 'curl %s\\n' "$*" >> "$STUB_LOG"; fi
+if [ -n "${STUB_LOG:-}" ]; then echo "curl $*" >> "$STUB_LOG"; fi
 out=""
 url=""
+wcode=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
+    -w) wcode=$2; shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
 done
+if [ -n "${STUB_FAIL_STATUS:-}" ]; then
+  case "$url" in
+    *readyz*) ;;
+    *"${STUB_FAIL_MATCH:-}"*)
+      counter_file="${STUB_COUNTER_DIR:?}/curl-${url##*/}"
+      count=0
+      if [ -f "$counter_file" ]; then count=$(cat "$counter_file"); fi
+      count=$((count + 1))
+      echo "$count" > "$counter_file"
+      if [ "$count" -le "${STUB_FAIL_TIMES:-1}" ]; then
+        if [ -n "${STUB_FAIL_BODY:-}" ] && [ -n "$out" ]; then echo "partly written body" > "$out"; fi
+        if [ "$STUB_FAIL_STATUS" = "connection" ]; then
+          echo "curl: (7) Failed to connect: Connection refused" >&2
+          exit "${STUB_FAIL_RC:-7}"
+        fi
+        if [ -n "$wcode" ]; then printf '%s' "$STUB_FAIL_STATUS"; fi
+        echo "curl: (22) The requested URL returned error: $STUB_FAIL_STATUS" >&2
+        exit "${STUB_FAIL_RC:-22}"
+      fi
+      ;;
+  esac
+fi
 case "$url" in
+  *api.github.com/*/releases*)
+    if [ -n "${STUB_RELEASES_FILE:-}" ] && [ -f "$STUB_RELEASES_FILE" ]; then
+      cat "$STUB_RELEASES_FILE" > "$out"
+    else
+      printf '[]' > "$out"
+    fi
+    if [ -n "$wcode" ]; then printf '%s' 200; fi
+    exit 0
+    ;;
   *docs/deployment.md*)
     if [ "${STUB_DOCS:-auto}" = "old" ]; then
-      printf 'MANAGEMENT_TLS true for stored certificates.\\n'
+      text="MANAGEMENT_TLS true for stored certificates."
     else
-      printf 'Set MANAGEMENT_TLS=auto for HTTPS with the self-signed fallback.\\n'
+      text="Set MANAGEMENT_TLS=auto for HTTPS with the self-signed fallback."
     fi
+    if [ -n "$out" ]; then echo "$text" > "$out"; else echo "$text"; fi
+    if [ -n "$wcode" ]; then printf '%s' 200; fi
     exit 0
     ;;
   *readyz*)
@@ -195,10 +266,12 @@ case "$url" in
         ;;
       empty)
         : > "$out"
+        if [ -n "$wcode" ]; then printf '%s' 200; fi
         exit 0
         ;;
       *)
         cp "$STUB_COMPOSE_SOURCE" "$out"
+        if [ -n "$wcode" ]; then printf '%s' 200; fi
         exit 0
         ;;
     esac
@@ -206,11 +279,12 @@ case "$url" in
   *deploy/*)
     case "${STUB_DEPLOY_MODE:-ok}" in
       fail) exit 1 ;;
-      empty) : > "$out"; exit 0 ;;
-      broken) printf 'not a manifest\\n' > "$out"; exit 0 ;;
+      empty) : > "$out"; if [ -n "$wcode" ]; then printf '%s' 200; fi; exit 0 ;;
+      broken) echo "not a manifest" > "$out"; if [ -n "$wcode" ]; then printf '%s' 200; fi; exit 0 ;;
     esac
     rel=${url#*/deploy/}
     cp "$STUB_DEPLOY_SOURCE/deploy/$rel" "$out"
+    if [ -n "$wcode" ]; then printf '%s' 200; fi
     exit 0
     ;;
   *) exit 1 ;;
@@ -498,7 +572,22 @@ class InstallScriptTests(unittest.TestCase):
         self.env_log = self.root / "env.log"
         self.fixture = self.root / "fixture-compose.yaml"
         self.fixture.write_bytes((ROOT / "compose.yaml").read_bytes())
+        self.default_releases = self.root / "releases-default.json"
+        self.default_releases.write_text(
+            json.dumps(
+                [
+                    {"tag_name": "v1.0.0-rc8", "draft": False, "prerelease": True},
+                    {"tag_name": "v0.1.0-rc1", "draft": False, "prerelease": False},
+                ]
+            ),
+            encoding="utf-8",
+        )
         self.script_text = SCRIPT.read_text(encoding="utf-8")
+
+    def releases_fixture(self, *releases):
+        path = Path(tempfile.mkdtemp(dir=self.root, prefix="releases-")) / "releases.json"
+        path.write_text(json.dumps(list(releases)), encoding="utf-8")
+        return path
 
     def write_stub(self, bin_dir, name, body):
         path = bin_dir / name
@@ -537,15 +626,18 @@ class InstallScriptTests(unittest.TestCase):
         return bin_dir
 
     def base_env(self, bin_dir, extra=None):
+        counters = Path(tempfile.mkdtemp(dir=self.root, prefix="counters-"))
         env = {
             "PATH": str(bin_dir),
             "HOME": str(self.home),
+            "STUB_COUNTER_DIR": str(counters),
             "TMPDIR": str(self.tmp),
             "LC_ALL": "C",
             "STUB_LOG": str(self.log),
             "STUB_ENV_LOG": str(self.env_log),
             "STUB_COMPOSE_SOURCE": str(self.fixture),
             "STUB_DEPLOY_SOURCE": str(ROOT),
+            "STUB_RELEASES_FILE": str(self.default_releases),
         }
         if extra:
             env.update(extra)
@@ -650,6 +742,10 @@ class InstallScriptTests(unittest.TestCase):
     def assert_no_calls(self, prefix):
         log = self.log.read_text(encoding="utf-8") if self.log.exists() else ""
         self.assertNotIn(prefix, log)
+
+    def count_downloads(self, tool, needle):
+        log = self.log.read_text(encoding="utf-8") if self.log.exists() else ""
+        return sum(1 for line in log.splitlines() if line.startswith(tool + " ") and needle in line)
 
     def test_last_line_starts_the_install(self):
         self.assertEqual(self.script_text.rstrip().splitlines()[-1], 'main "$@"')
@@ -821,6 +917,217 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("/v1.0.0-rc9/docs/deployment.md", log)
             self.assertIn("/v1.0.0-rc9/compose.yaml", log)
 
+    def test_stable_uses_newest_finished_release(self):
+        releases = self.releases_fixture(
+            {
+                "tag_name": "v1.9.0",
+                "draft": False,
+                "prerelease": False,
+                "body": '{"tag_name": "v9.9.9", "draft": false, "prerelease": false}',
+            },
+            {"tag_name": "v1.10.0", "draft": False, "prerelease": False},
+            {"tag_name": "v2.0.0", "draft": True, "prerelease": False},
+            {"tag_name": "v3.0.0", "draft": False, "prerelease": True},
+            {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+        )
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+        with self.subTest(case="dry run names the release"):
+            target = self.root / "stable-dry"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--management-port", "19101",
+                "--dry-run",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   stable (v1.10.0)", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:stable", result.stdout)
+            self.assertIn("Files:     compose.yaml, compose.management-tls.yaml", result.stdout)
+            self.assertFalse(target.exists())
+        with self.subTest(case="install takes that release's files"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "stable-install"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--management-port", "19102",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertEqual(installed["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.10.0/compose.yaml", log)
+            self.assertIn("/v1.10.0/docs/deployment.md", log)
+            self.assertNotIn("/stable/", log)
+            self.assertNotIn("/main/", log)
+
+    def test_stable_without_finished_release_changes_nothing(self):
+        target = self.root / "stable-none"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            extra_env={"STUB_SLEEP_ZERO": "1"},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("There is no finished release yet", result.stderr)
+        self.assertIn("latest", result.stderr)
+        self.assertFalse(target.exists())
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assert_no_calls("compose up")
+
+    def test_stable_release_without_auto_https_keeps_local_only_message(self):
+        releases = self.releases_fixture({"tag_name": "v1.0.0", "draft": False, "prerelease": False})
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "old"}
+        with self.subTest(case="refused"):
+            target = self.root / "stable-old"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("v1.0.0", result.stderr)
+            self.assertIn("does not support automatic HTTPS", result.stderr)
+            self.assertIn("--local-only", result.stderr)
+            self.assertFalse(target.exists())
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.0.0/docs/deployment.md", log)
+            self.assertNotIn("/v1.0.0/compose.yaml", log)
+        with self.subTest(case="local only"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "stable-old-local"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--local-only",
+                "--management-port", "19103",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertNotIn("COMPOSE_FILE", installed)
+            self.assertIn("Dashboard:  http://localhost:19103/", result.stdout)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.0.0/compose.yaml", log)
+            self.assertIn("/v1.0.0/docs/deployment.md", log)
+
+    def test_second_run_with_stable_changes_nothing(self):
+        releases = self.releases_fixture({"tag_name": "v1.1.0", "draft": False, "prerelease": False})
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+        target = self.root / "stable-rerun"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            "--management-port", "19104",
+            extra_env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.snapshot(target)
+        releases_requests = self.count_downloads("curl", "/releases")
+        compose_requests = self.count_downloads("curl", "compose.yaml")
+        newer = self.releases_fixture({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
+        if self.log.exists():
+            self.log.unlink()
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            extra_env={"STUB_RELEASES_FILE": str(newer), "STUB_DOCS": "auto"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Aegis is already installed", result.stdout)
+        self.assertIn("Nothing was changed.", result.stdout)
+        self.assertEqual(self.snapshot(target), before)
+        self.assertEqual(self.count_downloads("curl", "/releases"), 0)
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assertEqual(releases_requests, 1)
+        self.assertEqual(compose_requests, 1)
+        self.assertFalse(self.log.exists() and "v1.2.0" in self.log.read_text(encoding="utf-8"))
+
+    def test_default_version_follows_newest_finished_release(self):
+        with self.subTest(case="finished release without auto keeps latest"):
+            releases = self.releases_fixture({"tag_name": "v1.0.0", "draft": False, "prerelease": False})
+            target = self.root / "default-old"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19105",
+                "--dry-run",
+                extra_env={"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "old"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   latest", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:latest", result.stdout)
+            self.assertNotIn("Version:   stable", result.stdout)
+        with self.subTest(case="finished release with auto takes stable"):
+            releases = self.releases_fixture({"tag_name": "v1.1.0", "draft": False, "prerelease": False})
+            env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+            target = self.root / "default-new"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19106",
+                "--dry-run",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   stable (v1.1.0)", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:stable", result.stdout)
+            if self.log.exists():
+                self.log.unlink()
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19107",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertEqual(installed["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.1.0/compose.yaml", log)
+            self.assertIn("/v1.1.0/docs/deployment.md", log)
+            self.assertNotIn("/main/", log)
+
+    def test_stable_lookup_failure_is_clear_and_default_stays_latest(self):
+        failure = {
+            "STUB_FAIL_STATUS": "503",
+            "STUB_FAIL_TIMES": "99",
+            "STUB_FAIL_MATCH": "releases",
+            "STUB_SLEEP_ZERO": "1",
+        }
+        with self.subTest(case="explicit stable refuses"):
+            target = self.root / "stable-api-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                extra_env=failure,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Could not find the newest finished release", result.stderr)
+            self.assertIn("HTTP 503", result.stderr)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        with self.subTest(case="default warns and installs latest"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "default-api-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19108",
+                extra_env=failure,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Could not check for a finished release", result.stderr)
+            self.assertIn("installing latest", result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:latest")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/main/compose.yaml", log)
+
     def test_busy_port_without_terminal_offers_alternatives_and_stops(self):
         for port in ("80", "443", "9090"):
             with self.subTest(port=port):
@@ -930,11 +1237,270 @@ class InstallScriptTests(unittest.TestCase):
                 target = self.root / f"install-{mode}"
                 if self.log.exists():
                     self.log.unlink()
-                result = self.run_script("--dir", str(target), extra_env={"STUB_CURL_MODE": mode})
+                result = self.run_script(
+                    "--dir", str(target),
+                    extra_env={"STUB_CURL_MODE": mode, "STUB_SLEEP_ZERO": "1"},
+                )
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(target.exists())
                 self.assert_no_calls("compose up")
+
+    def test_download_retries_after_two_server_failures(self):
+        with self.subTest(case="compose file"):
+            target = self.root / "retry-compose"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19201",
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "2",
+                    "STUB_FAIL_MATCH": "compose.yaml",
+                    "STUB_FAIL_BODY": "1",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((target / "compose.yaml").read_bytes(), self.fixture.read_bytes())
+            self.assertEqual(self.count_downloads("curl", "compose.yaml"), 3)
+            self.assertNotIn("503", result.stderr)
+            self.assertEqual(list(self.root.rglob("*.part")), [])
+            self.assertEqual(list(self.tmp.glob("aegis-download.*")), [])
+        with self.subTest(case="version document"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "retry-document"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "v1.0.0-rc9",
+                "--management-port", "19202",
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "2",
+                    "STUB_FAIL_MATCH": "deployment.md",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.count_downloads("curl", "deployment.md"), 3)
+            self.assertEqual(self.count_downloads("curl", "compose.yaml"), 1)
+            self.assertEqual(self.read_env(target)["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+
+    def test_version_document_failure_names_the_problem(self):
+        cases = (
+            ("503", "try again in a few minutes"),
+            ("connection", "network connection"),
+        )
+        for status, message in cases:
+            with self.subTest(status=status):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"document-fail-{status}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--version", "v1.0.0-rc9",
+                    extra_env={
+                        "STUB_FAIL_STATUS": status,
+                        "STUB_FAIL_TIMES": "99",
+                        "STUB_FAIL_MATCH": "deployment.md",
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads("curl", "deployment.md"), 4, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("does not support automatic HTTPS", result.stderr)
+                self.assertFalse(target.exists())
+                self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+
+    def test_download_pause_grows_between_attempts(self):
+        target = self.root / "retry-pause"
+        result = self.run_script(
+            "--dir", str(target),
+            extra_env={
+                "STUB_FAIL_STATUS": "503",
+                "STUB_FAIL_TIMES": "99",
+                "STUB_FAIL_MATCH": "compose.yaml",
+                "STUB_SLEEP_ZERO": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        sleeps = [line for line in self.log.read_text(encoding="utf-8").splitlines() if line.startswith("sleep ")]
+        self.assertEqual(sleeps, ["sleep 1", "sleep 2", "sleep 4"])
+
+    def test_download_fails_after_every_server_error_attempt(self):
+        for status in ("500", "503", "599", "429", "408"):
+            with self.subTest(status=status):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"retry-all-{status}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    extra_env={
+                        "STUB_FAIL_STATUS": status,
+                        "STUB_FAIL_TIMES": "99",
+                        "STUB_FAIL_MATCH": "compose.yaml",
+                        "STUB_FAIL_BODY": "1",
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads("curl", "compose.yaml"), 4, result.stderr)
+                self.assertIn("Downloading https://", result.stderr)
+                self.assertIn("try again in a few minutes", result.stderr)
+                self.assertNotIn("network connection", result.stderr)
+                self.assertFalse(target.exists())
+                self.assertEqual(list(self.root.rglob("*.part")), [])
+                self.assertEqual(list(self.tmp.glob("aegis-download.*")), [])
+                self.assert_no_calls("compose up")
+
+    def test_download_does_not_retry_client_errors(self):
+        for status in ("400", "403", "404"):
+            with self.subTest(status=status):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"no-retry-{status}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    extra_env={
+                        "STUB_FAIL_STATUS": status,
+                        "STUB_FAIL_TIMES": "99",
+                        "STUB_FAIL_MATCH": "compose.yaml",
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads("curl", "compose.yaml"), 1, result.stderr)
+                self.assertIn(f"HTTP {status}", result.stderr)
+                self.assertNotIn("try again in a few minutes", result.stderr)
+                if status == "404":
+                    self.assertIn("does not exist for this version", result.stderr)
+                self.assertFalse(target.exists())
+                self.assert_no_calls("compose up")
+
+    def test_download_connection_failure_is_retried_and_reported(self):
+        for tool, omit in (("curl", ()), ("wget", ("curl",))):
+            with self.subTest(tool=tool):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"connection-{tool}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    omit=omit,
+                    extra_env={
+                        "STUB_FAIL_STATUS": "connection",
+                        "STUB_FAIL_TIMES": "99",
+                        "STUB_FAIL_MATCH": "compose.yaml",
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads(tool, "compose.yaml"), 4, result.stderr)
+                self.assertIn("Downloading https://", result.stderr)
+                self.assertIn("network connection", result.stderr)
+                self.assertNotIn("try again in a few minutes", result.stderr)
+                self.assertNotIn("server answered", result.stderr)
+                self.assertFalse(target.exists())
+
+    def test_wget_only_host_retries_downloads(self):
+        with self.subTest(case="success after two failures"):
+            target = self.root / "wget-retry-ok"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19203",
+                omit=("curl",),
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "2",
+                    "STUB_FAIL_MATCH": "compose.yaml",
+                    "STUB_FAIL_BODY": "1",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((target / "compose.yaml").read_bytes(), self.fixture.read_bytes())
+            self.assertEqual(self.count_downloads("wget", "compose.yaml"), 3)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertNotIn(" -t ", log)
+            self.assertNotIn("--no-check-certificate", log)
+        with self.subTest(case="every attempt fails"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "wget-retry-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                omit=("curl",),
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "99",
+                    "STUB_FAIL_MATCH": "compose.yaml",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(self.count_downloads("wget", "compose.yaml"), 4, result.stderr)
+            self.assertIn("try again in a few minutes", result.stderr)
+            self.assertFalse(target.exists())
+        with self.subTest(case="404 is not retried"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "wget-retry-404"
+            result = self.run_script(
+                "--dir", str(target),
+                omit=("curl",),
+                extra_env={
+                    "STUB_FAIL_STATUS": "404",
+                    "STUB_FAIL_TIMES": "99",
+                    "STUB_FAIL_MATCH": "compose.yaml",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(self.count_downloads("wget", "compose.yaml"), 1, result.stderr)
+            self.assertIn("HTTP 404", result.stderr)
+            self.assertFalse(target.exists())
+
+    def test_cluster_download_retries_and_reports_a_server_problem(self):
+        with self.subTest(case="recovers after two 503 answers"):
+            target = self.root / "cluster-retry-ok"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "2",
+                    "STUB_FAIL_MATCH": "app.yaml",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((target / "deploy" / "kubernetes" / "app.yaml").is_file())
+            self.assertEqual(self.count_downloads("curl", "app.yaml"), 3)
+        with self.subTest(case="every attempt fails"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "cluster-retry-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--target", "kubernetes",
+                "--yes",
+                include_docker=False,
+                include_kubectl=True,
+                extra_env={
+                    "STUB_FAIL_STATUS": "503",
+                    "STUB_FAIL_TIMES": "99",
+                    "STUB_FAIL_MATCH": "app.yaml",
+                    "STUB_SLEEP_ZERO": "1",
+                },
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(self.count_downloads("curl", "app.yaml"), 4, result.stderr)
+            self.assertIn("try again in a few minutes", result.stderr)
+            self.assertFalse(target.exists())
+            self.assert_no_calls("kubectl apply")
 
     def test_a_truncated_script_runs_nothing(self):
         text = self.script_text
@@ -970,6 +1536,43 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("curl ", log)
         self.assertNotIn("compose up", log)
         self.assertEqual([p for p in target.rglob(".aegis-staging.*")], [])
+
+    def test_second_run_after_failed_start_starts_aegis(self):
+        target = self.root / "install-recover"
+        args = ("--dir", str(target), "--http-port", "18081", "--https-port", "18444", "--management-port", "19097")
+        first = self.run_script(*args, extra_env={"STUB_UP": "fail"})
+        self.assertEqual(first.returncode, 1, first.stderr)
+        self.assertIn("Aegis did not start or did not become healthy.", first.stderr)
+        before = self.snapshot(target)
+        self.log.write_text("", encoding="utf-8")
+        second = self.run_script(*args, extra_env={"STUB_HEALTH": "missing"})
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("Aegis is installed in", second.stdout)
+        self.assertIn("but is not running", second.stdout)
+        self.assertIn("Starting it with the existing settings and keys.", second.stdout)
+        self.assertIn("Aegis is running in", second.stdout)
+        self.assertIn("Dashboard: https://192.168.50.10:19097/", second.stdout)
+        self.assertIn("To update Aegis:", second.stdout)
+        self.assertEqual(before, self.snapshot(target))
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("compose up -d --wait", log)
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assertEqual(self.count_downloads("curl", "/releases"), 0)
+        with self.subTest(case="start still fails"):
+            self.log.write_text("", encoding="utf-8")
+            failed = self.run_script(*args, extra_env={"STUB_HEALTH": "missing", "STUB_UP": "fail"})
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("Aegis is installed in", failed.stdout)
+            self.assertIn("but is not running", failed.stdout)
+            self.assertIn("Aegis did not start or did not become healthy.", failed.stderr)
+            self.assertEqual(before, self.snapshot(target))
+        with self.subTest(case="dry run changes nothing"):
+            self.log.write_text("", encoding="utf-8")
+            dry = self.run_script(*args, "--dry-run", extra_env={"STUB_HEALTH": "missing"})
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("Dry run: would start it with docker compose up -d --wait", dry.stdout)
+            self.assertEqual(before, self.snapshot(target))
+            self.assert_no_calls("compose up")
 
     def test_existing_volume_without_keys_stops(self):
         with self.subTest(case="folder missing"):
@@ -1131,7 +1734,9 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("Dashboard: https://192.168.50.10:9090/", result.stdout)
         self.assertIn("private network address 192.168.50.10", result.stdout)
         self.assertFalse(target.exists())
-        self.assert_no_calls("curl ")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("compose.yaml", log)
+        self.assertNotIn("docs/deployment.md", log)
         self.assert_no_calls("compose up")
 
     def test_failed_start_shows_log_and_retry(self):
@@ -1353,6 +1958,67 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertNotIn("kubectl create namespace", log)
                 self.assertNotIn(" create secret generic", log)
 
+    def test_docker_not_running_with_a_cluster_explains_both_ways(self):
+        for mode, first_words in (
+            ("not-running", "Docker is not running"),
+            ("permission", "Your user cannot use Docker"),
+        ):
+            with self.subTest(mode=mode):
+                target = self.root / f"install-docker-stopped-{mode}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    include_kubectl=True,
+                    extra_env={
+                        "STUB_DOCKER_MODE": mode,
+                        "STUB_CLUSTER_KIND": "kubernetes",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(first_words, result.stderr)
+                if mode == "not-running":
+                    self.assertIn("Start Docker", result.stderr)
+                self.assertIn("Kubernetes", result.stderr)
+                self.assertIn("test-context", result.stderr)
+                self.assertIn("--target kubernetes", result.stderr)
+                self.assertFalse(target.exists())
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn("kubectl create namespace", log)
+                self.assertNotIn(" create secret generic", log)
+
+    def test_kubernetes_target_accepts_oc_when_kubectl_is_missing(self):
+        target = self.root / "cluster-oc-only"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_oc=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Target:     Kubernetes", result.stdout)
+        self.check_secret_bundle(target)
+        log = self.log.read_text(encoding="utf-8")
+        for expected in (
+            "oc config current-context",
+            "oc api-versions",
+            "oc create namespace aegis-waf",
+            "oc --namespace aegis-waf create secret generic aegis-waf-secrets --from-file=",
+            "oc apply -k ",
+        ):
+            self.assertIn(expected, log)
+        self.assertNotIn("new-project", log)
+        with self.subTest(case="neither kubectl nor oc"):
+            stopped = self.root / "cluster-no-cli"
+            result = self.run_script(
+                "--dir", str(stopped),
+                "--target", "kubernetes",
+                include_docker=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("Neither kubectl nor oc is installed", result.stderr)
+            self.assertFalse(stopped.exists())
+
     def test_cluster_install_kubernetes_with_yes(self):
         target = self.root / "cluster-install"
         result = self.run_script(
@@ -1421,7 +2087,7 @@ class InstallScriptTests(unittest.TestCase):
             self.assertNotIn("kubectl apply", log)
             self.assertNotIn("kubectl create namespace", log)
             self.assertNotIn(" create secret generic", log)
-            self.assertNotIn("curl ", log)
+            self.assertNotIn("deploy/", log)
         with self.subTest(case="answer yes installs"):
             target = self.root / "cluster-yes"
             returncode, output = self.run_with_pty(
@@ -1821,8 +2487,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("[y/N]", result.stdout + result.stderr)
         self.assertFalse(target.exists())
         log = self.log.read_text(encoding="utf-8")
-        self.assertNotIn("curl ", log)
-        self.assertNotIn("wget ", log)
+        self.assertNotIn("deploy/", log)
         self.assertNotIn("kubectl apply", log)
         self.assertNotIn("kubectl create namespace", log)
 

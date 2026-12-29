@@ -16,7 +16,8 @@ export interface NavGroup {
 // The task groups from the "Information architecture" table in
 // docs/dashboard-redesign.md. Every existing address stays a page inside a
 // group; Proposals sits with Access because it is part of reviewing what an
-// agent may change.
+// agent may change, and Suggestions sits with Alerts because both ask for
+// operator attention.
 export const navGroups: NavGroup[] = [
   {
     id: "overview",
@@ -39,7 +40,7 @@ export const navGroups: NavGroup[] = [
     icon: "activity",
     pages: [
       { id: "traffic", label: "Traffic", icon: "activity" },
-      { id: "activity", label: "Activity", icon: "history" },
+      { id: "activity", label: "Audit & requests", icon: "history" },
     ],
   },
   {
@@ -75,7 +76,10 @@ export const navGroups: NavGroup[] = [
     id: "alerts",
     label: "Alerts",
     icon: "bell",
-    pages: [{ id: "alerts", label: "Alerts", icon: "bell" }],
+    pages: [
+      { id: "alerts", label: "Alerts", icon: "bell" },
+      { id: "suggestions", label: "Suggestions", icon: "globe" },
+    ],
   },
   {
     id: "system",
@@ -191,8 +195,21 @@ export function setSidebarMenu(open: boolean) {
     '[data-action="toggle-menu"]',
   );
   if (!sidebar || !button) return;
+  const wasOpen = sidebar.classList.contains("open");
   sidebar.classList.toggle("open", open);
   button.setAttribute("aria-expanded", String(open));
+  if (open && !wasOpen) {
+    const first = Array.from(
+      sidebar.querySelectorAll<HTMLElement>("nav a, nav button"),
+    ).find(
+      (el) =>
+        el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility !== "hidden",
+    );
+    first?.focus();
+  } else if (!open && wasOpen && sidebar.contains(document.activeElement)) {
+    button.focus();
+  }
 }
 
 export function toggleSidebarMenu() {

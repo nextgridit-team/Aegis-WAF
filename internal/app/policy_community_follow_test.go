@@ -35,8 +35,25 @@ func followFixture(t *testing.T, authority testReleaseAuthority, revision int, f
 		paths = append(paths, "rules/"+name)
 		contents = append(contents, files[name])
 	}
+	ruleIDs := []string{}
+	for _, name := range names {
+		ruleIDs = append(ruleIDs, strings.TrimSuffix(name, ".json"))
+	}
+	if len(ruleIDs) > maxRulesPerSite {
+		ruleIDs = ruleIDs[:maxRulesPerSite]
+	}
+	selection := &releaseSelection{Recommended: ruleIDs, Rationale: "Fixture release selects every packaged rule."}
+	selectionRaw, e := json.Marshal(selection)
+	if e != nil {
+		t.Fatal(e)
+	}
+	paths = append(paths, selectionMemberName)
+	contents = append(contents, selectionRaw)
 	archive := testArchive(t, paths, contents, false)
 	manifest := packageDescriptor(archive, len(files))
+	manifest.SchemaVersion = 5
+	manifest.Package.Path = "community-rules-v5.zip"
+	manifest.Selection = selection
 	manifest.Revision = revision
 	// The official source only accepts signed releases, so fixtures emulate
 	// the release workflow with a local certificate authority.
@@ -129,7 +146,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	for i := range targets {
 		target := &targets[i]
 		appID := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": target.name, "hostnames": []string{target.name + ".test"}, "upstream": upstream, "enabled": true, "redirect_https": false}, 200))
-		input := policyInput{Spec: policySpecInput{Name: target.name, Mode: target.mode, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: target.enabled, Mode: target.communityMode, UpdateMode: target.update, RuleIDs: selected}}, Applications: []policyAssignment{{SiteID: appID, SourceCIDRs: []string{}}}}
+		input := policyInput{Spec: policySpecInput{Name: target.name, Mode: target.mode, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: target.enabled, Mode: target.communityMode, UpdateMode: target.update, Selection: "all", RuleIDs: selected}}, Applications: []policyAssignment{{SiteID: appID, SourceCIDRs: []string{}}}}
 		target.id = mustID(t, api.call("POST", "/api/policies", input, 200))
 		target.revision = 1
 	}

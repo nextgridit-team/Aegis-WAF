@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "endpoint-costs"} */
 /* Dashboard cost-of-protection panel fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/endpoint-costs-ui.cjs */
 const { chromium } = require("playwright");

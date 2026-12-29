@@ -1,3 +1,4 @@
+import { fieldGroupFor, upgradeFields } from "./field-layout";
 type ScaleOptions = {
   unit: string;
   log?: boolean;
@@ -79,10 +80,11 @@ export function enhanceScale(input: HTMLInputElement, settings: ScaleOptions) {
   if (input.dataset.scaleReady) return;
   input.dataset.scaleReady = "true";
   if (settings.step) input.step = settings.step;
-  const label = input.closest("label")!;
-  label.classList.add("policy-scale");
+  if (!input.closest(".field-group")) upgradeFields(input.ownerDocument);
+  const group = fieldGroupFor(input);
+  group.classList.add("policy-scale");
   const title =
-    label.firstChild?.textContent?.trim() ||
+    group.querySelector(".field-head label")?.textContent?.trim() ||
     input.getAttribute("aria-label") ||
     "Limit";
   const row = document.createElement("div");
@@ -92,6 +94,7 @@ export function enhanceScale(input: HTMLInputElement, settings: ScaleOptions) {
   const exact = document.createElement("span");
   exact.className = "policy-exact-value";
   input.setAttribute("aria-label", title);
+  input.replaceWith(row);
   exact.append(input);
   row.append(output, exact);
   const slider = document.createElement("input");
@@ -190,16 +193,20 @@ export function enhanceScale(input: HTMLInputElement, settings: ScaleOptions) {
     });
   input.addEventListener("input", update);
   input.addEventListener("change", update);
-  label.append(row, slider, ends);
+  row.after(slider, ends);
   update();
 }
 function enhanceChoice(select: HTMLSelectElement) {
   if (select.dataset.choiceReady) return;
   select.dataset.choiceReady = "true";
+  const modeGroup = select.closest<HTMLElement>(".field-group");
   const label =
     select.getAttribute("aria-label") ||
-    document.querySelector<HTMLLabelElement>(`label[for="${select.id}"]`)
-      ?.textContent ||
+    (select.id
+      ? document.querySelector<HTMLLabelElement>(`label[for="${select.id}"]`)
+          ?.textContent
+      : "") ||
+    modeGroup?.querySelector(".field-head label")?.textContent ||
     select.closest("label")?.firstChild?.textContent ||
     "Protection mode";
   const group = document.createElement("div");
@@ -271,14 +278,16 @@ function enhanceChoice(select: HTMLSelectElement) {
     buttons[next].click();
     buttons[next].focus();
   });
-  (select.closest("label") || select).after(group);
+  (select.closest(".field-group") || select.closest("label") || select).after(
+    group,
+  );
   select.classList.add("policy-native-choice");
   select.setAttribute("aria-hidden", "true");
   select.tabIndex = -1;
   const oldLabel = select.id
     ? document.querySelector<HTMLLabelElement>(`label[for="${select.id}"]`)
     : null;
-  if (oldLabel) oldLabel.classList.add("policy-choice-label");
+  if (oldLabel) (modeGroup ?? oldLabel).classList.add("policy-choice-label");
   select.addEventListener("change", update);
   const observer = new MutationObserver(update);
   observer.observe(select, { attributes: true, attributeFilter: ["disabled"] });
@@ -325,7 +334,7 @@ export function mountPolicyControls(form: HTMLFormElement) {
     const note = document.createElement("small");
     note.className = "policy-limit-note";
     note.setAttribute("aria-live", "polite");
-    burstInput.closest("label")!.append(note);
+    fieldGroupFor(burstInput).append(note);
     const update = () => {
       const bad = Number(burstInput.value) < Number(rateInput.value);
       const message = bad
