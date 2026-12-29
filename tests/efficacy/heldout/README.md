@@ -22,6 +22,12 @@ Conventions (shared with the base64 set from #154):
 - Never edit a recorded case to improve a number. If a case is wrong, delete
   it and record a replacement with a new id; add new cases as new ids.
 - Run just this phase with `python3 tests/efficacy.py --heldout-only --out DIR`.
+- Each set directory carries a `class.json` beside its `cases.json` with
+  `schema_version: 1` and `pack: true|false`. A set the detection-pack walk in
+  `internal/app/detection_pack_test.go` skips sets `pack: false` and gives a
+  `reason`; the pack walk requires the file for every set. Adding a detection
+  class is therefore a new directory with both files, not an edit to a shared
+  Go list.
 
 Sets recorded before the #149 detection pack (converted to this schema without
 changing any request): nosql-operator, ldap-filter, mail-command, ssti-ssi,

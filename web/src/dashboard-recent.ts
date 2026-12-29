@@ -48,9 +48,10 @@ const exemptionLabel = (value: string) =>
 function clientCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
   const note = localLocationNote(event);
   const detail = `${esc(event.peer)}${note ? ` · ${esc(note)}` : ""}`;
-  if (event.client_objects?.length)
-    return `<strong>${event.client_objects.map(esc).join(", ")}</strong><small class="cell-detail">${detail}</small>`;
-  return esc(event.peer) + (note ? `<small class="cell-detail">${esc(note)}</small>` : "");
+  const body = event.client_objects?.length
+    ? `<strong>${event.client_objects.map(esc).join(", ")}</strong><small class="cell-detail">${detail}</small>`
+    : esc(event.peer) + (note ? `<small class="cell-detail">${esc(note)}</small>` : "");
+  return `<span class="recent-client">${body}</span>`;
 }
 
 function outcomeCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
