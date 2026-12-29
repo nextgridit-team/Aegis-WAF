@@ -25,6 +25,7 @@ func (b *decisionBuilder) applyAPIContract() {
 		return
 	}
 	observation := validator.observeRequest(b.ev.request)
+	observation = contractEnforcedObservation(settings, observation)
 	if len(observation.Violations) == 0 {
 		return
 	}

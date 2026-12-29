@@ -135,6 +135,13 @@ entry names:
 The exception list is canonicalized (sorted and deduplicated) and holds at most
 64 entries per application.
 
+Endpoint matching and exception matching use the endpoint identity. When
+enforcement can block a request, a request path that is not already in canonical
+form (RFC 3986 dot segments removed and duplicate slashes merged) is refused
+fail-closed as an `anomaly` on `path`; the class switches and endpoint
+exceptions do not exempt it. An application that only observes keeps recording
+and forwarding the path as sent.
+
 When enforcement blocks a request, Aegis answers HTTP 403 with error code
 `api_contract_violation` (JSON for machine clients, the block page otherwise)
 and never forwards it to the upstream. The access row is still written: it has

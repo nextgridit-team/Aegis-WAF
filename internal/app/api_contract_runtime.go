@@ -49,6 +49,8 @@ func (f *requestFlow) validateAPIContract() {
 		return
 	}
 	observation := validator.observeRequest(f.r)
+	settings := f.s.contractEnforcement[f.rt.site.ID]
+	observation = contractEnforcedObservation(settings, observation)
 	f.violations = observation.Violations
 	f.contractMethod, f.contractPath, f.contractDeclared = observation.Method, observation.Path, observation.Declared
 	if len(f.violations) == 0 {
@@ -61,7 +63,7 @@ func (f *requestFlow) validateAPIContract() {
 			break
 		}
 	}
-	if len(contractBlockingViolations(f.s.contractEnforcement[f.rt.site.ID], observation)) > 0 {
+	if len(contractBlockingViolations(settings, observation)) > 0 {
 		f.contractBlocked = true
 		f.signals = append(f.signals, "api_contract_blocked")
 	}

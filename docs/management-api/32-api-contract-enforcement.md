@@ -11,6 +11,7 @@ No stored row exists for an application until its first save, so existing applic
 
 `schema_violations` and `undeclared_endpoints` are `observe` (default) or `block`.
 An `undeclared_endpoint` violation follows `undeclared_endpoints`; every schema mismatch and every anomaly (unsupported keyword or bound limit, fail closed) follows `schema_violations`.
+When enforcement can block, a request path that is not already in canonical form (RFC 3986 dot segments removed and duplicate slashes merged) is refused fail-closed as an `anomaly` on `path`, regardless of class switches or exceptions; an observe-only application keeps the path as sent.
 When a class blocks, a matching violation is refused with HTTP 403 and error `api_contract_violation`; the request is not forwarded to the upstream.
 The access row stays: it carries `blocked: true`, the `api_contract_violation` signal, the `api_contract_blocked` signal, `api_contract_anomaly` where applicable, and the recorded `api_contract_violations` list; the observed-traffic inventory counts the request.
 Skipped traffic keeps the Observe skip rules: gateway-answered, bot and trap endpoints, temporary or network blocks, WAF bypass and already-blocked requests are not contract-validated.
