@@ -1,6 +1,6 @@
 # Release gate rehearsal
 
-Procedure version **3** (2026-12-26). Applies to any named Aegis-WAF release.
+Procedure version **4** (2026-12-29). Applies to any named Aegis-WAF release.
 
 This is the reproducible operator check for a published image: it starts the
 image by digest in disposable Compose projects, exercises the minimum set of
@@ -42,14 +42,23 @@ P-256 certificate generated for the run, one upstream container on the project
 network, and one synthetic rule. No external host is contacted and no live
 deployment is read or modified.
 
-Procedure version 3 adds section 8 (the real-agent operator trial). No run of
-that step is recorded in this table yet; each release keeps its trial report
-with the release notes for the next release's comparison.
+Procedure version 3 adds section 8 (the real-agent operator trial). Procedure
+version 4 updates the protection fixture to create its application without a
+policy assignment, reports command output and container log tails on a failed
+step, and pulls either image when missing. A full procedure version 4 run on
+2026-12-29 (`15:51:27Z` – `15:53:28Z`) passed 51 of 51 checks with
+`ghcr.io/nextgridit-team/aegis-waf@sha256:43ba7186836f9213a7ec70633338314be81cde6f305f10233e783717defdf91e`
+(v1.0.1-rc1, revision `cc784940b79b`) as candidate and
+`ghcr.io/nextgridit-team/aegis-waf@sha256:208ea1c88479bc8bcbc94bd69394bb9fa69e15f51879fb269e32353ccf483692`
+(v1.0.0, revision `fa55e9ea8a51`) as previous. The section 8 real-agent trial
+has no recorded run yet; each release keeps its trial report with the release
+notes for the next release's comparison.
 
 ## Prerequisites
 
 - Docker Engine with Compose v2, a Go toolchain, `python3`, and `openssl`.
-- Pull access to the published package (`docker login ghcr.io`).
+- Pull access to the published package (`docker login ghcr.io`); the script
+  pulls the candidate and previous images itself when they are missing.
 - Roughly 4 GiB of free disk for two image sets and four throwaway databases.
 - Nothing else. The rehearsal generates its own bootstrap secret, administrator
   password, encryption key, certificate and rule fixtures.
@@ -65,9 +74,12 @@ python3 tests/release-rehearsal.py \
 ```
 
 `--skip-upgrade`, `--skip-restore` and `--skip-mcp` exist for a partial check
-while iterating; a release gate needs the full run. The script exits non-zero if
-any check fails and always removes the containers, networks and volumes it
-created (by Compose project label), then deletes its temporary directory.
+while iterating; a release gate needs the full run. The script pulls the
+candidate or previous image when its digest is missing locally. When a step
+fails, it prints the command's error output and the last log lines of the
+containers in that step's Compose project. The script exits non-zero if any
+check fails and always removes the containers, networks and volumes it created
+(by Compose project label), then deletes its temporary directory.
 
 A named release also runs the real-agent AI-operator trial in section 8 against
 the same candidate image before the release tag is pushed.
@@ -80,8 +92,9 @@ pull.
 
 ### 1. Provenance
 
-`docker image inspect` on the pinned digest, compared against the labels baked
-in at build time. Expect: the digest resolves to itself through `RepoDigests`;
+`docker image inspect` on the pinned digest (the script pulls the image first
+when it is missing locally), compared against the labels baked in at build
+time. Expect: the digest resolves to itself through `RepoDigests`;
 `org.opencontainers.image.revision` is a 40-character commit (not `local` or
 `unknown`); `org.opencontainers.image.source` is the project repository; the
 recorded workflow URL is a run on that repository.
@@ -101,10 +114,14 @@ reports the administrator created in that step; an unnamed host is not served
 ### 3. Protection on a local fixture
 
 Upload a self-signed certificate for `rehearsal.example.com`, create the site
-against a fixture upstream container, then create a synthetic rule that blocks
-one header value and activate it as `block`. Expect: the matching request is
-403, the same request without the header is 200 with the fixture body, and the
-access log records the block against that rule id.
+against a fixture upstream container without an assigned policy
+(`initial_policy_id: 0`), then create a synthetic rule that blocks one header
+value and activate it as `block`. Creating the application without a policy
+keeps the standalone rule path in effect: a new application otherwise receives
+the built-in Observe baseline, and an assigned policy replaces standalone rule
+activation. Expect: the matching request is 403, the same request without the
+header is 200 with the fixture body, and the access log records the block
+against that rule id.
 
 The rule is synthetic and scoped to the fixture site, so this proves the
 enforcement path (compile, activate, evaluate, log) without asserting anything
@@ -127,15 +144,16 @@ recover encrypted columns. Restore into a new project's fresh volumes with
 
 ### 5. Upgrade and rollback
 
-Start the **previous** published digest on fresh volumes, complete setup, create
-a marker address object, then recreate the app container with the candidate
-image on the same database, then with the previous image again, then back to the
-candidate. Expect the marker to survive every swap, each replica to become
-ready and serve management sign-in, and every swap to be asserted against the
-container actually serving: the running container's image ID and revision label
-must equal the pinned image the swap intended, so a rollback demonstrably
-serves the previous revision. A rollback that fails to serve upgraded data is a
-held decision for the owner, not something to paper over.
+Start the **previous** published digest (pulling it first when missing) on
+fresh volumes, complete setup, create a marker address object, then recreate
+the app container with the candidate image on the same database, then with the
+previous image again, then back to the candidate. Expect the marker to survive
+every swap, each replica to become ready and serve management sign-in, and
+every swap to be asserted against the container actually serving: the running
+container's image ID and revision label must equal the pinned image the swap
+intended, so a rollback demonstrably serves the previous revision. A rollback
+that fails to serve upgraded data is a held decision for the owner, not
+something to paper over.
 
 ### 6. Agent boundary and the simulated receipt
 

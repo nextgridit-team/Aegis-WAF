@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "mpe-b4",
+      "reason": "Joined element text `<b>on</b>line = yes` in an HTML part is read as an event handler by 941120 (#1101)."
+    },
+    {
+      "id": "mpe-b8",
+      "reason": "Joined element text `<i>on</i>line = free` in an HTML part is read as an event handler by 941120 (#1101)."
+    }
+  ]
+}
