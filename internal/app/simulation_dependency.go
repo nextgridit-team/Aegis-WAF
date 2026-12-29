@@ -20,7 +20,8 @@ import (
 //
 // For every application the simulation evaluated or the candidate changes it
 // records the application row and headers, protection, capture settings,
-// application access, field declarations, API contract, and the policies
+// application access, field declarations, API contract and its enforcement
+// settings, and the policies
 // assigned to it with their specs and assignments. It also records the rule
 // library rows, feed entries and resolved address objects and groups those
 // applications resolve, plus the shared catalogue, detection pack, signature
@@ -53,6 +54,8 @@ type simulationSiteDocument struct {
 	Contract       json.RawMessage              `json:"contract,omitempty"`
 	Policies       []simulationSitePolicy       `json:"policies"`
 	EmergencyRules []simulationEmergencyRuleRow `json:"emergency_rules,omitempty"`
+
+	ContractEnforcement json.RawMessage `json:"contract_enforcement,omitempty"`
 }
 
 type simulationSiteRow struct {
@@ -211,6 +214,8 @@ type simulationConfigState struct {
 	Contracts      map[int64]json.RawMessage
 	Policies       map[int64]json.RawMessage
 	Assignments    []simulationAssignmentRow
+
+	ContractEnforcement map[int64]json.RawMessage
 }
 
 // loadEnabledSiteHosts reads the enabled applications and the hostname to
@@ -246,7 +251,7 @@ func loadEnabledSiteHosts(ctx context.Context, tx pgx.Tx) (map[int64]bool, map[s
 // so a stored configuration the refresh path currently rejects (an aged
 // scoped exclusion, for example) still produces a comparable dependency.
 func loadSimulationConfigState(ctx context.Context, tx pgx.Tx) (simulationConfigState, error) {
-	state := simulationConfigState{Objects: map[int64]string{}, Groups: map[int64][]int64{}, Sites: map[int64]simulationSiteRow{}, Headers: map[int64]json.RawMessage{}, Protection: map[int64]json.RawMessage{}, Traffic: map[int64]json.RawMessage{}, Access: map[int64]json.RawMessage{}, Declarations: map[int64]json.RawMessage{}, Contracts: map[int64]json.RawMessage{}, Policies: map[int64]json.RawMessage{}}
+	state := simulationConfigState{Objects: map[int64]string{}, Groups: map[int64][]int64{}, Sites: map[int64]simulationSiteRow{}, Headers: map[int64]json.RawMessage{}, Protection: map[int64]json.RawMessage{}, Traffic: map[int64]json.RawMessage{}, Access: map[int64]json.RawMessage{}, Declarations: map[int64]json.RawMessage{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]json.RawMessage{}, Policies: map[int64]json.RawMessage{}}
 	loaders := []func(context.Context, pgx.Tx, *simulationConfigState) error{
 		loadSimulationGlobal,
 		loadSimulationGeo,
@@ -537,6 +542,7 @@ func loadSimulationSiteSettings(ctx context.Context, tx pgx.Tx, state *simulatio
 		{"SELECT site_id,jsonb_build_object('settings',settings,'provider_id',provider_id) FROM application_access ORDER BY site_id", &state.Access},
 		{"SELECT site_id,declarations FROM application_declarations ORDER BY site_id", &state.Declarations},
 		{"SELECT DISTINCT ON (site_id) site_id,document FROM api_contracts ORDER BY site_id,id DESC", &state.Contracts},
+		{"SELECT site_id,jsonb_build_object('schema_violations',schema_violations,'undeclared_endpoints',undeclared_endpoints,'exceptions',exceptions) FROM api_contract_enforcement ORDER BY site_id", &state.ContractEnforcement},
 	}
 	for _, item := range queries {
 		rows, e := tx.Query(ctx, item.query)
@@ -601,7 +607,7 @@ func loadSimulationPolicies(ctx context.Context, tx pgx.Tx, state *simulationCon
 // application. Absent rows stay nil or empty in a fixed shape so two states
 // with the same configuration always render the same bytes.
 func simulationSiteDocumentFor(state simulationConfigState, site int64) simulationSiteDocument {
-	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}}
+	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], ContractEnforcement: state.ContractEnforcement[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}}
 	for _, entry := range state.EmergencyRules {
 		if entry.SiteID == site {
 			doc.EmergencyRules = append(doc.EmergencyRules, entry)
@@ -655,6 +661,9 @@ func simulationStateSiteIDs(state simulationConfigState) []int64 {
 		seen[site] = true
 	}
 	for site := range state.Contracts {
+		seen[site] = true
+	}
+	for site := range state.ContractEnforcement {
 		seen[site] = true
 	}
 	for _, assignment := range state.Assignments {

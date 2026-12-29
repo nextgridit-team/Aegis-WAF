@@ -17,6 +17,7 @@ The response carries `decision` (`allow`, `block`, `challenge` or `unroutable`),
 for example `rate_limit_state`, `bot_rate_state`, `bot_clearance`, `verified_crawler`, `client_risk_state`, `connection_limits`, `response_inspection`, `application_access_identity`, `managed_signatures`, `custom_rule_facts`, `temporary_block` and `trap_route`.
 When an application has an active temporary block that matches the request, the deciding layer is `temporary_block` with status 403; a path condition the evidence cannot decide is reported as an unknown instead.
 An active emergency rule that matches a blocking entry answers with the `emergency_rule` layer and status 403, and its rule id appears in `rule_ids`.
+An optional API contract enforcement refusal answers with the `api_contract` layer and status 403; a recorded request under enforcement reports that layer unknown because the full request body is not retained.
 Recorded evaluations also return `recorded_request_id`.
 A matched observation below the blocking threshold is reported with its layer outcome and score.
 

@@ -147,7 +147,7 @@ func (f *requestFlow) routeRiskChallenge(policy *protectionPolicy) {
 // per-request rules, method or managed signatures) never reaches the tier
 // evaluation — it does not contribute to the record.
 func (f *requestFlow) riskEligible() bool {
-	return !f.botEndpoint && !f.temporaryBlocked && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked
+	return !f.botEndpoint && !f.temporaryBlocked && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked && !f.contractBlocked
 }
 
 // applyBotDecision turns the bot score into a decision: observe it, block it
@@ -332,7 +332,7 @@ func (f *requestFlow) evaluateTrapPolicy() {
 // signatures: bot and trap endpoints answer themselves, and network,
 // protection or trap verdicts have already decided the request.
 func (f *requestFlow) skipManagedInspection() bool {
-	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
+	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.contractBlocked
 }
 
 // answerCompilingEngine answers a request whose engine is not ready yet

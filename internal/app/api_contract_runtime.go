@@ -39,9 +39,10 @@ func loadAPIContracts(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 
 // validateAPIContract runs the application's contract validator when it has
 // one and the request is still heading for the application. Violations are
-// only recorded: no decision or response changes in stage 1/2. The matched
-// endpoint identity rides on the flow so the access logger can count observed
-// traffic for the inventory.
+// recorded on the access row; an application with enforcement enabled also
+// blocks when at least one violation is in a blocked class and not covered by
+// an endpoint-scoped exception. The matched endpoint identity rides on the
+// flow so the access logger can count observed traffic for the inventory.
 func (f *requestFlow) validateAPIContract() {
 	validator := f.s.contracts[f.rt.site.ID]
 	if validator == nil || f.skipContractValidation() {
@@ -59,6 +60,10 @@ func (f *requestFlow) validateAPIContract() {
 			f.signals = append(f.signals, "api_contract_anomaly")
 			break
 		}
+	}
+	if len(contractBlockingViolations(f.s.contractEnforcement[f.rt.site.ID], observation)) > 0 {
+		f.contractBlocked = true
+		f.signals = append(f.signals, "api_contract_blocked")
 	}
 }
 
