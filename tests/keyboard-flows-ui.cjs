@@ -192,6 +192,49 @@ async function startAt(page, base, route) {
     assert.match(job1Text, /Baseline protection/);
     assert.match(job1Text, /Observe/);
 
+    // Edit mode — the Edit dialog of an application with an assigned policy
+    // moves focus to the first control the Protection step actually shows, and
+    // Back returns focus to the Connection step's first field.
+    await startAt(page, base, "applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
+    await activate(page, "Edit Portal application", (info) =>
+      info.tag === "BUTTON" && info.dataset.action === "edit-site" && info.dataset.id === "2" && info.text === "Edit",
+    );
+    await page.locator("#site-form").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    const editStart = await focusInfo(page);
+    assert.equal(editStart?.name, "name", "the edit dialog starts on the name field");
+    assert.equal(editStart.value, "Portal", "the edit dialog is prefilled with the application");
+    await activate(page, "Continue", (info) =>
+      info.tag === "BUTTON" && info.text.startsWith("Continue"),
+    );
+    await page.locator('[data-site-step="protection"]').waitFor();
+    const editProtectionFocus = await focusInfo(page);
+    assert.equal(editProtectionFocus?.tag, "SUMMARY", "the protection step focuses a shown summary");
+    assert.equal(
+      editProtectionFocus?.text,
+      "Client identity, trusted proxies and bypass list",
+      "the protection step focuses its first shown control",
+    );
+    assert.ok(editProtectionFocus.visible, "the focused summary is visible");
+    assert.ok(editProtectionFocus.outline, "the focused summary shows a focus ring");
+    assert.equal(editProtectionFocus.covered, "", "the focused summary is not obscured");
+    await page.keyboard.press("Enter");
+    const clientDetailsOpen = await page.evaluate(() => {
+      const summary = [...document.querySelectorAll("#site-form details > summary")].find(
+        (el) => el.textContent.trim() === "Client identity, trusted proxies and bypass list",
+      );
+      return Boolean(summary?.parentElement?.open);
+    });
+    assert.equal(clientDetailsOpen, true, "Enter opens the client identity details");
+    await activate(page, "Back", (info) => info.tag === "BUTTON" && info.text === "Back");
+    await page.locator('[data-site-step="connection"]').waitFor();
+    const editBackFocus = await focusInfo(page);
+    assert.equal(editBackFocus?.name, "name", "Back returns focus to the name field");
+    assert.ok(editBackFocus.visible, "the name field is visible after Back");
+    assert.ok(editBackFocus.outline, "the name field shows a focus ring after Back");
+    assert.equal(editBackFocus.covered, "", "the name field is not obscured after Back");
+
     // Job 2 — understand why a request was blocked.
     await startAt(page, base, "dashboard");
     await page.locator("#dashboard-data .traffic-chart").waitFor({ timeout: 10000 });
@@ -475,8 +518,8 @@ async function startAt(page, base, route) {
     console.log(
       "PASS: six operator jobs keyboard-only: create application and policy assignment, blocked-request " +
         "investigation, seeded scoped exception save, internal-versus-external scope check, agent proposal " +
-        "review and policy rollback, and health with replica details, System and theme toggle; focus rings " +
-        "visible and controls unobscured at every stop.",
+        "review and policy rollback, health with replica details, System and theme toggle, and the " +
+        "application edit dialog's step focus; focus rings visible and controls unobscured at every stop.",
     );
   } finally {
     await browser?.close();
