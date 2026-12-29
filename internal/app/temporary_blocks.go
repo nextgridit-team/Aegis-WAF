@@ -544,6 +544,8 @@ func temporaryBlockAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/temporary-blocks/{id}/cancel", a.wrap(true, a.cancelTemporaryBlock))
 }
 
+func init() { registerRoutes(temporaryBlockAPI) }
+
 // temporaryBlockJSON returns the cached form used by the sealed snapshot.
 func temporaryBlockJSON(block compiledTemporaryBlock) cachedTemporaryBlock {
 	out := cachedTemporaryBlock{ID: block.ID, SiteID: block.SiteID, PathPrefix: block.PathPrefix, ExpiresAt: block.ExpiresAt}
