@@ -114,8 +114,18 @@ func (a *App) aiCredentials(ctx context.Context, input aiProviderInput) (aiProvi
 	}
 	return input, previous, nil
 }
+
+// aiTargetIP reports whether the AI provider dialer may connect to an
+// address. A NAT64-wrapped destination is judged by the IPv4 address it
+// embeds, the same unwrapping the upstream probe and the forwarding guard
+// share: a translating gateway reaches the metadata endpoint and every other
+// refused destination through its wrapped form. Non-canonical wrapped forms
+// unwrap to the zero address and are refused with it.
 func aiTargetIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
+	if embedded, ok := nat64Embedded(ip); ok {
+		ip = embedded
+	}
 	return ip.IsValid() && (ip.IsGlobalUnicast() || ip.IsLoopback()) && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && ip.String() != "100.100.100.200" && ip.String() != "fd00:ec2::254"
 }
 func discoverAIModels(ctx context.Context, base, key string) ([]string, error) {
