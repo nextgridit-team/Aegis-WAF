@@ -28,7 +28,9 @@ func (e errForwardingAddressRefused) Error() string {
 // predicates together). Link-local addresses — which include every cloud
 // metadata endpoint — multicast and unspecified destinations are refused;
 // private, unique-local and loopback upstreams are the normal WAF topology
-// and stay dialable. An empty class means the address is allowed.
+// and stay dialable. A wrapped form is refused with the class of the first
+// embedded reading that is refused; an empty class means the address is
+// allowed.
 func forwardingAddressClass(ip netip.Addr) string {
 	ip = ip.Unmap()
 	if !ip.IsValid() || ip.IsUnspecified() {
@@ -40,7 +42,7 @@ func forwardingAddressClass(ip netip.Addr) string {
 	if ip.IsLinkLocalUnicast() {
 		return "link_local"
 	}
-	if embedded, ok := wrappedEmbedded(ip); ok {
+	for _, embedded := range wrappedEmbedded(ip) {
 		if class := forwardingAddressClass(embedded); class != "" {
 			return "wrapped_" + class
 		}

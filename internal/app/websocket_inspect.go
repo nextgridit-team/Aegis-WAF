@@ -13,12 +13,14 @@ import (
 	"github.com/corazawaf/coraza/v3"
 )
 
-// Per-socket message inspection (issue #900, stage 2). Every text message
-// passes the cheap first check. Suspicious messages spend one slot of the
-// socket's full-check budget on the policy's managed signatures and custom
-// rules; the message content is never stored or logged, and a match is
-// recorded on the access row and signals without closing the socket (blocking
-// is a later stage). Messages that were not fully checked are counted.
+// Per-socket message inspection (issue #900, stage 2 and 3). Every text
+// message passes the cheap first check. Suspicious messages spend one slot of
+// the socket's full-check budget on the policy's managed signatures and custom
+// rules; the message content is never stored or logged. In Observe a match is
+// recorded on the access row and signals without closing the socket; in Block
+// a match, an unavailable or limited inspection and an exhausted budget close
+// the socket with a standard close code. Messages that were not fully checked
+// are counted.
 const (
 	websocketFullChecksPerSecond    = 10
 	websocketMaxSessionDecoded      = 16
@@ -73,24 +75,25 @@ type websocketSignatureOutcome struct {
 
 // inspectOneTextMessage runs the cheap first check and, for a suspicious
 // message within the socket's budget, the full signature and custom-rule
-// checks. Its counters and signals live on the session.
-func (s *websocketSession) inspectTextMessage(payload []byte) {
-	s.inspectTextMessageAt(payload, time.Now())
+// checks. Its counters and signals live on the session. It returns the Block
+// close decision, or nil when the message may continue.
+func (s *websocketSession) inspectTextMessage(payload []byte) *wsViolation {
+	return s.inspectTextMessageAt(payload, time.Now())
 }
 
-func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) {
+func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) *wsViolation {
 	if !websocketMessageSuspicious(payload) {
-		return
+		return nil
 	}
 	if !s.reserveFullCheck(now) {
 		s.noteUnchecked()
 		s.signal("websocket_inspection_budget_exceeded")
-		return
+		return s.blockViolation(1008, "inspection budget exceeded")
 	}
 	if s.inspector == nil {
 		s.noteUnchecked()
 		s.signal("websocket_inspection_unavailable")
-		return
+		return s.blockViolation(1011, "inspection unavailable")
 	}
 	outcome := s.inspector.inspect(payload)
 	if outcome.unavailable {
@@ -102,8 +105,33 @@ func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) {
 		s.signal("websocket_inspection_limit")
 	}
 	if s.applyInspectionOutcome(outcome) {
+		if s.settings.Mode == "block" {
+			s.signal("websocket_message_blocked")
+			return s.blockViolation(1008, "message blocked")
+		}
 		s.signal("websocket_message_would_block")
+		return nil
 	}
+	return s.inspectionFailureViolation(outcome)
+}
+
+// blockViolation builds the Block-mode close decision for an inspection
+// failure; Observe records the signal and lets the message continue.
+func (s *websocketSession) blockViolation(code uint16, reason string) *wsViolation {
+	if s.settings.Mode != "block" {
+		return nil
+	}
+	return &wsViolation{code: code, reason: reason}
+}
+
+func (s *websocketSession) inspectionFailureViolation(outcome websocketInspectOutcome) *wsViolation {
+	if outcome.unavailable {
+		return s.blockViolation(1011, "inspection unavailable")
+	}
+	if outcome.limited {
+		return s.blockViolation(1009, "inspection limit")
+	}
+	return nil
 }
 
 // inspect runs the signature and custom-rule passes for one suspicious text
@@ -311,8 +339,7 @@ func (s *websocketSession) noteBinary() {
 }
 
 // applyInspectionOutcome folds one message's matches into the session's
-// accumulated message evidence and reports whether the message matched a rule
-// that would block outside this observe-only stage.
+// accumulated message evidence and reports whether the message matched a rule.
 func (s *websocketSession) applyInspectionOutcome(outcome websocketInspectOutcome) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
