@@ -749,6 +749,13 @@ td small {
   max-width: 310px;
   overflow-wrap: anywhere;
 }
+/* Narrow screens: request tables keep their rows even. Secondary detail lines
+   move out of the cells; the request details view keeps showing every line. */
+@media (max-width: 760px) {
+  td .cell-detail {
+    display: none;
+  }
+}
 .resource {
   display: flex;
   gap: var(--space-3);
@@ -2300,6 +2307,12 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 @media(max-width:540px) { .context-help-popover { right:16px;bottom:16px;padding:var(--space-5); } .header-help { font-size:var(--text-xs); } }
 @media(max-width:540px) { .topbar { flex-wrap:wrap;height:auto;min-height:52px;gap:var(--space-2);padding-top:var(--space-3);padding-bottom:var(--space-3); } .header-tools { flex-wrap:wrap;gap:var(--space-3); } }
 .context-help-inline { margin-left:var(--space-2);vertical-align:middle; }
+/* A header's help icon stays on the label's line instead of dropping below it.
+   Above the sidebar breakpoint the identity columns still fit the table
+   window; below it the rule would push the client column past the fold. */
+@media (min-width: 761px) {
+  th:has(> .context-help-inline) { white-space:nowrap; }
+}
 .context-help-trigger { min-height:26px; }
 @media(pointer:coarse) { .context-help-trigger { min-height:var(--control-sm);height:var(--control-sm);width:var(--control-sm);min-width:var(--control-sm); } .context-help-caption { padding-right:var(--space-7); } .context-help-check-host { grid-template-columns:minmax(0,1fr) 32px; } }
 .upstream-check { margin:var(--space-3) 0 var(--space-4); }
@@ -2404,6 +2417,10 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-3) var(--space-4); align-items: end; padding: var(--space-1) 0 var(--space-2); }
 .filter-grid .field { margin: 0; }
 .filter-grid input, .filter-grid select { width: 100%; }
+/* Saved-search names longer than the field end with an ellipsis; the open
+   field still scrolls and the value edits in place. */
+#saved-search-form input[name="name"],
+#saved-search-rename input[name="name"] { text-overflow: ellipsis; }
 .filter-actions { display: flex; gap: var(--space-2); grid-column: 1 / -1; }
 .load-more { display: flex; justify-content: center; padding: var(--space-3) 0 var(--space-1); }
 .mfa-enroll { display: grid; gap: var(--space-3); margin-top: var(--space-4); }

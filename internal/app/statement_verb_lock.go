@@ -6,9 +6,16 @@ var (
 )
 
 // lockComplete reports whether text that starts with LOCK is a complete
-// LOCK TABLES or LOCK TABLE statement.
+// LOCK TABLES or LOCK TABLE statement. A quoted name behind LOCK names a
+// target of the short form.
 func lockComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || tokens[1].kind != stmtWord {
+	if len(tokens) < 3 {
+		return false
+	}
+	if tokens[1].kind == stmtString {
+		return lockShortComplete(tokens, 1)
+	}
+	if tokens[1].kind != stmtWord {
 		return false
 	}
 	if tokens[1].isWord("tables") {
@@ -38,11 +45,26 @@ func lockTablesComplete(tokens []stmtToken, i int) bool {
 	}
 }
 
-func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+// lockNameEnd returns the index behind one lock target at i, such as t,
+// schema.t or db.schema.t, where every part may be a quoted name, or -1
+// when no name is there.
+func lockNameEnd(tokens []stmtToken, i int) int {
 	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isIdent(tokens[i+1]) {
+		i += 2
+	}
+	return i
+}
+
+func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+	end := lockNameEnd(tokens, i)
+	if end < 0 {
 		return 0, false
 	}
-	i = lockAliasEnd(tokens, i+1)
+	i = lockAliasEnd(tokens, end)
 	return lockModeEnd(tokens, i)
 }
 
@@ -98,10 +120,11 @@ func lockTableNamesEnd(tokens []stmtToken, i int) (int, bool) {
 		if hasWordAt(tokens, i, "only") {
 			i++
 		}
-		if i >= len(tokens) || !isIdent(tokens[i]) {
+		end := lockNameEnd(tokens, i)
+		if end < 0 {
 			return 0, false
 		}
-		i++
+		i = end
 		if i < len(tokens) && isPunct(tokens[i], "*") {
 			i++
 		}

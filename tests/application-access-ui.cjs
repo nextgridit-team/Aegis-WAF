@@ -35,7 +35,10 @@ const assert = require("node:assert/strict"),
       errors = [],
       writes = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (d) => d.accept());
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     const oidc = {
       name: "Microsoft Entra ID",
       type: "oidc",
@@ -253,6 +256,18 @@ const assert = require("node:assert/strict"),
       "CN=Finance,OU=Groups,DC=example,DC=test",
     ]);
     await page.getByRole("button", { name: "Revoke", exact: true }).click();
+    const revokeDialog = page.getByRole("dialog", { name: "Revoke session" });
+    await revokeDialog
+      .getByRole("heading", { name: "Revoke session" })
+      .waitFor();
+    assert.match(
+      await revokeDialog.innerText(),
+      /Sign alice out of Finance\?/,
+      "the dialog names the user and application whose session is revoked",
+    );
+    await revokeDialog
+      .getByRole("button", { name: "Revoke session", exact: true })
+      .click();
     await page.getByText("No active application sessions.").waitFor();
     await page.getByRole("button", { name: "Configure access" }).click();
     await page.getByLabel("Who can sign in?").selectOption("any");

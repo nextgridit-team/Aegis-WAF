@@ -64,6 +64,6 @@ export function responseStatusPanel(
 
 export function clientAddress(peer: string, objects?: string[]) {
   return objects?.length
-    ? `<strong>${objects.map(esc).join(", ")}</strong><small>${esc(peer)} · current IP object match</small>`
+    ? `<strong>${objects.map(esc).join(", ")}</strong><small class="cell-detail">${esc(peer)} · current IP object match</small>`
     : esc(peer);
 }
