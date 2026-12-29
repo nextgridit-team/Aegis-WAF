@@ -444,10 +444,13 @@ func (a *App) syncCloudflareBlocklistRoute(w http.ResponseWriter, r *http.Reques
 
 // validateCloudflareAddressGroups refuses an address group deletion while the
 // Cloudflare blocklist still selects it, so a saved connection never points at
-// a missing group.
+// a missing group, and refuses any address edit that would push the saved
+// selection past the Cloudflare list limit, which would stop the snapshot from
+// loading and every later configuration change from activating.
 func validateCloudflareAddressGroups(ctx context.Context, tx pgx.Tx, catalog addressCatalog) error {
 	var blocks, allows []int64
-	e := tx.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids FROM cloudflare_connections WHERE id").Scan(&blocks, &allows)
+	var allowlistOnly bool
+	e := tx.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids,allowlist_only FROM cloudflare_connections WHERE id").Scan(&blocks, &allows, &allowlistOnly)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
@@ -461,7 +464,26 @@ func validateCloudflareAddressGroups(ctx context.Context, tx pgx.Tx, catalog add
 			}
 		}
 	}
+	return validateCloudflareBlocklistCapacity(catalog, cloudflareBlocklistSettings{BlockGroupIDs: blocks, AllowGroupIDs: allows, AllowlistOnly: allowlistOnly})
+}
+
+func validateCloudflareBlocklistCapacity(catalog addressCatalog, settings cloudflareBlocklistSettings) error {
+	blocked, e := cloudflareSelectionPrefixes(catalog, addressSelection{GroupIDs: settings.BlockGroupIDs}, "block_group_ids")
+	if e != nil {
+		return cloudflareBlocklistAddressChangeRefusal(e)
+	}
+	allowed, e := cloudflareSelectionPrefixes(catalog, addressSelection{GroupIDs: settings.AllowGroupIDs}, "allow_group_ids")
+	if e != nil {
+		return cloudflareBlocklistAddressChangeRefusal(e)
+	}
+	if _, e = cloudflareListEntries(cloudflarePrefixSelection{Blocked: blocked, Allowed: allowed, AllowlistOnly: settings.AllowlistOnly}); e != nil {
+		return cloudflareBlocklistAddressChangeRefusal(e)
+	}
 	return nil
+}
+
+func cloudflareBlocklistAddressChangeRefusal(e error) error {
+	return refusedAt(409, "address change would invalidate the Cloudflare blocklist: "+e.Error(), refusalProblem{Code: codeConflict, Hint: "shrink the address group or remove it from the Cloudflare blocklist first"})
 }
 
 func (a *App) readCloudflareGroupChoices(ctx context.Context) ([]cloudflareGroupChoice, error) {
