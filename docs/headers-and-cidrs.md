@@ -1,6 +1,6 @@
-# Headers, trusted proxies and protection exemptions
+# Headers, trusted proxies and the bypass list
 
-In **Applications → Add/Edit**, use **Client identity, trusted proxies and exemptions** for client identity and CIDR exemptions, and **Proxy headers** for header forwarding and custom headers. Identity/exemptions are also available in **Dashboard → Protection settings**. Settings are application-specific, stored in PostgreSQL, audited transactionally, and cached on replicas. Changes propagate through the normal configuration-version refresh without per-request database reads.
+In **Applications → Add/Edit**, use **Client identity, trusted proxies and bypass list** for client identity and CIDR exemptions, and **Proxy headers** for header forwarding and custom headers. Identity/exemptions are also available in **Dashboard → Protection settings**. Settings are application-specific, stored in PostgreSQL, audited transactionally, and cached on replicas. Changes propagate through the normal configuration-version refresh without per-request database reads.
 
 ## Forwarded identity
 
@@ -51,7 +51,7 @@ The address in the header is a claim from the connection peer, honoured only whe
 
 ### Client TLS fingerprinting (opt-in)
 
-**Client TLS fingerprinting (opt-in)**, under **Client identity, trusted proxies and exemptions** in **Applications → Add/Edit** or **Dashboard → Protection settings**, is off by default. When enabled for an application, Aegis computes a [JA4](https://github.com/FoxIO-LLC/ja4) fingerprint from the ClientHello of each direct HTTPS connection — the TLS cipher, extension and signature-algorithm choices the client stack actually sends, which header spoofing cannot imitate. Three things follow from the setting:
+**Client TLS fingerprinting (opt-in)**, under **Client identity, trusted proxies and bypass list** in **Applications → Add/Edit** or **Dashboard → Protection settings**, is off by default. When enabled for an application, Aegis computes a [JA4](https://github.com/FoxIO-LLC/ja4) fingerprint from the ClientHello of each direct HTTPS connection — the TLS cipher, extension and signature-algorithm choices the client stack actually sends, which header spoofing cannot imitate. Three things follow from the setting:
 
 - Access rows, stdout security events, the CSV/JSON export and retained evidence carry `client_fingerprint` — a keyed HMAC of the JA4 value scoped to that application and the install's encryption key, never the raw fingerprint. The same real client produces the same value; values cannot be correlated across applications or reversed into a JA4 dictionary without the key.
 - One additional flood budget is keyed by the fingerprint alongside the per-client-IP budget, using the same rate and burst you configured per client. The same client stack therefore shares one bucket across all source IPs, which catches floods that rotate addresses. It cannot tighten beyond your per-client setting, and Observe records without refusing.
@@ -69,7 +69,7 @@ The lists accept individual IPv4/IPv6 addresses and CIDRs, separated by newlines
 | HTTP flood exempt IPs / CIDRs | Skip client and whole-application flood budgets; consume neither     |
 | Anti-bot exempt IPs / CIDRs   | Skip the basic bot detector for matched clients                      |
 
-Each protection exception matches the resolved client IP, not an arbitrary supplied header. Other protection components and declarative WAF rules remain active. Traffic remains visible in logs, request/status totals, map and recent requests. Access metadata records `protection_exemptions` as `http_flood` and/or `anti_bot`; exempt traffic is not itself a suspicious signal. Dashboard and Activity show the reasons even if a different component blocks that request.
+Each protection exception matches the resolved client IP, not an arbitrary supplied header. Other protection components and declarative WAF rules remain active. Traffic remains visible in logs, request/status totals, map and recent requests. Access metadata records `protection_exemptions` as `http_flood` and/or `anti_bot`; exempt traffic is not itself a suspicious signal. Dashboard and Audit & requests show the reasons even if a different component blocks that request.
 
 For example, to apply flood protection to external clients while excluding your LAN and a trusted office's public IP, enable flood protection, set your rates/bursts, then list the actual LAN CIDRs and that public `/32` in **HTTP flood exempt IPs / CIDRs**. Leave **Anti-bot exempt IPs / CIDRs** empty if those clients should still receive bot checks. No internal ranges are exempt by default.
 
