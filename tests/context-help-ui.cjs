@@ -61,9 +61,12 @@ const topics = require("../web/src/help-topics.json");
         ];
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 536870912,
+          estimated_bytes: 314572800,
           distinct: 1,
-          remaining: 7,
+          engines: 1,
+          evictions: 2,
+          recompiles: 1,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -99,6 +102,19 @@ const topics = require("../web/src/help-topics.json");
       await page.evaluate(() => location.hash),
       "#policies/new",
       "policy editor opens as a route",
+    );
+    const capacityCaption = await form
+      .locator("[data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
     );
     const initial = await form.evaluate((f) => [...new FormData(f)]);
     const button = form.locator("[data-help-topic=policy]").first();
