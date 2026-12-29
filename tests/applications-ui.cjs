@@ -1396,6 +1396,13 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
         );
         await statusShot(`application-create-protection-${width}-${theme}`, { fullPage: false });
         await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+        await page.waitForFunction(() => !document.querySelector("#editor")?.open);
+        const closedEditor = await page.locator("#editor").evaluate((el) => ({
+          display: getComputedStyle(el).display,
+          rects: el.getClientRects().length,
+        }));
+        assert.equal(closedEditor.display, "none", `the closed application dialog is hidden (${width} ${theme})`);
+        assert.equal(closedEditor.rects, 0, `the closed application dialog takes no space (${width} ${theme})`);
       }
     }
     await page.setViewportSize({ width: 1440, height: 1050 });
