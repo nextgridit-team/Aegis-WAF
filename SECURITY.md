@@ -10,7 +10,7 @@ https://github.com/nextgridit-team/Aegis-WAF/security/advisories/new
 
 Include, where you can:
 
-- the image tag or digest (for example `ghcr.io/nextgridit-team/aegis-waf:v1.0.0`, a `sha-<commit>-<run-id>-<attempt>` tag, or a digest), and whether the deployment is the stock `compose.yaml`;
+- the image tag or digest (for example `ghcr.io/nextgridit-team/aegis-waf:v1.0.1`, a `sha-<commit>-<run-id>-<attempt>` tag, or a digest), and whether the deployment is the stock `compose.yaml`;
 - the affected component and the relevant configuration (policy mode, trusted proxies, optional features enabled);
 - reproduction steps or a proof of concept, using synthetic data;
 - the observed impact and any preconditions.
