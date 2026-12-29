@@ -233,8 +233,9 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
           ),
       ) &&
       !!robots?.enabled === robotsOn() &&
-      Number(robots?.refresh_seconds || 3600) ===
-        Number(robotsRefresh.value || 3600);
+      (!robotsOn() ||
+        Number(robots?.refresh_seconds || 3600) ===
+          Number(robotsRefresh.value || 3600));
     if (same) return;
     clearRows();
     for (const entry of traps) {
@@ -252,11 +253,14 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       }
     }
     robotsEnabled.value = robots?.enabled ? "true" : "false";
-    if (robots?.enabled && Number(robots.refresh_seconds) > 0) {
-      robotsRefresh.value = String(robots.refresh_seconds);
-    }
+    robotsRefresh.value = String(
+      robots?.enabled && Number(robots.refresh_seconds) > 0
+        ? Number(robots.refresh_seconds)
+        : 3600,
+    );
     syncRobotsFields();
     updateCount();
+    serialize();
   });
   const initial = (() => {
     try {

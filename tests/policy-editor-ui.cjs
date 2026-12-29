@@ -775,6 +775,53 @@ const path = require("node:path");
       10,
       "turning robots.txt off keeps the trap rows",
     );
+    // Raw JSON paste path: an external change carrying robots_txt must leave
+    // the structured controls and the serialized JSON in agreement, and later
+    // change events must not flip the toggle against the saved value.
+    await expand("Edit deception as JSON");
+    await trapsJSON.fill(
+      JSON.stringify({
+        traps: [{ path_pattern: "/probe-a" }, { path_pattern: "/probe-b" }],
+        robots_txt: { enabled: true, refresh_seconds: 7200 },
+      }),
+    );
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 2);
+    assert.equal(await robotsEnabled.inputValue(), "true");
+    assert.equal(await robotsRefresh.inputValue(), "7200");
+    assert.equal(await robotsRefresh.isDisabled(), false);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    await trapsJSON.blur();
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "true");
+    assert.equal(await robotsRefresh.inputValue(), "7200");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    // A paste that omits robots.txt turns the controls off and keeps the JSON
+    // free of robots_txt across later change events, despite a non-default
+    // interval left in the refresh input.
+    await trapsJSON.fill(
+      JSON.stringify({ traps: [{ path_pattern: "/probe-a" }] }),
+    );
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    await trapsJSON.blur();
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
     await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
