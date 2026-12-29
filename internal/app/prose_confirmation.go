@@ -100,6 +100,16 @@ func isProse(value string) bool {
 	return !libinjection.IsXSS(value)
 }
 
+// isElementProse reports whether joined element text is plain prose. A DOM
+// reader joins text runs with the line breaks and indentation the document
+// carries, so white space separates words there like a single space does.
+func isElementProse(value string) bool {
+	if len(value) > proseMaxBytes {
+		return false
+	}
+	return isProse(strings.Join(strings.Fields(value), " "))
+}
+
 // isDecodedProse reports whether a value that still carries percent or plus
 // encoding (a multipart part, or a JSON string from a client that encoded the
 // text) is plain prose after exactly one decoding. Query and urlencoded form
@@ -157,7 +167,7 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 		// prose. isProse includes the libinjection checks, so a
 		// transformation that happens to reveal prose-looking text from a
 		// SQLi or XSS payload still counts.
-		return data.Key() == "/*" && isProse(data.Value())
+		return data.Key() == "/*" && isElementProse(data.Value())
 	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return false
@@ -448,16 +458,69 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if w.waiveDeclaration(state, id, data, weight) {
-				continue
-			}
-			if !w.statementWaivable(state, id, data) {
-				continue
-			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
-				w.waiveData(state, id, data, weight)
-			}
+			w.waiveMatch(state, id, data, weight)
 		}
+	}
+}
+
+// waiveMatch removes the weight of one matched value under the first family
+// that claims it, reporting whether any family did. A declaration is asked
+// first, so a declared field keeps its content type's waiver whatever the
+// other exceptions would decide; then statementWaivable (#518) decides whether
+// any other exception may leave out the weight of a value that holds a
+// statement behind a number; then the remaining families as before.
+func (w *waiverContext) waiveMatch(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
+	if w.waiveDeclaration(state, id, data, weight) {
+		return true
+	}
+	if !w.statementWaivable(state, id, data) {
+		return false
+	}
+	if w.waiveOtherFamilies(state, id, data, weight) {
+		return true
+	}
+	before := w.removed
+	w.waiveData(state, id, data, weight)
+	return w.removed != before
+}
+
+// waiveOtherFamilies asks the value-level confirmation families in order.
+func (w *waiverContext) waiveOtherFamilies(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
+	if w.waiveDomain(state, id, data, weight) || w.waiveImage(state, id, data, weight) || w.waiveOData(state, id, data, weight) || w.waiveMarkup(state, id, data, weight) {
+		return true
+	}
+	if w.waiveUploadName(state, id, data, weight) || w.waivePlaceholder(state, id, data, weight) || w.waiveTemplate(state, id, data, weight) {
+		return true
+	}
+	return w.waiveSentence(state, id, data, weight) || w.waiveJavaException(state, id, data, weight)
+}
+
+// newWaiverContext builds the per-decision confirmation state with empty
+// memos and family evidence.
+func newWaiverContext(modes waiverModes) waiverContext {
+	return waiverContext{
+		proseVerdicts:  map[proseVerdict]bool{},
+		modes:          modes,
+		prose:          waiverFamily{seen: map[int]bool{}},
+		graphql:        waiverFamily{seen: map[int]bool{}},
+		richText:       waiverFamily{seen: map[int]bool{}},
+		search:         waiverFamily{seen: map[int]bool{}},
+		structured:     structuredArguments{},
+		percentages:    percentageArguments{},
+		expressions:    expressionArguments{},
+		quoted:         waiverFamily{seen: map[int]bool{}},
+		quotedArgs:     placeholderArguments{},
+		sentences:      sentenceArguments{},
+		javaExceptions: javaArguments{},
+		arguments:      markupArguments{},
+		markup:         waiverFamily{seen: map[int]bool{}},
+		image:          waiverFamily{seen: map[int]bool{}},
+		images:         imageArguments{},
+		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules:     waiverFamily{seen: map[int]bool{}},
+		domain:         waiverFamily{seen: map[int]bool{}},
+		template:       waiverFamily{seen: map[int]bool{}},
+		templates:      templateArguments{},
 	}
 }
 
@@ -505,31 +568,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if e != nil {
 		return true, true, outcome
 	}
-	ctx := waiverContext{
-		proseVerdicts: map[proseVerdict]bool{},
-
-		modes:          modes,
-		prose:          waiverFamily{seen: map[int]bool{}},
-		graphql:        waiverFamily{seen: map[int]bool{}},
-		richText:       waiverFamily{seen: map[int]bool{}},
-		search:         waiverFamily{seen: map[int]bool{}},
-		structured:     structuredArguments{},
-		percentages:    percentageArguments{},
-		expressions:    expressionArguments{},
-		quoted:         waiverFamily{seen: map[int]bool{}},
-		quotedArgs:     placeholderArguments{},
-		sentences:      sentenceArguments{},
-		javaExceptions: javaArguments{},
-		arguments:      markupArguments{},
-		markup:         waiverFamily{seen: map[int]bool{}},
-		image:          waiverFamily{seen: map[int]bool{}},
-		images:         imageArguments{},
-		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
-		odataRules:     waiverFamily{seen: map[int]bool{}},
-		domain:         waiverFamily{seen: map[int]bool{}},
-		template:       waiverFamily{seen: map[int]bool{}},
-		templates:      templateArguments{},
-	}
+	ctx := newWaiverContext(modes)
 	if modes.graphqlLiterals {
 		ctx.documents = confirmed
 	}

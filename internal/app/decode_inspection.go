@@ -306,6 +306,11 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		}
 		return false, 0
 	}
+	modes := d.waiverModes(nil)
+	confirmer := newDerivedConfirmer(d.transaction, modes)
+	if confirmer != nil {
+		defer d.mergeDerivedWaivers(confirmer)
+	}
 	for start := 0; start < len(candidates); start += batch {
 		end := min(start+batch, len(candidates))
 		tx, e := d.newDecodeTransaction(engine)
@@ -322,8 +327,10 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		// evaluation's match against the per-transaction threshold above
 		// replaces the deny interruption the per-config engine took here
 		// (plain deny = 403, only under Block -- Observe records the decoded
-		// matches without blocking).
-		matched := matchedInboundThreshold(tx)
+		// matches without blocking). Derived values get the confirmations
+		// their source request value gets, with the derived text checked
+		// for active content too.
+		matched := d.derivedThreshold(tx, confirmer, candidates[start:end])
 		closeDecodeTransaction(tx)
 		if matched && d.options.Mode == "block" {
 			return true, http.StatusForbidden
