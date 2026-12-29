@@ -33,6 +33,8 @@ func TestPolicySplitKeepsSeams(t *testing.T) {
 		"normalizeAssignments": true, "checkPolicyComposition": true, "rejectUnknownPolicyKeys": true,
 		"normalizeSavePolicy": true, "applyNewPolicyWebsocketDefaults": true, "narrowRefreshRules": true,
 		"loadPolicySavePrior": true, "storePolicyRow": true, "recordPolicySave": true,
+		"policyRuleCount": true, "viewRuleIDs": true, "checkAssignedRuleCapacity": true,
+		"checkPolicyAssignments": true, "inheritSaveWebsocket": true, "replacePolicyAssignments": true,
 	}
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
