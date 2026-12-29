@@ -1375,6 +1375,10 @@ const path = require("node:path");
     await page
       .getByRole("heading", { name: "Policies", exact: true })
       .waitFor();
+    await page
+      .locator('[aria-label="Protection policies"] [data-row-menu]')
+      .first()
+      .click();
     await page.locator('[data-action="policy-history"]').first().click();
     await page
       .locator("#editor[open]")
