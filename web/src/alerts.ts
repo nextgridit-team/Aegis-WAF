@@ -1,3 +1,4 @@
+import type { ReadOptions } from "./data-store";
 import { esc, heading, field, check, table, dateTime } from "./ui";
 import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
@@ -74,7 +75,12 @@ type AlertSetup = {
   }[];
 };
 type Context = {
-  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  api: <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   notice: (message: string, error?: boolean) => void;
   handleError: (error: unknown) => Promise<void>;
   openEditor: (title: string, html: string) => void;
@@ -110,8 +116,9 @@ const kinds: Record<string, string> = {
 export function makeAlertsPage(c: Context) {
   let serial = 0,
     tab = "inbox";
-  async function render(view: HTMLElement) {
+  async function render(view: HTMLElement, options: ReadOptions = {}) {
     const stamp = ++serial;
+    const read = <T>(path: string) => c.api<T>(path, "GET", undefined, options);
     const [
       channelsResult,
       rulesResult,
@@ -121,17 +128,17 @@ export function makeAlertsPage(c: Context) {
       setupResult,
     ] = await Promise.all([
       loadArray("Notification destinations", () =>
-        c.api<Channel[]>("/notification-channels"),
+        read<Channel[]>("/notification-channels"),
       ),
-      loadArray("Trigger rules", () => c.api<Rule[]>("/alert-rules")),
-      loadArray("Alert inbox", () => c.api<Alert[]>("/alerts")),
+      loadArray("Trigger rules", () => read<Rule[]>("/alert-rules")),
+      loadArray("Alert inbox", () => read<Alert[]>("/alerts")),
       loadArray("Delivery history", () =>
-        c.api<Delivery[]>("/alert-deliveries"),
+        read<Delivery[]>("/alert-deliveries"),
       ),
       loadArray("Applications", () =>
-        c.api<{ id: number; name: string }[]>("/sites"),
+        read<{ id: number; name: string }[]>("/sites"),
       ),
-      loadSection("Alert setup", () => c.api<AlertSetup>("/alert-setup")),
+      loadSection("Alert setup", () => read<AlertSetup>("/alert-setup")),
     ]);
     if (stamp !== serial || !view.isConnected) return;
     const channels = channelsResult.ok ? channelsResult.value : [];
@@ -301,7 +308,7 @@ export function makeAlertsPage(c: Context) {
         })),
     );
     view.querySelector<HTMLButtonElement>("[data-alert-refresh]")!.onclick =
-      run(() => render(view));
+      run(() => render(view, { fresh: true }));
     view.querySelectorAll<HTMLButtonElement>("[data-alert-ack]").forEach(
       (b) =>
         (b.onclick = run(async () => {

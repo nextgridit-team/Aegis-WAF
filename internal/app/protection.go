@@ -440,7 +440,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		}
 		limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst, rateGroupApplication})
 		var decisions [4]bool
-		saturated, err := takeRateState(r.Context(), &a.flood, limits, decisions[:], now)
+		saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, ip.String()), local: &a.flood, limits: limits, out: decisions[:]}, now)
 		client, total, endpoint, identified := true, true, true, true
 		if err != nil {
 			signals = append(signals, "rate_state_unavailable")
