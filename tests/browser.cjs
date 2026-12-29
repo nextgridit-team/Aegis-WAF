@@ -1433,7 +1433,7 @@ const { execFileSync } = require("node:child_process");
     for(const outcome of ["Allowed","Flagged · allowed","Watched only","Blocked"]){
       const entry=logged.find(event=>outcomeOf(event)===outcome);
       assert.ok(entry,"missing "+outcome+" fixture request");
-      await page.locator(`button[data-action="request-details"][data-id="${entry.id}"]`).click();
+      await page.locator(`tr[data-action="request-details"][data-id="${entry.id}"]`).click();
       await page.waitForFunction((id)=>location.hash==="#requests/"+id,entry.id);
       await requestDetails().getByRole("heading",{name:"Request #"+entry.id,exact:true}).waitFor();
       await requestDetails().getByRole("heading",{name:outcome,exact:true}).waitFor();
