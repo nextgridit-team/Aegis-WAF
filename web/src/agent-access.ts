@@ -96,7 +96,7 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button>${
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p>${
               rows.length === 0
                 ? '<div class="simple-empty">No agent keys yet.</div>'
                 : table(
