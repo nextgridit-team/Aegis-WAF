@@ -79,7 +79,9 @@ func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza
 
 // decodeBase64Text returns the printable text a value decodes to. Values in
 // either Base64 alphabet, padded or not, qualify; a space is read as '+' since
-// unescaped Base64 in a query string loses its plus signs.
+// unescaped Base64 in a query string loses its plus signs. The decoded bytes
+// are read as text: a byte-order mark that names UTF-8, UTF-16 or UTF-32 is
+// transcoded first, the way a text reader reads them.
 func decodeBase64Text(raw string) (string, bool) {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), " ", "+")
 	trimmed := strings.TrimRight(s, "=")
@@ -107,7 +109,11 @@ func decodeBase64Text(raw string) (string, bool) {
 		encoding = base64.RawURLEncoding
 	}
 	out, e := encoding.DecodeString(trimmed)
-	if e != nil || !printableText(out) {
+	if e != nil {
+		return "", false
+	}
+	out = bomText(out)
+	if !printableText(out) {
 		return "", false
 	}
 	return string(out), true
@@ -247,7 +253,7 @@ func decodeQueryEscape(s string) string {
 
 // inspectDecodedValues runs the decoded values through the decode engine.
 // It returns whether the request must be rejected and the status to use.
-func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, int) {
+func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspected []byte) (bool, int) {
 	candidates, limit := decodeCandidates(main, d.request)
 	if limit {
 		d.result.Inspection = "decode_limit"
@@ -262,6 +268,17 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 		d.result.SAMLConfirmed = confirmSAML(candidates)
 		candidates = separateSAMLValues(candidates, d.options.ArgumentLimit)
 	}
+	// The joined element text of XML request values (issues #738 and #747)
+	// is a derived value like a decoded layer: it rides the same inspection,
+	// including the values the decode pass unwrapped.
+	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
+	if xmlLimit {
+		d.result.Inspection = "xml_limit"
+		if d.options.Mode == "block" {
+			return true, http.StatusForbidden
+		}
+	}
+	candidates = append(candidates, joined...)
 	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 }
 
