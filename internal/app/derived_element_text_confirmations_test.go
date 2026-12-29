@@ -97,12 +97,14 @@ func TestDerivedElementTextStillBlocksSplitAttack(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	for name, value := range map[string]string{
-		"split command":  `<p>report &amp; service ssh stop</p>`,
-		"split handler":  `<p>onfo<b>cus = alert</b></p>`,
-		"split xss":      `<p>docu<b>ment</b>.cookie</p>`,
-		"split entity":   `<p>a &amp; service ssh stop &amp; b</p>`,
-		"split script":   `<p>see &lt;<b>script</b>&gt;alert(1)&lt;/script&gt;</p>`,
-		"split template": `<p>${<b>name</b>}</p>`,
+		"split command":             `<p>report &amp; service ssh stop</p>`,
+		"split command plain tail":  `<p>report &amp; c<b>url</b> the report now please</p>`,
+		"split command number tail": `<p>report &amp; k<b>ill</b> 1234 now please</p>`,
+		"split handler":             `<p>onfo<b>cus = alert</b></p>`,
+		"split xss":                 `<p>docu<b>ment</b>.cookie</p>`,
+		"split entity":              `<p>a &amp; service ssh stop &amp; b</p>`,
+		"split script":              `<p>see &lt;<b>script</b>&gt;alert(1)&lt;/script&gt;</p>`,
+		"split template":            `<p>${<b>name</b>}</p>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(value), nil)

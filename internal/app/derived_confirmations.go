@@ -216,9 +216,10 @@ func mergeInts(existing, extra []int) []int {
 }
 
 // derivedSentenceSafe reports whether a derived value matched a command rule
-// only in an ordinary sentence reading. The sentence check runs first; a
-// match the neutralised reading leaves behind is accepted only when the rest
-// of its line is plain sentence text with no command name or command syntax.
+// only in an ordinary sentence reading: under the strict sentence check the
+// main path applies, or where every remaining match is an ordinary word
+// standing behind a clause separator whose clause reads as a sentence, with a
+// plain rest.
 func derivedSentenceSafe(modes waiverModes, id int, value string) bool {
 	pattern := modes.unixCommands[id]
 	if pattern == nil || value == "" || len(value) > sentenceMaxBytes || !utf8.ValidString(value) {
@@ -228,25 +229,44 @@ func derivedSentenceSafe(modes waiverModes, id int, value string) bool {
 		return true
 	}
 	set := sentenceWordNameSet(pattern, modes.files)
-	return set != nil && derivedSentenceClausesSafe(value, pattern, set)
+	if set == nil {
+		return false
+	}
+	neutral := neutralSentencesFor(id, pattern, modes.files, neutralClauses(neutralEntities(neutralLinks(value))))
+	return !pattern.MatchString(derivedNeutralClauseWords(neutral, set, pattern))
 }
 
-// derivedSentenceClausesSafe reports whether every command-rule match left in
-// a derived value stands at the front of a plain sentence clause.
-func derivedSentenceClausesSafe(value string, pattern *regexp.Regexp, set *sentenceTimeNameSet) bool {
-	matches := pattern.FindAllStringIndex(value, -1)
-	if len(matches) == 0 {
-		return true
+// derivedNeutralClauseWords replaces the ordinary words of a derived value
+// that stand behind a clause separator and whose clause and rest read as a
+// sentence.
+func derivedNeutralClauseWords(value string, set *sentenceTimeNameSet, pattern *regexp.Regexp) string {
+	if value == "" || pattern == nil {
+		return value
 	}
-	for _, at := range matches {
-		rest := value[at[1]:]
-		if next := strings.IndexAny(rest, "\r\n"); next >= 0 {
-			rest = rest[:next]
-		}
-		safe, _, words := sentenceRestSafe(rest, set, pattern)
-		if !safe || words < sentenceClauseMinRest {
-			return false
-		}
+	candidates := sentenceWordCandidates(value)
+	if len(candidates) == 0 {
+		return value
 	}
-	return true
+	chosen := make([]bool, len(candidates))
+	spans := make([]sentenceWordSpan, 0, len(candidates))
+	for i := len(candidates) - 1; i >= 0; i-- {
+		if !derivedClauseWordChosen(value, candidates[i], spans, set, pattern) {
+			continue
+		}
+		chosen[i] = true
+		spans = append(spans, sentenceWordSpan{start: candidates[i].start, end: candidates[i].end})
+	}
+	return sentenceReplaceSpans(value, candidates, chosen)
+}
+
+// derivedClauseWordChosen reports whether one ordinary word of a derived
+// value stands behind a claimable clause separator with a plain rest of at
+// least the minimum sentence length.
+func derivedClauseWordChosen(value string, candidate sentenceWordCandidate, spans []sentenceWordSpan, set *sentenceTimeNameSet, pattern *regexp.Regexp) bool {
+	if candidate.risk || candidate.place != sentenceWordClause || !sentenceClauseContext(value, candidate.sign) {
+		return false
+	}
+	rest := sentenceTransformed(value, candidate.end, sentenceLineEnd(value, candidate.end), spans)
+	safe, _, words := sentenceRestSafe(rest, set, pattern)
+	return safe && words >= sentenceClauseMinRest
 }
