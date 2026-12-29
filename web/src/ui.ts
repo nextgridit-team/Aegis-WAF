@@ -89,6 +89,11 @@ export const authority = (a: Account) =>
       : new URL(a.directory).host;
 export const heading = (title: string, text: string, buttons = "") =>
   `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
-export function table(headers: string[], rows: string[][], label: string) {
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"><table><thead><tr>${headers.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+export function table(
+  headers: string[],
+  rows: string[][],
+  label: string,
+  attributes = "",
+) {
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"${attributes}><table><thead><tr>${headers.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }

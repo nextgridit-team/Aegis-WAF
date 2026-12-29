@@ -1111,13 +1111,18 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-820-light");
-    // Dashboard: panel directly below the figures; needs-first order; at most
-    // eight rows with a link to all; totals still count every application.
+    // Dashboard: protection status shares the shared panel row with response
+    // status and bot/flood signals; needs-first order; at most eight rows with
+    // a link to all; totals still count every application.
     await page.setViewportSize({ width: 1440, height: 1050 });
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     const dashLayout = await page.evaluate(() => ({
-      next: document.querySelector("#dashboard-data")?.children[1]?.className || "",
+      shared: [
+        "#dashboard-data .dashboard-row-shared .dashboard-protection",
+        "#dashboard-data .dashboard-row-traffic .response-status-panel",
+        "#dashboard-data .dashboard-row-shared .signals-panel",
+      ].map((selector) => document.querySelector(selector) !== null),
       rows: [
         ...document.querySelectorAll(
           ".dashboard-protection .protection-row strong",
@@ -1132,7 +1137,7 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
         ),
       ].reduce((n, el) => n + Number(el.textContent), 0),
     }));
-    assert.match(dashLayout.next, /dashboard-protection/);
+    assert.deepEqual(dashLayout.shared, [true, true, true]);
     assert.deepEqual(dashLayout.rows, [
       "New application",
       "Customer portal",
