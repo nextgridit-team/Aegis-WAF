@@ -548,7 +548,7 @@ const fixtures = {
       const note = page.locator("#view .page-note").first();
       assert.equal(await note.locator('a[href="/help.html#webhook"]').count(), 1, "alerts page note links to the alert destinations help topic");
       assert.ok(sentenceCount(await note.innerText()) <= 1, `alerts page note is one sentence (${await note.innerText()})`);
-      await page.locator('button[data-alert-tab="destinations"]').click();
+      await page.locator('nav.workspace-tabs a[href="#alerts/destinations"]').click();
       const deliveries = page.getByRole("region", { name: "Notification deliveries", exact: true });
       await deliveries.locator("tbody tr").first().waitFor();
       const statuses = deliveries.locator("tbody tr td:nth-child(3)");
