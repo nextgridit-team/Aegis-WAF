@@ -235,6 +235,28 @@ async function startAt(page, base, route) {
     await activate(page, "Save policy", (info) =>
       info.tag === "BUTTON" && info.text.startsWith("Save policy"),
     );
+    const observeDialog = page.getByRole("dialog", {
+      name: "Save with Observe first?",
+    });
+    await observeDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    const observeText = await observeDialog.innerText();
+    assert.match(observeText, /External traffic baseline/);
+    assert.match(observeText, /is in Block mode and shared by 3 applications\./);
+    const observeStart = await focusInfo(page);
+    assert.equal(
+      observeStart?.text,
+      "Save in Observe mode",
+      "the Observe-first dialog starts on the Observe mode choice",
+    );
+    await activate(
+      page,
+      "Save in Block mode",
+      (info) => info.tag === "BUTTON" && info.text === "Save in Block mode",
+      { key: "Shift+Tab", max: 10 },
+    );
+    await observeDialog.waitFor({ state: "detached" });
     await page.locator("#policy-form").waitFor({ state: "detached" });
     await page.waitForFunction(() => location.hash === "#requests/31");
     await page
@@ -364,16 +386,31 @@ async function startAt(page, base, route) {
       info.dataset.version === "11" &&
       info.text === "Restore",
     );
+    const restoreDialog = page.getByRole("dialog", {
+      name: "Restore version 11",
+    });
+    await restoreDialog
+      .getByRole("heading", { name: "Restore version 11" })
+      .waitFor();
+    const restoreText = await restoreDialog.innerText();
+    assert.match(restoreText, /External traffic baseline/);
+    assert.match(restoreText, /Shared by 3 applications\./);
+    const restoreStart = await focusInfo(page);
+    assert.equal(
+      restoreStart?.text,
+      "Cancel",
+      "the restore dialog starts on Cancel",
+    );
+    await activate(
+      page,
+      "Restore version",
+      (info) => info.tag === "BUTTON" && info.text === "Restore version",
+      { key: "Tab", max: 10 },
+    );
+    await restoreDialog.waitFor({ state: "detached" });
     await page.locator("dialog[open]").waitFor({ state: "detached" }).catch(() => {});
     await page.locator("#message").getByText("Policy version restored").waitFor();
-    assert.ok(
-      dialogs.some(
-        (dialog) =>
-          dialog.type === "confirm" &&
-          dialog.message === "Restore this policy version for its current applications?",
-      ),
-      "the restore asks for confirmation",
-    );
+    assert.deepEqual(dialogs, [], "no native browser dialog is opened");
     const rollbackWrite = state.writes.find(
       (entry) => entry.method === "POST" && entry.path === "/api/policies/7/rollback",
     );
