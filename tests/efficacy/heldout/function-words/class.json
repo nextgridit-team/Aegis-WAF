@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules"
+}

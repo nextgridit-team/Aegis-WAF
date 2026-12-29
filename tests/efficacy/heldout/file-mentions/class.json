@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#371 file names in text beside names and paths as values, not pack rules"
+}

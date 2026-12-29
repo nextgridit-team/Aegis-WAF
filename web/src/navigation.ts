@@ -195,8 +195,21 @@ export function setSidebarMenu(open: boolean) {
     '[data-action="toggle-menu"]',
   );
   if (!sidebar || !button) return;
+  const wasOpen = sidebar.classList.contains("open");
   sidebar.classList.toggle("open", open);
   button.setAttribute("aria-expanded", String(open));
+  if (open && !wasOpen) {
+    const first = Array.from(
+      sidebar.querySelectorAll<HTMLElement>("nav a, nav button"),
+    ).find(
+      (el) =>
+        el.getClientRects().length > 0 &&
+        getComputedStyle(el).visibility !== "hidden",
+    );
+    first?.focus();
+  } else if (!open && wasOpen && sidebar.contains(document.activeElement)) {
+    button.focus();
+  }
 }
 
 export function toggleSidebarMenu() {
