@@ -74,7 +74,9 @@ type aegisXMLRead struct {
 // the shape a word cut by any markup reassembles into under such a reader. The
 // joins of nested elements are bounded below the root element's join, which
 // is always kept: every nested join is a part of it, so it is the one value
-// that carries text cut tightly across runs anywhere in the document.
+// that carries text cut tightly across runs anywhere in the document. When
+// the input ends before the root element closes, its join is kept from the
+// runs read so far.
 const (
 	xmlJoinTrackDepth = 256     // open elements that track their joined text
 	xmlJoinMaxValues  = 64      // nested-element joins kept per document
@@ -220,9 +222,11 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 	// The scan runs to the end of the document even past the value limit:
 	// no further value is kept there — every keep asks room() first — but
 	// the top-level element's join, made of every text run of the document,
-	// is appended when the root closes. Only the start-tag guard ends the
-	// input early, inside a start tag that holds more attributes than the
-	// budget allows.
+	// is appended when the root closes. Two ends of input leave the root
+	// element open — the start-tag guard ends it inside a start tag that
+	// holds more attributes than the budget allows, and a body cut at the
+	// policy body limit ends it mid-document — and both keep that element's
+	// join from the runs read so far (closeOpenJoinedText).
 	for {
 		d.tokStart = dec.InputOffset()
 		token, err := d.nextToken(dec)
@@ -238,6 +242,7 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		}
 	}
 	d.flushText()
+	d.closeOpenJoinedText()
 	return nil
 }
 
@@ -452,6 +457,30 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 	}
 	if n > 1 {
 		d.joinBytes += len(joined)
+	}
+	d.joined = append(d.joined, joined)
+}
+
+// closeOpenJoinedText keeps the joined text accumulated for the top-level
+// element when the input ended before that element closed: the start-tag
+// guard ends the input inside a start tag, and a body cut at the policy body
+// limit ends it mid-document. The element never closes, so its join — the
+// one value that carries text cut tightly across runs anywhere in the
+// document — is appended from the runs read so far, the same exemption the
+// closing top-level element's join has. Every nested element's partial join
+// is part of it and stays dropped, and text in runs after the input ended
+// stays uncovered. It reads no further input and keeps no further value.
+func (d *aegisXMLDecoder) closeOpenJoinedText() {
+	if len(d.joinStack) == 0 {
+		return
+	}
+	entry := d.joinStack[0]
+	if !entry.tight {
+		return
+	}
+	joined := strings.TrimSpace(string(d.joinText.Bytes()[entry.start:]))
+	if joined == "" || slices.Contains(d.joined, joined) {
+		return
 	}
 	d.joined = append(d.joined, joined)
 }

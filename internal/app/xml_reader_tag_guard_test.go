@@ -87,6 +87,15 @@ func TestAegisXMLValueLimitStartTag(t *testing.T) {
 			wantTruncated: true,
 			wantJoined:    1,
 		},
+		{
+			name:          "a cut inside a later start tag keeps the top-level element's partial join",
+			body:          `<r><t>docu</t><t>ment.cookie</t><x a b c d e f/>`,
+			limit:         3,
+			wantAttrs:     []string{"a"},
+			wantContent:   []string{"docu", "ment.cookie"},
+			wantTruncated: true,
+			wantJoined:    1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
