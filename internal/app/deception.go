@@ -27,9 +27,13 @@ const maxDecoyContent = 4096
 // maxTrapPattern bounds one path pattern.
 const maxTrapPattern = 1024
 
-// maxRobotsDisallow caps the Disallow entries taken from one application's
-// robots.txt, and robots.txt itself is bounded by maxRobotsBytes (robots.go).
-const maxRobotsDisallow = 32
+// maxRobotsDisallow and maxRobotsAllow cap the Disallow and Allow entries
+// taken from one application's robots.txt, and robots.txt itself is bounded
+// by maxRobotsBytes (robots.go).
+const (
+	maxRobotsDisallow = 32
+	maxRobotsAllow    = 32
+)
 
 // robots.txt refresh interval bounds, in seconds. The default hourly refresh
 // keeps upstream load small while still noticing a changed file.

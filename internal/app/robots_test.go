@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,31 +15,73 @@ import (
 )
 
 // TestParseRobotsTxt pins the parser's acceptance and bounds: comments,
-// case-insensitive Disallow, trailing-$ exact entries, path normalization,
-// skipped wildcard/root/empty entries, deduplication and the entry cap.
+// case-insensitive Disallow and Allow, trailing-$ exact entries, path
+// normalization, percent-decoding, skipped wildcard/root/empty entries,
+// deduplication and the entry caps.
 func TestParseRobotsTxt(t *testing.T) {
-	body := "\ufeff# robots for the example site\r\nUser-agent: *\r\nDisallow: /private/\r\nDISALLOW: /secret # inline comment\r\nDisallow:\r\nDisallow: /\r\nDisallow: /*\r\nDisallow: /images/*.png\r\nDisallow: /gone$\r\nDisallow: //private//\r\nDisallow: /private/\r\nAllow: /private/ok\r\nDisallow: /encoded%20path/\r\n"
-	traps := parseRobotsTxt([]byte(body))
-	want := []compiledTrap{
+	body := "\ufeff# robots for the example site\r\nUser-agent: *\r\nDisallow: /private/\r\nDISALLOW: /secret # inline comment\r\nDisallow:\r\nDisallow: /\r\nDisallow: /*\r\nDisallow: /images/*.png\r\nDisallow: /gone$\r\nDisallow: //private//\r\nDisallow: /private/\r\nAllow: /private/ok\r\nDisallow: /encoded%20path/\r\nDisallow: /bad%zz/\r\nAllow: /allowed$\r\n"
+	rules := parseRobotsTxt([]byte(body))
+	wantDisallow := []compiledTrap{
 		{Pattern: "/private/"},
 		{Pattern: "/secret"},
 		{Pattern: "/gone", Exact: true},
-		{Pattern: "/encoded%20path/"},
+		{Pattern: "/encoded path/"},
 	}
-	if len(traps) != len(want) {
-		t.Fatalf("parsed %d traps, want %d: %+v", len(traps), len(want), traps)
+	wantAllow := []compiledTrap{
+		{Pattern: "/private/ok"},
+		{Pattern: "/allowed", Exact: true},
 	}
-	for i := range want {
-		if traps[i] != want[i] {
-			t.Fatalf("trap %d = %+v, want %+v", i, traps[i], want[i])
+	if len(rules.disallow) != len(wantDisallow) {
+		t.Fatalf("parsed %d Disallow rules, want %d: %+v", len(rules.disallow), len(wantDisallow), rules.disallow)
+	}
+	for i := range wantDisallow {
+		if rules.disallow[i] != wantDisallow[i] {
+			t.Fatalf("Disallow rule %d = %+v, want %+v", i, rules.disallow[i], wantDisallow[i])
+		}
+	}
+	if len(rules.allow) != len(wantAllow) {
+		t.Fatalf("parsed %d Allow rules, want %d: %+v", len(rules.allow), len(wantAllow), rules.allow)
+	}
+	for i := range wantAllow {
+		if rules.allow[i] != wantAllow[i] {
+			t.Fatalf("Allow rule %d = %+v, want %+v", i, rules.allow[i], wantAllow[i])
 		}
 	}
 	many := []string{"User-agent: *"}
 	for i := 0; i < maxRobotsDisallow+10; i++ {
 		many = append(many, fmt.Sprintf("Disallow: /path%d/", i))
 	}
-	if capped := parseRobotsTxt([]byte(strings.Join(many, "\n"))); len(capped) != maxRobotsDisallow {
-		t.Fatalf("parsed %d entries, want the %d-entry cap", len(capped), maxRobotsDisallow)
+	if capped := parseRobotsTxt([]byte(strings.Join(many, "\n"))); len(capped.disallow) != maxRobotsDisallow {
+		t.Fatalf("parsed %d Disallow entries, want the %d-entry cap", len(capped.disallow), maxRobotsDisallow)
+	}
+	allowMany := []string{"User-agent: *"}
+	for i := 0; i < maxRobotsAllow+10; i++ {
+		allowMany = append(allowMany, fmt.Sprintf("Allow: /allow%d/", i))
+	}
+	if capped := parseRobotsTxt([]byte(strings.Join(allowMany, "\n"))); len(capped.allow) != maxRobotsAllow {
+		t.Fatalf("parsed %d Allow entries, want the %d-entry cap", len(capped.allow), maxRobotsAllow)
+	}
+}
+
+// TestParseRobotsTxtUserAgentGroups pins the group rule: only the
+// User-agent: * group and ungrouped entries apply; a group scoped to one
+// crawler does not trap ordinary visitors.
+func TestParseRobotsTxtUserAgentGroups(t *testing.T) {
+	body := "Disallow: /bare/\nUser-agent: GPTBot\nDisallow: /ai/\nUser-agent: *\nDisallow: /private/\nAllow: /private/ok\nUser-agent: OtherBot\nDisallow: /other/\n"
+	rules := parseRobotsTxt([]byte(body))
+	if len(rules.disallow) != 2 || rules.disallow[0].Pattern != "/bare/" || rules.disallow[1].Pattern != "/private/" {
+		t.Fatalf("only ungrouped and User-agent: * rules may apply: %+v", rules.disallow)
+	}
+	if len(rules.allow) != 1 || rules.allow[0].Pattern != "/private/ok" {
+		t.Fatalf("only the User-agent: * Allow rule may apply: %+v", rules.allow)
+	}
+	union := parseRobotsTxt([]byte("User-agent: GPTBot\nUser-agent: *\nDisallow: /shared/\n"))
+	if len(union.disallow) != 1 || union.disallow[0].Pattern != "/shared/" {
+		t.Fatalf("a group naming * beside another crawler must apply: %+v", union.disallow)
+	}
+	blankSeparated := parseRobotsTxt([]byte("User-agent: *\n\nUser-agent: GPTBot\nDisallow: /ai/\n"))
+	if len(blankSeparated.disallow) != 0 {
+		t.Fatalf("a blank-line-separated named crawler group must not apply: %+v", blankSeparated.disallow)
 	}
 }
 
@@ -94,7 +137,7 @@ func TestRobotsTxtSettingsValidation(t *testing.T) {
 // and the merged list stays within the 32-trap cap.
 func TestRobotsMergeDedupeAndCap(t *testing.T) {
 	policy := &protectionPolicy{traps: []compiledTrap{{Pattern: "/.env"}}, decoy: compiledDecoy{Status: http.StatusNotFound}}
-	robots := []compiledTrap{{Pattern: "/.env"}, {Pattern: "/admin/"}, {Pattern: "/gone", Exact: true}}
+	robots := robotsRules{disallow: []compiledTrap{{Pattern: "/.env"}, {Pattern: "/admin/"}, {Pattern: "/gone", Exact: true}}}
 	if _, _, hit := matchRobotsTraps(policy, robots, "GET", "/.env"); hit {
 		t.Fatal("a robots rule identical to a hand-picked trap must be deduplicated")
 	}
@@ -111,7 +154,7 @@ func TestRobotsMergeDedupeAndCap(t *testing.T) {
 	for i := 0; i < maxTrapRules-2; i++ {
 		full.traps = append(full.traps, compiledTrap{Pattern: fmt.Sprintf("/hand%d", i)})
 	}
-	room := []compiledTrap{{Pattern: "/robot0"}, {Pattern: "/robot1"}, {Pattern: "/robot2"}}
+	room := robotsRules{disallow: []compiledTrap{{Pattern: "/robot0"}, {Pattern: "/robot1"}, {Pattern: "/robot2"}}}
 	if _, _, hit := matchRobotsTraps(full, room, "GET", "/robot1"); !hit {
 		t.Fatal("the first entries fitting the remaining room must match")
 	}
@@ -124,13 +167,51 @@ func TestRobotsMergeDedupeAndCap(t *testing.T) {
 	}
 }
 
+// TestRobotsAllowExceptions pins longest-match-wins: a longer Allow under a
+// Disallow prefix exempts the path, a shorter Allow does not, and an equal
+// length Allow wins the tie.
+func TestRobotsAllowExceptions(t *testing.T) {
+	policy := &protectionPolicy{traps: []compiledTrap{}, decoy: compiledDecoy{Status: http.StatusNotFound}}
+	wordpress := robotsRules{
+		disallow: []compiledTrap{{Pattern: "/wp-admin/"}},
+		allow:    []compiledTrap{{Pattern: "/wp-admin/admin-ajax.php"}},
+	}
+	if _, _, hit := matchRobotsTraps(policy, wordpress, "GET", "/wp-admin/admin-ajax.php"); hit {
+		t.Fatal("a longer Allow must exempt the WordPress admin-ajax path")
+	}
+	if _, trap, hit := matchRobotsTraps(policy, wordpress, "GET", "/wp-admin/options.php"); !hit || trap.Pattern != "/wp-admin/" {
+		t.Fatalf("a Disallow path not covered by the Allow must stay trapped: %+v hit=%v", trap, hit)
+	}
+	shortAllow := robotsRules{
+		disallow: []compiledTrap{{Pattern: "/private/data/"}},
+		allow:    []compiledTrap{{Pattern: "/private/"}},
+	}
+	if _, _, hit := matchRobotsTraps(policy, shortAllow, "GET", "/private/data/file"); !hit {
+		t.Fatal("a shorter Allow must not exempt a longer Disallow")
+	}
+	tie := robotsRules{
+		disallow: []compiledTrap{{Pattern: "/private/"}},
+		allow:    []compiledTrap{{Pattern: "/private/"}},
+	}
+	if _, _, hit := matchRobotsTraps(policy, tie, "GET", "/private/data"); hit {
+		t.Fatal("an equally specific Allow must win the tie")
+	}
+	exact := robotsRules{
+		disallow: []compiledTrap{{Pattern: "/gone", Exact: true}},
+		allow:    []compiledTrap{{Pattern: "/gone", Exact: true}},
+	}
+	if _, _, hit := matchRobotsTraps(policy, exact, "GET", "/gone"); hit {
+		t.Fatal("an equally specific exact Allow must win the tie")
+	}
+}
+
 // TestRobotsCacheBound pins the site cache bound: the oldest entry is evicted
 // once the table is full.
 func TestRobotsCacheBound(t *testing.T) {
 	cache := robotsCache{}
 	base := time.Unix(1000, 0)
 	for i := 0; i < maxRobotsSites+5; i++ {
-		cache.put(int64(i+1), robotsEntry{fetchedAt: base.Add(time.Duration(i) * time.Second), traps: []compiledTrap{{Pattern: fmt.Sprintf("/p%d", i)}}})
+		cache.put(int64(i+1), robotsEntry{fetchedAt: base.Add(time.Duration(i) * time.Second), rules: robotsRules{disallow: []compiledTrap{{Pattern: fmt.Sprintf("/p%d", i)}}}})
 	}
 	cache.mu.Lock()
 	size := len(cache.entries)
@@ -191,9 +272,9 @@ func TestRobotsFetchGuardsUpstream(t *testing.T) {
 	t.Cleanup(redirect.Close)
 	host, _ := strings.CutPrefix(redirect.URL, "http://")
 	target := robotsTarget{site: 2, upstream: redirect.URL, host: host, refresh: time.Hour}
-	traps, e := a.fetchRobots(ctx, target)
-	if e != nil || len(traps) != 0 || redirected.Load() != 0 {
-		t.Fatalf("a redirect must not be followed: traps=%+v err=%v redirected=%d", traps, e, redirected.Load())
+	rules, e := a.fetchRobots(ctx, target)
+	if e == nil || len(rules.disallow) != 0 || redirected.Load() != 0 {
+		t.Fatalf("a redirect must not be followed: rules=%+v err=%v redirected=%d", rules, e, redirected.Load())
 	}
 	large := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		for i := 0; i < 8; i++ {
@@ -206,6 +287,89 @@ func TestRobotsFetchGuardsUpstream(t *testing.T) {
 	host, _ = strings.CutPrefix(large.URL, "http://")
 	if _, e := a.fetchRobots(ctx, robotsTarget{site: 3, upstream: large.URL, host: host, refresh: time.Hour}); e == nil {
 		t.Fatal("an oversized robots.txt must be rejected")
+	}
+}
+
+// TestRobotsFetchUpstreamBasePath pins the fetch location: an upstream served
+// under a base path has robots.txt requested under that path, matching the
+// path the reverse proxy forwards to.
+func TestRobotsFetchUpstreamBasePath(t *testing.T) {
+	a := &App{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var requested atomic.Value
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested.Store(r.URL.Path)
+		if r.URL.Path != "/app/robots.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		if _, e := io.WriteString(w, "User-agent: *\nDisallow: /app-private/\n"); e != nil {
+			t.Errorf("robots write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	host, _ := strings.CutPrefix(up.URL, "http://")
+	rules, e := a.fetchRobots(ctx, robotsTarget{site: 4, upstream: up.URL + "/app", host: host, refresh: time.Hour})
+	if e != nil {
+		t.Fatalf("path-prefixed robots fetch failed: %v", e)
+	}
+	got, ok := requested.Load().(string)
+	if !ok || got != "/app/robots.txt" {
+		t.Fatalf("requested path = %q, want /app/robots.txt", got)
+	}
+	if len(rules.disallow) != 1 || rules.disallow[0].Pattern != "/app-private/" {
+		t.Fatalf("path-prefixed robots rules not parsed: %+v", rules)
+	}
+	if got := robotsFetchPath("/"); got != "/robots.txt" {
+		t.Fatalf("root base path joined to %q", got)
+	}
+}
+
+// TestRobotsRefreshLogsStatusTransitions pins the operator-visible fetch
+// state: an error is logged once on the ok-to-error transition, repeated
+// failures stay quiet, and recovery logs once; a failed refresh keeps the
+// last good rules.
+func TestRobotsRefreshLogsStatusTransitions(t *testing.T) {
+	var buf strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var healthy atomic.Bool
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/robots.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		if healthy.Load() {
+			if _, e := io.WriteString(w, "User-agent: *\nDisallow: /private/\n"); e != nil {
+				t.Errorf("robots write failed: %v", e)
+			}
+			return
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(up.Close)
+	host, _ := strings.CutPrefix(up.URL, "http://")
+	a := &App{}
+	target := robotsTarget{site: 7, upstream: up.URL, host: host, refresh: time.Hour, source: "test-source"}
+	now := time.Unix(1000, 0)
+	a.refreshRobotSite(context.Background(), target, now)
+	a.refreshRobotSite(context.Background(), target, now.Add(time.Hour))
+	if got := strings.Count(buf.String(), "robots.txt fetch failed"); got != 1 {
+		t.Fatalf("repeated failures must log once, got %d: %s", got, buf.String())
+	}
+	if entry, ok := a.robots.get(target.site); !ok || entry.status != "error" {
+		t.Fatalf("failed entry status = %+v", entry)
+	}
+	healthy.Store(true)
+	a.refreshRobotSite(context.Background(), target, now.Add(2*time.Hour))
+	if got := strings.Count(buf.String(), "robots.txt fetch succeeded"); got != 1 {
+		t.Fatalf("recovery must log once, got %d: %s", got, buf.String())
+	}
+	entry, ok := a.robots.get(target.site)
+	if !ok || entry.status != "ok" || len(entry.rules.disallow) != 1 {
+		t.Fatalf("recovered entry = %+v", entry)
 	}
 }
 
@@ -225,7 +389,7 @@ func TestRobotsTxtTrapsAnsweredAndSignal(t *testing.T) {
 		if r.URL.Path == "/robots.txt" {
 			robotsHits.Add(1)
 			fetchedHost.Store(r.Host)
-			if _, e := io.WriteString(w, "User-agent: *\nDisallow: /private/\nDisallow: /hand\nDisallow: /gone$\n"); e != nil {
+			if _, e := io.WriteString(w, "User-agent: *\nDisallow: /private/\nAllow: /private/ok\nDisallow: /hand\nDisallow: /gone$\n"); e != nil {
 				t.Errorf("robots write failed: %v", e)
 			}
 			return
@@ -289,9 +453,14 @@ func TestRobotsTxtTrapsAnsweredAndSignal(t *testing.T) {
 	if w.Code != http.StatusNotFound || !containsSignal(event.signals, "trap_path") || containsSignal(event.signals, "robots_ignored") {
 		t.Fatalf("hand-picked trap must keep precedence: code=%d signals=%v", w.Code, event.signals)
 	}
+	// A longer Allow under the Disallow prefix is forwarded to the upstream.
+	w, _ = trapProbe(t, a, "robots.test", "/private/ok")
+	if w.Code != http.StatusOK || w.Body.String() != "application" || upstreamHits.Load() != 1 {
+		t.Fatalf("an Allow-excepted path must forward: code=%d body=%q hits=%d", w.Code, w.Body.String(), upstreamHits.Load())
+	}
 	// An exact robots entry matches its path only; another path forwards.
 	w, _ = trapProbe(t, a, "robots.test", "/gone/elsewhere")
-	if w.Code != http.StatusOK || w.Body.String() != "application" || upstreamHits.Load() != 1 {
+	if w.Code != http.StatusOK || w.Body.String() != "application" || upstreamHits.Load() != 2 {
 		t.Fatalf("paths outside the exact robots entry must forward: code=%d body=%q hits=%d", w.Code, w.Body.String(), upstreamHits.Load())
 	}
 	// The refresh interval is respected: a second pass inside 60 seconds does

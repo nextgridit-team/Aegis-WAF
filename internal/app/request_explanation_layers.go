@@ -503,7 +503,7 @@ func (b *decisionBuilder) applyRobotsTrapPolicy() {
 	if b.policy.robots == nil || b.ev.app == nil || b.ev.route == nil {
 		return
 	}
-	_, trap, hit := matchRobotsTraps(b.policy, b.ev.app.robotsTraps(b.ev.route.site.ID), b.ev.method, b.ev.path)
+	_, trap, hit := matchRobotsTraps(b.policy, b.ev.app.robotsRules(b.ev.route.site.ID), b.ev.method, b.ev.path)
 	if !hit {
 		return
 	}

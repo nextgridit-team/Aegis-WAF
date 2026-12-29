@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -17,7 +19,8 @@ import (
 // the configured upstream through the guarded forwarding dialer, bounded in
 // size and entries, cached per site and periodically refreshed. Paths the site
 // declares Disallow become deception traps answered with the policy's decoy,
-// and a hit records the distinct robots_ignored client-risk signal.
+// except paths a more specific Allow entry exempts, and a hit records the
+// distinct robots_ignored client-risk signal.
 
 // robots.txt bounds: response size, cached site entries, and fetch timeout.
 const (
@@ -27,7 +30,15 @@ const (
 	robotsWorkerInterval = time.Second
 )
 
-// robotsCache holds each site's last parsed robots.txt traps in memory. The
+// robotsRules is the parsed robots.txt form the matcher reads: the Disallow
+// prefixes that become traps and the Allow exceptions that exempt a path when
+// their match is at least as specific.
+type robotsRules struct {
+	disallow []compiledTrap
+	allow    []compiledTrap
+}
+
+// robotsCache holds each site's last parsed robots.txt rules in memory. The
 // table is bounded by maxRobotsSites; the oldest entry is evicted when full.
 // Stored slices are immutable, so a reader may use one without holding the
 // lock.
@@ -39,7 +50,7 @@ type robotsCache struct {
 // robotsEntry is one cached robots.txt file for a site.
 type robotsEntry struct {
 	source      string
-	traps       []compiledTrap
+	rules       robotsRules
 	fetchedAt   time.Time
 	nextRefresh time.Time
 	status      string
@@ -53,14 +64,14 @@ func (c *robotsCache) get(site int64) (robotsEntry, bool) {
 	return entry, ok
 }
 
-// traps returns the site's cached robots-derived traps, or nil when the site
-// has none cached.
-func (c *robotsCache) traps(site int64) []compiledTrap {
+// rules returns the site's cached robots-derived rules, or an empty rule set
+// when the site has none cached.
+func (c *robotsCache) rules(site int64) robotsRules {
 	entry, ok := c.get(site)
 	if !ok {
-		return nil
+		return robotsRules{}
 	}
-	return entry.traps
+	return entry.rules
 }
 
 // put stores one site's entry, evicting the oldest fetched entry when the
@@ -193,131 +204,214 @@ func (a *App) refreshRobots(ctx context.Context) {
 
 // refreshRobotSite refreshes one site's cached robots.txt when it is absent,
 // its source changed, or its refresh interval elapsed. A failed refresh keeps
-// the last good traps for the same source until the next attempt.
+// the last good rules for the same source until the next attempt, and every
+// ok/error transition is logged with the site id so an operator can see a
+// fetch failure and its recovery.
 func (a *App) refreshRobotSite(ctx context.Context, target robotsTarget, now time.Time) {
 	previous, exists := a.robots.get(target.site)
 	if exists && previous.source == target.source && now.Before(previous.nextRefresh) {
 		return
 	}
-	traps, e := a.fetchRobots(ctx, target)
+	rules, e := a.fetchRobots(ctx, target)
 	status := "ok"
 	if e != nil {
 		status = "error"
 		if exists && previous.source == target.source {
-			traps = previous.traps
+			rules = previous.rules
 		} else {
-			traps = nil
+			rules = robotsRules{}
 		}
 	}
-	a.robots.put(target.site, robotsEntry{source: target.source, traps: traps, fetchedAt: now, nextRefresh: now.Add(target.refresh), status: status})
+	previousStatus := ""
+	if exists {
+		previousStatus = previous.status
+	}
+	if status != previousStatus {
+		if status == "ok" {
+			slog.Info("robots.txt fetch succeeded", "site_id", target.site, "disallow_rules", len(rules.disallow), "allow_rules", len(rules.allow))
+		} else {
+			slog.Warn("robots.txt fetch failed; keeping previous rules when available", "site_id", target.site, "error", e)
+		}
+	}
+	a.robots.put(target.site, robotsEntry{source: target.source, rules: rules, fetchedAt: now, nextRefresh: now.Add(target.refresh), status: status})
 }
 
-// fetchRobots requests /robots.txt from the site's configured upstream only,
-// through the same guarded dialer, proxy setting and TLS trust the forwarding
-// path uses. Redirects are not followed, the body is read up to
-// maxRobotsBytes, and a non-200 answer yields no traps.
-func (a *App) fetchRobots(ctx context.Context, target robotsTarget) ([]compiledTrap, error) {
+// fetchRobots requests robots.txt under the site's configured upstream path
+// only, through the same guarded dialer, proxy setting and TLS trust the
+// forwarding path uses. Redirects are not followed, the body is read up to
+// maxRobotsBytes, a 404/410 answer means no robots file, and any other
+// non-200 answer or fetch error is reported as an error.
+func (a *App) fetchRobots(ctx context.Context, target robotsTarget) (robotsRules, error) {
 	base, e := url.Parse(target.upstream)
 	if e != nil || base.Scheme == "" || base.Host == "" {
-		return nil, errors.New("invalid upstream URL")
+		return robotsRules{}, errors.New("invalid upstream URL")
 	}
 	cfg, e := upstreamTLSConfig(target.tls)
 	if e != nil {
-		return nil, e
+		return robotsRules{}, e
 	}
 	transport := &http.Transport{Proxy: forwardingProxySetting(), DialContext: auditForwardingRefusals(forwardingGuardedDialContext(), a, target.site), TLSClientConfig: cfg, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: robotsFetchTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	location := url.URL{Scheme: base.Scheme, Host: base.Host, Path: "/robots.txt"}
+	location := url.URL{Scheme: base.Scheme, Host: base.Host, Path: robotsFetchPath(base.Path)}
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if e != nil {
-		return nil, e
+		return robotsRules{}, e
 	}
 	req.Host = target.host
 	req.Header.Set("User-Agent", "Aegis-Robots/1.0")
 	req.Header.Set("Accept", "text/plain, */*;q=0.1")
 	response, e := client.Do(req)
 	if e != nil {
-		return nil, e
+		return robotsRules{}, e
 	}
+	return readRobotsRules(response)
+}
+
+// readRobotsRules turns one upstream robots.txt response into parsed rules.
+// A 404/410 answer means the site publishes no robots file; any other
+// non-200 status is an error so the last good rules stay cached.
+func readRobotsRules(response *http.Response) (robotsRules, error) {
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+		return robotsRules{}, nil
+	}
 	if response.StatusCode != http.StatusOK {
-		return nil, nil
+		return robotsRules{}, fmt.Errorf("robots.txt fetch returned HTTP %d", response.StatusCode)
 	}
 	body, e := io.ReadAll(io.LimitReader(response.Body, maxRobotsBytes+1))
 	if e != nil {
-		return nil, e
+		return robotsRules{}, e
 	}
 	if len(body) > maxRobotsBytes {
-		return nil, errors.New("robots.txt exceeds the size limit")
+		return robotsRules{}, errors.New("robots.txt exceeds the size limit")
 	}
 	return parseRobotsTxt(body), nil
 }
 
-// parseRobotsTxt extracts bounded Disallow traps from a robots.txt body.
-// Every Disallow line applies (the file's user-agent groups are not
-// separated); comments, empty values, wildcard entries, the root path and
-// malformed lines are skipped, and at most maxRobotsDisallow entries are kept.
-func parseRobotsTxt(body []byte) []compiledTrap {
-	traps := []compiledTrap{}
-	seen := map[string]bool{}
-	text := strings.TrimPrefix(string(body), "\ufeff")
-	for _, line := range strings.Split(text, "\n") {
-		trap, ok := parseRobotsLine(line)
-		if !ok {
-			continue
-		}
-		key := trapRuleKey(trap)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		traps = append(traps, trap)
-		if len(traps) >= maxRobotsDisallow {
-			break
-		}
+// robotsFetchPath joins robots.txt under the upstream URL's base path so an
+// application served at /app has /app/robots.txt requested, matching the
+// path the reverse proxy forwards to.
+func robotsFetchPath(basePath string) string {
+	basePath = strings.TrimRight(basePath, "/")
+	if basePath == "" {
+		return "/robots.txt"
 	}
-	return traps
+	return basePath + "/robots.txt"
 }
 
-// parseRobotsLine parses one robots.txt line into a trap. A trailing `$`
-// marks an exact path; wildcard spellings are skipped because the trap
-// matcher supports prefix and exact matching only.
-func parseRobotsLine(line string) (compiledTrap, bool) {
+// robotsParser accumulates the applicable rules of one robots.txt file. Only
+// rules in the `User-agent: *` group and ungrouped rules before the first
+// User-agent line are honored; a group naming only specific crawlers is
+// skipped because robots.txt does not govern human visitors.
+type robotsParser struct {
+	rules        robotsRules
+	seenDisallow map[string]bool
+	seenAllow    map[string]bool
+	started      bool
+	agentPhase   bool
+	applies      bool
+}
+
+// parseRobotsTxt extracts bounded Disallow and Allow rules from a robots.txt
+// body. Comments, empty values, wildcard entries, the root path and malformed
+// lines are skipped; Disallow and Allow entries are each capped at 32.
+func parseRobotsTxt(body []byte) robotsRules {
+	p := robotsParser{seenDisallow: map[string]bool{}, seenAllow: map[string]bool{}, applies: true}
+	text := strings.TrimPrefix(string(body), "\ufeff")
+	for _, line := range strings.Split(text, "\n") {
+		p.parseLine(line)
+	}
+	return p.rules
+}
+
+// parseLine reads one robots.txt line, tracking User-agent group state so
+// rules for a named crawler group do not trap ordinary visitors.
+func (p *robotsParser) parseLine(raw string) {
+	line := raw
 	if index := strings.IndexByte(line, '#'); index >= 0 {
 		line = line[:index]
 	}
 	line = strings.TrimSpace(line)
-	name, value, ok := strings.Cut(line, ":")
-	if !ok || !strings.EqualFold(strings.TrimSpace(name), "disallow") {
-		return compiledTrap{}, false
+	if line == "" {
+		p.agentPhase = false
+		return
 	}
-	return parseDisallowValue(strings.TrimSpace(value))
+	name, value, ok := strings.Cut(line, ":")
+	if !ok {
+		return
+	}
+	key := strings.ToLower(strings.TrimSpace(name))
+	value = strings.TrimSpace(value)
+	switch key {
+	case "user-agent":
+		p.applyUserAgent(value)
+	case "disallow":
+		p.agentPhase = false
+		p.addRule(&p.rules.disallow, p.seenDisallow, maxRobotsDisallow, value)
+	case "allow":
+		p.agentPhase = false
+		p.addRule(&p.rules.allow, p.seenAllow, maxRobotsAllow, value)
+	}
 }
 
-// validDisallowValue reports whether a Disallow value fits the trap pattern
-// bounds and uses no wildcard spelling.
-func validDisallowValue(value string) bool {
+// applyUserAgent updates the group state for one User-agent line. Consecutive
+// User-agent lines share one group; a User-agent line after a rule starts a
+// new group.
+func (p *robotsParser) applyUserAgent(value string) {
+	if !p.started || !p.agentPhase {
+		p.started = true
+		p.applies = false
+	}
+	p.agentPhase = true
+	if value == "*" {
+		p.applies = true
+	}
+}
+
+// addRule appends one applicable rule to the chosen list, deduplicated and
+// capped at limit.
+func (p *robotsParser) addRule(list *[]compiledTrap, seen map[string]bool, limit int, value string) {
+	if p.started && !p.applies {
+		return
+	}
+	trap, ok := parseRobotsValue(value)
+	if !ok || len(*list) >= limit {
+		return
+	}
+	key := trapRuleKey(trap)
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	*list = append(*list, trap)
+}
+
+// validRobotsValue reports whether a decoded robots.txt rule value fits the
+// trap pattern bounds and uses no wildcard spelling.
+func validRobotsValue(value string) bool {
 	if value == "" || !strings.HasPrefix(value, "/") || len(value) > maxTrapPattern {
 		return false
 	}
-	return !strings.ContainsAny(value, "*\x00\r\n")
+	return !strings.ContainsAny(value, "*$\x00\r\n")
 }
 
-// parseDisallowValue turns one Disallow value into a compiled trap, dropping
-// a trailing `$` into exact mode.
-func parseDisallowValue(value string) (compiledTrap, bool) {
-	if !validDisallowValue(value) {
+// parseRobotsValue percent-decodes one Disallow or Allow value (request paths
+// arrive decoded, so the rule is compared in the same spelling), drops a
+// trailing `$` into exact mode, and normalizes the path through matchPath.
+func parseRobotsValue(value string) (compiledTrap, bool) {
+	if value == "" {
 		return compiledTrap{}, false
 	}
 	exact := strings.HasSuffix(value, "$")
 	if exact {
 		value = strings.TrimSuffix(value, "$")
 	}
-	if strings.Contains(value, "$") {
+	decoded, e := url.PathUnescape(value)
+	if e != nil || !validRobotsValue(decoded) {
 		return compiledTrap{}, false
 	}
-	normalized, e := normalizeTrapPattern(value)
+	normalized, e := normalizeTrapPattern(decoded)
 	if e != nil {
 		return compiledTrap{}, false
 	}
@@ -346,12 +440,14 @@ func trapMatches(trap compiledTrap, method, path string) bool {
 }
 
 // matchRobotsTraps matches the request against the site's robots-derived
-// traps after the policy's hand-picked traps. Hand-picked traps keep
+// rules after the policy's hand-picked traps. Hand-picked traps keep
 // precedence, identical rules are deduplicated, and the merged list stays
-// within the 32-trap cap: only as many robots entries as fit beside the
-// hand-picked list are considered, in file order.
-func matchRobotsTraps(policy *protectionPolicy, robots []compiledTrap, method, path string) (compiledDecoy, compiledTrap, bool) {
-	if policy == nil || len(robots) == 0 {
+// within the 32-trap cap: only as many robots Disallow entries as fit beside
+// the hand-picked list are considered, in file order. The most specific
+// matching rule wins (longest pattern; Allow wins a tie), so a longer Allow
+// under a Disallow prefix exempts the request.
+func matchRobotsTraps(policy *protectionPolicy, rules robotsRules, method, path string) (compiledDecoy, compiledTrap, bool) {
+	if policy == nil || len(rules.disallow) == 0 {
 		return compiledDecoy{}, compiledTrap{}, false
 	}
 	room := maxTrapRules - len(policy.traps)
@@ -359,32 +455,65 @@ func matchRobotsTraps(policy *protectionPolicy, robots []compiledTrap, method, p
 		return compiledDecoy{}, compiledTrap{}, false
 	}
 	path = matchPath(path)
+	trap, trapLen, hit := bestRobotsMatch(robotsRoomTraps(policy, rules.disallow, room), method, path)
+	if !hit {
+		return compiledDecoy{}, compiledTrap{}, false
+	}
+	if _, allowLen, exempt := bestRobotsMatch(rules.allow, method, path); exempt && allowLen >= trapLen {
+		return compiledDecoy{}, compiledTrap{}, false
+	}
+	return policy.decoy, trap, true
+}
+
+// robotsRoomTraps returns the robots Disallow entries that fit under the
+// 32-trap cap beside the policy's hand-picked traps, deduplicated against
+// them in file order.
+func robotsRoomTraps(policy *protectionPolicy, robots []compiledTrap, room int) []compiledTrap {
 	seen := make(map[string]bool, len(policy.traps)+len(robots))
 	for _, trap := range policy.traps {
 		seen[trapRuleKey(trap)] = true
 	}
-	used := 0
+	out := make([]compiledTrap, 0, room)
 	for _, trap := range robots {
 		key := trapRuleKey(trap)
 		if seen[key] {
 			continue
 		}
-		if used >= room {
+		if len(out) >= room {
 			break
 		}
 		seen[key] = true
-		used++
-		if trapMatches(trap, method, path) {
-			return policy.decoy, trap, true
-		}
+		out = append(out, trap)
 	}
-	return compiledDecoy{}, compiledTrap{}, false
+	return out
 }
 
-// robotsTraps returns the cached robots-derived traps for a site.
-func (a *App) robotsTraps(site int64) []compiledTrap {
-	if a == nil {
-		return nil
+// bestRobotsMatch returns the most specific rule matching the request and
+// its specificity length (pattern length, plus one for an exact rule). Ties
+// keep the first rule in file order.
+func bestRobotsMatch(traps []compiledTrap, method, path string) (compiledTrap, int, bool) {
+	var best compiledTrap
+	bestLen := 0
+	found := false
+	for _, trap := range traps {
+		if !trapMatches(trap, method, path) {
+			continue
+		}
+		length := len(trap.Pattern)
+		if trap.Exact {
+			length++
+		}
+		if !found || length > bestLen {
+			best, bestLen, found = trap, length, true
+		}
 	}
-	return a.robots.traps(site)
+	return best, bestLen, found
+}
+
+// robotsRules returns the cached robots-derived rules for a site.
+func (a *App) robotsRules(site int64) robotsRules {
+	if a == nil {
+		return robotsRules{}
+	}
+	return a.robots.rules(site)
 }

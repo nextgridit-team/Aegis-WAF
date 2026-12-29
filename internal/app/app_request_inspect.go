@@ -330,7 +330,7 @@ func (f *requestFlow) evaluateTrapPolicy() {
 	if policy.robots == nil {
 		return
 	}
-	if decoy, _, hit := matchRobotsTraps(policy, f.app.robotsTraps(f.rt.site.ID), f.r.Method, f.path); hit {
+	if decoy, _, hit := matchRobotsTraps(policy, f.app.robotsRules(f.rt.site.ID), f.r.Method, f.path); hit {
 		f.recordTrapHit(decoy, "robots_ignored")
 	}
 }
