@@ -1,4 +1,5 @@
 import { badge, esc, dateTime, icon, table } from "./ui";
+import { agentScopeLabel } from "./plain-labels";
 import { pageHeader } from "./page-header";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
@@ -113,7 +114,12 @@ export function makeAgentAccess(c: C) {
                       return {
                         cells: [
                           `${esc(k.name)}<small>${esc(k.prefix)}…</small>`,
-                          esc(k.scopes.join(", ")),
+                          k.scopes
+                            .map(
+                              (scope) =>
+                                `<div title="${esc(scope)}">${esc(agentScopeLabel(scope))}</div>`,
+                            )
+                            .join(""),
                           [
                             ...(k.allowed_addresses.object_ids || []).map((id) =>
                               esc(
@@ -157,7 +163,7 @@ export function makeAgentAccess(c: C) {
       }) +
       settingsMarkup +
       keysMarkup +
-      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with the endpoint above and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;
+      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p></div><p class="page-note">${icon("shield")}<span>Drive the management API through scoped MCP operations with a bearer API key. <a href="/help.html#mcp" target="_blank" rel="noopener noreferrer">About MCP agent access</a></span></p>`;
     const form = view.querySelector<HTMLFormElement>("#agent-toggle-form");
     if (form)
       form.onsubmit = async (e) => {
@@ -179,32 +185,17 @@ export function makeAgentAccess(c: C) {
         c.openEditor(
           "Create agent API key",
           `<form id="agent-key-form"><label class="field">Key name<input name="name" required maxlength="120" placeholder="Security review agent"></label><label class="field">Expires in days<input type="number" name="days" value="90" required min="1" max="365"></label><p>Read-only workspace metadata is included.</p>${[
-            ["evidence", "Read retained evidence and replay rules"],
-            ["draft", "Create disabled rule proposals"],
-            [
-              "propose",
-              "Propose any change for a person to approve; cannot apply changes",
-            ],
-            [
-              "configuration",
-              "Manage routing, new identity providers, provider tests, address objects, Geo and traffic settings",
-            ],
-            [
-              "certificates",
-              "Manage certificates, DNS credentials and issuance jobs",
-            ],
-            [
-              "agent_admin",
-              "Inspect/revoke existing agent keys and change agent access",
-            ],
-            [
-              "enforce",
-              "Change live protections, application access and identity providers; revoke application sessions",
-            ],
+            "evidence",
+            "draft",
+            "propose",
+            "configuration",
+            "certificates",
+            "agent_admin",
+            "enforce",
           ]
             .map(
-              ([scope, label]) =>
-                `<label class="check"><input type="checkbox" name="scope" value="${scope}"><span>${label}</span></label>`,
+              (scope) =>
+                `<label class="check"><input type="checkbox" name="scope" value="${scope}"><span>${esc(agentScopeLabel(scope))}</span></label>`,
             )
             .join(
               "",

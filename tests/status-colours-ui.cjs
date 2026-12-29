@@ -527,13 +527,14 @@ const assert = require("node:assert/strict"),
       assert.equal(ruleModeByKey[key].background, policyModes[key].background, `rules ${key} chip background agrees with Policies`);
       assert.equal(ruleModeByKey[key].radius, policyModes[key].radius, `rules ${key} chip radius agrees with Policies`);
     }
-    for (const [name, label] of [
-      ["Draft rule", "draft"],
-      ["Expired rule", "expired"],
-      ["Disabled rule", "disabled"],
+    for (const [name, label, raw] of [
+      ["Draft rule", "Draft", "draft"],
+      ["Expired rule", "Expired", "expired"],
+      ["Disabled rule", "Disabled", "disabled"],
     ]) {
       const badge = rulesTable.locator("tbody tr").filter({ hasText: name }).locator("td").nth(2).locator(".badge").first();
-      assert.equal((await badge.innerText()).trim(), label, `${name} keeps its status word`);
+      assert.equal((await badge.innerText()).trim(), label, `${name} shows its status in plain words`);
+      assert.equal(await badge.getAttribute("title"), raw, `${name} keeps the raw status value in its title`);
       assert.equal(await badge.getAttribute("class"), "badge neutral", `${name} is a neutral badge without a mode tone`);
     }
     await checkContrast("rules", "light");

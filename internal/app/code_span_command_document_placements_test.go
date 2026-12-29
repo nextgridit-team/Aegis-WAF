@@ -73,6 +73,73 @@ func TestCodeSpanCommandDocumentPlacementsScore(t *testing.T) {
 		"nested document array as form value": func() *http.Request {
 			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape(`[`+document+`]`), nil)
 		},
+		"marked document as form value": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape("\ufeff"+document), nil)
+		},
+		"marked document as query value": func() *http.Request {
+			return decodeRequest("GET", "/collect?f="+url.QueryEscape("\ufeff"+document), "", "", nil)
+		},
+		"marked document as header value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"X-Context": "\ufeff" + document})
+		},
+		"marked document as cookie value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": "session=" + "\ufeff" + document})
+		},
+		"marked document as path segment": func() *http.Request {
+			return decodeRequest("GET", "/files/"+url.PathEscape("\ufeff"+document), "", "", nil)
+		},
+		"marked document as multipart part content": func() *http.Request {
+			return multipartField("b9", `form-data; name="f"`, "\ufeff"+document)
+		},
+		"marked document as json string value": func() *http.Request {
+			return beaconRequest("application/json", `{"a":`+jsonString("\ufeff"+document)+`}`, nil)
+		},
+		"marked document behind leading white space": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape(" \t\ufeff"+document), nil)
+		},
+		"document behind several marks as form value": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape("\ufeff\ufeff"+document), nil)
+		},
+		"document behind marks and white space as query value": func() *http.Request {
+			return decodeRequest("GET", "/collect?f="+url.QueryEscape(" \ufeff \t\ufeff"+document), "", "", nil)
+		},
+		"document behind several marks as nested member": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape(`{"payload":`+jsonString("\ufeff\ufeff"+document)+`}`), nil)
+		},
+		"document three members deep as form value": func() *http.Request {
+			inner := `{"b":` + jsonString("\ufeff"+document) + `}`
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape(`{"a":`+jsonString(inner)+`}`), nil)
+		},
+		"document as query parameter name": func() *http.Request {
+			return decodeRequest("GET", "/collect?"+url.QueryEscape(document)+"=1", "", "", nil)
+		},
+		"marked document as query parameter name": func() *http.Request {
+			return decodeRequest("GET", "/collect?"+url.QueryEscape("\ufeff"+document)+"=1", "", "", nil)
+		},
+		"document as form field name": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", url.QueryEscape(document)+"=1", nil)
+		},
+		"marked document as form field name": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", url.QueryEscape("\ufeff"+document)+"=1", nil)
+		},
+		"document as header name": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{document: "v"})
+		},
+		"document as cookie name": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": document + "=1"})
+		},
+		"percent-encoded document as cookie value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": "session=" + url.QueryEscape("\ufeff"+document)})
+		},
+		"percent-encoded document as header value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"X-Context": url.QueryEscape("\ufeff" + document)})
+		},
+		"percent-encoded document as multipart part content": func() *http.Request {
+			return multipartField("b9", `form-data; name="f"`, url.QueryEscape("\ufeff"+document))
+		},
+		"percent-encoded document as json string value": func() *http.Request {
+			return beaconRequest("application/json", `{"a":`+jsonString(url.QueryEscape("\ufeff"+document))+`}`, nil)
+		},
 		"document value as form value": func() *http.Request {
 			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape(`{"cmd":`+jsonString(substitution)+`}`), nil)
 		},
@@ -115,6 +182,40 @@ func TestCodeSpanCommandDocumentPlacementSentencesPass(t *testing.T) {
 		},
 		"ordinary json cookie value": func() *http.Request {
 			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": "prefs=" + url.QueryEscape(`{"theme":"dark"}`)})
+		},
+		"marked ordinary json form value": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape("\ufeff"+`{"userName":"a","address.line1":"b","x":1}`), nil)
+		},
+		"marked ordinary json cookie value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": "prefs=" + "\ufeff" + `{"theme":"dark"}`})
+		},
+		"marked document value sentence": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape("\ufeff"+`{"note":"run `+substitutionQuoted()+` first"}`), nil)
+		},
+		"document behind several marks with ordinary keys": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", "f="+url.QueryEscape("\ufeff\ufeff"+`{"userName":"a","address.line1":"b","x":1}`), nil)
+		},
+		"ordinary document as query parameter name": func() *http.Request {
+			return decodeRequest("GET", "/collect?"+url.QueryEscape(`{"userName":"a","x":1}`)+"=1", "", "", nil)
+		},
+		"ordinary document as form field name": func() *http.Request {
+			return beaconRequest("application/x-www-form-urlencoded", url.QueryEscape(`{"userName":"a","x":1}`)+"=1", nil)
+		},
+		"ordinary document as header name": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{`{"userName":"a","x":1}`: "v"})
+		},
+		"ordinary document as cookie name": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": `{"userName":"a","x":1}` + "=1"})
+		},
+		"percent-encoded ordinary document as cookie value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"Cookie": "prefs=" + url.QueryEscape(`{"theme":"dark"}`)})
+		},
+		"percent-encoded ordinary document as header value": func() *http.Request {
+			return beaconRequest(beaconType, "x=1", map[string]string{"X-Trace": url.QueryEscape(`{"traceId":"abc-123","spanId":"def"}`)})
+		},
+		"document three members deep as header name": func() *http.Request {
+			inner := `{"payload":` + jsonString(`{"userName":"a","x":1}`) + `}`
+			return beaconRequest(beaconType, "x=1", map[string]string{`{"outer":` + jsonString(inner) + `}`: "v"})
 		},
 		"ordinary json path segment": func() *http.Request {
 			return decodeRequest("GET", "/api/"+url.PathEscape(`{"page":1}`), "", "", nil)

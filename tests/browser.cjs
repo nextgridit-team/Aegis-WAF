@@ -357,7 +357,7 @@ const { execFileSync } = require("node:child_process");
         .waitFor();
       await screenshot("certificates-issued-desktop");
       await row
-        .getByRole("button", { name: "Connect site", exact: true })
+        .getByRole("button", { name: "Connect application", exact: true })
         .click();
       await dialog()
         .getByRole("heading", { name: "Connect an application" })
@@ -441,7 +441,7 @@ const { execFileSync } = require("node:child_process");
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
     await manual
-      .getByRole("button", { name: "Connect site", exact: true })
+      .getByRole("button", { name: "Connect application", exact: true })
       .click();
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
     await dialog()
@@ -885,7 +885,7 @@ const { execFileSync } = require("node:child_process");
     await nav("Audit & requests").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
-      .getByText(/#\d+ · observe · matched/)
+      .getByText(/#\d+ · Observed · matched/)
       .first()
       .waitFor();
     // Dashboard and browser-managed protection operate on the real test proxy.

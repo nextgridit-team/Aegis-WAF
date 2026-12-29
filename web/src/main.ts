@@ -23,6 +23,7 @@ import {
   type AddressInventory,
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
+import { certificateValidityLabel } from "./plain-labels";
 import { installRowMenus } from "./row-menu";
 import { installTableScrollCues } from "./table-scroll";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
@@ -508,9 +509,17 @@ function certStatus(c: Certificate) {
   if (job?.status === "retry") return badge("Needs attention", "danger");
   if (job?.status === "running") return badge("Issuing", "info");
   return badge(
-    c.validity === "pending" ? "Queued" : c.validity,
+    certificateValidityLabel(c.validity),
     c.validity === "pending" ? "info" : "danger",
   );
+}
+function certificateExpiry(c: Certificate): string {
+  if (!c.not_after) return "";
+  const remaining = new Date(c.not_after).getTime() - Date.now();
+  if (c.validity === "expired" || remaining <= 0)
+    return `Expired on ${date(c.not_after)}`;
+  const days = Math.ceil(remaining / 86400000);
+  return days <= 1 ? "Expires today" : `${days} days remaining`;
 }
 function renewalSourceLabel(c: Certificate) {
   if (c.renewal_source === "ca") return "CA suggestion";
@@ -526,7 +535,7 @@ function certificateList() {
       const job = newestJob(c.id);
       const connect =
         c.validity === "valid" && !c.assigned_sites.length
-          ? { label: "Connect site", action: "connect", id: c.id }
+          ? { label: "Connect application", action: "connect", id: c.id }
           : null;
       const retry =
         job?.status === "retry"
@@ -543,9 +552,9 @@ function certificateList() {
       if (retry && visible !== retry) menu.unshift(retry);
       return {
         cells: [
-          `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "site" : "sites"}</small>` : ""}</div></div>`,
+          `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "application" : "applications"}</small>` : ""}</div></div>`,
           `${certStatus(c)}${job?.status === "retry" ? `<small class="error-text">${esc(job.error)}</small>` : ""}`,
-          `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${Math.max(0, Math.ceil((new Date(c.not_after).getTime() - Date.now()) / 86400000))} days remaining</small>` : ""}`,
+          `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${esc(certificateExpiry(c))}</small>` : ""}`,
           c.origin === "acme"
             ? `<span class="renewal">${icon("refresh")}Automatic</span><small>${c.renewal_due_at ? `Planned ${esc(date(c.renewal_due_at))} · ${renewalSourceLabel(c)}` : c.renew_before_days == null ? "Default window" : `${c.renew_before_days} days before expiry`}</small>`
             : "<span>Manual</span><small>Uploaded PEM</small>",
@@ -658,7 +667,7 @@ async function render() {
         primary: button("issue", `${icon("plus")}Request certificate`),
       }) +
       onboarding() +
-      `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}ACME certificates renew automatically before they expire. Existing certificates stay active during retries.</div>`;
+      `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}<span>Issue and renew TLS certificates for your applications. <a href="/help.html#acme" target="_blank" rel="noopener noreferrer">About certificate renewal</a></span></div>`;
   if (page === "authorities")
     view.innerHTML =
       pageHeader({
@@ -885,7 +894,7 @@ async function siteForm(site?: Site, certificate?: Certificate) {
     : certificate;
   openEditor(
     site ? "Edit application" : "Connect an application",
-    `<p class="form-intro">Choose the domain visitors will use and the address where your application runs.</p><form id="site-form">${site?.recovery_pending ? '<div class="notice">Recovery pending: restore the missing items or waive them in the application recovery checklist before enabling routing.</div>' : ""}${field("name", "Name", site?.name || c?.name || "", "text", 'required maxlength="120" placeholder="My application"')}${field("hostnames", "Domains", site?.hostnames.join(", ") || c?.domains.filter((h) => !h.includes("*")).join(", ") || "", "text", 'required placeholder="app.example.com"')}<small>Separate multiple domains with commas.</small>${field("upstream", "Upstream URL", site?.upstream || "", "url", 'required placeholder="http://192.168.1.20:3000"')}${upstreamCheckMarkup(site?.upstream_tls)}<label class="field" for="site-traffic-profile">Endpoint type</label><select id="site-traffic-profile" name="traffic_profile"><option value="web" ${!site?.traffic_profile || site.traffic_profile === "web" ? "selected" : ""}>Website · browser protection and optional CAPTCHA</option><option value="api" ${site?.traffic_profile === "api" ? "selected" : ""}>API · JSON denials, no browser CAPTCHA</option><option value="streaming" ${site?.traffic_profile === "streaming" ? "selected" : ""}>SSE / streaming API · immediate chunk forwarding</option></select><small>Website adds browser challenges; API and SSE return JSON denials; WebSocket client text messages are inspected observe-only and binary WebSocket and gRPC bodies are not inspected. <a href="/help.html#endpoint-type" target="_blank" rel="noopener noreferrer">Details</a></small><p class="muted">Streaming inspection windows and connection limits are configured in the assigned policy.${site && site.stream_window_bytes !== 8192 ? ` Legacy host window: ${(site.stream_window_bytes || 8192) / 1024} KiB, used only when the policy has no override.` : ""}</p><div class="form-divider"></div><label class="field" for="site-certificate">TLS certificate</label><select id="site-certificate" name="certificate_id"><option value="">HTTP only · no certificate</option>${state.certs
+    `<p class="form-intro">Choose the domain visitors will use and the address where your application runs.</p><form id="site-form">${site?.recovery_pending ? '<div class="notice">Recovery pending: restore the missing items or waive them in the application recovery checklist before enabling routing.</div>' : ""}${field("name", "Name", site?.name || c?.name || "", "text", 'required maxlength="120" placeholder="My application"')}${field("hostnames", "Domains", site?.hostnames.join(", ") || c?.domains.filter((h) => !h.includes("*")).join(", ") || "", "text", 'required placeholder="app.example.com"')}<small>Separate multiple domains with commas.</small>${field("upstream", "Upstream URL", site?.upstream || "", "url", 'required placeholder="http://192.168.1.20:3000"')}${upstreamCheckMarkup(site?.upstream_tls)}<label class="field" for="site-traffic-profile">Endpoint type</label><select id="site-traffic-profile" name="traffic_profile"><option value="web" ${!site?.traffic_profile || site.traffic_profile === "web" ? "selected" : ""}>Website · browser protection and optional CAPTCHA</option><option value="api" ${site?.traffic_profile === "api" ? "selected" : ""}>API · JSON denials, no browser CAPTCHA</option><option value="streaming" ${site?.traffic_profile === "streaming" ? "selected" : ""}>SSE / streaming API · immediate chunk forwarding</option></select><small>Website adds browser challenges; API and SSE return JSON denials; WebSocket client text messages are inspected in Observe and blocked on a match in Block; binary WebSocket and gRPC bodies are not inspected. <a href="/help.html#endpoint-type" target="_blank" rel="noopener noreferrer">Details</a></small><p class="muted">Streaming inspection windows and connection limits are configured in the assigned policy.${site && site.stream_window_bytes !== 8192 ? ` Legacy host window: ${(site.stream_window_bytes || 8192) / 1024} KiB, used only when the policy has no override.` : ""}</p><div class="form-divider"></div><label class="field" for="site-certificate">TLS certificate</label><select id="site-certificate" name="certificate_id"><option value="">HTTP only · no certificate</option>${state.certs
       .filter((v) => v.validity === "valid" || v.id === site?.certificate_id)
       .map(
         (v) =>

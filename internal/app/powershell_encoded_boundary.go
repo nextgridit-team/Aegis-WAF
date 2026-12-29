@@ -29,11 +29,13 @@ const (
 
 // engineSignatureFiles returns the files compiled into the engine. For a CRS
 // v4.32.0-style inline 932120 rule it patches only that rule's boundary in a
-// copy, and restores the word continuation of the Unix command rules
-// (command_word_continuation.go), leaving the set's immutable files
+// copy, restores the word continuation of the Unix command rules
+// (command_word_continuation.go), and extends rule 932340 with the shell
+// command names of the rule set's Unix shell lists
+// (starter_word_command_names.go), leaving the set's immutable files
 // untouched.
 func engineSignatureFiles(files signatureFS) signatureFS {
-	return commandWordContinuations(powerShellBoundaryFiles(files))
+	return starterWordCommandNameFiles(commandWordContinuations(powerShellBoundaryFiles(files)))
 }
 
 // powerShellBoundaryFiles patches the 932120 rule's boundary in a copy, as

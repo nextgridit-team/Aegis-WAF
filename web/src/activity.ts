@@ -2,6 +2,7 @@ import { actorLabel, type AgentKeyName } from "./actor-name";
 import { clientAddress } from "./response-status";
 import { confirmDialog } from "./confirm-dialog";
 import { managedSignatureSummary } from "./signature-sets";
+import { auditActionLabel, ruleActionLabel, ruleResultLabel, exemptionLabel } from "./plain-labels";
 import { button, dateTime, esc, requestCell, table } from "./ui";
 import { pageHeader } from "./page-header";
 import {
@@ -210,7 +211,7 @@ export function makeActivityPage(c: Context) {
             auditRows.map((row) => [
               esc(dateTime(row.at)),
               actorLabel(row.actor, agentKeys),
-              esc(row.action),
+              `<span title="${esc(row.action)}">${esc(auditActionLabel(row.action))}</span>`,
               auditResource(row),
             ]),
             "Administrative audit",
@@ -229,7 +230,7 @@ export function makeActivityPage(c: Context) {
         ? table(
             [
               "Time",
-              "Site / sender",
+              "Application / sender",
               "Request",
               "Rule outcomes",
               "Risk",
@@ -243,16 +244,10 @@ export function makeActivityPage(c: Context) {
                 [
                   ...(row.rule_results || []).map(
                     (result) =>
-                      `#${result.rule_id} · ${esc(result.action)} · ${esc(result.result)}`,
+                      `#${result.rule_id} · <span title="${esc(result.action)} · ${esc(result.result)}">${esc(ruleActionLabel(result.action))} · ${esc(ruleResultLabel(result.result))}</span>`,
                   ),
                   ...(row.protection_exemptions || []).map((value) =>
-                    esc(
-                      value === "http_flood"
-                        ? "HTTP flood exempt"
-                        : value === "anti_bot"
-                          ? "Anti-bot exempt"
-                          : value,
-                    ),
+                    esc(exemptionLabel(value)),
                   ),
                 ].join("<br>") || "—",
                 riskColumn(row),

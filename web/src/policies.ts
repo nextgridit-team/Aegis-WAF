@@ -16,6 +16,8 @@ import {
   type RuleEffect,
 } from "./rule-effectiveness";
 import { confirmDialog } from "./confirm-dialog";
+import { icon } from "./ui";
+import { plural, ruleActionLabel, ruleStatusLabel } from "./plain-labels";
 export type RuleSpec = {
   schema_version: number;
   name: string;
@@ -98,14 +100,17 @@ const checkbox = (name: string, label: string, checked = false) =>
   `<label class="check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}><span>${label}</span></label>`;
 const actions = (label: string) =>
   `<div class="form-actions">${btn("cancel", "Cancel", "secondary")}<button class="primary" type="submit" data-label="${label}">${label}</button></div>`;
-const badge = (value: string) =>
-  `<span class="badge ${value === "enabled" ? "success" : "neutral"}">${esc(value)}</span>`;
+const badge = (value: string, tone = "neutral") =>
+  `<span class="badge ${tone}">${esc(value)}</span>`;
 // A rule's active mode is a policy mode, never a request outcome: Observe and
-// Block use the shared neutral mode chip, other statuses stay plain badges.
-const ruleStatusBadge = (value: string) =>
-  value === "block" || value === "observe"
-    ? modeBadge(value)
-    : `<span class="badge neutral">${esc(value)}</span>`;
+// Block use the shared neutral mode chip. Other statuses and action spellings
+// stay plain badges with their plain word; the raw API value is the title.
+const ruleStatusBadge = (value: string) => {
+  if (value === "block" || value === "observe") return modeBadge(value, value);
+  const status = ruleStatusLabel(value);
+  const text = status === value ? ruleActionLabel(value) : status;
+  return `<span class="badge neutral" title="${esc(value)}">${esc(text)}</span>`;
+};
 const empty = (title: string, text: string) =>
   `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
@@ -129,7 +134,7 @@ export function makePolicyUI(c: Context) {
     events: Event[] = [],
     rowID = 0;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   const siteOptions = (selected?: number) =>
     c
       .sites()
@@ -212,7 +217,7 @@ export function makePolicyUI(c: Context) {
       ruleTabs() +
       info +
       rulesBody +
-      `<div class="page-note">Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.</div>`
+      `<p class="page-note">${icon("shield")}<span>Rules match requests by path, method, query, header or client address. <a href="/help.html#signatures" target="_blank" rel="noopener noreferrer">About detection rules</a></span></p>`
     );
   }
   async function renderTraffic() {
@@ -224,7 +229,7 @@ export function makePolicyUI(c: Context) {
     ]);
     settings = settingsResult.ok ? settingsResult.value : [];
     events = eventsResult.ok ? eventsResult.value : [];
-    const info = `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>`;
+    const info = `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields an application may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>`;
     const settingsMarkup = settingsResult.ok
       ? drawSection(
           "Traffic capture settings",
@@ -240,7 +245,10 @@ export function makePolicyUI(c: Context) {
                     return {
                       cells: [
                         `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                        badge(s.enabled ? "enabled" : "disabled"),
+                        badge(
+                          s.enabled ? "Enabled" : "Disabled",
+                          s.enabled ? "success" : "neutral",
+                        ),
                         `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
                       ],
                       actions: [
@@ -462,7 +470,7 @@ export function makePolicyUI(c: Context) {
       : `Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`;
     c.openEditor(
       rule.spec.name,
-      `<div class="detail-status">${ruleStatusBadge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? esc(h.spec.action) : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
+      `<div class="detail-status">${ruleStatusBadge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? `<span title="${esc(h.spec.action)}">${esc(ruleActionLabel(h.spec.action))}</span>` : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
     );
   }
   function captureForm(id: number) {

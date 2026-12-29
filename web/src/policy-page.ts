@@ -5,6 +5,7 @@ import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
 import type { Column, TableRowInput } from "./ui";
+import { plural } from "./plain-labels";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
 import basics from "./policy-sections/basics";
@@ -423,7 +424,7 @@ export function makePoliciesPage(c: C) {
                     cells: [
                       `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
                       modeBadge(p.spec.mode),
-                      `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                      `${p.spec.community_mitigations?.enabled ? `${plural(p.spec.community_mitigations.rules.length, "community mitigation")} · ` : ""}${plural(p.spec.groups.length, "group")} · ${plural(p.spec.groups.reduce((n, g) => n + g.rules.length, 0), "rule")}${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
                       `<span>${p.applications.length} assigned</span>`,
                     ],
                     actions: [
