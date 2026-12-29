@@ -105,7 +105,7 @@ const fixtures = {
   "/api/policies/7": policy,
   "/api/emergency-rules": [],
   "/api/temporary-blocks": [],
-  "/api/agent-access": { enabled: true, endpoint: "https://aegis.example.com/mcp" },
+  "/api/agent-access": { enabled: true, endpoint: "/mcp" },
   "/api/agent-keys": [{ id: 3, name: "nudge", prefix: "ae_live_9f2c", scopes: ["investigate", "enforce"], allowed_addresses: { object_ids: [1], group_ids: [] }, expires_at: "2027-06-01T00:00:00Z", revoked_at: null }],
   "/api/rate-state": { settings: { backend: "memory", address: "redis:6379", username: "", tls: false, timeout_ms: 120 }, revision: 6, loaded_revision: 6, has_password: false, backend_failures: 0 },
   "/api/log-settings": {
