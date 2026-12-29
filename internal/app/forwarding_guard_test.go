@@ -112,13 +112,14 @@ func TestForwardingLinkLocalOptIn(t *testing.T) {
 }
 
 // The forwarding guard and the upstream probe must refuse exactly the same
-// address classes: they share nat64Embedded, and drift between the two
+// address classes: they share wrappedEmbedded, and drift between the two
 // predicates would reopen whichever path lagged behind.
 func TestForwardingGuardMatchesProbe(t *testing.T) {
 	for _, raw := range []string{
 		"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
 		"64:ff9b::a9fe:a9fe", "64:ff9b:1:a9fe:a9:fe00::", "64:ff9b:1:a9fe:a9:fe00:808:808",
 		"64:ff9b::f000:0", "64:ff9b:1:808:108:800::",
+		"2002:a9fe:a9fe::", "2002:a9fe:a9fe::1", "2001::5601:5601", "::a9fe:a9fe",
 	} {
 		if (forwardingAddressClass(netip.MustParseAddr(raw)) != "") != probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("forwarding guard and probe disagree on %s", raw)
@@ -126,10 +127,25 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"8.8.8.8", "192.168.100.8", "10.0.0.1", "fd00::1", "127.0.0.1", "::1",
-		"64:ff9b::808:808",
+		"64:ff9b::808:808", "2002:808:808::", "2002:c0a8:101::", "2001::f7f7:f7f7", "::808:808",
 	} {
 		if forwardingAddressClass(netip.MustParseAddr(raw)) != "" || probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("allowed upstream refused by a guard: %s", raw)
+		}
+	}
+}
+
+// A wrapped refusal is named for the wrapped form generally, whatever
+// spelling produced it, and carries the embedded destination's own class.
+func TestForwardingGuardNamesWrappedRefusalClasses(t *testing.T) {
+	for _, raw := range []string{
+		"64:ff9b::a9fe:a9fe", // NAT64 form of the metadata endpoint
+		"2002:a9fe:a9fe::",   // 6to4 form of the metadata endpoint
+		"2001::5601:5601",    // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",        // IPv4-compatible form of the metadata endpoint
+	} {
+		if class := forwardingAddressClass(netip.MustParseAddr(raw)); class != "wrapped_link_local" {
+			t.Fatalf("wrapped refusal class for %s: %q", raw, class)
 		}
 	}
 }

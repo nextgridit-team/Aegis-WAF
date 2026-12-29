@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot followed by a letter, with a homoglyph letter in the authority, like the bare-host shape. Later rounds added digit-initial labels followed by a further dotted label that still match (hg-a52 to hg-a53) and fullwidth dotted version strings behind a widened spelling whose final label is a digit, which keeps its request (hg-b32 to hg-b36). Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot followed by a letter, with a homoglyph letter in the authority, like the bare-host shape. Later rounds added digit-initial labels followed by a further dotted label that still match (hg-a52 to hg-a53) and fullwidth dotted version strings behind a widened spelling whose final label is a digit, which keeps its request (hg-b32 to hg-b36). Recorded on main before the detection change; never tune against these cases, add new ones instead. Extended for #789 with scheme-relative prefix separator spellings (new ids hg-a54 to hg-a61, hg-b37 to hg-b40): runs of two or more separators mixing slashes and backslashes, with a tab between the separators, behind a word boundary or an equals sign, with or without a path behind the host; benign single-backslash and double-backslash Windows paths and a UNC path whose host is ordinary ASCII keep their requests. Extended for #802 with widened-spelling host evidence (new ids hg-a62 to hg-a70, hg-b41 to hg-b44): fullwidth digits as the only homoglyph characters of an authority behind the scheme-relative prefix, a bare scheme colon, another scheme name and the backslash-spelled prefix, fullwidth digits inside a middle label, and a CR, LF or CRLF pair between the label dot and the next label; benign fullwidth digits with no label dot, dotted version strings whose final label is a digit, and a digit-initial final label keep their requests. Extended for #917 with IDNA-folded host evidence (new ids hg-a71 to hg-a88, hg-b45 to hg-b56): hosts whose homoglyph characters are code points that IDNA host processing maps to ASCII letters or digits (circled, superscript, subscript, mathematical and squared-unit digits, Roman numerals, letterlike symbols) behind the standard scheme, the widened spellings and the scheme-relative prefix, mathematical letters as bare dotted hosts, a foldable-digit-led first label as bare host evidence behind two or more dotted letter labels, and the IDNA-mapped ideographic full stops as label dots behind the scheme spellings; benign list markers, headings, dates, measurements and formulas with those characters outside a host keep their requests. Extended with hosts written with assigned letterlike and squared-unit symbols that IDNA host processing does not map (new ids hg-b57 to hg-b59): such a host does not fold to an ASCII host, so it is not homoglyph evidence and keeps its request. Extended for #1017 with bare host label evidence (new ids hg-a89 to hg-a98, hg-b60 to hg-b67): a digit-led bare first label with a single short letter label behind it, and a bare label that starts with an ordinary letter or digit and carries a foldable digit inside it with letter labels behind, behind dotted letter-led labels as well; benign list markers with a long Latin word or a stylized fullwidth word behind the dot, CJK text, a digit behind the dot, and letter-first version strings with digits behind their dots keep their requests. Extended for #1087 with prefixed bare-host label evidence (new ids hg-a99 to hg-a106, hg-b68 to hg-b72): a foldable-digit-led label behind one or more dotted labels, letter-led, digit-led or foldable-digit-led, at any depth, and a foldable digit inside a letter-led label behind digit-led dotted labels; benign version strings with a letter word behind a foldable-digit label, dotted number pairs and chains behind a stylized digit, and single four-plus-letter words behind the dot keep their requests. Extended for #1091 with prefix-led-kind and depth coverage of the bare host shape (new ids hg-a107 to hg-a114, hg-b73 to hg-b76): a homoglyph letter label behind dotted labels of any led kind — letter-led, digit-led or carrying a foldable letter — and any depth when letter labels follow behind the dot, a letter evidence label that ends the value behind letter-led prefixes, and foldable-letter-carrying prefix labels in front of foldable-digit evidence; benign stylized letter labels in front of number labels, single short letter labels behind foldable-letter-led prefixes, stylized letters in front of dotted number pairs, and letter words at the end behind digit-led prefixes keep their requests.",
   "cases": [
     {
       "id": "hg-a1",
@@ -902,6 +902,1080 @@
         "note": "http:２．０ plain"
       },
       "note": "Fullwidth version number directly after a bare scheme colon in a JSON value."
+    },
+    {
+      "id": "hg-a54",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:\\\\ⓔxample.com\\path}}",
+      "note": "Scheme-relative prefix written with two backslashes."
+    },
+    {
+      "id": "hg-a55",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:\\\\ｅｘａｍｐｌｅ.com\\path}}",
+      "note": "Fullwidth host behind the backslash-spelled scheme-relative prefix."
+    },
+    {
+      "id": "hg-a56",
+      "expect": "block",
+      "method": "GET",
+      "path": "/open?next={{url:/\\ⓔxample.com/path}}",
+      "note": "Mixed separators in the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a57",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:\\/ⓔxample.com/path}}",
+      "note": "Mixed separators in the scheme-relative prefix, other order."
+    },
+    {
+      "id": "hg-a58",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:\\\\\\ⓔxample.com\\path}}",
+      "note": "Three separators in the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a59",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:\\\t\\ⓔxample.com\\path}}",
+      "note": "Tab between the separators of the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a60",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "see \\\\ⓔxample.com\\\\path"
+      },
+      "note": "Backslash-spelled prefix behind a word and space in a JSON value."
+    },
+    {
+      "id": "hg-a61",
+      "expect": "block",
+      "method": "GET",
+      "path": "/open?next={{url:\\\\ⓔxample.com}}",
+      "note": "Backslash-spelled prefix with no path behind the host."
+    },
+    {
+      "id": "hg-b37",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:\\\\server\\share\\ⓔxample.com}}",
+      "note": "UNC path with an ordinary ASCII host and the homoglyph in a later component."
+    },
+    {
+      "id": "hg-b38",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:dir\\ⓔxample.com\\file}}",
+      "note": "Single-backslash path, not a separator run."
+    },
+    {
+      "id": "hg-b39",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:C:\\Users\\ⓔxample.com}}",
+      "note": "Windows path with single backslashes and the homoglyph in a later component."
+    },
+    {
+      "id": "hg-b40",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "path": "C:\\\\Users\\\\ⓔxample.com"
+      },
+      "note": "Double-backslash drive path with the homoglyph in a later component."
+    },
+    {
+      "id": "hg-a62",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url://１２３.example.com/fetch}}",
+      "note": "Fullwidth digits as the only homoglyph characters of the authority behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a63",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:１２３.example.com/fetch}}",
+      "note": "Fullwidth digits behind a bare scheme colon with no separator."
+    },
+    {
+      "id": "hg-a64",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:ssh://１２３.example.com/repo}}",
+      "note": "Fullwidth digits behind another scheme name."
+    },
+    {
+      "id": "hg-a65",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:\\\\１２３.example.com\\fetch}}",
+      "note": "Fullwidth digits behind the backslash-spelled scheme-relative prefix."
+    },
+    {
+      "id": "hg-a66",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "next": "//example.１２３.com/fetch"
+      },
+      "note": "Fullwidth digits inside a middle label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a67",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url://ⓔxample.\rcom/fetch}}",
+      "note": "A CR between the label dot and the next label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a68",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url://ⓔxample.\ncom/fetch}}",
+      "note": "An LF between the label dot and the next label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a69",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "next": "//ⓔxample.\r\ncom/fetch"
+      },
+      "note": "A CRLF pair between the label dot and the next label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a70",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:ⓔxample.\rcom/fetch}}",
+      "note": "A CR between the label dot and the next label behind a bare scheme colon."
+    },
+    {
+      "id": "hg-b41",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "//１２３ free text"
+      },
+      "note": "Fullwidth digits directly after the scheme-relative prefix with no label dot."
+    },
+    {
+      "id": "hg-b42",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "version": "update //１．０の修正"
+      },
+      "note": "Fullwidth dotted version string behind the scheme-relative prefix whose final label is a digit."
+    },
+    {
+      "id": "hg-b43",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "ref": "//example.１２３"
+      },
+      "note": "Digit-initial final fullwidth label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-b44",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:see //ｖ１.０ changes}}",
+      "note": "Fullwidth letter with a fullwidth digit label behind the scheme-relative prefix, the final label a digit."
+    },
+    {
+      "id": "hg-a71",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url://①.example.com/fetch}}",
+      "note": "Circled digit host behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a72",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=%E2%93%AA.example.com/fetch",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled digits as a bare dotted host with a path."
+    },
+    {
+      "id": "hg-a73",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "url": "http://①.example.com/fetch"
+      },
+      "note": "Circled digit host behind the standard scheme."
+    },
+    {
+      "id": "hg-a74",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "next": "http:𝟙𝟚𝟛.example.com/fetch"
+      },
+      "note": "Mathematical digit host behind a bare scheme colon."
+    },
+    {
+      "id": "hg-a75",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "target=ssh%3A//%E2%82%81%E2%82%82%E2%82%83.example.com/repo",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Subscript digit host behind another scheme."
+    },
+    {
+      "id": "hg-a76",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "host": "//example.𝟏𝟐𝟑.com/fetch"
+      },
+      "note": "Mathematical digits inside a middle label behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a77",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?next={{url://①②③.example.com/fetch}}",
+      "note": "Circled digit host with two dotted letter labels behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a78",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "site": "//².example.com/fetch"
+      },
+      "note": "Superscript digit host behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a79",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "fetch=http%3A%C2%B9.example.com/fetch",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Superscript one host behind a bare scheme colon."
+    },
+    {
+      "id": "hg-a80",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "page": "http://Ⅷ.example.com/fetch"
+      },
+      "note": "Roman numeral host behind the standard scheme."
+    },
+    {
+      "id": "hg-a81",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "server=%F0%9D%90%9F%F0%9D%93%9E%F0%9D%93%A1%F0%9D%93%A1.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Mathematical bold letter bare dotted host."
+    },
+    {
+      "id": "hg-a82",
+      "expect": "block",
+      "method": "POST",
+      "path": "/profile",
+      "multipart": [
+        {
+          "name": "bio",
+          "content": "㎞.example.com"
+        }
+      ],
+      "note": "Squared-unit bare dotted host in a multipart value."
+    },
+    {
+      "id": "hg-a83",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/status",
+      "headers": {
+        "X-Lookup": "{{url:℡.example.com}}"
+      },
+      "note": "Letterlike symbol bare dotted host in a custom header, percent-encoded as the wire form."
+    },
+    {
+      "id": "hg-a84",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "url": "//ｗｅｂ。example/fetch"
+      },
+      "note": "IDNA-mapped ideographic full stop as the only label dot behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a85",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "next=//%EF%BD%97%EF%BD%85%EF%BD%82%EF%BD%A1example/fetch",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "IDNA-mapped halfwidth ideographic stop as the only label dot behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-a86",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?host={{url:gopher://⁰⁴⁵.example.com/fetch}}",
+      "note": "Superscript digit host behind another scheme."
+    },
+    {
+      "id": "hg-a87",
+      "expect": "block",
+      "method": "POST",
+      "path": "/profile",
+      "multipart": [
+        {
+          "name": "ref",
+          "content": "⓪.example.com"
+        }
+      ],
+      "note": "Circled digits as a bare dotted host with no path."
+    },
+    {
+      "id": "hg-a88",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "link": "http://𝟘𝟙.example.com/fetch"
+      },
+      "note": "Double-struck digit host behind the standard scheme."
+    },
+    {
+      "id": "hg-b45",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:①. Introduction to the setup}}",
+      "note": "List marker with a dot and a space before the text."
+    },
+    {
+      "id": "hg-b46",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "note=%E2%91%A0%EF%BC%8E%E3%81%AF%E3%81%98%E3%82%81%E3%81%AB",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "List marker with a fullwidth dot and CJK text behind it."
+    },
+    {
+      "id": "hg-b47",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "heading": "Ⅷ. はじめに"
+      },
+      "note": "Roman numeral heading with a dot and a space."
+    },
+    {
+      "id": "hg-b48",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "title=%E2%85%A2.%E3%83%AD%E3%83%BC%E3%83%9E%E6%95%B0%E5%AD%97%E3%81%AE%E8%A6%8B%E5%87%BA%E3%81%97",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Roman numeral heading with CJK text behind the dot."
+    },
+    {
+      "id": "hg-b49",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "item": "②.3番目の項目"
+      },
+      "note": "List marker followed by a digit behind the dot."
+    },
+    {
+      "id": "hg-b50",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:①.Introduction}}",
+      "note": "List marker with a single dot and Latin text behind it."
+    },
+    {
+      "id": "hg-b51",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "memo=E%20%3D%20mc%C2%B2.%20Energy%20is%20conserved",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Formula with a superscript two and a sentence behind the dot."
+    },
+    {
+      "id": "hg-b52",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "log": "温度は300K.上昇しました"
+      },
+      "note": "Kelvin sign measurement with CJK text behind the dot."
+    },
+    {
+      "id": "hg-b53",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "schedule=%EF%BC%92%EF%BC%90%EF%BC%92%EF%BC%94.%EF%BC%91%EF%BC%92.%EF%BC%92%EF%BC%98%E3%81%AE%E4%BA%88%E5%AE%9A",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Fullwidth digit date with digits behind the dots."
+    },
+    {
+      "id": "hg-b54",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "formula": "Σ(yᵢ − σ)² / N"
+      },
+      "note": "Statistical formula with a subscript letter and no label dot."
+    },
+    {
+      "id": "hg-b55",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url://① first step}}",
+      "note": "Circled digit after the scheme-relative prefix with no label dot."
+    },
+    {
+      "id": "hg-b56",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "list=%E2%91%A0%EF%BC%AEexample",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "List marker with a fullwidth dot and a single Latin word behind it."
+    },
+    {
+      "id": "hg-b57",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url://ℏy.example.com/fetch}}",
+      "note": "Letterlike symbol inside a label of the authority that IDNA does not map, behind the scheme-relative prefix."
+    },
+    {
+      "id": "hg-b58",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "url": "http://x㏂y.example.com/fetch"
+      },
+      "note": "Squared-unit symbol inside a label of the authority behind the standard scheme."
+    },
+    {
+      "id": "hg-b59",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "host=%E2%84%8Fample.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Bare dotted host whose first label starts with a letterlike symbol IDNA does not map."
+    },
+    {
+      "id": "hg-a89",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:①.co}}",
+      "note": "Circled digit as a digit-led bare host with a single two-letter label."
+    },
+    {
+      "id": "hg-a90",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=%E2%91%A0.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled digit as a digit-led bare host with a single three-letter label."
+    },
+    {
+      "id": "hg-a91",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "host": "１.io"
+      },
+      "note": "Fullwidth digit as a digit-led bare host with a single two-letter label."
+    },
+    {
+      "id": "hg-a92",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:fetch ①.net now}}",
+      "note": "Circled digit bare host between the words of a lookup sentence."
+    },
+    {
+      "id": "hg-a93",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "ASCII-letter-led bare first label carrying a circled digit inside it."
+    },
+    {
+      "id": "hg-a94",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "host": "w１.example.com"
+      },
+      "note": "ASCII-letter-led bare first label carrying a fullwidth digit inside it."
+    },
+    {
+      "id": "hg-a95",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a%E2%91%A0.co",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "ASCII-letter-led bare first label carrying a circled digit, with a single short letter label."
+    },
+    {
+      "id": "hg-a96",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "host": "①.ｃｏ"
+      },
+      "note": "Digit-led bare host with a single short fullwidth-letter label."
+    },
+    {
+      "id": "hg-a97",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "host": "x.a①.example.com"
+      },
+      "note": "Bare host with the circled digit inside a letter-led label behind a dotted label."
+    },
+    {
+      "id": "hg-a98",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a.x%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Bare host with the circled digit inside the second letter-led label."
+    },
+    {
+      "id": "hg-a99",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:x.①.co}}",
+      "note": "Foldable-digit-led label behind a letter-led dotted label with a single short letter label."
+    },
+    {
+      "id": "hg-a100",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a.%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Foldable-digit-led label behind a letter-led dotted label with two letter labels behind."
+    },
+    {
+      "id": "hg-a101",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "1.a①.example.com"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Foldable digit inside a letter-led label behind an ASCII-digit-led dotted label."
+    },
+    {
+      "id": "hg-a102",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "a.b.c.d.①.example.com"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Foldable-digit-led label behind four dotted letter-led labels."
+    },
+    {
+      "id": "hg-a103",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=x.%E2%91%A0.%E2%91%A1.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Foldable-digit-led label behind a foldable-digit-led dotted label."
+    },
+    {
+      "id": "hg-a104",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:a.b.c.d.１.co}}",
+      "note": "Fullwidth-digit-led label behind four dotted letter-led labels with a single short letter label."
+    },
+    {
+      "id": "hg-a105",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "x.１.example.com"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Fullwidth-digit-led label behind a letter-led dotted label with two letter labels behind."
+    },
+    {
+      "id": "hg-a106",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=1.2.3.a%EF%BC%91.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Foldable digit inside a letter-led label behind three ASCII-digit-led dotted labels."
+    },
+    {
+      "id": "hg-b60",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:①.Overview}}",
+      "note": "List marker with a single dot and a long Latin word behind it."
+    },
+    {
+      "id": "hg-b61",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "①.はじめに"
+      },
+      "note": "List marker with a dot and CJK text behind it."
+    },
+    {
+      "id": "hg-b62",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "version=v%EF%BC%92.0",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Letter-first version string with a digit behind the dot."
+    },
+    {
+      "id": "hg-b63",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "release v２.1"
+      },
+      "note": "Letter-first version string in prose with a digit behind the dot."
+    },
+    {
+      "id": "hg-b64",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:①.ｅｘａｍｐｌｅ}}",
+      "note": "List marker with a stylized fullwidth word behind the dot."
+    },
+    {
+      "id": "hg-b65",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "list=%E2%91%A0.2",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "List marker with a digit behind the dot."
+    },
+    {
+      "id": "hg-b66",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "①.２５"
+      },
+      "note": "List marker with fullwidth digits behind the dot."
+    },
+    {
+      "id": "hg-b67",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "spec=v%EF%BC%92.0.1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Letter-first version string with digits behind every dot."
+    },
+    {
+      "id": "hg-b68",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "text=%EF%BC%91.%EF%BC%92.%EF%BD%92c1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Version string in foldable digits with a letter word behind the second digit label."
+    },
+    {
+      "id": "hg-b69",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:x.①.info}}",
+      "note": "Foldable-digit-led label behind a prefix with a single four-letter word behind the dot."
+    },
+    {
+      "id": "hg-b70",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "note": "①.info"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Foldable-digit-led label with a single four-letter word behind the dot."
+    },
+    {
+      "id": "hg-b71",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "text": "a.①.２.３"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Dotted number pair behind a stylized digit behind a prefix."
+    },
+    {
+      "id": "hg-b72",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "list=1.2.3.%E2%91%A0.%EF%BC%94.%EF%BC%95",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Dotted number chain with a stylized digit in the middle."
+    },
+    {
+      "id": "hg-a107",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:a.b.c.d.Ⓔxample.com}}",
+      "note": "Circled-letter evidence label behind four letter-led dotted labels with a letter label behind."
+    },
+    {
+      "id": "hg-a108",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a%E2%92%BA.%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled letter inside a prefix label in front of a foldable-digit-led label with two letter labels behind."
+    },
+    {
+      "id": "hg-a109",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:Ⓔ.①.example.com}}",
+      "note": "Circled-letter-led prefix label in front of a foldable-digit-led label with two letter labels behind."
+    },
+    {
+      "id": "hg-a110",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=1.x.%E2%92%BAxample.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Digit-led dotted label in front of a circled-letter evidence label with a letter label behind."
+    },
+    {
+      "id": "hg-a111",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "x.1.2.Ⓔxample.com"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Circled-letter evidence label behind letter- and digit-led dotted labels at depth three."
+    },
+    {
+      "id": "hg-a112",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:a.b.c.d.e.Ⓔxample.com}}",
+      "note": "Circled-letter evidence label behind five letter-led dotted labels."
+    },
+    {
+      "id": "hg-a113",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=1.%E2%92%BA.a%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled-letter-led dotted label in front of a letter-led label carrying a foldable digit, with letter labels behind."
+    },
+    {
+      "id": "hg-a114",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "a.b.c.d.Ⓔxample"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Circled-letter evidence label behind four letter-led dotted labels, ending the value."
+    },
+    {
+      "id": "hg-b73",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "text=%EF%BD%96%EF%BC%92.%EF%BC%90.%EF%BD%92c1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Stylized letter label in front of foldable-digit labels with a letter word behind the second digit label."
+    },
+    {
+      "id": "hg-b74",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:Ⓔ.①.co}}",
+      "note": "Single short letter label behind a circled-letter-led prefix label."
+    },
+    {
+      "id": "hg-b75",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "text": "Ⓔ.１.２"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Stylized letter in front of a dotted foldable-digit pair."
+    },
+    {
+      "id": "hg-b76",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "text=1.2.%EF%BD%92c1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Foldable letter word at the end behind digit-led dotted labels."
     }
   ]
 }

@@ -49,20 +49,83 @@ const (
 	fieldLearningNameBytes = 128
 	// fieldLearningValueBytes bounds the value prefix a shape reads.
 	fieldLearningValueBytes = 4096
+	// fieldLearningDefaultMinSamples is the default draft sample floor.
+	fieldLearningDefaultMinSamples = 20
+	// fieldLearningMaxMinSamples bounds the configurable draft sample floor.
+	fieldLearningMaxMinSamples = 100000
+	// fieldLearningDefaultMinClients is the default distinct-client floor. It
+	// is at least 2 so a single client can never teach a draft type.
+	fieldLearningDefaultMinClients = 3
+	// fieldLearningMinClients is the lowest distinct-client floor a policy may
+	// configure: one client must never produce a draft.
+	fieldLearningMinClients = 2
+	// fieldLearningDefaultWindowSeconds is the default evidence window: drafts
+	// are computed from samples observed within it.
+	fieldLearningDefaultWindowSeconds = 3600
+	// fieldLearningMinWindowSeconds and fieldLearningMaxWindowSeconds bound
+	// the configurable evidence window; the upper bound matches the 24-hour
+	// summary TTL.
+	fieldLearningMinWindowSeconds = 60
+	fieldLearningMaxWindowSeconds = 86400
+	// fieldLearningWindowBuckets is how many shape buckets span one evidence
+	// window; fieldLearningMaxBuckets bounds the ring a field keeps.
+	fieldLearningWindowBuckets = 8
+	fieldLearningMaxBuckets    = 16
 )
 
-// fieldLearningSettings is the policy option. Absence means off.
+// fieldLearningSettings is the policy option. Absence means off; the draft
+// thresholds have defaults (#326, stage 2).
 type fieldLearningSettings struct {
-	Mode string `json:"mode"`
+	Mode          string `json:"mode"`
+	MinSamples    int    `json:"min_samples,omitempty"`
+	MinClients    int    `json:"min_clients,omitempty"`
+	WindowSeconds int    `json:"window_seconds,omitempty"`
 }
 
 func (s *fieldLearningSettings) normalize() error {
 	switch s.Mode {
 	case "off", "observe":
 	default:
-		return invalid("field_learning mode must be off or observe")
+		return refused("field_learning mode must be off or observe", refusalProblem{Code: codeInvalidValue, Field: "spec.field_learning.mode", Received: s.Mode, Allowed: []string{"off", "observe"}, Hint: "set field_learning mode to off or observe"})
+	}
+	if s.MinSamples == 0 {
+		s.MinSamples = fieldLearningDefaultMinSamples
+	}
+	if s.MinSamples < 1 || s.MinSamples > fieldLearningMaxMinSamples {
+		return refused("field_learning min_samples must be between 1 and 100000", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.min_samples", Received: s.MinSamples, Limit: rangeLimit(1, fieldLearningMaxMinSamples), Hint: "set field_learning min_samples between 1 and 100000"})
+	}
+	if s.MinClients == 0 {
+		s.MinClients = fieldLearningDefaultMinClients
+	}
+	if s.MinClients < fieldLearningMinClients || s.MinClients > fieldLearningMaxClients {
+		return refused("field_learning min_clients must be between 2 and 128", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.min_clients", Received: s.MinClients, Limit: rangeLimit(fieldLearningMinClients, fieldLearningMaxClients), Hint: "set field_learning min_clients between 2 and 128"})
+	}
+	if s.WindowSeconds == 0 {
+		s.WindowSeconds = fieldLearningDefaultWindowSeconds
+	}
+	if s.WindowSeconds < fieldLearningMinWindowSeconds || s.WindowSeconds > fieldLearningMaxWindowSeconds {
+		return refused("field_learning window_seconds must be between 60 and 86400", refusalProblem{Code: codeOutOfRange, Field: "spec.field_learning.window_seconds", Received: s.WindowSeconds, Limit: rangeLimit(fieldLearningMinWindowSeconds, fieldLearningMaxWindowSeconds), Hint: "set field_learning window_seconds between 60 and 86400"})
 	}
 	return nil
+}
+
+// fieldLearningThresholdsFor returns the effective draft thresholds, using
+// the defaults when the option is absent or a value is zero.
+func fieldLearningThresholdsFor(settings *fieldLearningSettings) fieldLearningThresholds {
+	if settings == nil {
+		return fieldLearningThresholds{MinSamples: fieldLearningDefaultMinSamples, MinClients: fieldLearningDefaultMinClients, WindowSeconds: fieldLearningDefaultWindowSeconds}
+	}
+	out := fieldLearningThresholds{MinSamples: settings.MinSamples, MinClients: settings.MinClients, WindowSeconds: settings.WindowSeconds}
+	if out.MinSamples <= 0 {
+		out.MinSamples = fieldLearningDefaultMinSamples
+	}
+	if out.MinClients <= 0 {
+		out.MinClients = fieldLearningDefaultMinClients
+	}
+	if out.WindowSeconds <= 0 {
+		out.WindowSeconds = fieldLearningDefaultWindowSeconds
+	}
+	return out
 }
 
 // normalizeFieldLearning validates the spec object and returns a private
@@ -80,11 +143,13 @@ func normalizeFieldLearning(in *fieldLearningSettings) (*fieldLearningSettings, 
 
 // composeFieldLearning merges the learning mode of a stacked scope: any
 // member asking to observe arms it for the whole scope, since a composed
-// scope observes what its contributing policies observe.
+// scope observes what its contributing policies observe. The first observing
+// member's thresholds travel with the mode.
 func composeFieldLearning(members []scopeMember) *fieldLearningSettings {
 	for _, member := range members {
 		if member.Spec.FieldLearning != nil && member.Spec.FieldLearning.Mode == "observe" {
-			return &fieldLearningSettings{Mode: "observe"}
+			composed := *member.Spec.FieldLearning
+			return &composed
 		}
 	}
 	return members[0].Spec.FieldLearning
@@ -99,7 +164,9 @@ type learningField struct {
 	value  string
 }
 
-// learningFieldSummary is the observed state of one endpoint field.
+// learningFieldSummary is the observed state of one endpoint field. Samples,
+// MinLen and MaxLen run since the summary began; buckets hold the time-bounded
+// shape counts drafts read, so an evidence window never counts age-old traffic.
 type learningFieldSummary struct {
 	Samples int            `json:"samples"`
 	Clients int            `json:"clients"`
@@ -108,6 +175,16 @@ type learningFieldSummary struct {
 	Shapes  map[string]int `json:"shapes"`
 	clients map[string]bool
 	at      time.Time
+	buckets []learningFieldBucket
+}
+
+// learningFieldBucket groups one field's samples over a slice of the evidence
+// window: at most eight buckets cover a window, and the summary keeps at most
+// sixteen, so the ring stays bounded under any traffic.
+type learningFieldBucket struct {
+	at      time.Time
+	samples int
+	shapes  map[string]int
 }
 
 // learningEndpointSummary is one endpoint's observed fields.
@@ -147,44 +224,63 @@ func (a *App) learning() *fieldLearningStore {
 	return a.fieldLearning
 }
 
-// learningClientKey hashes one client address under the install key so the
-// distinct-client count never stores an address.
+// learningClientKey hashes one client's per-client limit identity under the
+// install key so the distinct-client count never stores an address: an IPv6
+// client counts per its /64, like every other per-client count.
 func (a *App) learningClientKey(site int64, ip netip.Addr) string {
 	mac := hmac.New(sha256.New, a.cfg.Key)
-	_, _ = mac.Write([]byte("aegis-learning-v1:" + strconv.FormatInt(site, 10) + ":" + ip.String()))
+	_, _ = mac.Write([]byte("aegis-learning-v1:" + strconv.FormatInt(site, 10) + ":" + clientLimitAddr(ip).String()))
 	return hex.EncodeToString(mac.Sum(nil))[:16]
 }
 
-// observe folds one allowed request's captured fields into the store. The
-// call happens in the deferred access closure, off the response path.
-func (s *fieldLearningStore) observe(site int64, method, path string, client string, fields []learningField) {
-	if !hasShapeEvidence(fields) {
+// learningObservation is one allowed request handed to the observer: the
+// application, endpoint class, client hash, captured fields and the evidence
+// window the effective policy set. It rides the deferred access closure, off
+// the response path.
+type learningObservation struct {
+	site   int64
+	method string
+	path   string
+	client string
+	fields []learningField
+	window time.Duration
+}
+
+// observe folds one allowed request's captured fields into the store. window
+// is the effective policy's evidence window: shape buckets older than it are
+// dropped so drafts never count stale samples.
+func (s *fieldLearningStore) observe(observation learningObservation) {
+	if !hasShapeEvidence(observation.fields) {
 		return
+	}
+	window := observation.window
+	if window <= 0 {
+		window = fieldLearningDefaultWindowSeconds * time.Second
 	}
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, ok := s.sites[site]
+	current, ok := s.sites[observation.site]
 	if !ok {
 		if len(s.sites) >= fieldLearningMaxSites {
 			s.evictOldestSite()
 		}
 		current = &learningSite{endpoints: map[string]*learningEndpointSummary{}}
-		s.sites[site] = current
+		s.sites[observation.site] = current
 	}
 	current.at = now
-	key := method + " " + path
+	key := observation.method + " " + observation.path
 	endpoint, ok := current.endpoints[key]
 	if !ok {
 		if len(current.endpoints) >= fieldLearningMaxEndpoints {
 			return // the endpoint cap holds under a path flood
 		}
-		endpoint = &learningEndpointSummary{Method: method, Path: path, Fields: map[string]learningFieldSummary{}}
+		endpoint = &learningEndpointSummary{Method: observation.method, Path: observation.path, Fields: map[string]learningFieldSummary{}}
 		current.endpoints[key] = endpoint
 	}
 	endpoint.at = now
-	for _, field := range fields {
-		foldFieldSample(endpoint, field, client, now)
+	for _, field := range observation.fields {
+		foldFieldSample(endpoint, field, observation.client, now, window)
 	}
 }
 
@@ -203,7 +299,7 @@ func hasShapeEvidence(fields []learningField) bool {
 // foldFieldSample folds one captured field into its endpoint summary,
 // respecting the per-field client cap. An empty value carries no shape
 // evidence and is skipped.
-func foldFieldSample(endpoint *learningEndpointSummary, field learningField, client string, now time.Time) {
+func foldFieldSample(endpoint *learningEndpointSummary, field learningField, client string, now time.Time, window time.Duration) {
 	if field.value == "" {
 		return
 	}
@@ -227,9 +323,39 @@ func foldFieldSample(endpoint *learningEndpointSummary, field learningField, cli
 	if length > summary.MaxLen {
 		summary.MaxLen = length
 	}
-	summary.Shapes[classifyFieldShape(field.value)]++
+	shape := classifyFieldShape(field.value)
+	summary.Shapes[shape]++
+	summary.buckets = addFieldBucket(summary.buckets, now, window, shape)
 	summary.at = now
 	endpoint.Fields[name] = summary
+}
+
+// addFieldBucket records one sample's shape in the field's evidence window:
+// samples within an eighth of the window share a bucket, buckets older than
+// the window are dropped, and the ring never exceeds sixteen buckets.
+func addFieldBucket(buckets []learningFieldBucket, now time.Time, window time.Duration, shape string) []learningFieldBucket {
+	span := window / fieldLearningWindowBuckets
+	if span < time.Second {
+		span = time.Second
+	}
+	if n := len(buckets); n > 0 && now.Sub(buckets[n-1].at) < span {
+		last := &buckets[n-1]
+		last.samples++
+		last.shapes[shape]++
+	} else {
+		if len(buckets) >= fieldLearningMaxBuckets {
+			buckets = buckets[1:]
+		}
+		buckets = append(buckets, learningFieldBucket{at: now, samples: 1, shapes: map[string]int{shape: 1}})
+	}
+	cut := 0
+	for cut < len(buckets) && now.Sub(buckets[cut].at) >= window {
+		cut++
+	}
+	if cut > 0 {
+		buckets = buckets[cut:]
+	}
+	return buckets
 }
 
 // evictOldestSite drops the least recently touched application when the site
@@ -362,12 +488,22 @@ func isSearchSyntax(value string) bool {
 
 // listFieldLearning serves GET /api/field-learning?site_id=.
 func (a *App) listFieldLearning(w http.ResponseWriter, r *http.Request, _ identity) error {
-	site, e := strconv.ParseInt(r.URL.Query().Get("site_id"), 10, 64)
-	if e != nil || site < 1 {
-		return invalid("site_id must be a positive integer")
+	site, e := siteIDParam(r)
+	if e != nil {
+		return e
 	}
 	respond(w, 200, a.learning().snapshot(site))
 	return nil
+}
+
+// siteIDParam parses the required site_id query filter of the field-learning
+// reads.
+func siteIDParam(r *http.Request) (int64, error) {
+	site, e := strconv.ParseInt(r.URL.Query().Get("site_id"), 10, 64)
+	if e != nil || site < 1 {
+		return 0, refused("site_id must be a positive integer", refusalProblem{Code: codeInvalidValue, Field: "site_id", Hint: "pass site_id as a positive integer"})
+	}
+	return site, nil
 }
 
 // fieldLearningKey marks a request whose fields the inspection should capture

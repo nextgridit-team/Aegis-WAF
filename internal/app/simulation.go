@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -62,41 +63,94 @@ type simulationInput struct {
 // failure names the payload's index alongside the offending field (#267).
 type simulationPayloadList []simulationPayload
 
+// simulationInputFields, simulationPayloadFields, simulationResponseFields
+// and simulationIdentityFields are the accepted keys of the simulate_rule_impact
+// input, one test payload, its response and its identity. Unknown keys are
+// reported by name with the field path they should have used (#873).
+var (
+	simulationInputFields    = []string{"method", "path", "input", "lookback_minutes", "max_events", "test_payloads"}
+	simulationPayloadFields  = []string{"identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected"}
+	simulationResponseFields = []string{"status", "headers", "body"}
+	simulationIdentityFields = []string{"subject", "username", "email", "groups"}
+)
+
 func (l *simulationPayloadList) UnmarshalJSON(data []byte) error {
 	var items []json.RawMessage
 	if e := json.Unmarshal(data, &items); e != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(e, &typeErr) {
-			return &simulationFieldError{msg: fmt.Sprintf("field \"test_payloads\" has the wrong type: expected %s, got %s", jsonTypeName(typeErr.Type), typeErr.Value)}
+			return &simulationFieldError{
+				msg:     fmt.Sprintf("field %q has the wrong type: expected %s, got %s", "test_payloads", jsonTypeName(typeErr.Type), typeErr.Value),
+				problem: refusalProblem{Code: codeInvalidType, Field: "test_payloads", Received: typeErr.Value, Hint: "provide an array of test payload objects"},
+			}
 		}
-		return &simulationFieldError{msg: decodeFailure(e)}
+		return &simulationFieldError{msg: decodeFailure(e), problem: decodeProblem(e)}
 	}
 	if items == nil {
 		return nil
 	}
 	*l = make(simulationPayloadList, 0, len(items))
 	for i, item := range items {
-		var payload simulationPayload
-		d := json.NewDecoder(bytes.NewReader(item))
-		d.DisallowUnknownFields()
-		if e := d.Decode(&payload); e != nil {
-			var typeErr *json.UnmarshalTypeError
-			if errors.As(e, &typeErr) && typeErr.Field == "" {
-				return &simulationFieldError{msg: fmt.Sprintf("test_payloads[%d] must be an object", i)}
-			}
-			return &simulationFieldError{msg: fmt.Sprintf("%s in test_payloads[%d]", decodeFailure(e), i)}
+		payload, e := decodeSimulationPayloadItem(item, i)
+		if e != nil {
+			return e
 		}
 		*l = append(*l, payload)
 	}
 	return nil
 }
 
+// decodeSimulationPayloadItem decodes one test payload with its index in every
+// refusal's field path.
+func decodeSimulationPayloadItem(item json.RawMessage, index int) (simulationPayload, error) {
+	prefix := fmt.Sprintf("test_payloads[%d]", index)
+	var payload simulationPayload
+	d := json.NewDecoder(bytes.NewReader(item))
+	d.DisallowUnknownFields()
+	if e := d.Decode(&payload); e != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(e, &typeErr) && typeErr.Field == "" {
+			return payload, &simulationFieldError{
+				msg:     prefix + " must be an object",
+				problem: refusalProblem{Code: codeInvalidType, Field: prefix, Hint: "provide a test payload object"},
+			}
+		}
+		if field, ok := unknownJSONField(e); ok {
+			return payload, &simulationFieldError{
+				msg:     fmt.Sprintf("unknown field %q in %s", field, prefix),
+				problem: refusalProblem{Code: codeUnknownField, Field: prefix + "." + field, Allowed: simulationPayloadFields, Hint: "remove the unknown test payload field"},
+			}
+		}
+		problem := decodeProblem(e)
+		if typeErr != nil && typeErr.Field != "" {
+			problem.Field = prefix + "." + typeErr.Field
+		} else if problem.Field == "" || problem.Field == "body" {
+			problem.Field = prefix
+		}
+		return payload, &simulationFieldError{msg: fmt.Sprintf("%s in %s", decodeFailure(e), prefix), problem: problem}
+	}
+	return payload, nil
+}
+
 // simulationFieldError is a decode failure whose message already names the
 // offending field, so the tool reports it verbatim instead of running
-// decodeFailure over it a second time (#267).
-type simulationFieldError struct{ msg string }
+// decodeFailure over it a second time (#267). Its problem is the structured
+// refusal detail (#873).
+type simulationFieldError struct {
+	msg     string
+	problem refusalProblem
+}
 
 func (e *simulationFieldError) Error() string { return e.msg }
+
+// simulationDecodeError carries every problem one refused simulation tool
+// input had, so one answer lists them all (#873).
+type simulationDecodeError struct {
+	detail   string
+	problems []refusalProblem
+}
+
+func (e *simulationDecodeError) Error() string { return e.detail }
 
 // simulationInputFailure renders one simulate_rule_impact decode failure
 // with the management API's vocabulary (#129); payload failures keep their
@@ -106,21 +160,151 @@ func simulationInputFailure(e error) string {
 	if errors.As(e, &fieldErr) {
 		return fieldErr.msg
 	}
+	var decodeErr *simulationDecodeError
+	if errors.As(e, &decodeErr) {
+		return decodeErr.detail
+	}
+	var refusalErr *refusalError
+	if errors.As(e, &refusalErr) {
+		return strings.TrimPrefix(refusalErr.message, "invalid simulation input: ")
+	}
 	return decodeFailure(e)
 }
 
+// invalidSimulationInput turns a simulation tool decode failure into the
+// structured refusal the tool answers with.
+func invalidSimulationInput(e error) error {
+	message := "invalid simulation input: " + simulationInputFailure(e)
+	var decodeErr *simulationDecodeError
+	if errors.As(e, &decodeErr) && len(decodeErr.problems) > 0 {
+		return refused(message, decodeErr.problems...)
+	}
+	var fieldErr *simulationFieldError
+	if errors.As(e, &fieldErr) {
+		return refused(message, fieldErr.problem)
+	}
+	return refused(message, decodeProblem(e))
+}
+
+// decodeSimulationInput decodes the tool arguments strictly, first collecting
+// every unknown field across the top level, test payloads, their responses
+// and identities so one refusal reports them all (#873).
+func decodeSimulationInput(raw json.RawMessage) (simulationInput, error) {
+	if problems := simulationUnknownFieldProblems(raw); len(problems) > 0 {
+		return simulationInput{}, &simulationDecodeError{detail: simulationUnknownDetail(problems), problems: problems}
+	}
+	var input simulationInput
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if e := d.Decode(&input); e != nil {
+		var fieldErr *simulationFieldError
+		if errors.As(e, &fieldErr) {
+			return simulationInput{}, &simulationDecodeError{detail: fieldErr.msg, problems: []refusalProblem{fieldErr.problem}}
+		}
+		return simulationInput{}, &simulationDecodeError{detail: decodeFailure(e), problems: []refusalProblem{decodeProblem(e)}}
+	}
+	return input, nil
+}
+
+// simulationUnknownFieldProblems scans a raw simulate_rule_impact input for
+// keys its schema does not accept, at every nesting level that is decoded
+// strictly.
+func simulationUnknownFieldProblems(raw json.RawMessage) []refusalProblem {
+	var object map[string]json.RawMessage
+	if e := json.Unmarshal(raw, &object); e != nil {
+		return nil
+	}
+	var problems []refusalProblem
+	for _, field := range unknownObjectFields(raw, stringSet(simulationInputFields)) {
+		problems = append(problems, refusalProblem{Code: codeUnknownField, Field: field, Allowed: simulationInputFields, Hint: "accepted fields: " + strings.Join(simulationInputFields, ", ")})
+	}
+	payloads, ok := object["test_payloads"]
+	if !ok {
+		return problems
+	}
+	var items []json.RawMessage
+	if e := json.Unmarshal(payloads, &items); e != nil {
+		return problems
+	}
+	for i, item := range items {
+		problems = append(problems, simulationPayloadUnknownFields(item, fmt.Sprintf("test_payloads[%d]", i))...)
+	}
+	return problems
+}
+
+// simulationPayloadUnknownFields reports every unknown key of one raw test
+// payload, including its nested response and identity objects.
+func simulationPayloadUnknownFields(item json.RawMessage, prefix string) []refusalProblem {
+	var problems []refusalProblem
+	for _, field := range unknownObjectFields(item, stringSet(simulationPayloadFields)) {
+		problems = append(problems, refusalProblem{Code: codeUnknownField, Field: prefix + "." + field, Allowed: simulationPayloadFields, Hint: "remove the unknown test payload field"})
+	}
+	var object map[string]json.RawMessage
+	if e := json.Unmarshal(item, &object); e != nil {
+		return problems
+	}
+	if response, ok := object["response"]; ok {
+		for _, field := range unknownObjectFields(response, stringSet(simulationResponseFields)) {
+			problems = append(problems, refusalProblem{Code: codeUnknownField, Field: prefix + ".response." + field, Allowed: simulationResponseFields, Hint: "remove the unknown response field"})
+		}
+	}
+	if identity, ok := object["identity"]; ok {
+		for _, field := range unknownObjectFields(identity, stringSet(simulationIdentityFields)) {
+			problems = append(problems, refusalProblem{Code: codeUnknownField, Field: prefix + ".identity." + field, Allowed: simulationIdentityFields, Hint: "remove the unknown identity field"})
+		}
+	}
+	return problems
+}
+
+// simulationUnknownDetail renders unknown-field problems in the sentence shape
+// the decode errors already used: unknown field "name" in test_payloads[0].
+func simulationUnknownDetail(problems []refusalProblem) string {
+	parts := make([]string, 0, len(problems))
+	for _, problem := range problems {
+		if i := strings.Index(problem.Field, "."); i >= 0 {
+			parts = append(parts, fmt.Sprintf("unknown field %q in %s", problem.Field[i+1:], problem.Field[:i]))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("unknown field %q", problem.Field))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// simulationLimitProblems lists every broken simulation input limit, so one
+// refusal names each offending field, the value received and its bound (#873).
+func simulationLimitProblems(input simulationInput) []refusalProblem {
+	problems := []refusalProblem{}
+	if input.LookbackMinutes < 1 || input.LookbackMinutes > 1440 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "lookback_minutes", Received: input.LookbackMinutes, Limit: rangeLimit(1, 1440), Hint: "set lookback_minutes between 1 and 1440"})
+	}
+	if input.MaxEvents < 1 || input.MaxEvents > 500 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "max_events", Received: input.MaxEvents, Limit: rangeLimit(1, 500), Hint: "set max_events between 1 and 500"})
+	}
+	if len(input.TestPayloads) > 20 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "test_payloads", Received: len(input.TestPayloads), Limit: maxLimit(20, "tests"), Hint: "send at most 20 test payloads"})
+	}
+	if len(input.Input) > 1<<20 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "input", Received: len(input.Input), Limit: maxLimit(1<<20, "bytes"), Hint: "reduce the candidate input to at most 1 MiB"})
+	}
+	return problems
+}
+
 type simulationSummary struct {
-	ID                string                    `json:"simulation_id,omitempty"`
-	Version           int64                     `json:"config_version"`
-	Expires           time.Time                 `json:"expires_at,omitempty"`
-	Eligible          bool                      `json:"eligible_for_enforcement"`
-	Sampled           int                       `json:"sampled_requests"`
-	Truncated         bool                      `json:"sample_truncated"`
-	PreviouslyAllowed int                       `json:"previously_allowed"`
-	NewlyBlocked      int                       `json:"newly_blocked"`
-	NewlyUnblocked    int                       `json:"newly_unblocked"`
-	Unknown           int                       `json:"unknown"`
-	Harness           []simulationHarnessResult `json:"test_results"`
+	ID                string                     `json:"simulation_id,omitempty"`
+	Version           int64                      `json:"config_version"`
+	Expires           *time.Time                 `json:"expires_at,omitempty"`
+	Eligible          bool                       `json:"eligible_for_enforcement"`
+	Sampled           int                        `json:"sampled_requests"`
+	Judged            int                        `json:"judged_requests"`
+	JudgedShare       *float64                   `json:"judged_share,omitempty"`
+	Truncated         bool                       `json:"sample_truncated"`
+	PreviouslyAllowed int                        `json:"previously_allowed"`
+	NewlyBlocked      int                        `json:"newly_blocked"`
+	NewlyUnblocked    int                        `json:"newly_unblocked"`
+	Unknown           int                        `json:"unknown"`
+	UnknownReasons    []simulationUnknownReason  `json:"unknown_reasons,omitempty"`
+	Harness           []simulationHarnessResult  `json:"test_results"`
+	ReceiptWithheld   *simulationReceiptWithheld `json:"receipt_withheld,omitempty"`
 	// ComposedScopes reports every stacked client scope in the candidate
 	// snapshot: which policies compose it, in composition order. Assignment
 	// changes ride the same simulate-and-save surface as every other policy
@@ -128,6 +312,37 @@ type simulationSummary struct {
 	ComposedScopes []simulationComposition `json:"composed_scopes,omitempty"`
 	Warnings       []string                `json:"warnings"`
 }
+
+// simulationUnknownReason counts the sampled requests one reason left
+// unknown, so the simulation says why it could not judge them.
+type simulationUnknownReason struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+}
+
+// simulationReceiptWithheld explains why a simulation issued no receipt:
+// no_evaluable_evidence when nothing could be judged, failed_tests when one
+// or more expected outcomes did not hold (their indexes are listed).
+type simulationReceiptWithheld struct {
+	Code              string `json:"code"`
+	FailedTestIndexes []int  `json:"failed_test_indexes,omitempty"`
+}
+
+// Reasons a metadata-only request sample cannot be judged (#873, item 4). The
+// values are stable and documented in the simulation gate area file.
+const (
+	unknownReasonAccess       = "application_access_identity_unknown"
+	unknownReasonClientIP     = "client_address_invalid"
+	unknownReasonTempBlock    = "temporary_block_uncertain"
+	unknownReasonEmergency    = "emergency_rule_uncertain"
+	unknownReasonLiveState    = "live_protection_state_not_reconstructable"
+	unknownReasonManaged      = "managed_signatures_not_reconstructable"
+	unknownReasonUncaptured   = "uncaptured_facts"
+	unknownReasonNotRouted    = "application_not_routed"
+	unknownShareWarningRatio  = 0.5
+	unknownShareDecimalPlaces = 1000
+)
+
 type simulationComposition struct {
 	Site        int64                   `json:"site_id"`
 	SourceCIDRs []string                `json:"source_cidrs"`
@@ -155,7 +370,7 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-access/{id}" {
 		return true
 	}
-	if pattern == "PUT /api/application-declarations/{id}" {
+	if pattern == "PUT /api/application-declarations/{id}" || pattern == "POST /api/field-learning/drafts/accept" || pattern == "POST /api/field-learning/drafts/edit" {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {
@@ -175,16 +390,16 @@ func requiresRuleSimulation(pattern string) bool {
 func simulationCandidateHash(method, path string, payload json.RawMessage) (string, error) {
 	u, e := url.Parse(path)
 	if e != nil || !strings.HasPrefix(path, "/api/") || u.IsAbs() || u.Host != "" || u.Fragment != "" || u.User != nil || strings.Contains(path, "\\") || len(path) > 2048 {
-		return "", invalid("invalid simulation path")
+		return "", refused("invalid simulation path", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path without a host, fragment or backslash, at most 2048 bytes"})
 	}
 	var data map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
 	if e = decoder.Decode(&data); e != nil || data == nil {
-		return "", invalid("provide a candidate input object")
+		return "", refused("provide a candidate input object", refusalProblem{Code: codeMissingField, Field: "input", Hint: "pass the operation's input as one JSON object"})
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return "", invalid("provide one candidate input object")
+		return "", refused("provide one candidate input object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass exactly one JSON object"})
 	}
 	canonical, e := json.Marshal(data)
 	if e != nil {
@@ -224,10 +439,14 @@ func simulationAuditResource(label, receiptID string, s simulationSummary, errCo
 	}
 	return resource
 }
+
+// consumeSimulation checks the single-use receipt for one live mutation. A
+// missing receipt and a stale, expired, used or mismatched one are separate
+// stable codes so an agent knows whether to simulate or simulate again (#873).
 func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agentInvocation) error {
-	stale := apiError{428, "simulation is stale, expired, used or does not match this key and operation; simulate again"}
+	stale := refusedAt(http.StatusPreconditionRequired, "simulation is stale, expired, used or does not match this key and operation; simulate again", refusalProblem{Code: codeReceiptStale, Field: "simulation_id", Hint: "run simulate_rule_impact again for this exact operation and configuration, then retry with its new simulation_id"})
 	if invocation.SimulationID == "" || len(invocation.SimulationID) > 128 || invocation.CandidateHash == "" {
-		return apiError{428, "run simulate_rule_impact on this exact operation first and provide simulation_id"}
+		return refusedAt(http.StatusPreconditionRequired, "run simulate_rule_impact on this exact operation first and provide simulation_id", refusalProblem{Code: codeReceiptMissing, Field: "simulation_id", Hint: "call simulate_rule_impact with this method, path and input, then retry the same operation with its simulation_id"})
 	}
 	var dependencyJSON []byte
 	var digest string
@@ -272,25 +491,21 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 	return nil
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
-	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "description": "Up to 20 synthetic requests evaluated against the candidate", "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
+	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil
 		}
 		var input simulationInput
-		d := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
-		d.DisallowUnknownFields()
-		if e := d.Decode(&input); e != nil {
-			return agentError("invalid simulation input: " + simulationInputFailure(e)), nil
+		decoded, e := decodeSimulationInput(req.Params.Arguments)
+		if e != nil {
+			return agentRefusalError(invalidSimulationInput(e)), nil
 		}
+		input = decoded
 		summary, e := a.simulateRuleImpact(ctx, current, mux, input)
 		if e != nil {
-			var api apiError
-			if errors.As(e, &api) {
-				return agentError(api.message), nil
-			}
-			return agentError("simulation unavailable; no live changes were applied"), nil
+			return agentFailure(e, "simulation unavailable; no live changes were applied"), nil
 		}
 		raw, _ := json.Marshal(summary)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
@@ -342,8 +557,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			}
 		}
 	}()
-	if input.LookbackMinutes < 1 || input.LookbackMinutes > 1440 || input.MaxEvents < 1 || input.MaxEvents > 500 || len(input.TestPayloads) > 20 || len(input.Input) > 1<<20 {
-		return result, invalid("use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input")
+	if problems := simulationLimitProblems(input); len(problems) > 0 {
+		base := "use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input"
+		return result, refused(refusalDetailMessage(base, problems), problems...)
+	}
+	if problems := simulationPayloadProblemsAcross(input.TestPayloads); len(problems) > 0 {
+		base := "invalid test payload"
+		return result, refused(refusalDetailMessage(base, problems), problems...)
 	}
 	digest, e := simulationCandidateHash(input.Method, input.Path, input.Input)
 	if e != nil {
@@ -355,11 +575,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	case a.simulationWork <- struct{}{}:
 		defer func() { <-a.simulationWork }()
 	default:
-		return result, apiError{429, "simulation capacity busy; retry"}
+		return result, refusedAt(http.StatusTooManyRequests, "simulation capacity busy; retry", refusalProblem{Code: codeSimulationBusy, Hint: "retry the simulation after another finishes"})
 	}
 	request, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(input.Input))
 	if e != nil {
-		return result, invalid("invalid candidate request")
+		return result, refused("invalid candidate request", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path the method accepts"})
 	}
 	request.Header.Set("Content-Type", "application/json")
 	_, pattern = mux.Handler(request)
@@ -386,7 +606,14 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 	}
 	if !allowed || !requiresRuleSimulation(pattern) {
-		return result, invalid("select a permitted live rule, policy, host, application access, protection or existing-address mutation")
+		base := "select a permitted live rule, policy, host, application access, protection or existing-address mutation"
+		if pattern == "" {
+			return result, refused(base, refusalProblem{Code: codeNotFound, Field: "path", Hint: "use a management API path from list_management_operations"})
+		}
+		if !allowed {
+			return result, refused(base, refusalProblem{Code: codeNotPermitted, Field: "path", Hint: "choose an operation this key's scopes permit; list_management_operations lists them"})
+		}
+		return result, refused(base, refusalProblem{Code: codeNotGuardedMutation, Field: "path", Hint: "this operation needs no simulation receipt; call it directly"})
 	}
 	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if e != nil {
@@ -415,7 +642,14 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	output := &agentOutput{header: http.Header{}, status: 200}
 	mux.ServeHTTP(output, request)
 	if output.status >= 400 {
-		return result, invalid("candidate validation failed: " + output.String())
+		return result, candidateRefusal(output, pattern)
+	}
+	if simulationRuleLibraryTouched(pattern) {
+		warnings, e := a.frozenRuleWarnings(ctx, tx, before)
+		if e != nil {
+			return result, e
+		}
+		result.Warnings = append(result.Warnings, warnings...)
 	}
 	candidate, e := a.buildSnapshot(ctx, tx, result.Version+1)
 	if e != nil {
@@ -464,6 +698,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	known := 0
+	unknownReasons := map[string]int{}
 	for rows.Next() {
 		if e = ctx.Err(); e != nil {
 			rows.Close()
@@ -500,12 +735,16 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			}
 			return Fact{State: "unknown"}
 		}
-		outcome, _ := simulationMetadata(candidate, site, peer, country, get)
+		outcome, _, reason := simulationMetadata(candidate, site, peer, country, get)
 		if outcome == "unroutable" && !originalSites[site] {
-			outcome = "unknown"
+			outcome, reason = "unknown", unknownReasonNotRouted
 		}
 		if outcome == "unknown" {
 			result.Unknown++
+			if reason == "" {
+				reason = unknownReasonUncaptured
+			}
+			unknownReasons[reason]++
 		} else {
 			known++
 			if !blocked && (outcome == "block" || outcome == "unroutable") {
@@ -521,8 +760,16 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	rows.Close()
+	result.Judged = result.Sampled - result.Unknown
+	if result.Sampled > 0 {
+		share := math.Round(float64(result.Judged)/float64(result.Sampled)*unknownShareDecimalPlaces) / unknownShareDecimalPlaces
+		result.JudgedShare = &share
+	}
+	result.UnknownReasons = sortedUnknownReasons(unknownReasons)
 	allPassed := true
-	harnessApp := &App{managedSlots: make(chan struct{}, 8), engines: a.simulationEngines, testCompileEngine: a.testCompileEngine}
+	failedTests := []int{}
+	harnessApp, releaseHarness := a.newSimulationHarness()
+	defer releaseHarness()
 	for i, payload := range input.TestPayloads {
 		if e = ctx.Err(); e != nil {
 			return result, e
@@ -544,16 +791,19 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			return result, e
 		}
 		outcome, ids := explanation.Decision, customRuleResultIDs(explanation)
-		if payload.Expected != "" && payload.Expected != "allow" && payload.Expected != "block" && payload.Expected != "challenge" && payload.Expected != "unroutable" {
-			return result, invalid("test expected must be allow, block, challenge or unroutable")
-		}
 		evaluable := outcome != "unknown" && knownHost
 		pass := evaluable && (payload.Expected == "" || payload.Expected == outcome)
 		allPassed = allPassed && pass
+		if !pass {
+			failedTests = append(failedTests, i)
+		}
 		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: outcome, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
 		if evaluable {
 			known++
 		}
+	}
+	if result.Sampled > 0 && len(input.TestPayloads) == 0 && float64(result.Unknown)/float64(result.Sampled) > unknownShareWarningRatio {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("Most sampled requests could not be judged (%d of %d unknown) and no test payloads were sent; add representative test_payloads before relying on this simulation.", result.Unknown, result.Sampled))
 	}
 	// The receipt depends on the configuration the simulation evaluated: the
 	// applications whose traffic or test payloads it evaluated, plus those
@@ -592,6 +842,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	if !result.Eligible {
+		withheld := &simulationReceiptWithheld{Code: codeReceiptWithheld, FailedTestIndexes: failedTests}
+		if known > 0 {
+			withheld.Code = codeReceiptFailedTest
+		}
+		result.ReceiptWithheld = withheld
 		result.Warnings = append(result.Warnings, "No receipt issued: provide evaluable traffic/test payloads and resolve failed expected outcomes.")
 		return result, nil
 	}
@@ -599,7 +854,8 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, nil
 	}
 	result.ID = token()
-	result.Expires = time.Now().Add(2 * time.Minute)
+	expires := time.Now().Add(2 * time.Minute)
+	result.Expires = &expires
 	saved := result
 	saved.ID = "" // Store only the receipt hash, never its bearer value.
 	summary, _ := json.Marshal(saved)
@@ -615,7 +871,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	if !active {
-		return result, apiError{403, "agent key is no longer active"}
+		return result, refusedAt(403, "agent key is no longer active", refusalProblem{Code: codePermission, Field: "simulation_id", Hint: "the key expired or was revoked; use an active key"})
 	}
 	if _, e = receiptTx.Exec(ctx, "DELETE FROM mcp_simulations WHERE expires_at<=now()"); e != nil {
 		return result, e
@@ -624,12 +880,12 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	tag, e := receiptTx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary,dependency,dependency_digest) SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(result.ID), principal.ID, digest, result.Version, result.Expires, summary, dependencyJSON, dependencyDigest)
+	tag, e := receiptTx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary,dependency,dependency_digest) SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(result.ID), principal.ID, digest, result.Version, expires, summary, dependencyJSON, dependencyDigest)
 	if e != nil {
 		return result, e
 	}
 	if tag.RowsAffected() != 1 {
-		return result, apiError{409, "configuration changed or simulation quota reached; simulate again later"}
+		return result, refusedAt(409, "configuration changed or simulation quota reached; simulate again later", refusalProblem{Code: codeConflict, Field: "simulation_id", Hint: "simulate again after the configuration settles; a key holds at most 100 unexpired receipts"})
 	}
 	// The receipt and its audit row commit atomically: a failed audit write
 	// refuses the receipt.
@@ -654,31 +910,55 @@ func payloadHostSite(candidate *snapshot, original map[string]int64, host string
 	return site, ok
 }
 
-func simulationMetadata(snapshot *snapshot, site int64, peer, country string, get func(string, string) Fact) (string, []int64) {
-	var route *route
-	for _, r := range snapshot.routes {
-		if r.site.ID == site {
-			route = r
-			break
-		}
-	}
+// simulationMetadata evaluates one sampled request from retained metadata
+// only. Beside the outcome and matched custom rule ids it returns the reason
+// a request could not be judged, so unknown_reasons says what the simulation
+// could not check (#873).
+func simulationMetadata(snapshot *snapshot, site int64, peer, country string, get func(string, string) Fact) (string, []int64, string) {
+	route := simulationSiteRoute(snapshot, site)
 	if route == nil {
-		return "unroutable", nil
+		return "unroutable", nil, unknownReasonNotRouted
 	}
 	if route.site.AccessRequired {
 		// Identity claims are intentionally absent from retained traffic.
-		return "unknown", nil
+		return "unknown", nil, unknownReasonAccess
 	}
 	ip, e := netip.ParseAddr(peer)
 	if e != nil {
-		return "unknown", nil
+		return "unknown", nil, unknownReasonClientIP
 	}
-	unknown := false
-	if matched, uncertain := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, get, time.Now()); matched {
-		return "block", nil
-	} else if uncertain {
-		unknown = true
+	matched, tempUncertain := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, get, time.Now())
+	if matched {
+		return "block", nil, ""
 	}
+	policy, rules, selected := simulationPolicyFor(snapshot, site, ip)
+	if outcome := simulationPolicyGate(policy, ip, country); outcome != "" {
+		return outcome, nil, ""
+	}
+	blocked, ids, emergencyUnknown, ruleUnknown := simulationRuleMatches(snapshot, site, rules, get)
+	if blocked {
+		return "block", ids, ""
+	}
+	reason := simulationUnknownCause(policy, selected, tempUncertain, emergencyUnknown, ruleUnknown)
+	if reason != "" {
+		return "unknown", ids, reason
+	}
+	return "allow", ids, ""
+}
+
+// simulationSiteRoute finds the candidate snapshot route of one application.
+func simulationSiteRoute(snapshot *snapshot, site int64) *route {
+	for _, r := range snapshot.routes {
+		if r.site.ID == site {
+			return r
+		}
+	}
+	return nil
+}
+
+// simulationPolicyFor picks the protection settings and rules a sampled
+// request evaluates against.
+func simulationPolicyFor(snapshot *snapshot, site int64, ip netip.Addr) (*protectionPolicy, []compiledRule, *compiledPolicyBinding) {
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
@@ -686,30 +966,46 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		policy = selected.Protection
 		rules = selected.Rules
 	}
-	if policy != nil {
-		network := policy.network.evaluate(ip, true, func() string { return country })
-		if network.Blocked {
-			return "block", nil
-		}
-		if network.BypassWAF {
-			return "allow", nil
-		}
+	return policy, rules, selected
+}
+
+// simulationPolicyGate applies the network access decisions that answer from
+// stored routing and settings alone.
+func simulationPolicyGate(policy *protectionPolicy, ip netip.Addr, country string) string {
+	if policy == nil {
+		return ""
 	}
+	network := policy.network.evaluate(ip, true, func() string { return country })
+	if network.Blocked {
+		return "block"
+	}
+	if network.BypassWAF {
+		return "allow"
+	}
+	return ""
+}
+
+// simulationRuleMatches evaluates emergency and custom rules against the
+// retained metadata, returning matched ids and which rule families stayed
+// uncertain.
+func simulationRuleMatches(snapshot *snapshot, site int64, rules []compiledRule, get func(string, string) Fact) (bool, []int64, bool, bool) {
 	ids := []int64{}
-	if emergencyIDs, emergencyBlocked, emergencyUnknown := emergencyRuleSimulation(snapshot.emergencyRules[site], get, time.Now()); emergencyBlocked {
-		return "block", emergencyIDs
-	} else if emergencyUnknown {
-		unknown = true
+	emergencyUnknown := false
+	if emergencyIDs, blocked, uncertain := emergencyRuleSimulation(snapshot.emergencyRules[site], get, time.Now()); blocked {
+		return true, emergencyIDs, false, false
+	} else if uncertain {
+		emergencyUnknown = true
 	} else {
 		ids = append(ids, emergencyIDs...)
 	}
+	ruleUnknown := false
 	for _, rule := range rules {
 		if rule.PolicyID == 0 && !time.Now().Before(rule.Expires) {
 			continue
 		}
 		match := rule.evaluate(get)
 		if match == "unknown" {
-			unknown = true
+			ruleUnknown = true
 		}
 		if match == "matched" {
 			ids = append(ids, rule.ID)
@@ -717,18 +1013,69 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 			// client never reaches the real application — so they carry
 			// the block verdict like a plain blocking rule.
 			if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
-				return "block", ids
+				return true, ids, emergencyUnknown, ruleUnknown
 			}
 		}
 	}
-	if selected != nil && selected.ManagedKey != "" {
-		unknown = true
+	return false, ids, emergencyUnknown, ruleUnknown
+}
+
+// simulationUnknownReason names why one sampled request could not be judged,
+// preferring the most general cause.
+func simulationUnknownCause(policy *protectionPolicy, selected *compiledPolicyBinding, tempUncertain, emergencyUnknown, ruleUnknown bool) string {
+	switch {
+	case policy != nil && (policy.Mode == "block" || policy.BotMode == "block"):
+		return unknownReasonLiveState
+	case selected != nil && selected.ManagedKey != "":
+		return unknownReasonManaged
+	case tempUncertain:
+		return unknownReasonTempBlock
+	case emergencyUnknown:
+		return unknownReasonEmergency
+	case ruleUnknown:
+		return unknownReasonUncaptured
 	}
-	if policy != nil && (policy.Mode == "block" || policy.BotMode == "block") {
-		unknown = true
+	return ""
+}
+
+// sortedUnknownReasons turns reason counts into the stable list the summary
+// reports: highest count first, ties by reason name.
+func sortedUnknownReasons(counts map[string]int) []simulationUnknownReason {
+	out := make([]simulationUnknownReason, 0, len(counts))
+	for reason, count := range counts {
+		out = append(out, simulationUnknownReason{Reason: reason, Count: count})
 	}
-	if unknown {
-		return "unknown", ids
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Reason < out[j].Reason
+	})
+	return out
+}
+
+// candidateRefusal turns the management handler's refusal for one candidate
+// into the simulation's refusal: the inner code, field, received value, limit,
+// allowed values and hint carry through and the sentence names the candidate
+// step (#873). A handler refusal without structured detail keeps today's
+// sentence.
+func candidateRefusal(output *agentOutput, pattern string) error {
+	var body struct {
+		Error string `json:"error"`
+		refusalProblem
+		Problems []refusalProblem `json:"problems,omitempty"`
 	}
-	return "allow", ids
+	if e := json.Unmarshal(output.Bytes(), &body); e == nil {
+		if body.Code != "" {
+			problems := body.Problems
+			if len(problems) == 0 {
+				problems = []refusalProblem{body.refusalProblem}
+			}
+			return refused("candidate validation failed: "+body.Error, problems...)
+		}
+		if body.Error != "" {
+			return refused("candidate validation failed: "+body.Error, refusalProblem{Code: codeCandidateInvalid, Field: "input", Hint: "correct the candidate input for " + pattern})
+		}
+	}
+	return refused("candidate validation failed: "+output.String(), refusalProblem{Code: codeCandidateInvalid, Field: "input", Hint: "correct the candidate input for " + pattern})
 }

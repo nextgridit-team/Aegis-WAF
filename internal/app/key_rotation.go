@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -53,29 +52,13 @@ func (a *App) scanSealedKeyIDs(ctx context.Context) (map[string]map[string]int64
 }
 
 // checkSealedKeyIDs fails initialization while any stored secret references a
-// key identifier the configured ring cannot resolve. This is the refused
+// key identifier the configured ring cannot resolve, or when a stored value
+// cannot be opened with the configured key bytes. This is the refused
 // removal: deleting a key from ENCRYPTION_KEY_PREVIOUS strands every row that
 // still uses it, so the deployment stays unready until the key returns or the
 // rows go away.
 func (a *App) checkSealedKeyIDs(ctx context.Context) error {
-	counts, e := a.scanSealedKeyIDs(ctx)
-	if e != nil {
-		return e
-	}
-	var parts []string
-	for _, t := range resealedTables {
-		kids := counts[t.name]
-		for kid, n := range kids {
-			if _, e := a.cfg.keyFor(kid); e != nil {
-				parts = append(parts, fmt.Sprintf("%s: %d row(s) on key id %q", t.name, n, kid))
-			}
-		}
-	}
-	if len(parts) == 0 {
-		return nil
-	}
-	sort.Strings(parts)
-	return fmt.Errorf("sealed material references unconfigured encryption keys; restore the key in ENCRYPTION_KEY_PREVIOUS or remove the rows: %s", strings.Join(parts, "; "))
+	return verifySealedMaterial(ctx, a.cfg, a.db)
 }
 
 // reseedJob carries one guarded UPDATE's parameters: the stored row, the
@@ -155,6 +138,9 @@ func (a *App) reseedOne(ctx context.Context, t sealedTable, row reseedTarget) (b
 // at any point because each row moves in its own transaction; a restart or a
 // database restore mid-rotation simply resumes with what is stored.
 func (a *App) runKeyRotation(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
 	kids := make([]string, 0, len(a.cfg.PreviousKeys))
 	for kid := range a.cfg.PreviousKeys {
 		kids = append(kids, kid)

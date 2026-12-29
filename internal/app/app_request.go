@@ -129,6 +129,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.resolvePolicyContext(f.r)
 	f.evaluateTemporaryBlock()
 	f.runProtection()
+	f.appendCloudflareBypassSignal()
 	f.checkCanaryCredentials()
 	f.evaluateBotPolicy(f.r)
 	done := a.metrics.begin(f.r, f.rt.site.ID)
@@ -161,6 +162,12 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.redirectToHTTPS() {
 		return
+	}
+	if f.evaluateWebsocketPolicy() {
+		return
+	}
+	if f.websocket != nil {
+		defer f.finishWebsocket()
 	}
 	f.forward(f.r)
 }
@@ -245,6 +252,11 @@ type requestFlow struct {
 	trapHit   bool
 	trapDecoy compiledDecoy
 
+	websocket             *websocketSession
+	websocketRelease      func()
+	websocketRefused      bool
+	websocketRefuseReason string
+
 	connectionState *connectionRequestState
 	upstreamUS      int64
 }
@@ -324,6 +336,9 @@ func (f *requestFlow) newResponseRecorder() {
 		}
 		rt.site.Headers.applyResponseSecurity(h, f.secureResponse)
 	}, onHijack: func(c net.Conn) net.Conn {
+		if f.websocket != nil {
+			c = newWebsocketConn(c, f.websocket)
+		}
 		return &trackedConnection{Conn: c, closed: func() { f.app.ConnectionState(c, http.StateClosed) }}
 	}}
 }

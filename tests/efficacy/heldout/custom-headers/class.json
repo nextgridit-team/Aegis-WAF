@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#169 header inspection: payloads in headers"
+}

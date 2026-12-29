@@ -94,6 +94,7 @@ type exportSignatureSet struct {
 type exportSite struct {
 	Name           string          `json:"name"`
 	Hostnames      []string        `json:"hostnames"`
+	Technologies   []string        `json:"technologies,omitempty"`
 	Upstream       string          `json:"upstream"`
 	Certificate    string          `json:"certificate"`
 	AccessRequired bool            `json:"access_required,omitempty"`
@@ -159,6 +160,7 @@ type exportAlertRule struct {
 	CriticalThreshold int      `json:"critical_threshold,omitempty"`
 	WindowMinutes     int      `json:"window_minutes"`
 	CooldownMinutes   int      `json:"cooldown_minutes"`
+	FollowsRenewal    bool     `json:"follows_renewal,omitempty"`
 	Channels          []string `json:"channels"`
 }
 

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "feeds"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -39,6 +40,10 @@ const path = require("node:path");
     });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     let sources = [];
     let syncFails = true;
     let capped = false;
@@ -115,7 +120,7 @@ const path = require("node:path");
           sources[0].last_success = new Date(
             Date.now() - 2 * 60 * 60 * 1000,
           ).toISOString();
-          json = { error: sources[0].error };
+          json = { error: sources[0].error, operator_message: true };
         } else {
           sources[0] = {
             ...sources[0],
@@ -158,6 +163,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Add source", exact: true })
       .click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button",{name:"Use Aegis starter feed",exact:true}).count(),0);
     await dialog.getByLabel("Name",{exact:true}).fill("Aegis starter rules");
     await dialog.getByLabel("Feed URL",{exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");
@@ -252,14 +258,31 @@ const path = require("node:path");
         `feed overflow ${width}`,
       );
     }
-    page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Remove", exact: true }).click();
+    const removeDialog = page.getByRole("dialog", { name: "Remove rule source" });
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis starter rules/,
+      "the remove dialog names the rule source it removes",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
     await page
       .getByRole("heading", { name: "No rule sources yet", exact: true })
       .waitFor();
     await page
       .getByRole("button", { name: "Use Aegis community feed", exact: true })
       .click();
+    // The quick-add prefills the schema-5 channel main builds, not the frozen
+    // schema-3/4 channel v1.0 installations read.
+    assert.equal(
+      await dialog.getByLabel("Feed URL", { exact: true }).inputValue(),
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json",
+    );
     await dialog
       .getByRole("button", { name: "Add source", exact: true })
       .click();
@@ -275,9 +298,82 @@ const path = require("node:path");
     await page
       .getByText("Official · signature-verified", { exact: true })
       .waitFor();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > innerWidth,
+        ),
+        false,
+        `official feed overflow ${width}`,
+      );
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    // With the official source present, the community button opens its review
+    // instead of offering a second subscription.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", {
+        name: "Aegis community mitigations",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis community mitigations/,
+      "the remove dialog names the official source",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .waitFor();
+    // The published schema-3/4 channel for v1.0 installations is also an
+    // official, signature-verified source.
+    await page.getByRole("button", { name: "Add source", exact: true }).click();
+    await dialog
+      .getByLabel("Name", { exact: true })
+      .fill("Published v1 channel");
+    await dialog
+      .getByLabel("Feed URL", { exact: true })
+      .fill(
+        "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json",
+      );
+    await dialog
+      .getByRole("button", { name: "Add source", exact: true })
+      .click();
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .getByText("Official · not yet synced", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByText("Custom · untrusted source", { exact: true })
+        .count(),
+      0,
+    );
+    // The community button recognises a subscription at the old official
+    // address as the existing one and opens it.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", { name: "Published v1 channel", exact: true })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: custom rule source form, trust badges, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
+      "PASS: custom rule source form, trust badges on both official channels, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
     );
   } finally {
     await browser.close();

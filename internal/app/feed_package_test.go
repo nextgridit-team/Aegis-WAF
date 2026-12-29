@@ -19,7 +19,7 @@ import (
 
 func packageFixture(t *testing.T) (ruleManifest, []byte) {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/release.json")
+	raw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -172,7 +172,7 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 			t.Fatal("bad descriptor accepted", string(b))
 		}
 	}
-	if _, e := parseRuleManifest(append(descriptor, bytes.Repeat([]byte(" "), 4096)...), base); e == nil {
+	if _, e := parseRuleManifest(append(descriptor, bytes.Repeat([]byte(" "), maxSelectionDescriptorBytes)...), base); e == nil {
 		t.Fatal("large descriptor accepted")
 	}
 }

@@ -779,3 +779,256 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 );
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
+
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+
+-- Version 60: automatic rollback trigger for policy canaries (#356, stage 2 of
+-- #225). A canary records the baseline routes (application, path class,
+-- requests and 403/5xx counts) of the hour before it started, the configured
+-- multiple and the assigned applications; promotion opens a post-promotion
+-- watch window; a rate rise past the multiple closes the canary as
+-- rolled_back, restores the prior revision and writes the rollback detail.
+-- Samples carry a dimension so the policy-rules comparison joins the
+-- managed-signature one, and audit rows may carry a structured detail (the
+-- rollback's trigger, rates, routes and revision IDs). Numbered 60 because
+-- the application technology labels (#551) already claimed 59 on main.
+ALTER TABLE policy_canaries DROP CONSTRAINT IF EXISTS policy_canaries_status_check;
+ALTER TABLE policy_canaries ADD CONSTRAINT policy_canaries_status_check CHECK(status IN ('canary','promoted','cancelled','rolled_back'));
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_multiple double precision NOT NULL DEFAULT 3;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_watch_minutes integer NOT NULL DEFAULT 30;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS promoted_at timestamptz;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS watch_until timestamptz;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS sites bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS baseline jsonb;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS baseline_error text NOT NULL DEFAULT '';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_trigger text NOT NULL DEFAULT '';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_detail jsonb NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS policy_canaries_watch ON policy_canaries(watch_until) WHERE status='promoted';
+ALTER TABLE canary_samples ADD COLUMN IF NOT EXISTS dimension text NOT NULL DEFAULT 'managed_signatures';
+ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS detail jsonb;
+-- An open canary from before this version watches its policy's assigned
+-- applications; its baseline is captured by the background check on first use.
+UPDATE policy_canaries c SET sites=(SELECT coalesce(array_agg(a.site_id ORDER BY a.site_id),'{}') FROM policy_assignments a WHERE a.policy_id=c.policy_id)
+WHERE c.status='canary' AND cardinality(c.sites)=0;
+INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
+
+-- Version 61: actor provenance on custom rules (#557). Reads name the actor
+-- that created and last changed a rule so a blocked request can be attributed
+-- without hand-filtering the audit trail. Existing rows are backfilled from
+-- the rule audit rows and rule revision history where retained. Numbered 61
+-- because the canary rollback trigger (#356) already claimed 60 on this
+-- branch.
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=61) THEN
+    UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
+    UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
+    INSERT INTO schema_version VALUES (61);
+  END IF;
+END $$;
+
+-- Version 62: ACME Renewal Information (RFC 9773) and default certificate
+-- alerts (#872). The ARI columns hold the CA's suggested window, the renewal
+-- time chosen inside it, when the answer was last checked and when to ask
+-- again. A missing, unreachable or invalid answer clears the suggestion so
+-- the existing automatic or manual window applies. Existing installations
+-- are offered the two certificate alert rules through the offer table below
+-- and never receive a rule silently.
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_start timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_end timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_suggested_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_checked_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_next_check_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_failures integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS certificate_rule_offers(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  decision text NOT NULL CHECK(decision IN ('offered','created','dismissed')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL DEFAULT ''
+);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=62) THEN
+    UPDATE certificates SET ari_next_check_at=now() WHERE origin='acme' AND chain_pem<>'';
+  END IF;
+END $$;
+INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+
+-- Version 63: field-declaration learning review decisions (#326, stage 3).
+-- One row per proposed declaration an operator or agent accepted, edited or
+-- rejected, recording the proposed declaration, the declaration written (nil
+-- for a rejection), who decided it, why and when. A draft is identified by a
+-- hash of its canonical declaration, so the same proposal keeps its identity
+-- across listings; the row is bounded by the observed field inventory.
+CREATE TABLE IF NOT EXISTS field_declaration_decisions(
+  site_id bigint NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  draft_id text NOT NULL,
+  action text NOT NULL CHECK(action IN ('accepted','edited','rejected')),
+  proposed jsonb NOT NULL,
+  declaration jsonb,
+  actor text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(site_id, draft_id)
+);
+CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+
+-- Version 64: self-signed management TLS certificate for MANAGEMENT_TLS=auto
+-- (#912). One row holds the public chain and the sealed private key so the
+-- certificate survives restarts, is shared by replicas and is renewed before
+-- it expires.
+CREATE TABLE IF NOT EXISTS management_auto_certificate(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  chain_pem text NOT NULL,
+  key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
+-- Version 65: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: opt-in rule set watching (#717). A policy may opt in to watch a
+-- newer bundled rule set beside its current one for a bounded window before
+-- the policy switches to it. The setting names the window, the traffic floor
+-- and the result that allows the switch; one watch row records each run and
+-- its grouped comparison counts, and samples keep recent differences.
+-- Numbered 67 because rule provenance (#557) claims 61, certificate renewal
+-- information (#872) claims 62, field-declaration learning review (#326)
+-- claims 63, the automatic management TLS certificate (#912) claims 64,
+-- rule retirement metadata with curated default selection (#67) claims 65 and
+-- per-socket WebSocket close summaries (#900) claims 66.
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
+  policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
+  enabled boolean NOT NULL DEFAULT false,
+  window_minutes int NOT NULL DEFAULT 60,
+  min_compared_requests int NOT NULL DEFAULT 20,
+  allowed_result text NOT NULL DEFAULT 'clean',
+  disabled_reason text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS policy_rule_set_watches(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','switched','kept','cancelled')),
+  from_set_id text NOT NULL,
+  from_version text NOT NULL,
+  to_set_id text NOT NULL,
+  to_version text NOT NULL,
+  window_minutes int NOT NULL,
+  min_compared_requests int NOT NULL,
+  allowed_result text NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  window_end timestamptz NOT NULL,
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT '',
+  decision_reason text NOT NULL DEFAULT '',
+  compared bigint NOT NULL DEFAULT 0,
+  newly_blocked bigint NOT NULL DEFAULT 0,
+  newly_allowed bigint NOT NULL DEFAULT 0,
+  would_change bigint NOT NULL DEFAULT 0,
+  dropped bigint NOT NULL DEFAULT 0,
+  actor text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS policy_rule_set_watches_open ON policy_rule_set_watches(policy_id) WHERE status='watching';
+CREATE INDEX IF NOT EXISTS policy_rule_set_watches_due ON policy_rule_set_watches(window_end) WHERE status='watching';
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
+  id bigserial PRIMARY KEY,
+  watch_id bigint NOT NULL REFERENCES policy_rule_set_watches ON DELETE CASCADE,
+  at timestamptz NOT NULL DEFAULT now(),
+  method text NOT NULL,
+  path text NOT NULL,
+  current_blocked boolean NOT NULL,
+  candidate_blocked boolean NOT NULL,
+  current_rule_ids bigint[] NOT NULL DEFAULT '{}',
+  candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
+
+-- Version 68: Cloudflare edge connection (#907, stage 1). One row holds the
+-- sealed API token and the verified Cloudflare account; the selection table
+-- lists the applications that take part and their last-known proxied state.
+-- Deleting the connection cascades to the selection. Numbered 68 because the
+-- opt-in rule set watching migration (#717) claimed 67 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_connections(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  token_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  account_id text NOT NULL,
+  account_name text NOT NULL DEFAULT '',
+  token_status text NOT NULL DEFAULT 'active',
+  token_expires_on timestamptz,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  revision bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cloudflare_applications(
+  site_id bigint PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL DEFAULT '',
+  zone_name text NOT NULL DEFAULT '',
+  proxied boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;
+
+-- Version 69: suggestions that say when an attack is better stopped outside
+-- Aegis (#920). One row per (type, application, cause): the background
+-- evaluator refreshes a row while its cause is present, closes it when the
+-- cause disappears and never reopens a cause an operator dismissed. first_seen
+-- and last_seen bound the evidence window, opened_at is when the suggestion
+-- last opened (set on insert and on reopen; the alert trigger counts it),
+-- state_at/state_by/state_reason record who decided and why, details holds the copy-ready fields and
+-- evidence the supporting numbers and untrusted request examples. Numbered 69
+-- because the Cloudflare edge connection migration (#907) claimed 68 on the default branch.
+CREATE TABLE IF NOT EXISTS suggestions(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  type text NOT NULL,
+  severity text NOT NULL CHECK(severity IN ('info','warning','critical')),
+  state text NOT NULL DEFAULT 'open' CHECK(state IN ('open','done','dismissed')),
+  cause text NOT NULL,
+  title text NOT NULL,
+  summary text NOT NULL,
+  action text NOT NULL,
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  evidence jsonb NOT NULL DEFAULT '{}'::jsonb,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  state_at timestamptz,
+  state_by text NOT NULL DEFAULT '',
+  state_reason text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
+CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
+INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;

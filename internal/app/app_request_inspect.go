@@ -252,6 +252,9 @@ func (f *requestFlow) evaluateRequestRules() {
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.temporaryBlocked {
 		now := f.app.ruleEvaluationTime(f.start)
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, now)
+		// The canary shadow compares the pending revision's policy rules on
+		// the same facts; the response keeps the active decision.
+		f.app.recordCanaryPolicyRules(f, facts, now)
 		emergency, emergencyBlocked := evaluateEmergencyRules(f.emergencyRules, facts.get, now)
 		f.results = append(f.results, emergency...)
 		f.blocked = f.blocked || emergencyBlocked
@@ -395,6 +398,9 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	// differ; the response keeps the active policy's decision.
 	if shadow := f.s.canaries[f.policyID]; shadow != nil {
 		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
+	}
+	if watch := f.s.ruleSetWatches[f.policyID]; watch != nil {
+		f.app.evaluateRuleSetWatch(watch, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
 	}
 	return cleanup.run
 }

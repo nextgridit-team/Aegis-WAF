@@ -25,7 +25,7 @@ MCP agents use the same routes through `management_operation` or the dedicated `
 
 ## Expiry and audit
 
-The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
+The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. A denied request records the `temporary_block` signal and counts as the Temporary block kind in the live traffic breakdown. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
 
 ## Management access stays reachable
 
@@ -37,4 +37,4 @@ A temporary block covers source-CIDR and path-prefix conditions. To attach a ful
 
 ## Standalone rule activation on a policy-bound application
 
-An assigned policy still replaces standalone rule activation for that application. `POST /api/rules/{id}/activate` remains available for drafting an activation state, but its response now reports `in_effect` and `effective_source` so an agent can see that the application's assigned policy owns its traffic. Use a temporary block or add the rule to the policy instead.
+An assigned policy still replaces standalone rule activation for that application. `POST /api/rules/{id}/activate` remains available for drafting an activation state, but its response reports `in_effect`, `effective`, `effective_scope`, `effective_source`, `effective_reason` and `effective_policies` so an agent can see that the application's assigned policy owns its traffic. Use a temporary block, add the rule to the policy, or attach it as an emergency rule instead.

@@ -30,6 +30,7 @@ type policyGroup struct {
 }
 type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -65,6 +66,7 @@ type policyGroupInput struct {
 }
 type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -98,6 +100,18 @@ type policyInput struct {
 	Revision       int64              `json:"revision"`
 	RefreshRules   bool               `json:"refresh_rules"`
 	RefreshRuleIDs []int64            `json:"refresh_rule_ids,omitempty"`
+	RuleUpdates    []policyRuleUpdate `json:"rule_updates,omitempty"`
+}
+
+// policyRuleUpdate is one rule-library change carried inline in a policy save
+// (#555). The save stores the new rule specification and refreshes the
+// policy's snapshot of that rule in the same transaction, so editing a rule
+// and publishing it into a policy is one candidate, one transaction and one
+// simulation receipt. The save must also refresh the rule (refresh_rule_ids
+// naming it or refresh_rules:true) and select it in a rule group.
+type policyRuleUpdate struct {
+	RuleID int64    `json:"rule_id"`
+	Spec   RuleSpec `json:"spec"`
 }
 type policyView struct {
 	ID           int64              `json:"id"`
@@ -169,6 +183,10 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	p.BotIntelligence = s.BotIntelligence
 	compiled, e := compileProtection(p)
 	if e == nil {
+		compiled.websocket, e = compileWebsocket(s.Websocket, s.Mode)
+		if e != nil {
+			return nil, e
+		}
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
 		if e != nil {
 			return nil, e
@@ -214,23 +232,26 @@ func validatePolicySpec(s policySpec) error {
 		if _, e := normalizeCommunityMode(s.Community.Mode); e != nil {
 			return e
 		}
-		if s.Community.Enabled && len(s.Community.Rules) == 0 {
-			return invalid("select at least one community mitigation")
+		if _, e := normalizeCommunitySelection(s.Community.Selection); e != nil {
+			return e
 		}
-		for _, r := range s.Community.Rules {
+		if s.Community.Enabled && len(s.Community.Rules) == 0 {
+			return refused("select at least one community mitigation", refusalProblem{Code: codeMissingField, Field: "spec.community_mitigations.rule_ids", Hint: "select at least one community mitigation id or disable community mitigations"})
+		}
+		for n, r := range s.Community.Rules {
 			if r.Feed == nil {
-				return invalid("community selections require catalogue provenance")
+				return refused("community selections require catalogue provenance", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.community_mitigations.rule_ids[%d]", n), Received: r.RuleID, Hint: "select ids from the community rule catalogue instead of sending rule entries"})
 			}
 		}
 	}
 	if _, e := normalizeManagedSignatures(s.ManagedSignatures); e != nil {
 		return e
 	}
-	if strings.TrimSpace(s.Name) == "" || len(s.Name) > 120 || len(s.Description) > 2000 {
-		return invalid("provide a policy name of 1–120 bytes and description up to 2000 bytes")
+	if problems := policyIdentityProblems(s); len(problems) > 0 {
+		return refused("provide a policy name of 1–120 bytes and description up to 2000 bytes", problems...)
 	}
 	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
-		return invalid("policy mode must be off, observe or block")
+		return refused("policy mode must be off, observe or block", refusalProblem{Code: codeInvalidValue, Field: "spec.mode", Received: s.Mode, Allowed: []string{"off", "observe", "block"}, Hint: "set spec.mode to off, observe or block"})
 	}
 	if e := validateDeceptionActionPolicy(s.DeceptionActions, storedPolicyGroups(s)); e != nil {
 		return e
@@ -238,48 +259,78 @@ func validatePolicySpec(s policySpec) error {
 	if _, e := policyProtection(nil, s, 0); e != nil {
 		return e
 	}
-	if len(s.Groups) > 10 || policyRuleCount(s) > 100 {
-		return invalid("at most 10 groups and 100 rules per policy")
+	if problems := policyGroupBudgetProblems(s); len(problems) > 0 {
+		return refused("at most 10 groups and 100 rules per policy", problems...)
 	}
 	names := map[string]bool{}
 	for index, g := range storedPolicyGroups(s) {
 		// Group names are copied into every matching RuleResult.Group inside the
 		// traffic_evidence jsonb, so a saved NUL fails evidence writes at runtime
 		// (SQLSTATE 22P05) rather than being rejected here.
+		prefix := fmt.Sprintf("spec.groups[%d]", index)
 		if containsNUL(g.Name) {
-			return invalid("policy group names must not contain NUL bytes")
+			return refused("policy group names must not contain NUL bytes", refusalProblem{Code: codeInvalidValue, Field: prefix + ".name", Hint: "remove NUL bytes from the group name"})
 		}
 		if strings.TrimSpace(g.Name) == "" || len(g.Name) > 120 || (index < len(s.Groups) && names[g.Name]) {
-			return invalid("policy groups require unique names of 1–120 bytes")
+			return refused("policy groups require unique names of 1–120 bytes", refusalProblem{Code: codeInvalidValue, Field: prefix + ".name", Received: g.Name, Limit: rangeLimit(1, 120), Hint: "give every group its own name of 1–120 bytes"})
 		}
 		if index < len(s.Groups) {
 			names[g.Name] = true
 		}
 		if len(g.PathPrefix) > 1024 || (g.PathPrefix != "" && !strings.HasPrefix(g.PathPrefix, "/")) {
-			return invalid("group path prefixes must start with / and fit 1024 bytes")
+			return refused("group path prefixes must start with / and fit 1024 bytes", refusalProblem{Code: codeInvalidValue, Field: prefix + ".path_prefix", Received: g.PathPrefix, Limit: maxLimit(1024, "bytes"), Hint: "start the group path prefix with / and fit 1024 bytes"})
 		}
 		if len(g.Methods) > 24 {
-			return invalid("at most 24 methods per group")
+			return refused("at most 24 methods per group", refusalProblem{Code: codeTooMany, Field: prefix + ".methods", Received: len(g.Methods), Limit: maxLimit(24, "methods"), Hint: "keep at most 24 methods in one group"})
 		}
-		for _, method := range g.Methods {
+		for j, method := range g.Methods {
 			if !methodName.MatchString(method) {
-				return invalid("group methods must be uppercase HTTP method names")
+				return refused("group methods must be uppercase HTTP method names", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("%s.methods[%d]", prefix, j), Received: method, Hint: "use uppercase HTTP method names"})
 			}
 		}
 		seen := map[int64]bool{}
-		for _, rule := range g.Rules {
+		for j, rule := range g.Rules {
+			field := fmt.Sprintf("%s.rules[%d].rule_id", prefix, j)
 			if rule.RuleID < 1 || seen[rule.RuleID] {
-				return invalid("select each rule only once within a group")
+				return refused("select each rule only once within a group", refusalProblem{Code: codeDuplicate, Field: field, Received: rule.RuleID, Hint: "select each rule id once per group"})
 			}
 			seen[rule.RuleID] = true
 			spec := rule.Spec
 			spec.Scope.SiteID = 1
 			if _, e := compileRule(spec); e != nil {
-				return invalid("invalid policy rule: " + e.Error())
+				return refused("invalid policy rule: "+e.Error(), refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("%s.rules[%d]", prefix, j), Received: rule.RuleID, Hint: "correct the rule spec: " + e.Error()})
 			}
 		}
 	}
 	return nil
+}
+
+// policyIdentityProblems lists the name and description bounds that fail in
+// one save, so one refusal reports both (#873).
+func policyIdentityProblems(s policySpec) []refusalProblem {
+	problems := []refusalProblem{}
+	if strings.TrimSpace(s.Name) == "" {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: "spec.name", Hint: "give the policy a name of 1–120 bytes"})
+	} else if len(s.Name) > 120 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "spec.name", Received: len(s.Name), Limit: maxLimit(120, "bytes"), Hint: "shorten the policy name to at most 120 bytes"})
+	}
+	if len(s.Description) > 2000 {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "spec.description", Received: len(s.Description), Limit: maxLimit(2000, "bytes"), Hint: "shorten the description to at most 2000 bytes"})
+	}
+	return problems
+}
+
+// policyGroupBudgetProblems lists the group and rule count caps one policy
+// save breaks, so one refusal reports both (#873).
+func policyGroupBudgetProblems(s policySpec) []refusalProblem {
+	problems := []refusalProblem{}
+	if len(s.Groups) > 10 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "spec.groups", Received: len(s.Groups), Limit: maxLimit(10, "groups"), Hint: "keep at most 10 groups per policy"})
+	}
+	if count := policyRuleCount(s); count > 100 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "spec.groups", Received: count, Limit: maxLimit(100, "rules"), Hint: "keep at most 100 rules per policy"})
+	}
+	return problems
 }
 
 // viewRuleIDs derives the write-native rule id list from the read view's
@@ -317,7 +368,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 			return policySpec{}, e
 		}
 		if !available {
-			return policySpec{}, invalid("download a country database before enabling Geo blocking")
+			return policySpec{}, refused("download a country database before enabling Geo blocking", refusalProblem{Code: codePrecondition, Field: "spec.network_access.geo_mode", Received: network.Settings.GeoMode, Hint: "download the country database with POST /api/geolocation/update or set geo_mode off"})
 		}
 	}
 	challenge, e := normalizeBotChallenge(in.BotChallenge)
@@ -325,6 +376,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		return policySpec{}, e
 	}
 	limits, e := normalizeConnectionLimits(in.ConnectionLimits)
+	if e != nil {
+		return policySpec{}, e
+	}
+	websocket, e := normalizeWebsocket(in.Websocket)
 	if e != nil {
 		return policySpec{}, e
 	}
@@ -348,13 +403,13 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{Websocket: websocket, ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions
 	}
 	if len(in.Groups) > 10 {
-		return s, invalid("at most 10 groups per policy")
+		return s, refused("at most 10 groups per policy", refusalProblem{Code: codeTooMany, Field: "spec.groups", Received: len(in.Groups), Limit: maxLimit(10, "groups"), Hint: "keep at most 10 groups per policy"})
 	}
 	count := 0
 	for _, group := range in.Groups {
@@ -364,7 +419,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		}
 		count += len(ids)
 		if count > 100 {
-			return s, invalid("at most 100 rules per policy")
+			return s, refused("at most 100 rules per policy", refusalProblem{Code: codeTooMany, Field: "spec.groups", Received: count, Limit: maxLimit(100, "rules"), Hint: "keep at most 100 rules per policy"})
 		}
 		g := policyGroup{Name: strings.TrimSpace(group.Name), PathPrefix: group.PathPrefix, Methods: group.Methods, Rules: []policyRule{}}
 		if g.Methods == nil {
@@ -389,25 +444,25 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		return s, e
 	}
 	if s.Community != nil && s.Community.UpdateMode == "follow" {
-		feedID, current, err := officialCommunityRules(ctx, tx)
+		feed, err := loadOfficialFeedState(ctx, tx, s.Community.Selection)
 		if err != nil {
 			return s, err
 		}
-		if feedID != 0 {
-			applyCommunityFeed(&s, feedID, current)
+		if feed.FeedID != 0 {
+			applyCommunityFeed(&s, feed)
 		}
 	}
 	return s, validatePolicySpec(s)
 }
 func normalizeAssignments(assignments []policyAssignment) ([]policyAssignment, error) {
 	if len(assignments) > 100 {
-		return nil, invalid("at most 100 application assignments per policy")
+		return nil, refused("at most 100 application assignments per policy", refusalProblem{Code: codeTooMany, Field: "applications", Received: len(assignments), Limit: maxLimit(100, "assignments"), Hint: "assign the policy to at most 100 applications"})
 	}
 	seen := map[int64]bool{}
 	for n := range assignments {
 		assignment := &assignments[n]
 		if assignment.SiteID < 1 || seen[assignment.SiteID] {
-			return nil, invalid("select each application once per policy")
+			return nil, refused("select each application once per policy", refusalProblem{Code: codeDuplicate, Field: fmt.Sprintf("applications[%d].site_id", n), Received: assignment.SiteID, Hint: "name each application once per policy assignment list"})
 		}
 		seen[assignment.SiteID] = true
 		settings := defaultProtection()
@@ -420,7 +475,7 @@ func normalizeAssignments(assignments []policyAssignment) ([]policyAssignment, e
 		if len(assignment.SourceCIDRs) == 0 {
 			assignment.Priority = 10000
 		} else if assignment.Priority < 0 || assignment.Priority >= 10000 {
-			return nil, invalid("CIDR assignment priority must be 0–9999; smaller values match first")
+			return nil, refused("CIDR assignment priority must be 0–9999; smaller values match first", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("applications[%d].priority", n), Received: assignment.Priority, Limit: rangeLimit(0, 9999), Hint: "use a priority 0–9999; smaller values match first"})
 		}
 	}
 	return assignments, nil
@@ -458,7 +513,7 @@ func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int
 		return e
 	}
 	if total > 1000 {
-		return apiError{409, "policy capacity exceeded: at most 1000 assigned rule instances"}
+		return refusedAt(409, "policy capacity exceeded: at most 1000 assigned rule instances", refusalProblem{Code: codeTooMany, Field: "applications", Limit: maxLimit(1000, "assigned rule instances"), Hint: "reduce assigned rules or scope so the workspace holds at most 1000 assigned rule instances"})
 	}
 	return nil
 }
@@ -499,23 +554,23 @@ func checkPolicyComposition(site int64, siteScopes []policyScope) error {
 		}
 		if len(scope.Members) > policyCompositionLimit {
 			lead := scope.Members[0]
-			return apiError{409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit)}
+			return refusedAt(409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit), refusalProblem{Code: codeTooMany, Field: "applications", Received: len(scope.Members), Limit: maxLimit(policyCompositionLimit, "policies"), Hint: "unassign a policy from this application's client scope before adding another"})
 		}
 		if len(scope.Members) > 1 {
 			composed, e := composePolicySpecs(scope.Members)
 			if e != nil {
-				return apiError{409, "stacked policies do not compose: " + e.Error()}
+				return refusedAt(409, "stacked policies do not compose: "+e.Error(), refusalProblem{Code: codeConflict, Field: "applications", Hint: "change the stacked policies so their options compose: " + e.Error()})
 			}
 			if _, e = policyProtection(nil, composed, 0); e != nil {
-				return apiError{409, "stacked policies do not compose: " + e.Error()}
+				return refusedAt(409, "stacked policies do not compose: "+e.Error(), refusalProblem{Code: codeConflict, Field: "applications", Hint: "change the stacked policies so their options compose: " + e.Error()})
 			}
 		}
 	}
 	if assignments > 10 {
-		return apiError{409, "at most 10 policies per application"}
+		return refusedAt(409, "at most 10 policies per application", refusalProblem{Code: codeTooMany, Field: "applications", Received: assignments, Limit: maxLimit(10, "policies"), Hint: "assign at most 10 policies to one application"})
 	}
 	if scoped > 0 && defaults == 0 {
-		return apiError{409, "each application with scoped policies needs one default policy"}
+		return refusedAt(409, "each application with scoped policies needs one default policy", refusalProblem{Code: codeMissingField, Field: "applications", Hint: "keep one default (unscoped) policy assignment on this application"})
 	}
 	return nil
 }
@@ -535,7 +590,12 @@ func rejectUnknownPolicyKeys(body []byte) error {
 func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) error {
 	body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if readErr != nil {
-		return invalid("the policy request body could not be read")
+		problem := refusalProblem{Code: codeInvalidValue, Field: "body", Hint: "send one JSON policy body"}
+		var maxBytes *http.MaxBytesError
+		if errors.As(readErr, &maxBytes) {
+			problem = refusalProblem{Code: codeTooLarge, Field: "body", Limit: maxLimit(2<<20, "bytes"), Hint: "reduce the policy body to at most 2 MiB"}
+		}
+		return refused("the policy request body could not be read", problem)
 	}
 	if e := rejectUnknownPolicyKeys(body); e != nil {
 		return e
@@ -601,7 +661,13 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e != nil {
 		return result, e
 	}
+	if !prior.hasPrior {
+		applyNewPolicyWebsocketDefaults(&input.Spec)
+	}
 	if e := narrowRefreshRules(input.RefreshRuleIDs, prior.frozen); e != nil {
+		return result, e
+	}
+	if e := a.applyPolicyRuleUpdates(ctx, tx, input, i); e != nil {
 		return result, e
 	}
 	spec, e := a.normalizeSavePolicy(ctx, tx, &input, prior, i)
@@ -640,18 +706,19 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 	var version int64
 	var raw []byte
 	if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version, &raw); errors.Is(e, pgx.ErrNoRows) {
-		return prior, apiError{404, "policy not found"}
+		return prior, refusedAt(404, "policy not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list policies to find a current policy id"})
 	} else if e != nil {
 		return prior, e
 	}
 	if version != input.Revision {
-		return prior, apiError{409, "policy changed; reload before saving"}
+		return prior, refusedAt(409, "policy changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("the policy is at revision %d; reload it and retry with that revision", version)})
 	}
 	var stored policySpec
 	if e := json.Unmarshal(raw, &stored); e != nil {
 		return prior, e
 	}
 	prior.spec, prior.raw, prior.hasPrior = stored, raw, true
+	inheritSaveWebsocket(&input.Spec, &stored)
 	inheritSaveCommunityDefaults(&input.Spec, &stored)
 	// The stored side always resolves from the policy's own snapshots; the
 	// incoming side may drop entries from its map through refresh input, so
@@ -663,9 +730,33 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 	return prior, nil
 }
 
+// applyNewPolicyWebsocketDefaults starts a newly created policy in Observe
+// with WebSocket control on; existing policies keep today's behavior (#900).
+func applyNewPolicyWebsocketDefaults(spec *policySpecInput) {
+	if spec.Websocket == nil {
+		spec.Websocket = defaultWebsocketSettings()
+	}
+}
+
+// inheritSaveWebsocket keeps an update that omits the WebSocket block from
+// clearing a stored one; send an explicit mode (for example "off") to change
+// or disable it. Existing policies without a block stay without one.
+func inheritSaveWebsocket(input *policySpecInput, prior *policySpec) {
+	if input.Websocket != nil || prior.Websocket == nil {
+		return
+	}
+	v := *prior.Websocket
+	if prior.Websocket.AllowedOrigins != nil {
+		v.AllowedOrigins = append([]string{}, prior.Websocket.AllowedOrigins...)
+	}
+	input.Websocket = &v
+}
+
 // inheritSaveCommunityDefaults keeps a save that omits the community
-// selection's mode, update mode or technology list from clearing the stored
-// values; an explicit empty technology list still clears it.
+// selection's mode, update mode, update set or technology list from clearing
+// the stored values; an explicit empty technology list still clears it. A
+// legacy follower without a stored set keeps its historical all-available
+// behaviour explicitly, so an upgrade never narrows it silently.
 func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community == nil && prior.Community != nil {
 		input.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
@@ -682,6 +773,13 @@ func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community.UpdateMode == "" {
 		input.Community.UpdateMode = prior.Community.UpdateMode
 	}
+	if input.Community.Selection == "" {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
+	}
 	if input.Community.Technologies == nil {
 		input.Community.Technologies = prior.Community.Technologies
 	}
@@ -691,11 +789,11 @@ func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 // snapshot map after checking the request bounds.
 func narrowRefreshRules(ids []int64, frozen map[int64]policyRule) error {
 	if len(ids) > 100 {
-		return invalid("at most 100 targeted rule refreshes")
+		return refused("at most 100 targeted rule refreshes", refusalProblem{Code: codeTooMany, Field: "refresh_rule_ids", Received: len(ids), Limit: maxLimit(100, "rule ids"), Hint: "refresh at most 100 rules per save"})
 	}
-	for _, ruleID := range ids {
+	for n, ruleID := range ids {
 		if ruleID < 1 {
-			return invalid("invalid targeted rule ID")
+			return refused("invalid targeted rule ID", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("refresh_rule_ids[%d]", n), Received: ruleID, Limit: rangeLimit(1, 1<<62), Hint: "use positive rule ids"})
 		}
 		delete(frozen, ruleID)
 	}
@@ -707,6 +805,9 @@ func narrowRefreshRules(ids []int64, frozen map[int64]policyRule) error {
 func (a *App) normalizeSavePolicy(ctx context.Context, tx pgx.Tx, input *policyInput, prior policySavePrior, i identity) (policySpec, error) {
 	spec, e := a.normalizePolicy(ctx, tx, input.Spec, prior.frozen)
 	if e != nil {
+		return policySpec{}, e
+	}
+	if e := requireFutureExclusions(prior.spec.ManagedSignatures.ScopedExclusions, spec.ManagedSignatures.ScopedExclusions); e != nil {
 		return policySpec{}, e
 	}
 	if !i.TightenOnly || !prior.hasPrior {
@@ -744,12 +845,12 @@ func storePolicyRow(ctx context.Context, tx pgx.Tx, id, expectedRevision int64, 
 	}
 	var version int64
 	if e := tx.QueryRow(ctx, "SELECT revision FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version); errors.Is(e, pgx.ErrNoRows) {
-		return 0, 0, apiError{404, "policy not found"}
+		return 0, 0, refusedAt(404, "policy not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list policies to find a current policy id"})
 	} else if e != nil {
 		return 0, 0, e
 	}
 	if version != expectedRevision {
-		return 0, 0, apiError{409, "policy changed; reload before saving"}
+		return 0, 0, refusedAt(409, "policy changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: expectedRevision, Hint: fmt.Sprintf("the policy is at revision %d; reload it and retry with that revision", version)})
 	}
 	if e := tx.QueryRow(ctx, "UPDATE policies SET spec=$2,revision=revision+1 WHERE id=$1 RETURNING revision", id, raw).Scan(&revision); e != nil {
 		return 0, 0, e
@@ -769,7 +870,7 @@ func replacePolicyAssignments(ctx context.Context, tx pgx.Tx, id int64, assignme
 			return e
 		}
 		if !exists {
-			return invalid("an assigned application no longer exists")
+			return refused("an assigned application no longer exists", refusalProblem{Code: codeNotFound, Field: "applications", Received: assignment.SiteID, Hint: "read GET /api/sites and assign a current application id"})
 		}
 		// Stacked scopes: assignments with the same client scope compose at
 		// compile time, so a second default or same-scope CIDR policy joins
@@ -922,7 +1023,7 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 				}
 				seen[rule.RuleID] = true
 				rule.Spec.Scope.SiteID = site
-				rule.Spec.Action = effectivePolicyRuleAction(member.Spec, rule)
+				rule.Spec.Action = effectivePolicyRuleActionForSite(member.Spec, rule, scope.Technologies)
 				// A deception action that lost its settings — the rule
 				// was edited after the policy was saved — degrades to a
 				// plain block rather than failing the snapshot: the
@@ -977,7 +1078,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 			ctx := r.Context()
 			var raw []byte
 			if e := tx.QueryRow(ctx, "SELECT spec FROM policy_revisions WHERE policy_id=$1 AND revision=$2", id, body.Target).Scan(&raw); errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "policy version not found"}
+				return refusedAt(404, "policy version not found", refusalProblem{Code: codeNotFound, Field: "target_revision", Received: body.Target, Hint: "read GET /api/policies/{id}/history and use a stored revision number"})
 			} else if e != nil {
 				return e
 			}
@@ -1001,7 +1102,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
-				return apiError{409, "policy changed; reload before rollback"}
+				return refusedAt(409, "policy changed; reload before rollback", refusalProblem{Code: codeConflict, Field: "revision", Received: body.Revision, Hint: "reload the policy and retry the rollback with its current revision"})
 			}
 			if e = checkPolicyAssignments(ctx, tx); e != nil {
 				return e
@@ -1037,7 +1138,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
-				return apiError{409, "policy changed or was removed; reload before deleting"}
+				return refusedAt(409, "policy changed or was removed; reload before deleting", refusalProblem{Code: codeConflict, Field: "revision", Received: body.Revision, Hint: "reload the policy and retry the delete with its current revision"})
 			}
 			if e = checkPolicyAssignments(r.Context(), tx); e != nil {
 				return e
@@ -1052,6 +1153,8 @@ func policyAPI(a *App, m *http.ServeMux) {
 	}))
 }
 
+func init() { registerRoutes(policyAPI) }
+
 // historyLimit reads the shared revision-history paging parameter: 1..100,
 // defaulting to 20. Malformed or out-of-range values return 400.
 func historyLimit(r *http.Request) (int, error) {
@@ -1061,7 +1164,7 @@ func historyLimit(r *http.Request) (int, error) {
 	}
 	limit, e := strconv.Atoi(raw)
 	if e != nil || limit < 1 || limit > 100 {
-		return 0, apiError{400, "history limit must be between 1 and 100"}
+		return 0, refusedAt(400, "history limit must be between 1 and 100", refusalProblem{Code: codeOutOfRange, Field: "limit", Received: limit, Limit: rangeLimit(1, 100), Hint: "use a whole-number limit from 1 to 100"})
 	}
 	return limit, nil
 }

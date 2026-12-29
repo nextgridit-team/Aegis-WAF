@@ -1,11 +1,14 @@
 # Management API — split by area
 
-This directory is the **single source of truth** for the management API reference. The numbered files (`[0-9][0-9]-*.md`, one per area) concatenate, in numeric name order, into the contract served by the `get_management_contract` MCP tool: the Go binary embeds them and joins them at startup, so the served contract is always exactly the area files the binary was built from. There is no generated single-page copy and nothing to regenerate.
+This directory is the **single source of truth** for the management API reference.
+The numbered files (`[0-9][0-9]-*.md`, one per area) concatenate, in numeric name order, into the contract served by the `get_management_contract` MCP tool: the Go binary embeds them and joins them at startup, so the served contract is always exactly the area files the binary was built from.
+There is no generated single-page copy and nothing to regenerate.
 
 ## How to change the management API docs
 
 1. Edit the matching area file below (or add a new numbered file in the right position; the number sets the contract order).
-2. Commit the area file. There is no second step: no twins are generated, and the served contract follows the area files by construction.
+2. Commit the area file.
+   There is no second step: no twins are generated, and the served contract follows the area files by construction.
 
 `make management-api-check` (and CI) runs `TestAgentManagementContractMatchesAreaFiles`, which reads the area files from disk and proves the served contract equals them — so a broken concatenation (lost, reordered or duplicated files) cannot merge.
 
@@ -42,3 +45,9 @@ This directory is the **single source of truth** for the management API referenc
 | `25-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |
 | `26-change-feed.md` | Change feed: cursor-based "what changed since" over the audit trail and alerts |
 | `26-emergency-rules.md` | Emergency rules: attach a scoped native rule per application outside the policy budget, extend, make permanent, cancel, expiry warning and audit |
+| `27-ai-provider.md` | Legacy AI provider configuration and model discovery routes |
+| `28-declarative-rules.md` | Declarative rule lifecycle, traffic capture settings and replay |
+| `29-protection-settings.md` | Application protection settings |
+| `30-refusals.md` | Refusal response shape, stable codes, field/limit detail and multi-problem reports |
+| `31-cloudflare-edge.md` | Cloudflare edge connection: token test, encrypted storage, application selection and proxied status |
+| `31-suggestions.md` | Attack-stopping suggestions: list, dismiss and done decisions, prepared limit changes and content by type |

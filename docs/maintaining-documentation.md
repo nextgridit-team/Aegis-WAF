@@ -1,6 +1,6 @@
 # Maintaining project documentation
 
-The root README is the landing page: explain who Aegis helps, what works, what it looks like and how to start. Keep operational reference material in linked guides. Screenshots, measured performance and clear limitations support the product description.
+The root README is the landing page: explain who Aegis helps, what works, what it looks like and how to start. Write it for someone who has never used a firewall: short sentences, everyday words, and a picture instead of a table. Keep technical and operational reference material in linked guides, starting with [Features and technical overview](features.md). Screenshots, measured performance and clear limitations support the product description.
 
 ## Before every release: one person reads the whole set and retakes the screenshots
 
@@ -10,9 +10,8 @@ One person reads the README and every guide in `docs/` from start to end as one 
 2. Retake the screenshots used by the README and current guides with one command:
 
    ```sh
-   make dashboard
    npm --prefix tests ci
-   make doc-screenshots        # runs tests/doc-screenshots.cjs
+   make doc-screenshots        # builds the dashboard and runs tests/doc-screenshots.cjs
    ```
 
    The command serves the built dashboard bundle with made-up data (`example.com` hostnames, documentation addresses and a synthetic operator), captures the fixed filenames and viewport sizes in `tests/doc-screenshots.cjs` (`SIZES`), and reports unknown API endpoints and browser errors. Set `BROWSER_EXECUTABLE` if needed; `--out <dir>` writes elsewhere for review. Never edit a screenshot by hand or copy an older one forward without checking it still shows the interface. The [screenshot provenance](screenshots/README.md) page lists the current set and the dated evidence captures that are kept on purpose.
@@ -24,7 +23,7 @@ One person reads the README and every guide in `docs/` from start to end as one 
    node web/scripts/build-help.mjs --check
    ```
 
-4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history. The README's results picture, its alternative text and the accuracy and speed tables must always show the same figures; change them together, and regenerate the picture with `docs/graphics/source/readme-graphics.py` after editing its numbers.
+4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history. The README's accuracy and speed pictures, their alternative text and [README results](benchmarks.md#readme-results) must always show the same figures; change them together, and regenerate the pictures with `docs/graphics/source/readme-graphics.py` after editing its numbers.
 5. Confirm `docs/README.md` still lists every guide, separates current guides from history or proposals, and that every picture under `docs/` is linked from a documentation page.
 
 ## Editorial basis
@@ -50,3 +49,5 @@ For shipped changes, add a fragment in [changelog.d/](../changelog.d/README.md) 
 ## Management API reference lives in the area files
 
 The management API reference lives only in the split area files under [docs/management-api/](management-api/README.md). The Go binary embeds those files and concatenates them at runtime for the `get_management_contract` MCP tool, so there is nothing to regenerate: make the change in the area file and commit it. Continuous integration runs `make management-api-check`, which proves the served contract equals the area files on disk.
+
+The area files and the [agent access guide](agent-access.md) keep one sentence per line, so that changes to different sentences do not collide in git. List items keep their marker on the first line and continue on indented lines; table rows and code blocks stay on one line each. A sentence longer than 600 characters wraps at a clause boundary. `make docs-check` refuses any prose line over 600 characters in these files outside table rows and code blocks, and the served contract joins the wrapped lines again, so the text an agent reads is unchanged.

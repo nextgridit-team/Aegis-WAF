@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/url"
+	"strings"
 )
 
 // Published input shapes for the MCP tools whose input is not a management
@@ -40,7 +42,7 @@ func agentToolInput(name string) agentInputSpec {
 	case "list_policies":
 		return agentInputSpec{schema: listDetailSchema("policy definitions (the present full list)"), optional: true}
 	case "list_applications":
-		return agentInputSpec{schema: listDetailSchema("application configuration (the present full list)"), optional: true}
+		return agentInputSpec{schema: listApplicationsSchema(), optional: true}
 	case "list_rules":
 		return agentInputSpec{schema: listDetailSchema("rule definitions (the present full list)"), optional: true}
 	}
@@ -61,6 +63,106 @@ func listDetailSchema(full string) map[string]any {
 			},
 		},
 	}
+}
+
+// listApplicationsSchema publishes list_applications input: the summary/detail
+// switch plus the optional technology filter that selects applications
+// carrying one stack label without reading policy specs.
+func listApplicationsSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"detail": map[string]any{
+				"type":        "string",
+				"enum":        []string{"summary", "full"},
+				"description": "summary (default) returns compact rows; full returns the complete application configuration (the present full list)",
+			},
+			"technology": map[string]any{
+				"type":        "string",
+				"minLength":   1,
+				"maxLength":   maxTechnologyLabelBytes,
+				"description": "Only applications carrying this technology label, for example php",
+			},
+		},
+	}
+}
+
+// listApplicationsInput is list_applications' accepted input object.
+type listApplicationsInput struct {
+	Detail     string  `json:"detail"`
+	Technology *string `json:"technology"`
+}
+
+// listApplicationsQuery turns one list_applications input into the endpoint
+// query: compact rows by default, detail full for the complete list, and the
+// optional technology filter. Unknown keys and values are refused.
+func listApplicationsQuery(input json.RawMessage) (string, error) {
+	body, e := decodeListApplicationsInput(input)
+	if e != nil {
+		return "", e
+	}
+	values := url.Values{}
+	if e := applyListApplicationsDetail(body.Detail, values); e != nil {
+		return "", e
+	}
+	if body.Technology != nil {
+		if e := applyListApplicationsTechnology(*body.Technology, values); e != nil {
+			return "", e
+		}
+	}
+	if len(values) == 0 {
+		return "", nil
+	}
+	return "?" + values.Encode(), nil
+}
+
+// decodeListApplicationsInput decodes one strict input object; an omitted
+// input means the defaults.
+func decodeListApplicationsInput(input json.RawMessage) (listApplicationsInput, error) {
+	var body listApplicationsInput
+	if len(input) == 0 {
+		return body, nil
+	}
+	allowed := []string{"detail", "technology"}
+	if unknown := unknownObjectFields(input, stringSet(allowed)); len(unknown) > 0 {
+		problems := make([]refusalProblem, 0, len(unknown))
+		for _, field := range unknown {
+			problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: allowed, Hint: "remove the unknown field; accepted fields: " + strings.Join(allowed, ", ")})
+		}
+		return body, refused("invalid list_applications input: "+unknownFieldMessage(unknown), problems...)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.DisallowUnknownFields()
+	if e := decoder.Decode(&body); e != nil {
+		return body, refused("invalid list_applications input: provide only detail and technology", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide an input object with detail and technology"})
+	}
+	if e := decoder.Decode(new(any)); e != io.EOF {
+		return body, refused("invalid list_applications input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
+	}
+	return body, nil
+}
+
+// applyListApplicationsDetail sets summary or full on the endpoint query.
+func applyListApplicationsDetail(detail string, values url.Values) error {
+	switch detail {
+	case "", "summary":
+		values.Set("summary", "true")
+	case "full":
+	default:
+		return refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
+	}
+	return nil
+}
+
+// applyListApplicationsTechnology validates and sets one technology filter.
+func applyListApplicationsTechnology(value string, values url.Values) error {
+	label := strings.TrimSpace(value)
+	if len(label) < 1 || len(label) > maxTechnologyLabelBytes {
+		return refused("technology labels must be 1-64 bytes", refusalProblem{Code: codeOutOfRange, Field: "input.technology", Received: len(label), Limit: rangeLimit(1, maxTechnologyLabelBytes), Hint: "pass one technology label of 1-64 bytes"})
+	}
+	values.Set("technology", label)
+	return nil
 }
 
 // listReadPath maps one summary-default list tool to its management read.
@@ -84,13 +186,20 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 		Detail string `json:"detail"`
 	}
 	if len(input) > 0 {
+		if unknown := unknownObjectFields(input, stringSet([]string{"detail"})); len(unknown) > 0 {
+			problems := make([]refusalProblem, 0, len(unknown))
+			for _, field := range unknown {
+				problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: []string{"detail"}, Hint: "remove the unknown field; pass only detail as summary or full"})
+			}
+			return "", refused("invalid "+tool+" input: "+unknownFieldMessage(unknown), problems...)
+		}
 		decoder := json.NewDecoder(bytes.NewReader(input))
 		decoder.DisallowUnknownFields()
 		if e := decoder.Decode(&body); e != nil {
-			return "", invalid("invalid " + tool + " input: provide only detail as summary or full")
+			return "", refused("invalid "+tool+" input: provide only detail as summary or full", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide {\"detail\":\"summary\"} or {\"detail\":\"full\"}"})
 		}
 		if e := decoder.Decode(new(any)); e != io.EOF {
-			return "", invalid("invalid " + tool + " input: provide one object")
+			return "", refused("invalid "+tool+" input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
 		}
 	}
 	switch body.Detail {
@@ -99,7 +208,7 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 	case "full":
 		return "", nil
 	}
-	return "", invalid("detail must be summary or full")
+	return "", refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: body.Detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
 }
 
 // agentInputAccepted reports whether one body tool's raw input is

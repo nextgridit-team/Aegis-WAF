@@ -41,11 +41,6 @@ type managedEngineKeyStruct struct {
 	TextMediaTypes     string `json:"text_media_types,omitempty"`
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
-	LiteralsInspection bool   `json:"literals_inspection"`
-	// XMLDocumentInspection: the literal engine also inspects the element
-	// text and attribute values of a confirmed XML document (issue #664), so
-	// the derived literal engine follows that confirmation switch as well.
-	XMLDocumentInspection bool `json:"xml_document_inspection"`
 	// BrowserMediaTypes: the plain-text body-selection rules (issue #296)
 	// compile into the request engine only when text media types are
 	// accepted and no per-transaction allowed-content-types override
@@ -77,17 +72,17 @@ func managedEngineKey(options managedSignatureOptions) string {
 		TextMediaTypes:     options.TextMediaTypes,
 		ResponseInspection: options.ResponseMode != "off",
 		DecodeInspection:   options.DecodeInspection == "on",
-		// The literal engine exists to waive GraphQL grammar weight and
-		// inspect the string literals those documents carry, the names of
-		// confirmed uploads (issue #252) and OData query literals (issue
-		// #297), so it follows those confirmation switches. Curated sets
-		// without CRS's inbound evaluation rule compile no literal engine
-		// either way; keying on the switches is conservative and never
-		// shares across them.
-		LiteralsInspection:    options.GraphQLConfirmation == "on" || options.UploadNames == "on" || options.ODataConfirmation == "on",
-		XMLDocumentInspection: options.XMLDocumentConfirmation == "on",
-		BrowserMediaTypes:     options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
-		DetectionPack:         options.DetectionPack,
+		// The literal engine exists to inspect the GraphQL string
+		// literals of the documents the reader reads (issue #863),
+		// whatever the graphql_confirmation setting decided about the
+		// waiver, beside the names of confirmed uploads (issue #252),
+		// OData query literals (issue #297) and XML document values
+		// (issue #664); it compiles whenever the set carries the inbound
+		// blocking evaluation the literal pass hangs from, so the
+		// confirmation switches are per-transaction tuning and do not
+		// fork the key.
+		BrowserMediaTypes: options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
+		DetectionPack:     options.DetectionPack,
 	}
 	raw, e := json.Marshal(key)
 	if e != nil {
@@ -117,18 +112,6 @@ func normalizeEngineKeyOptions(o managedSignatureOptions) managedSignatureOption
 	}
 	if o.TextMediaTypes == "" {
 		o.TextMediaTypes = "on"
-	}
-	if o.GraphQLConfirmation == "" {
-		o.GraphQLConfirmation = "on"
-	}
-	if o.UploadNames == "" {
-		o.UploadNames = "on"
-	}
-	if o.ODataConfirmation == "" {
-		o.ODataConfirmation = "on"
-	}
-	if o.XMLDocumentConfirmation == "" {
-		o.XMLDocumentConfirmation = "on"
 	}
 	return o
 }
@@ -173,22 +156,27 @@ type engineEntry struct {
 // engineCache is the per-replica pool of compiled managed engines. Snapshots
 // reference engines by key and compile on first use; the cache bounds the
 // total estimated resident cost and evicts least-recently-used engines when
-// a new compile exceeds the budget. Evicted engines are dropped from the map
-// and left to the garbage collector — the same lifecycle a retired snapshot's
-// engines already have. Close is deliberately not called: an in-flight
-// transaction may still hold the engine, and coraza's WAFCloser is only
-// exercised for the short-lived validation compiles that never see traffic.
+// a new compile exceeds the budget. When the cache owns its runtimes, evicted
+// and replaced engines are closed so Coraza releases their memoized-pattern
+// ownership (in-flight transactions keep the rule pointers they already hold);
+// all engines are then dropped from the map and left to the garbage collector.
 type engineCache struct {
-	mu         sync.Mutex
-	entries    map[string]*engineEntry
-	order      *list.List
-	compiling  map[string]chan struct{}
-	seen       map[string]bool
-	budget     int64
-	bytes      int64
-	compiles   atomic.Int64
-	recompiles atomic.Int64
-	evictions  atomic.Int64
+	mu      sync.Mutex
+	entries map[string]*engineEntry
+	order   *list.List
+	// ownsRuntimes says whether installed runtimes belong to this cache alone.
+	// It is true for production caches; the per-simulation harness sets it
+	// false when its runtimes come from the process-wide test compile seam,
+	// which other replicas and tests still share, so replacement, eviction
+	// and drain all drop them without closing them.
+	ownsRuntimes bool
+	compiling    map[string]chan struct{}
+	seen         map[string]bool
+	budget       int64
+	bytes        int64
+	compiles     atomic.Int64
+	recompiles   atomic.Int64
+	evictions    atomic.Int64
 }
 
 // newEngineCache resolves the configured budget the same way the capacity
@@ -199,7 +187,7 @@ func newEngineCache(budget int64) *engineCache {
 	if budget < minManagedEngineMemory || budget > maxManagedEngineMemory {
 		budget = defaultManagedEngineMemory
 	}
-	return &engineCache{entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]chan struct{}{}, seen: map[string]bool{}, budget: budget}
+	return &engineCache{ownsRuntimes: true, entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]chan struct{}{}, seen: map[string]bool{}, budget: budget}
 }
 
 // lookup returns the cached engine for a key, refreshing its recency.
@@ -219,12 +207,13 @@ func (c *engineCache) lookup(key string) *managedSignatureRuntime {
 // is never evicted here; a single engine larger than the whole budget stays
 // resident and over-budget, which the capacity endpoint reports.
 func (c *engineCache) install(key string, runtime *managedSignatureRuntime, estimate int64) {
+	var released []*managedSignatureRuntime
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if old := c.entries[key]; old != nil {
 		c.order.Remove(old.touch)
 		c.bytes -= old.estimate
 		delete(c.entries, key)
+		released = append(released, old.runtime)
 	}
 	entry := &engineEntry{key: key, runtime: runtime, estimate: estimate}
 	entry.touch = c.order.PushFront(entry)
@@ -243,7 +232,33 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 		delete(c.entries, victim.key)
 		c.bytes -= victim.estimate
 		c.evictions.Add(1)
+		released = append(released, victim.runtime)
 	}
+	c.mu.Unlock()
+	if !c.ownsRuntimes {
+		return
+	}
+	for _, old := range released {
+		if old != runtime {
+			closeManagedRuntime(old)
+		}
+	}
+}
+
+// drain empties the cache and returns the runtimes it held so the owner of a
+// short-lived cache (the per-simulation harness) can close them once no
+// transaction can still reference them.
+func (c *engineCache) drain() []*managedSignatureRuntime {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runtimes := make([]*managedSignatureRuntime, 0, len(c.entries))
+	for _, entry := range c.entries {
+		runtimes = append(runtimes, entry.runtime)
+	}
+	c.entries = map[string]*engineEntry{}
+	c.order.Init()
+	c.bytes = 0
+	return runtimes
 }
 
 // compileSignal returns the channel closed when the in-flight compile for

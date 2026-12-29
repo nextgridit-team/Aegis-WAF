@@ -14,20 +14,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Policy canaries (issue #225, stage 1). An agent-made policy edit can be
-// applied in observe for a bounded window before it governs responses:
+// Policy canaries (issue #225, stage 1; rollback trigger #356, stage 2). An
+// agent-made policy edit can be applied in observe for a bounded window
+// before it governs responses:
 //
 //   - submit stores the edited spec as the policy's NEXT revision and records
 //     a canary row; the active spec is untouched, so no response changes.
-//   - during the window the gateway evaluates the managed-signature decision
-//     of both the active and the pending revision on the same request, and
-//     records where they differ as would_change samples (canary_eval.go).
+//   - during the window the gateway evaluates the managed-signature and the
+//     policy-rules decisions of both the active and the pending revision on
+//     the same request, and records where they differ as would_change
+//     samples (canary_eval.go, canary_policy_rules.go).
 //   - promotion is an explicit, audited step, or automatic at the end of the
 //     window when the edit was submitted with auto_promote and nothing fired.
-//
-// The automatic rollback trigger on baseline-route error rates is stage 2;
-// this file leaves the canary status space ready for it ('rolled_back' will
-// join the CHECK when that lands).
+//   - the baseline-route 403 and 5xx rates are watched while the canary is
+//     open and through the post-promotion watch; a rise past the configured
+//     multiple rolls the edit back as rolled_back (canary_rollback.go).
 
 // canaryDefaultWindow is the observe window a canary runs when the submit
 // does not name one.
@@ -57,6 +58,26 @@ func canaryWindow(raw json.Number) (time.Duration, error) {
 	return window, nil
 }
 
+// canarySubmitInput is the canary submission body: the policy save payload
+// plus the window, the promotion rule and the rollback settings.
+type canarySubmitInput struct {
+	policyInput
+	CanaryWindowMinutes  json.Number `json:"canary_window_minutes"`
+	AutoPromote          bool        `json:"auto_promote"`
+	RollbackMultiple     json.Number `json:"rollback_multiple"`
+	RollbackWatchMinutes json.Number `json:"rollback_watch_minutes"`
+}
+
+// canarySubmitResult is what one canary submission recorded.
+type canarySubmitResult struct {
+	PendingRevision int64
+	CanaryID        int64
+	StartedAt       time.Time
+	Sites           []int64
+	Multiple        float64
+	WatchMinutes    int
+}
+
 // submitCanary stores a policy edit as the pending next revision with a
 // canary window. The active spec is not changed: responses keep the prior
 // revision until promotion.
@@ -73,11 +94,7 @@ func (a *App) submitCanary(w http.ResponseWriter, r *http.Request, i identity) e
 		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	var input struct {
-		policyInput
-		CanaryWindowMinutes json.Number `json:"canary_window_minutes"`
-		AutoPromote         bool        `json:"auto_promote"`
-	}
+	var input canarySubmitInput
 	if e := decode(w, r, &input); e != nil {
 		return e
 	}
@@ -90,56 +107,104 @@ func (a *App) submitCanary(w http.ResponseWriter, r *http.Request, i identity) e
 		return e
 	}
 	ctx := r.Context()
-	var pendingRevision int64
+	var result canarySubmitResult
 	e = a.change(ctx, func(tx pgx.Tx) error {
-		pendingRevision, e = a.canarySubmitTx(ctx, tx, id, input, i.Username)
+		result, e = a.canarySubmitTx(ctx, tx, id, input, i.Username)
 		return e
 	})
 	if e != nil {
 		return e
 	}
-	respond(w, http.StatusCreated, map[string]any{"policy_id": id, "pending_revision": pendingRevision, "window": window.Minutes(), "auto_promote": input.AutoPromote})
+	// The baseline is read after the canary commits, so a slow or failed
+	// baseline query never refuses the canary: it records why the trigger
+	// cannot evaluate (the state endpoint names it unavailable). A simulated
+	// candidate runs inside a rolled-back transaction and records nothing, so
+	// it skips the baseline read.
+	if ctx.Value(simulationTransactionKey{}) == nil {
+		a.ensureCanaryBaseline(ctx, result.CanaryID, result.Sites, result.StartedAt)
+	}
+	respond(w, http.StatusCreated, map[string]any{"policy_id": id, "pending_revision": result.PendingRevision, "window": window.Minutes(), "auto_promote": input.AutoPromote, "rollback_multiple": result.Multiple, "rollback_watch_minutes": result.WatchMinutes})
 	return nil
 }
 
 // canarySubmitTx validates the edit, stores it as the pending next revision
 // and records the canary row. The pending revision continues past any
 // recorded dead end a cancelled canary left in the history.
-func (a *App) canarySubmitTx(ctx context.Context, tx pgx.Tx, id int64, input struct {
-	policyInput
-	CanaryWindowMinutes json.Number `json:"canary_window_minutes"`
-	AutoPromote         bool        `json:"auto_promote"`
-}, actor string) (int64, error) {
+func (a *App) canarySubmitTx(ctx context.Context, tx pgx.Tx, id int64, input canarySubmitInput, actor string) (canarySubmitResult, error) {
+	var result canarySubmitResult
+	if len(input.RuleUpdates) > 0 {
+		return result, invalid("a canary submission cannot carry rule_updates; save the policy to edit the rule and refresh its snapshot")
+	}
+	window, e := canaryWindow(input.CanaryWindowMinutes)
+	if e != nil {
+		return result, e
+	}
+	result.Multiple, result.WatchMinutes, e = canaryRollbackSettings(input.RollbackMultiple, input.RollbackWatchMinutes)
+	if e != nil {
+		return result, e
+	}
 	revision, raw, e := canaryPriorSpec(ctx, tx, id, input.Revision)
 	if e != nil {
-		return 0, e
+		return result, e
 	}
 	stored, e := a.canaryEditSpec(ctx, tx, input.Spec, raw)
 	if e != nil {
-		return 0, e
+		return result, e
 	}
-	// The pending revision must not collide with a recorded dead end: a
-	// cancelled canary leaves its pending revision in the history, so the
-	// next canary continues past the highest recorded revision.
-	var highest int64
-	if e := tx.QueryRow(ctx, "SELECT coalesce(max(revision),0) FROM policy_revisions WHERE policy_id=$1", id).Scan(&highest); e != nil {
-		return 0, e
+	result.PendingRevision, e = canaryStorePendingRevision(ctx, tx, canaryPendingRow{policyID: id, revision: revision, spec: stored, actor: actor})
+	if e != nil {
+		return result, e
 	}
-	if highest < revision {
-		highest = revision
+	result.Sites, e = canaryPolicySites(ctx, tx, id)
+	if e != nil {
+		return result, e
 	}
-	pendingRevision := highest + 1
-	window, e := canaryWindow(input.CanaryWindowMinutes)
+	e = tx.QueryRow(ctx, "INSERT INTO policy_canaries(policy_id,prior_revision,pending_revision,window_end,auto_promote,actor,rollback_multiple,rollback_watch_minutes,sites) VALUES($1,$2,$3,now()+$4::interval,$5,$6,$7,$8,$9) RETURNING id,started_at", id, revision, result.PendingRevision, strconv.Itoa(int(window/time.Minute))+" minutes", input.AutoPromote, actor, result.Multiple, result.WatchMinutes, result.Sites).Scan(&result.CanaryID, &result.StartedAt)
+	if e != nil {
+		return result, e
+	}
+	return result, audit(ctx, tx, actor, "policy.canary_started", strconv.FormatInt(id, 10))
+}
+
+// canaryPendingRow is one pending policy revision a canary submission stores.
+type canaryPendingRow struct {
+	policyID, revision int64
+	spec               []byte
+	actor              string
+}
+
+// canaryStorePendingRevision records the pending revision row. The pending
+// revision must not collide with a recorded dead end: a cancelled canary
+// leaves its pending revision in the history, so the next canary continues
+// past the highest recorded revision.
+func canaryStorePendingRevision(ctx context.Context, tx pgx.Tx, row canaryPendingRow) (int64, error) {
+	pendingRevision, e := nextPolicyRevision(ctx, tx, row.policyID, row.revision)
 	if e != nil {
 		return 0, e
 	}
-	if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", id, pendingRevision, stored, actor); e != nil {
+	if _, e := tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", row.policyID, pendingRevision, row.spec, row.actor); e != nil {
 		return 0, e
 	}
-	if _, e = tx.Exec(ctx, "INSERT INTO policy_canaries(policy_id,prior_revision,pending_revision,window_end,auto_promote,actor) VALUES($1,$2,$3,now()+$4::interval,$5,$6)", id, revision, pendingRevision, strconv.Itoa(int(window/time.Minute))+" minutes", input.AutoPromote, actor); e != nil {
-		return 0, e
+	return pendingRevision, nil
+}
+
+// canaryPolicySites lists the applications the policy is assigned to: the
+// applications whose baseline routes the rollback trigger watches.
+func canaryPolicySites(ctx context.Context, tx pgx.Tx, id int64) ([]int64, error) {
+	rows, e := tx.Query(ctx, "SELECT site_id FROM policy_assignments WHERE policy_id=$1 ORDER BY site_id", id)
+	if e != nil {
+		return nil, e
 	}
-	return pendingRevision, audit(ctx, tx, actor, "policy.canary_started", strconv.FormatInt(id, 10))
+	defer rows.Close()
+	sites := []int64{}
+	for rows.Next() {
+		var site int64
+		if e := rows.Scan(&site); e != nil {
+			return nil, e
+		}
+		sites = append(sites, site)
+	}
+	return sites, rows.Err()
 }
 
 // promoteCanary makes a canary's pending revision the active spec. The
@@ -175,7 +240,8 @@ func (a *App) promoteCanary(ctx context.Context, tx pgx.Tx, id int64, decidedBy 
 	if e := audit(ctx, tx, decidedBy, action, strconv.FormatInt(id, 10)); e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, "UPDATE policy_canaries SET status='promoted',decided_at=now(),decided_by=$2 WHERE policy_id=$1 AND status='canary'", id, decidedBy)
+	// Promotion opens the post-promotion watch the rollback trigger reads.
+	_, e = tx.Exec(ctx, "UPDATE policy_canaries SET status='promoted',decided_at=now(),decided_by=$2,promoted_at=now(),watch_until=now()+rollback_watch_minutes*interval '1 minute' WHERE policy_id=$1 AND status='canary'", id, decidedBy)
 	return e
 }
 
@@ -224,27 +290,43 @@ func (a *App) cancelCanary(w http.ResponseWriter, r *http.Request, i identity) e
 // canary is open, Comparison names whether the shadow can evaluate on this
 // window: "active", or "inactive" with ComparisonReason naming the silent side
 // ("active_revision_inspects_nothing" or "pending_revision_inspects_nothing").
-// A zero summary under an inactive comparison is not a clean result.
+// A zero summary under an inactive comparison is not a clean result. The
+// managed-signature counters are the top-level ones; the policy-rules
+// comparison has its own policy_rules_* counters. RollbackBaseline names
+// whether the rollback trigger has a baseline to compare with ("ready",
+// "unavailable" with rollback_baseline_error, or "pending"); a rolled-back
+// canary carries the trigger, rates, routes and revision IDs in Rollback.
 type canaryState struct {
-	PolicyID         int64          `json:"policy_id"`
-	PriorRevision    int64          `json:"prior_revision"`
-	PendingRevision  int64          `json:"pending_revision"`
-	Status           string         `json:"status"`
-	StartedAt        time.Time      `json:"started_at"`
-	WindowEnd        time.Time      `json:"window_end"`
-	AutoPromote      bool           `json:"auto_promote"`
-	Compared         int64          `json:"compared"`
-	WouldChange      int64          `json:"would_change"`
-	WouldBlockMore   int64          `json:"would_block_more"`
-	WouldAllowMore   int64          `json:"would_allow_more"`
-	Comparison       string         `json:"comparison"`
-	ComparisonReason string         `json:"comparison_reason,omitempty"`
-	Samples          []canarySample `json:"samples"`
+	PolicyID                  int64                 `json:"policy_id"`
+	PriorRevision             int64                 `json:"prior_revision"`
+	PendingRevision           int64                 `json:"pending_revision"`
+	Status                    string                `json:"status"`
+	StartedAt                 time.Time             `json:"started_at"`
+	WindowEnd                 time.Time             `json:"window_end"`
+	AutoPromote               bool                  `json:"auto_promote"`
+	RollbackMultiple          float64               `json:"rollback_multiple"`
+	RollbackWatchMinutes      int                   `json:"rollback_watch_minutes"`
+	RollbackBaseline          string                `json:"rollback_baseline"`
+	RollbackBaselineError     string                `json:"rollback_baseline_error,omitempty"`
+	Rollback                  *canaryRollbackDetail `json:"rollback,omitempty"`
+	Compared                  int64                 `json:"compared"`
+	WouldChange               int64                 `json:"would_change"`
+	WouldBlockMore            int64                 `json:"would_block_more"`
+	WouldAllowMore            int64                 `json:"would_allow_more"`
+	PolicyRulesCompared       int64                 `json:"policy_rules_compared"`
+	PolicyRulesWouldChange    int64                 `json:"policy_rules_would_change"`
+	PolicyRulesWouldBlockMore int64                 `json:"policy_rules_would_block_more"`
+	PolicyRulesWouldAllowMore int64                 `json:"policy_rules_would_allow_more"`
+	Comparison                string                `json:"comparison"`
+	ComparisonReason          string                `json:"comparison_reason,omitempty"`
+	Samples                   []canarySample        `json:"samples"`
 }
 
-// canarySample is one recorded decision difference.
+// canarySample is one recorded decision difference. Dimension names which
+// comparison produced it: managed_signatures or policy_rules.
 type canarySample struct {
 	At             time.Time `json:"at"`
+	Dimension      string    `json:"dimension"`
 	Method         string    `json:"method"`
 	Path           string    `json:"path"`
 	CurrentBlocked bool      `json:"current_blocked"`
@@ -274,9 +356,17 @@ func (a *App) canaryStateEndpoint(w http.ResponseWriter, r *http.Request, _ iden
 
 func (a *App) readCanaryState(ctx context.Context, id int64) (canaryState, error) {
 	state := canaryState{PolicyID: id, Samples: []canarySample{}}
-	row := a.db.QueryRow(ctx, "SELECT prior_revision,pending_revision,status,started_at,window_end,auto_promote FROM policy_canaries WHERE policy_id=$1 ORDER BY (status='canary') DESC, started_at DESC LIMIT 1", id)
-	if e := row.Scan(&state.PriorRevision, &state.PendingRevision, &state.Status, &state.StartedAt, &state.WindowEnd, &state.AutoPromote); e != nil {
+	var rollbackDetail []byte
+	row := a.db.QueryRow(ctx, `SELECT prior_revision,pending_revision,status,started_at,window_end,auto_promote,rollback_multiple,rollback_watch_minutes,
+		CASE WHEN baseline IS NOT NULL THEN 'ready' WHEN baseline_error<>'' THEN 'unavailable' ELSE 'pending' END,
+		baseline_error,rollback_detail
+		FROM policy_canaries WHERE policy_id=$1 ORDER BY (status='canary') DESC, started_at DESC LIMIT 1`, id)
+	if e := row.Scan(&state.PriorRevision, &state.PendingRevision, &state.Status, &state.StartedAt, &state.WindowEnd, &state.AutoPromote, &state.RollbackMultiple, &state.RollbackWatchMinutes, &state.RollbackBaseline, &state.RollbackBaselineError, &rollbackDetail); e != nil {
 		return state, e
+	}
+	if state.Status == "rolled_back" {
+		state.Rollback = canaryRollbackRead(rollbackDetail)
+		return state, nil
 	}
 	if state.Status != "canary" {
 		return state, nil
@@ -287,32 +377,50 @@ func (a *App) readCanaryState(ctx context.Context, id int64) (canaryState, error
 	return state, a.readCanarySamples(ctx, id, &state)
 }
 
+// canaryRollbackRead parses the rollback detail stored on a rolled-back row.
+func canaryRollbackRead(raw []byte) *canaryRollbackDetail {
+	var detail canaryRollbackDetail
+	if len(raw) == 0 || json.Unmarshal(raw, &detail) != nil || detail.Trigger == "" {
+		return nil
+	}
+	return &detail
+}
+
 // readCanarySummary fills the comparison state and the grouped counters of an
-// open canary.
+// open canary: the managed-signature dimension in the top-level counters and
+// the policy-rules dimension in its own.
 func (a *App) readCanarySummary(ctx context.Context, id int64, state *canaryState) error {
 	comparison, reason, e := a.canaryComparisonState(ctx, id, state.PendingRevision)
 	if e != nil {
 		return e
 	}
 	state.Comparison, state.ComparisonReason = comparison, reason
-	if e := a.db.QueryRow(ctx, "SELECT count(*),coalesce(sum(CASE WHEN canary_blocked AND NOT current_blocked THEN 1 ELSE 0 END),0),coalesce(sum(CASE WHEN current_blocked AND NOT canary_blocked THEN 1 ELSE 0 END),0) FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary'", id).Scan(&state.Compared, &state.WouldBlockMore, &state.WouldAllowMore); e != nil {
+	if e := a.db.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE c.dimension='managed_signatures'),
+		coalesce(sum(CASE WHEN c.dimension='managed_signatures' AND c.canary_blocked AND NOT c.current_blocked THEN 1 ELSE 0 END),0),
+		coalesce(sum(CASE WHEN c.dimension='managed_signatures' AND c.current_blocked AND NOT c.canary_blocked THEN 1 ELSE 0 END),0),
+		count(*) FILTER (WHERE c.dimension='policy_rules'),
+		coalesce(sum(CASE WHEN c.dimension='policy_rules' AND c.canary_blocked AND NOT c.current_blocked THEN 1 ELSE 0 END),0),
+		coalesce(sum(CASE WHEN c.dimension='policy_rules' AND c.current_blocked AND NOT c.canary_blocked THEN 1 ELSE 0 END),0)
+		FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary'`, id).Scan(&state.Compared, &state.WouldBlockMore, &state.WouldAllowMore, &state.PolicyRulesCompared, &state.PolicyRulesWouldBlockMore, &state.PolicyRulesWouldAllowMore); e != nil {
 		return e
 	}
 	state.WouldChange = state.WouldBlockMore + state.WouldAllowMore
+	state.PolicyRulesWouldChange = state.PolicyRulesWouldBlockMore + state.PolicyRulesWouldAllowMore
 	return nil
 }
 
 // readCanarySamples fills the bounded recent would_change samples of an open
-// canary.
+// canary, both dimensions newest first.
 func (a *App) readCanarySamples(ctx context.Context, id int64, state *canaryState) error {
-	rows, e := a.db.Query(ctx, "SELECT c.at,c.method,c.path,c.current_blocked,c.canary_blocked,c.current_rule_ids,c.canary_rule_ids FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary' ORDER BY c.at DESC LIMIT 20", id)
+	rows, e := a.db.Query(ctx, "SELECT c.at,c.dimension,c.method,c.path,c.current_blocked,c.canary_blocked,c.current_rule_ids,c.canary_rule_ids FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary' ORDER BY c.at DESC LIMIT 20", id)
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s canarySample
-		if e := rows.Scan(&s.At, &s.Method, &s.Path, &s.CurrentBlocked, &s.CanaryBlocked, &s.CurrentRuleIDs, &s.CanaryRuleIDs); e != nil {
+		if e := rows.Scan(&s.At, &s.Dimension, &s.Method, &s.Path, &s.CurrentBlocked, &s.CanaryBlocked, &s.CurrentRuleIDs, &s.CanaryRuleIDs); e != nil {
 			return e
 		}
 		state.Samples = append(state.Samples, s)
@@ -431,6 +539,9 @@ func (a *App) canaryEditSpec(ctx context.Context, tx pgx.Tx, input policySpecInp
 	if e != nil {
 		return nil, e
 	}
+	if e := requireFutureExclusions(prior.ManagedSignatures.ScopedExclusions, spec.ManagedSignatures.ScopedExclusions); e != nil {
+		return nil, e
+	}
 	return json.Marshal(spec)
 }
 
@@ -449,6 +560,13 @@ func inheritCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community != nil && input.Community.UpdateMode == "" && prior.Community != nil {
 		input.Community.UpdateMode = prior.Community.UpdateMode
 	}
+	if input.Community != nil && input.Community.Selection == "" && prior.Community != nil {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
+	}
 }
 
 // canaryPriorSpec locks the policy row, checks the expected revision and that
@@ -464,7 +582,7 @@ func canaryPriorSpec(ctx context.Context, tx pgx.Tx, id, expected int64) (int64,
 	if revision != expected {
 		return 0, nil, apiError{409, "policy changed; reload before canarying"}
 	}
-	if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(bool)); e == nil {
+	if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(int)); e == nil {
 		return 0, nil, apiError{409, "a canary is already running for this policy"}
 	} else if !errors.Is(e, pgx.ErrNoRows) {
 		return 0, nil, e

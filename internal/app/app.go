@@ -44,6 +44,7 @@ type Site struct {
 	ID                   int64                `json:"id"`
 	Name                 string               `json:"name"`
 	Hostnames            []string             `json:"hostnames"`
+	Technologies         []string             `json:"technologies"`
 	Upstream             string               `json:"upstream"`
 	CertificateID        *int64               `json:"certificate_id"`
 	RedirectHTTPS        bool                 `json:"redirect_https"`
@@ -76,6 +77,7 @@ type snapshot struct {
 	emergencyRules    map[int64][]compiledEmergencyRule
 	canaryCredentials map[int64][]canaryCredentialRecord
 	canaries          map[int64]*canaryShadow
+	ruleSetWatches    map[int64]*ruleSetWatchShadow
 	certificates      map[int64]*tls.Certificate
 	version           int64
 	routes            map[string]*route
@@ -99,6 +101,7 @@ type accessEvent struct {
 	network                                              networkAccessResult
 	managed                                              managedSignatureResult
 	bot                                                  botResult
+	websocket                                            *websocketLog
 	prepareEvidence                                      func() *evidenceEvent
 	releaseEvidence                                      func()
 	geo                                                  *maxminddb.Reader
@@ -126,11 +129,13 @@ type accessEvent struct {
 }
 type App struct {
 	canaryRecorder                canaryRecorder
+	ruleSetWatchRecorder          ruleSetWatchRecorder
 	crawlers                      *crawlerVerifier
 	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
+	websockets                    websocketSocketLimiter
 	upstreamTests                 chan struct{}
 	prom                          *gatewayTelemetry
 	publicIPHTTP                  http.RoundTripper
@@ -176,10 +181,13 @@ type App struct {
 	botIntelOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
+	cloudflareAPIBase             string
+	cloudflareHTTP                http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
 	dnsWait                       func(context.Context, string, string) error
 	dnsTransport                  http.RoundTripper
 	cfg                           Config
+	autoTLS                       managementAutoTLS
 	db                            *pgxpool.Pool
 	active                        atomic.Pointer[snapshot]
 	dbOK                          atomic.Bool
@@ -219,6 +227,14 @@ type App struct {
 	// compared against the request arrival time; a test may supply a clock
 	// to observe expiry without waiting for the wall clock.
 	ruleClock func() time.Time
+	// canaryRollbackChecked is when the background loop last evaluated the
+	// canary rollback trigger, keeping its recent-traffic query off most
+	// refresh ticks.
+	canaryRollbackChecked atomic.Int64
+	admissionOnce         sync.Once
+	admission             *connectionAdmission
+	trustedProxyCache     atomic.Pointer[trustedProxySet]
+	memoryPressureRead    func() (used, limit uint64, ok bool)
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -233,7 +249,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}, ruleSetWatchRecorder: ruleSetWatchRecorder{ch: make(chan ruleSetWatchRecord, ruleSetWatchRecordBuffer)}, memoryPressureRead: readContainerMemory}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
@@ -260,6 +276,10 @@ func (a *App) Close() {
 	}
 }
 func (a *App) initialize(ctx context.Context) error {
+	schemaVersion, e := embeddedSchemaVersion()
+	if e != nil {
+		return e
+	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return e
@@ -274,7 +294,7 @@ func (a *App) initialize(ctx context.Context) error {
 	} else {
 		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
-	var hadSchema, hadDefaultAlertMigration bool
+	var hadSchema, hadDefaultAlertMigration, hadCertificateAlertMigration, schemaCurrent bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
 		return e
 	}
@@ -282,9 +302,19 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
 			return e
 		}
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=62)").Scan(&hadCertificateAlertMigration); e != nil {
+			return e
+		}
+		var applied int
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
+			return e
+		}
+		schemaCurrent = applied == schemaVersion
 	}
-	if _, e = tx.Exec(ctx, schema); e != nil {
-		return e
+	if !schemaCurrent {
+		if _, e = tx.Exec(ctx, schema); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
@@ -308,8 +338,14 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = seedDefaultAlertRule(ctx, tx); e != nil {
 			return e
 		}
-	} else if !hadDefaultAlertMigration {
+	}
+	if hadSchema && !hadDefaultAlertMigration {
 		if e = offerDefaultAlertRuleOnUpgrade(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if hadSchema && !hadCertificateAlertMigration {
+		if e = offerCertificateAlertRulesOnUpgrade(ctx, tx); e != nil {
 			return e
 		}
 	}
@@ -335,16 +371,24 @@ func (a *App) Background(ctx context.Context) {
 	go func() { defer close(rotDone); a.RunWorker(rotCtx, "key-rotation", a.runKeyRotation) }()
 	defer func() { cancelRot(); <-rotDone }()
 	a.startCanaryRecorder(ctx)
+	a.startRuleSetWatchRecorder(ctx)
 	ticker := time.NewTicker(a.cfg.Refresh)
 	defer ticker.Stop()
 	for {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var e error
 		if !a.initialized.Load() {
-			e = a.initialize(c)
+			e = retryDeadlocked(c, a.initialize)
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
+			if a.canaryRollbackCheckDue(time.Now()) {
+				a.rollbackTriggeredCanaries(c)
+			}
+			a.advanceRuleSetWatches(c)
+			if _, certErr := a.ensureManagementAutoCertificate(c); certErr != nil {
+				slog.Warn("automatic management TLS certificate unavailable; retaining the last certificate", "error", certErr)
+			}
 			if e = a.sweepOverlays(c); e == nil {
 				e = a.refresh(c)
 			}
@@ -352,7 +396,7 @@ func (a *App) Background(ctx context.Context) {
 		a.dbOK.Store(e == nil)
 		cancel()
 		if e != nil {
-			slog.Warn("database refresh unavailable; retaining last snapshot")
+			slog.Warn("database refresh unavailable; retaining last snapshot", "reason", databaseFailureReason(a.cfg, e))
 		}
 		select {
 		case <-ctx.Done():
@@ -461,7 +505,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e != nil {
 		return nil, e
 	}
-	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
+	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
 	if e != nil {
 		return nil, e
 	}
@@ -469,7 +513,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	for rows.Next() {
 		var s Site
 		var rawHeaders, rawTLS []byte
-		if e = rows.Scan(&s.ID, &s.Name, &s.Hostnames, &s.Upstream, &s.CertificateID, &s.RedirectHTTPS, &s.PreserveHost, &s.Enabled, &s.TrafficProfile, &s.StreamWindowBytes, &s.BlockTitle, &s.BlockContact, &s.BlockReference, &rawTLS, &rawHeaders); e != nil {
+		if e = rows.Scan(&s.ID, &s.Name, &s.Hostnames, &s.Technologies, &s.Upstream, &s.CertificateID, &s.RedirectHTTPS, &s.PreserveHost, &s.Enabled, &s.TrafficProfile, &s.StreamWindowBytes, &s.BlockTitle, &s.BlockContact, &s.BlockReference, &rawTLS, &rawHeaders); e != nil {
 			rows.Close()
 			return nil, e
 		}
@@ -533,6 +577,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadCanaries(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = a.loadRuleSetWatches(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	wireDeceptionActions(next)

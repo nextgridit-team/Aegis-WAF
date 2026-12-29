@@ -1,17 +1,18 @@
 # Update and recover
 
-Nothing updates itself. `latest` follows every change on main as soon as it is merged and its build has passed; a version tag changes only when you choose another version. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+Nothing updates itself. `stable` follows the newest finished release and moves when a final release is published; `latest` follows every change on main as soon as it is merged and its build has passed; a version tag changes only when you choose another version. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
-| A version tag | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. The tag for most people. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| A version tag | Changes only when you choose another version. Choose a version to stay put. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version. |
 
-For a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+For `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
 ```
 
 ## Back up first
@@ -27,26 +28,34 @@ Keep `secrets/encryption_key` and the other secret files with the dump. The [bac
 
 ## Update
 
-Use the same Compose overlays and environment overrides you used for deployment. For `latest`, pull and start again:
+Use the same Compose overlays and environment overrides you used for deployment. For `latest` or `stable`, pull and start again:
 
 ```sh
 docker compose pull app
 docker compose up -d --no-deps --wait app
 ```
 
-For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; publishing does not restart your installation.
+For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
 
-For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned until you explicitly select a different stored version.
+For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned per policy until you explicitly select or switch to a different stored version; an upgrade makes the bundled version available without changing any policy.
 
 For database, encryption-key and storage recovery details, see [deployment and operations](deployment.md#backups-and-recovery) and [encryption at rest](encryption-at-rest.md).
 
 ## Versioned releases and signed feeds
 
-Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. A final release also points `stable` at the same image, so `stable` always names the newest final release. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
 
 A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and does not move `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
 
-The official community feed now requires a valid release signature. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so main serves the signed descriptor — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
+The official community feed now requires a valid release signature on both official channels. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so the channel for that release's schema serves the signed descriptor and package — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged into a channel, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed schema-5 descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
+
+## PostgreSQL driver pgx v5.14.1 upgrade
+
+The PostgreSQL driver `github.com/jackc/pgx/v5` moves from v5.9.2 to v5.14.1, which includes the seven published advisories fixed between v5.10.0 and v5.14.1. Aegis uses the extended query protocol, sets no `require_auth`, `channel_binding` or `sslcertmode` option, and copies only small text fields, so the simple-protocol, authentication-bypass and oversized-`CopyFrom` issues do not affect it. PostgreSQL 14 is no longer supported by the driver; the supported deployment is PostgreSQL 18.
+
+- **`sslmode=verify-ca` without a root certificate now verifies the host name.** Previously such a connection verified the server certificate against the system roots without checking the host name. Connections whose host does not match the server certificate now fail. Configure `sslrootcert` (or `~/.postgresql/root.crt`) with the server's CA to keep chain-only verification, or move to `verify-full`, which verifies both the chain and the host name. `verify-ca` with a root certificate is unchanged.
+- **Connection strings are parsed like libpq.** A `+` in a URI query value is literal, malformed percent-encoding and NUL bytes are refused, a repeated parameter's last occurrence wins, `#` is ordinary data, `ssl=true` is accepted as `sslmode=require`, and multi-host port lists align by position. In keyword/value strings a backslash escapes the next character and whitespace inside a key is an error. Ordinary `postgres://` URLs using `sslmode=disable` or `sslmode=verify-full` need no change.
+- **Pool, `CopyFrom` and type conversion behaviour needs no Aegis setting change.** Background filling of `MinConns`/`MinIdleConns` is capped at 60 seconds, a non-positive `MaxConnLifetime` is unlimited, a zero or negative `HealthCheckPeriod` is refused, `CopyFrom` refuses a field larger than 1,073,741,822 bytes, and date/time, numeric, UUID, interval and float conversions validate their range. Aegis uses the binary extended protocol with bounded values. [PostgreSQL TLS](deployment.md#postgresql-tls).
 
 ## Coraza v3.9.0 inspection changes
 
@@ -77,7 +86,7 @@ Update all replicas before using workspace feeds or catalogue selections. Existi
 
 ## Policy-owned community controls
 
-Update all replicas before using `community_mitigations`. The baseline gains every available rule from the built-in community source once when this field is absent; other settings and assignments are preserved. The initial reviewed catalogue is bundled for offline availability before network sync. **The baseline enables the multipart and Brotli guards on applications already assigned that baseline, but those guards are technology-scoped: they observe until the policy's `technologies` selection names the application's stack, so benign uploads keep passing** — review legitimate upload requirements and list the matching technology in Policies when those guards should enforce, or disable incompatible selections. Custom policies retain their current behavior; new custom policies default community controls off. Subsequent choices/disabling survive restart. A baseline whose upgrade would exceed the 100-rule policy or 1000-assigned-rule budget keeps its existing protection; community controls start disabled with an audited capacity event instead of breaking snapshot loading. Feed-derived legacy group rules retain scopes and can be controlled from the policy switch. Feed pages no longer apply rules. Definitions remain pinned until explicit refresh/save.
+Update all replicas before using `community_mitigations`. The baseline gains every available rule from the built-in community source once when this field is absent; other settings and assignments are preserved. The initial reviewed catalogue is bundled for offline availability before network sync. **The baseline enables the multipart and Brotli guards on applications already assigned that baseline, but those guards are technology-scoped: they observe until the policy's `technologies` selection (or the application's own `technologies` labels) names the application's stack, so benign uploads keep passing** — review legitimate upload requirements and list the matching technology in Policies or on the application when those guards should enforce, or disable incompatible selections. Custom policies retain their current behavior; new custom policies default community controls off. Subsequent choices/disabling survive restart. A baseline whose upgrade would exceed the 100-rule policy or 1000-assigned-rule budget keeps its existing protection; community controls start disabled with an audited capacity event instead of breaking snapshot loading. Feed-derived legacy group rules retain scopes and can be controlled from the policy switch. Feed pages no longer apply rules. Definitions remain pinned until explicit refresh/save.
 
 ## Single shipped community feed
 
@@ -85,9 +94,17 @@ The old official starter subscription is retired once on upgrade and its dashboa
 
 ## Packaged community releases
 
-Upgrade all replicas before relying on schema 3 or schema 4 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; new binaries accept schema 3 and schema 4 releases. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
+Upgrade all replicas before relying on schema 3, schema 4 or schema 5 feeds. The two official channels are separate: `rules/community/release.json` and `community-rules.zip` are the published channel for schema 3 and 4 that v1.0 installations read, changed only when a release publishes a signed descriptor there; `rules/community/release-v5.json` and `community-rules-v5.zip` are the schema-5 channel that main builds, embeds and checks, and newer clients read. A release with schema 4 publishes to the old channel and a release with schema 5 to the new one; a candidate changes no channel.
 
-The schema-4 release (currently 100 rules, including the detection pack) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+Startup upgrades the exact official workspace URL — the old `manifest.json` or the former `release.json` address — to `rules/community/release-v5.json`; source identity, administrator name and frozen policy selections are retained, and deleted subscriptions stay deleted instead of being recreated. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; schema 5 adds the curated selection and permits rule schema 2 retirement metadata. New binaries accept schema 3, schema 4 and schema 5 releases, and each official channel accepts only the schemas it serves. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel.
+
+The schema-5 release (currently 100 rules, including the detection pack and curated selection) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+
+## Rule retirement metadata and recommended selection (schema 65)
+
+Schema 65 adds `rule_feeds.selection`, storing the release descriptor's curated default selection; no existing row or policy is rewritten except the one-time selection upgrade below. The curated selection also travels inside the signed package (`selection.json`) and must equal the descriptor's `selection`, so the release signature covers the default a following policy adopts. Upgrade every serving replica before publishing a schema-5 release: older binaries reject that descriptor cleanly and keep their last-good catalogue.
+
+**Upgrade note.** Following policies move once to the Recommended update set when they had no stored choice; the shipped Baseline protection policy therefore switches from enabling all 100 community rules to the 42 reviewed recommended rules (request-pattern mitigations plus the technology-scoped Brotli and multipart guards). The 53 endpoint-containment guards and five partial HTTP-containment guards are excluded because they disable legitimate operations. To keep the previous behaviour for a policy, open **Policies → Edit → Community mitigations** and choose **All available** under **Official update set**; the choice is stored as the policy's `selection: "all"`. Pinned selections, disabled switches, Observe/Off modes and assignments are unchanged, and existing complete official selections that upgrade from the pre-follow format keep the explicit All available set. Retired rules stay selectable in pinned copies and named successors are visible in the catalogue and policy editor. [Retirement and selection policy](rule-feed-retirement.md) · [Rule feeds](rule-feeds.md).
 
 ## Sensitivity and curated managed sets (schema 21)
 
@@ -116,6 +133,10 @@ Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS finger
 ## Policy canaries and canary credentials (schema 42–43)
 
 Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-credential table; both are additive and require no operator action. Sealed recovery caches move to format 9 (format 8 added policy canaries, format 9 the per-binding canary credentials): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries and minted credentials survive the upgrade.
+
+## Policy canary rollback (schema 60)
+
+Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 15 (the policy-rules dimension of an open canary's shadow, per-policy WebSocket control settings and rule set watch shadows): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison, policies keep their WebSocket control settings and open watches keep their candidate comparison.
 
 ## API contract validation (schema 44)
 
@@ -146,3 +167,11 @@ Schema 50 adds two additive columns to `mcp_simulations`: the application ids a 
 ## Default alert rule and offer (schema 54)
 
 A new installation starts with one cautious enabled blocked-volume rule, **Unusual blocked requests** (4 blocked requests in 5 minutes, 15-minute cooldown, all applications, no destination). A destination is still never created automatically, so without a configured destination an alert only appears in the dashboard inbox and nobody is notified. Existing installations are not changed by the upgrade: no rule is added, edited or removed. Their Alerts page shows a one-time offer that creates the same rule with one click or dismisses the offer for good; the additive `alert_rule_offers` table remembers that choice. The sealed snapshot cache format is unchanged and no operator action is required. [Alerts](alerts.md).
+
+## Application technology labels (schema 59)
+
+Schema 59 adds `sites.technologies` (default `{}`) so an application can carry optional stack labels — 1–64 byte values, at most 16, no duplicates — naming what it runs. Existing applications read as an empty list and keep the assigned policy's `community_mitigations.technologies` labels as their fallback, so no existing enforcement changes on upgrade. An application's own labels take precedence for technology-scoped catalogue guards, and `GET /api/sites?technology=<label>` or MCP `list_applications` with `technology` selects labelled applications without reading policy specs. A site PUT that omits `technologies` preserves the stored labels; configuration bundles carry the labels and an older bundle without the field leaves existing labels untouched. No operator action is required.
+
+## ACME Renewal Information and certificate alert rules (schema 62)
+
+Schema 62 adds the ARI columns on `certificates` (`ari_window_start`, `ari_window_end`, `ari_suggested_at`, `ari_checked_at`, `ari_next_check_at`, `ari_failures`) and the additive `certificate_rule_offers` table. Existing ACME certificates are checked for renewal information at the next worker tick; an unreachable or invalid answer keeps the existing renewal window, and no certificate material is changed by the upgrade. A new installation now seeds three enabled inbox-only rules — **Unusual blocked requests**, **Certificate close to expiry** (following each certificate's renewal schedule) and **Failed certificate renewals** — and no destination. Existing installations are not changed: they are offered the two certificate rules once, which creates both with one click or dismisses the offer for good; a rule an administrator deletes stays deleted. The sealed snapshot cache format is unchanged and no operator action is required. [Certificates](certificates.md), [Alerts](alerts.md).

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#568 restaurant menu allergen legends that 932235 reads as shell commands, not pack rules"
+}

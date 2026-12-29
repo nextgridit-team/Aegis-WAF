@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-ticket-with-labels",
+      "reason": "Ticket text with `HTTP/2` on its own line is read as a split HTTP response by 921130 (#314)."
+    }
+  ]
+}

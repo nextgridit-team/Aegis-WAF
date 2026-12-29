@@ -265,6 +265,8 @@ func agentProposalAPI(a *App, m *http.ServeMux) {
 	}))
 }
 
+func init() { registerRoutes(agentProposalAPI) }
+
 const proposalColumns = `p.id,p.key_id,coalesce(k.name,''),p.status,p.method,p.path,p.operation,p.input,p.reason,p.simulation_params,p.simulation,p.diff,p.config_version,p.created_at,p.expires_at,p.decided_at,p.decided_by`
 
 func scanAgentProposal(row pgx.Row) (agentProposal, error) {
@@ -396,7 +398,7 @@ func (a *App) getProposal(w http.ResponseWriter, r *http.Request, i identity, mu
 func proposalSimulationJSON(s simulationSummary) ([]byte, error) {
 	stored := s
 	stored.ID = ""
-	stored.Expires = time.Time{}
+	stored.Expires = nil
 	return json.Marshal(stored)
 }
 

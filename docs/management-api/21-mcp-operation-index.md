@@ -1,6 +1,8 @@
 ## MCP operation index
 
-Every route below is available through the management tools with the listed required key scope: GET routes through `management_read` (which refuses every other method and carries the read-only hint for every key), and every route for changes through `management_operation` (which also keeps accepting GET for existing clients). Administrator-only routes — setup, login, sessions, administrators, MFA, password reset and the configuration export/import pair — are permanently outside the catalog. Payloads and limits are documented in the sections above and the linked guides; `get_management_contract` accepts an optional `operation` pattern (for example `"POST /api/policies/{id}/rollback"`) to return only that operation's documentation.
+Every route below is available through the management tools with the listed required key scope: GET routes through `management_read` (which refuses every other method and carries the read-only hint for every key), and every route for changes through `management_operation` (which also keeps accepting GET for existing clients).
+Administrator-only routes — setup, login, sessions, administrators, MFA, password reset and the configuration export/import pair — are permanently outside the catalog.
+Payloads and limits are documented in the sections above and the linked guides; `get_management_contract` accepts an optional `operation` pattern (for example `"POST /api/policies/{id}/rollback"`) to return only that operation's documentation.
 
 | Operation | Required MCP scope |
 | --- | --- |
@@ -8,6 +10,7 @@ Every route below is available through the management tools with the listed requ
 | `DELETE /api/address-objects/{id}` | configuration |
 | `DELETE /api/agent-keys/{id}` | agent_admin |
 | `DELETE /api/ai/provider` | configuration |
+| `DELETE /api/cloudflare` | configuration |
 | `DELETE /api/alert-rules/{id}` | configuration |
 | `DELETE /api/application-sessions/{id}` | enforce |
 | `DELETE /api/certificates/{id}` | certificates |
@@ -31,6 +34,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/agent-access` | agent_admin |
 | `GET /api/agent-keys` | agent_admin |
 | `GET /api/ai/provider` | read |
+| `GET /api/cloudflare` | read |
 | `GET /api/alert-deliveries` | read |
 | `GET /api/alert-rules` | read |
 | `GET /api/alert-setup` | read |
@@ -51,6 +55,9 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
 | `GET /api/endpoint-costs` | read |
+| `GET /api/field-learning/decisions` | read |
+| `GET /api/field-learning/drafts` | read |
+| `GET /api/field-learning/drift` | read |
 | `GET /api/geolocation/local` | read |
 | `GET /api/geolocation/status` | read |
 | `GET /api/identity-providers/{id}` | read |
@@ -62,6 +69,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/log-settings` | read |
 | `GET /api/metrics` | read |
 | `GET /api/notification-channels` | read |
+| `GET /api/policies/{id}/canary` | enforce |
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies/{id}/rule-set-update` | read |
@@ -88,6 +96,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |
 | `GET /api/temporary-blocks` | read |
+| `GET /api/suggestions` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
 | `POST /api/acme/certificates` | certificates |
@@ -95,7 +104,10 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/address-groups` | configuration |
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
+| `POST /api/cloudflare/test` | configuration |
 | `POST /api/alert-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules/dismiss` | configuration |
 | `POST /api/alert-setup/default-rule` | configuration |
 | `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |
@@ -108,6 +120,9 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/emergency-rules/{id}/cancel` | enforce |
 | `POST /api/emergency-rules/{id}/extend` | enforce |
 | `POST /api/emergency-rules/{id}/make-permanent` | enforce |
+| `POST /api/field-learning/drafts/accept` | enforce |
+| `POST /api/field-learning/drafts/edit` | enforce |
+| `POST /api/field-learning/drafts/reject` | enforce |
 | `POST /api/geolocation/local/detect` | configuration |
 | `POST /api/geolocation/sync` | configuration |
 | `POST /api/geolocation/update` | configuration |
@@ -117,7 +132,10 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/notification-channels` | configuration |
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
+| `POST /api/policies/{id}/canary` | enforce |
 | `POST /api/policies/{id}/canary-credentials` | enforce |
+| `POST /api/policies/{id}/canary/cancel` | enforce |
+| `POST /api/policies/{id}/canary/promote` | enforce |
 | `POST /api/policies/{id}/edits` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
@@ -138,11 +156,14 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/sites/{id}/api-contract` | configuration |
 | `POST /api/temporary-blocks` | enforce |
 | `POST /api/temporary-blocks/{id}/cancel` | enforce |
+| `POST /api/suggestions/{id}/dismiss` | configuration |
+| `POST /api/suggestions/{id}/done` | configuration |
 | `POST /api/upstreams/test` | configuration |
 | `PUT /api/address-groups/{id}` | configuration |
 | `PUT /api/address-objects/{id}` | configuration |
 | `PUT /api/agent-access` | agent_admin |
 | `PUT /api/ai/provider` | configuration |
+| `PUT /api/cloudflare` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |
 | `PUT /api/application-declarations/{id}` | enforce |
@@ -161,4 +182,5 @@ Every route below is available through the management tools with the listed requ
 | `PUT /api/sites/{id}` | configuration |
 | `PUT /api/traffic-settings/{id}` | configuration |
 
-`GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`. The read tool carries every other GET row.
+`GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`.
+The read tool carries every other GET row.

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFieldLearningModeValidation(t *testing.T) {
@@ -72,7 +73,7 @@ func TestFieldLearningObserverClientsAndShapes(t *testing.T) {
 	store := newFieldLearningStore()
 	fields := []learningField{{source: "query", name: "q", value: "status:ok"}}
 	for i := 0; i < 10; i++ {
-		store.observe(1, "GET", "/search", "client-a", fields)
+		store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", fields: fields, window: time.Hour})
 	}
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) != 1 {
@@ -88,7 +89,7 @@ func TestFieldLearningObserverClientsAndShapes(t *testing.T) {
 	if summary.MinLen != len("status:ok") || summary.MaxLen != len("status:ok") {
 		t.Errorf("length range = %d..%d", summary.MinLen, summary.MaxLen)
 	}
-	store.observe(1, "GET", "/search", "client-b", fields)
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-b", fields: fields, window: time.Hour})
 	if summary := store.snapshot(1).Endpoints[0].Fields["query:q"]; summary.Clients != 2 {
 		t.Errorf("clients = %d after a second client, want 2", summary.Clients)
 	}
@@ -99,7 +100,7 @@ func TestFieldLearningCapsHold(t *testing.T) {
 	store := newFieldLearningStore()
 	// A high-cardinality path flood: far more endpoints than the cap.
 	for i := 0; i < fieldLearningMaxEndpoints+50; i++ {
-		store.observe(1, "GET", fmt.Sprintf("/flood/%d", i), "client", []learningField{{source: "query", name: "x", value: "1"}})
+		store.observe(learningObservation{site: 1, method: "GET", path: fmt.Sprintf("/flood/%d", i), client: "client", fields: []learningField{{source: "query", name: "x", value: "1"}}, window: time.Hour})
 	}
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) > fieldLearningMaxEndpoints {
@@ -110,7 +111,7 @@ func TestFieldLearningCapsHold(t *testing.T) {
 	for i := 0; i < fieldLearningMaxFields+50; i++ {
 		base = append(base, learningField{source: "query", name: fmt.Sprintf("f%d", i), value: "1"})
 	}
-	store.observe(2, "GET", "/params", "client", base)
+	store.observe(learningObservation{site: 2, method: "GET", path: "/params", client: "client", fields: base, window: time.Hour})
 	snapshot = store.snapshot(2)
 	if len(snapshot.Endpoints) != 1 {
 		t.Fatalf("endpoints = %d, want 1", len(snapshot.Endpoints))
@@ -124,7 +125,7 @@ func TestFieldLearningSiteCapEvicts(t *testing.T) {
 	t.Parallel()
 	store := newFieldLearningStore()
 	for i := 0; i < fieldLearningMaxSites+10; i++ {
-		store.observe(int64(i), "GET", "/p", "client", []learningField{{source: "query", name: "x", value: "1"}})
+		store.observe(learningObservation{site: int64(i), method: "GET", path: "/p", client: "client", fields: []learningField{{source: "query", name: "x", value: "1"}}, window: time.Hour})
 	}
 	if len(store.sites) > fieldLearningMaxSites {
 		t.Errorf("sites = %d, cap is %d", len(store.sites), fieldLearningMaxSites)
@@ -134,14 +135,14 @@ func TestFieldLearningSiteCapEvicts(t *testing.T) {
 func TestFieldLearningEmptyValueSkipped(t *testing.T) {
 	t.Parallel()
 	store := newFieldLearningStore()
-	store.observe(1, "GET", "/search", "client-a", []learningField{{source: "query", name: "q", value: ""}})
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", fields: []learningField{{source: "query", name: "q", value: ""}}, window: time.Hour})
 	if stored := store.snapshot(1); len(stored.Endpoints) != 0 {
 		t.Fatalf("an empty value must teach nothing, got %+v", stored)
 	}
-	store.observe(1, "GET", "/search", "client-a", []learningField{
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", window: time.Hour, fields: []learningField{
 		{source: "query", name: "q", value: ""},
 		{source: "query", name: "page", value: "2"},
-	})
+	}})
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) != 1 || len(snapshot.Endpoints[0].Fields) != 1 {
 		t.Fatalf("only the non-empty field must be recorded, got %+v", snapshot.Endpoints)
@@ -313,6 +314,53 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 	}
 }
 
+// TestFieldLearningSettingsRefusalsCarryStableCodes pins the refusal shape of
+// the field-learning option on the policy save path and of the site_id filter
+// on the field-learning reads: each refusal keeps its sentence and 400 status
+// beside the stable code, the field path, the received value, the range limit
+// or allowed values, and a hint.
+func TestFieldLearningSettingsRefusalsCarryStableCodes(t *testing.T) {
+	_, api, _, site := refusalFixture(t)
+	input := policyInput{Spec: policySpecInput{Name: "Field learning refusal", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
+	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
+	cases := []struct {
+		Name     string
+		Learning *fieldLearningSettings
+		Code     string
+		Field    string
+		Received any
+		Limit    *refusalLimit
+		Allowed  []string
+		Sentence string
+	}{
+		{"mode", &fieldLearningSettings{Mode: "on"}, codeInvalidValue, "spec.field_learning.mode", "on", nil, []string{"off", "observe"}, "field_learning mode must be off or observe"},
+		{"min_samples", &fieldLearningSettings{Mode: "observe", MinSamples: fieldLearningMaxMinSamples + 1}, codeOutOfRange, "spec.field_learning.min_samples", fieldLearningMaxMinSamples + 1, rangeLimit(1, fieldLearningMaxMinSamples), nil, "field_learning min_samples must be between 1 and 100000"},
+		{"min_clients", &fieldLearningSettings{Mode: "observe", MinClients: fieldLearningMaxClients + 1}, codeOutOfRange, "spec.field_learning.min_clients", fieldLearningMaxClients + 1, rangeLimit(fieldLearningMinClients, fieldLearningMaxClients), nil, "field_learning min_clients must be between 2 and 128"},
+		{"window_seconds", &fieldLearningSettings{Mode: "observe", WindowSeconds: fieldLearningMinWindowSeconds - 1}, codeOutOfRange, "spec.field_learning.window_seconds", fieldLearningMinWindowSeconds - 1, rangeLimit(fieldLearningMinWindowSeconds, fieldLearningMaxWindowSeconds), nil, "field_learning window_seconds must be between 60 and 86400"},
+	}
+	for _, c := range cases {
+		input.Spec.FieldLearning = c.Learning
+		input.Revision = 1
+		body := decodeRefusalBody(t, string(api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), input, 400)))
+		if body.Code != c.Code || body.Field != c.Field || body.Error != c.Sentence || body.Hint == "" {
+			t.Fatalf("%s refusal = %+v, want code=%s field=%s sentence=%q", c.Name, body, c.Code, c.Field, c.Sentence)
+		}
+		if fmt.Sprint(body.Received) != fmt.Sprint(c.Received) {
+			t.Fatalf("%s received = %v, want %v", c.Name, body.Received, c.Received)
+		}
+		if c.Limit != nil && (body.Limit == nil || fmt.Sprint(body.Limit.Minimum) != fmt.Sprint(c.Limit.Minimum) || fmt.Sprint(body.Limit.Maximum) != fmt.Sprint(c.Limit.Maximum)) {
+			t.Fatalf("%s limit = %+v, want %+v", c.Name, body.Limit, c.Limit)
+		}
+		if c.Allowed != nil && fmt.Sprint(body.Allowed) != fmt.Sprint(c.Allowed) {
+			t.Fatalf("%s allowed = %v, want %v", c.Name, body.Allowed, c.Allowed)
+		}
+	}
+	read := decodeRefusalBody(t, string(api.call("GET", "/api/field-learning?site_id=abc", nil, 400)))
+	if read.Code != codeInvalidValue || read.Field != "site_id" || read.Error != "site_id must be a positive integer" || read.Hint == "" {
+		t.Fatalf("site_id refusal = %+v", read)
+	}
+}
+
 // TestFieldLearningGateEndToEnd drives the poisoning gate through the real
 // request path: an allowed request teaches, a request the managed engine
 // flags in Observe mode teaches nothing, a custom rule observing a match
@@ -436,6 +484,6 @@ func BenchmarkFieldLearningObserve(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		store.observe(1, "GET", "/bench", "client", fields)
+		store.observe(learningObservation{site: 1, method: "GET", path: "/bench", client: "client", fields: fields, window: time.Hour})
 	}
 }

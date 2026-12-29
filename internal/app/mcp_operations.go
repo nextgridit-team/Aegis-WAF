@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,6 +41,12 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/client-risk/{id}/forgive" {
 		return "enforce"
 	}
+	// The canary state lists the paths where a pending revision would decide
+	// differently, which is traffic data, and the policy area file documents
+	// all four canary routes at enforce (#506).
+	if pattern == "GET /api/policies/{id}/canary" {
+		return "enforce"
+	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
 	}
@@ -49,7 +56,7 @@ func agentScopeFor(pattern string) string {
 	if method == "GET" {
 		return "read"
 	}
-	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
+	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || strings.HasPrefix(path, "/api/field-learning/drafts/") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/certificates") || strings.HasPrefix(path, "/api/acme/") || strings.HasPrefix(path, "/api/dns/") {
@@ -76,6 +83,7 @@ func agentOperations() []agentOperation {
 		"GET /api/notification-channels", "POST /api/notification-channels", "PUT /api/notification-channels/{id}", "DELETE /api/notification-channels/{id}", "POST /api/notification-channels/{id}/test",
 		"GET /api/alert-rules", "POST /api/alert-rules", "PUT /api/alert-rules/{id}", "DELETE /api/alert-rules/{id}",
 		"GET /api/alert-setup", "POST /api/alert-setup/default-rule", "POST /api/alert-setup/default-rule/dismiss",
+		"POST /api/alert-setup/certificate-rules", "POST /api/alert-setup/certificate-rules/dismiss",
 		"GET /api/metrics",
 		"GET /api/log-settings", "PUT /api/log-settings",
 		"GET /api/rate-state",
@@ -85,6 +93,7 @@ func agentOperations() []agentOperation {
 		"DELETE /api/address-objects/{id}",
 		"DELETE /api/agent-keys/{id}",
 		"DELETE /api/ai/provider",
+		"DELETE /api/cloudflare",
 		"DELETE /api/certificates/{id}",
 		"DELETE /api/dns/credentials/{id}",
 		"DELETE /api/policies/{id}",
@@ -100,6 +109,9 @@ func agentOperations() []agentOperation {
 		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/emergency-rules",
+		"GET /api/field-learning/decisions",
+		"GET /api/field-learning/drafts",
+		"GET /api/field-learning/drift",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
 		"GET /api/acme/jobs",
@@ -108,6 +120,7 @@ func agentOperations() []agentOperation {
 		"GET /api/agent-access",
 		"GET /api/agent-keys",
 		"GET /api/ai/provider",
+		"GET /api/cloudflare",
 		"GET /api/audit",
 		"GET /api/certificates",
 		"GET /api/changes",
@@ -124,6 +137,7 @@ func agentOperations() []agentOperation {
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}",
+		"GET /api/policies/{id}/canary",
 		"GET /api/policies/{id}/canary-credentials",
 		"GET /api/policies/{id}/history",
 		"GET /api/policies/{id}/rule-set-update",
@@ -136,6 +150,7 @@ func agentOperations() []agentOperation {
 		"GET /api/saved-searches",
 		"GET /api/saved-searches/{id}/apply",
 		"GET /api/temporary-blocks",
+		"GET /api/suggestions",
 		"GET /api/signature-sets",
 		"GET /api/signature-sets/catalogue",
 		"GET /api/signature-sets/{id}/rules",
@@ -151,6 +166,7 @@ func agentOperations() []agentOperation {
 		"POST /api/address-groups",
 		"POST /api/address-objects",
 		"POST /api/ai/provider/test",
+		"POST /api/cloudflare/test",
 		"POST /api/certificates",
 		"POST /api/certificates/{id}/renew",
 		"POST /api/client-risk/{id}/forgive",
@@ -159,10 +175,14 @@ func agentOperations() []agentOperation {
 		"POST /api/emergency-rules/{id}/extend",
 		"POST /api/emergency-rules/{id}/make-permanent",
 		"POST /api/emergency-rules/{id}/cancel",
+		"POST /api/field-learning/drafts/accept",
+		"POST /api/field-learning/drafts/edit",
+		"POST /api/field-learning/drafts/reject",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
 		"POST /api/policies",
 		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
+		"POST /api/policies/{id}/canary", "POST /api/policies/{id}/canary/promote", "POST /api/policies/{id}/canary/cancel",
 		"POST /api/rule-feeds",
 		"POST /api/rule-feeds/{id}/import",
 		"POST /api/rule-feeds/{id}/sync",
@@ -177,12 +197,15 @@ func agentOperations() []agentOperation {
 		"POST /api/sites",
 		"POST /api/temporary-blocks",
 		"POST /api/temporary-blocks/{id}/cancel",
+		"POST /api/suggestions/{id}/dismiss",
+		"POST /api/suggestions/{id}/done",
 		"POST /api/sites/{id}/api-contract",
 		"POST /api/upstreams/test",
 		"PUT /api/address-groups/{id}",
 		"PUT /api/address-objects/{id}",
 		"PUT /api/agent-access",
 		"PUT /api/ai/provider",
+		"PUT /api/cloudflare",
 		"PUT /api/certificates/{id}",
 		"PUT /api/certificates/{id}/renewal",
 		"PUT /api/dns/credentials/{id}",
@@ -233,12 +256,15 @@ type agentOperationRequest struct {
 
 // agentOperationPath validates the operation path and returns its parsed URL.
 func agentOperationPath(path string) (*url.URL, error) {
-	if len(path) > 2048 || !strings.HasPrefix(path, "/api/") || strings.Contains(path, "\\") {
-		return nil, invalid("provide a relative /api/ path")
+	if len(path) > 2048 {
+		return nil, refused("provide a relative /api/ path", refusalProblem{Code: codeTooLarge, Field: "path", Received: len(path), Limit: maxLimit(2048, "bytes"), Hint: "shorten the path to at most 2048 bytes"})
+	}
+	if !strings.HasPrefix(path, "/api/") || strings.Contains(path, "\\") {
+		return nil, refused("provide a relative /api/ path", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "start the path with /api/ and use no backslash"})
 	}
 	u, e := url.Parse(path)
 	if e != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || u.User != nil {
-		return nil, invalid("invalid management path")
+		return nil, refused("invalid management path", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path without a host, fragment or user info"})
 	}
 	return u, nil
 }
@@ -255,8 +281,11 @@ func buildAgentOperation(ctx context.Context, input agentOperationRequest) (*htt
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
-	if len(payload) > 1<<20 || payload[0] != '{' {
-		return nil, nil, nil, invalid("provide an input object of at most 1 MiB")
+	if len(payload) > 1<<20 {
+		return nil, nil, nil, refused("provide an input object of at most 1 MiB", refusalProblem{Code: codeTooLarge, Field: "input", Received: len(payload), Limit: maxLimit(1<<20, "bytes"), Hint: "reduce the input object"})
+	}
+	if payload[0] != '{' {
+		return nil, nil, nil, refused("provide an input object of at most 1 MiB", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "pass the operation input as one JSON object"})
 	}
 	r, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(payload))
 	if e != nil {
@@ -279,12 +308,18 @@ func resolveAgentOperation(mux *http.ServeMux, allowed map[string]string, curren
 	_, pattern = mux.Handler(r)
 	scope, registered := allowed[pattern]
 	if !registered || !current.has(scope) || !strings.HasPrefix(pattern, r.Method+" ") {
-		return "", "", invalid("operation is unavailable or requires an additional permission")
+		return "", "", refused("operation is unavailable or requires an additional permission", refusalProblem{Code: codeNotPermitted, Field: "path", Received: inputMethodPattern(r), Hint: "use list_management_operations to see the operations and scopes this key has"})
 	}
 	if agentOperationDenied(r.Method, u.Path) {
-		return "", "", invalid("account, session and key creation are unavailable through MCP")
+		return "", "", refused("account, session and key creation are unavailable through MCP", refusalProblem{Code: codePermission, Field: "path", Hint: "account, session and key operations are console-only"})
 	}
 	return pattern, scope, nil
+}
+
+// inputMethodPattern names one internal request's method and path for a
+// refusal's received value.
+func inputMethodPattern(r *http.Request) string {
+	return r.Method + " " + r.URL.Path
 }
 
 func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]string, mux *http.ServeMux, principal agentPrincipal) {
@@ -301,7 +336,9 @@ func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]stri
 var agentManagementContract = concatManagementContract()
 
 // concatManagementContract concatenates the embedded area files in numeric
-// name order. ReadDir returns the entries sorted by name, which for the
+// name order, with each file's soft-wrapped prose lines joined again
+// (unwrapContractFile) so the served contract keeps the paragraphs the files
+// document (#847). ReadDir returns the entries sorted by name, which for the
 // two-digit area numbering is the numeric order; the defensive name filter
 // keeps the served contract correct if the embed pattern is ever broadened.
 func concatManagementContract() string {
@@ -322,12 +359,69 @@ func concatManagementContract() string {
 		if len(data) == 0 {
 			panic("management contract: empty area file: " + name)
 		}
-		b.Write(data)
+		b.WriteString(unwrapContractFile(string(data)))
 	}
 	if b.Len() == 0 {
 		panic("management contract: no area files")
 	}
 	return b.String()
+}
+
+// unwrapContractFile joins the soft-wrapped prose lines of one area file back
+// into one line per paragraph or list item (#847). The area files hold one
+// sentence per line so that changes to different sentences no longer collide
+// in git; a line that opens no block of its own (blank line, heading, table
+// row, list item or code fence) therefore continues the previous paragraph or
+// list item and joins it with one space. A list item keeps its marker and
+// joins its continuation lines the same way; table rows and code blocks stay
+// on their own lines unchanged.
+func unwrapContractFile(data string) string {
+	lines := strings.Split(data, "\n")
+	out := make([]string, 0, len(lines))
+	inFence := false
+	joinable := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case isFenceLine(trimmed):
+			inFence = !inFence
+			out = append(out, line)
+			joinable = false
+		case inFence:
+			out = append(out, line)
+		case trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "|"):
+			out = append(out, line)
+			joinable = false
+		case isContractListStart(trimmed):
+			out = append(out, line)
+			joinable = true
+		case joinable:
+			out[len(out)-1] = strings.TrimRight(out[len(out)-1], " 	") + " " + trimmed
+		default:
+			out = append(out, line)
+			joinable = true
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// isFenceLine reports whether a trimmed line opens or closes a fenced code
+// block.
+func isFenceLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
+}
+
+// contractNumberedList matches the start of a numbered list item (`1. ` or
+// `1) `).
+var contractNumberedList = regexp.MustCompile(`^\d+[.)] `)
+
+// isContractListStart reports whether a trimmed line opens a list item: a
+// bullet marker or a number followed by a period or parenthesis and a space.
+func isContractListStart(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "+ ") {
+		return true
+	}
+	return contractNumberedList.MatchString(trimmed)
 }
 
 // areaFileName reports whether name is an area file: two digits, a dash, then
@@ -365,12 +459,13 @@ func contractSections() (index string, docs []string) {
 
 // contractOperationEntry returns the contract text documenting one catalog
 // operation: the documentation sections naming it, or its operation-index row
-// when only the index mentions it. An empty result means it is undocumented.
+// with an explicit note when only the index mentions it. An empty result means
+// it is undocumented.
 func contractOperationEntry(op string) string {
 	index, docs := contractSections()
 	var found []string
 	for _, doc := range docs {
-		if strings.Contains(doc, op) {
+		if contractSectionHasOperation(doc, op) {
 			found = append(found, doc)
 		}
 	}
@@ -378,8 +473,8 @@ func contractOperationEntry(op string) string {
 		return strings.Join(found, "\n\n")
 	}
 	for _, ln := range strings.Split(index, "\n") {
-		if strings.Contains(ln, op) {
-			return ln
+		if contractSectionHasOperation(ln, op) {
+			return ln + "\n\n" + managementContractNoPayloadNote
 		}
 	}
 	return ""
@@ -407,4 +502,69 @@ func (a *App) addAgentContract(server *mcp.Server) {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Operation + " — required MCP scope: " + scope + "\n\n" + entry}}}, nil, nil
 	})
+}
+
+// managementContractNoPayloadNote is appended when a catalog operation has
+// only its operation-index row, so the answer does not read as complete.
+const managementContractNoPayloadNote = "no payload documentation for this route; see the full contract"
+
+// agentContractNoBodyOperations lists catalog operations that take no request
+// body, so they have no payload documentation to resolve in the contract.
+func agentContractNoBodyOperations() []string {
+	return []string{
+		"GET /api/rules/schema",
+		"POST /api/rule-feeds/{id}/import",
+		"DELETE /api/rule-feeds/{id}",
+		"DELETE /api/rules/{id}",
+	}
+}
+
+// contractRoutePattern finds route references in contract prose. A reference
+// may name one route or several verbs sharing a path (`GET/POST /sites`), and
+// the path may include the /api prefix and a query string.
+var contractRoutePattern = regexp.MustCompile(`\b((?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)(?:\s*[/,|]\s*(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS))*)\s+(/[A-Za-z0-9_{}/.-]+)`)
+
+// contractSectionHasOperation reports whether a contract section documents
+// operation, matching parsed route references rather than one prose style.
+func contractSectionHasOperation(section, operation string) bool {
+	method, path, ok := strings.Cut(operation, " ")
+	if !ok {
+		return false
+	}
+	want := contractNormalizedPath(path)
+	for _, match := range contractRoutePattern.FindAllStringSubmatch(section, -1) {
+		if contractNormalizedPath(match[2]) != want {
+			continue
+		}
+		for _, verb := range strings.FieldsFunc(match[1], func(r rune) bool {
+			return r == '/' || r == ',' || r == '|' || r == ' '
+		}) {
+			if verb == method {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// contractNormalizedPath reduces a route path to the catalog's relative form:
+// no /api prefix, placeholder names collapsed, and trailing punctuation gone.
+func contractNormalizedPath(path string) string {
+	if after, found := strings.CutPrefix(path, "/api/"); found {
+		path = "/" + after
+	}
+	path = strings.TrimRight(path, ".,;:)")
+	var b strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] == '{' {
+			if end := strings.IndexByte(path[i:], '}'); end > 0 {
+				b.WriteString("{}")
+				i += end + 1
+				continue
+			}
+		}
+		b.WriteByte(path[i])
+		i++
+	}
+	return b.String()
 }

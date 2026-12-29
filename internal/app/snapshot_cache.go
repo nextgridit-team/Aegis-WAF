@@ -47,7 +47,13 @@ const snapshotCacheLimit = 64 << 20
 // caches carry no overlay, so they are rejected and rebuilt from the database.
 // Format 12 added per-application emergency rule overlays (#553): older caches
 // would silently drop an emergency rule over an assigned policy.
-const snapshotCacheFormat = 12
+// Format 13 added the policy-rules comparison to an open canary's shadow
+// (#356): an older cache would silently drop that would_change dimension.
+// Format 14 added per-policy WebSocket control settings (#900): an older
+// cache cannot carry the compiled block, so it is rejected and rebuilt.
+// Format 15 added rule set watch shadows (#717): an older cache would silently
+// drop an open watch's candidate comparison, so it is rejected and rebuilt.
+const snapshotCacheFormat = 15
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -64,6 +70,7 @@ type cachedRule struct {
 type cachedBinding struct {
 	ConnectionLimits *connectionLimitSettings
 	ConnectionMode   string
+	Websocket        *compiledWebsocket
 	NetworkAccess    networkAccessSettings
 	NetworkMode      string
 	ManagedOptions   managedSignatureOptions
@@ -133,9 +140,31 @@ type cachedCanary struct {
 	// cached: it compiles on first use from the replica's engine cache.
 	ManagedSetID string
 	ManagedKey   string
+	// Rules is the pending revision's compiled policy rule set for the
+	// policy-rules comparison, for an application without its own technology
+	// labels; SiteRules is the set for each application that carries its
+	// own. RulesReady says whether they compiled.
+	Rules      []cachedRule
+	SiteRules  map[int64][]cachedRule
+	RulesReady bool
+}
+
+// cachedRuleSetWatch is one open rule set watch shadow in the sealed snapshot
+// cache: the candidate engine resolution and the watch lifecycle fields.
+type cachedRuleSetWatch struct {
+	WatchID        int64
+	FromSetID      string
+	ToSetID        string
+	WindowEnd      time.Time
+	MinCompared    int64
+	AllowedResult  string
+	ManagedOptions managedSignatureOptions
+	ManagedSetID   string
+	ManagedKey     string
 }
 type cachedSnapshot struct {
 	Canaries        map[int64]cachedCanary
+	RuleSetWatches  map[int64]cachedRuleSetWatch
 	RateState       *storedRateState
 	LocalGeo        *localGeoPolicy
 	ManagedSets     map[string]signatureSet
@@ -192,6 +221,20 @@ func cacheRules(rules []compiledRule) []cachedRule {
 	}
 	return out
 }
+
+// restoreCanarySiteRules restores the per-application rule set a cached
+// canary shadow carries for applications with their own technology labels.
+func restoreCanarySiteRules(siteRules map[int64][]cachedRule) (map[int64][]compiledRule, error) {
+	out := make(map[int64][]compiledRule, len(siteRules))
+	for site, rules := range siteRules {
+		restored, e := restoreRules(rules)
+		if e != nil {
+			return nil, errors.New("cached canary policy rules are invalid")
+		}
+		out[site] = restored
+	}
+	return out, nil
+}
 func restoreRules(rules []cachedRule) ([]compiledRule, error) {
 	if len(rules) > maxRulesTotal {
 		return nil, errors.New("cache rule capacity exceeded")
@@ -218,7 +261,7 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
 	for site, blocks := range s.temporaryBlocks {
 		for _, block := range blocks {
 			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
@@ -234,7 +277,18 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 		if shadow.ManagedSet != nil {
 			setID = shadow.ManagedSet.ID
 		}
-		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey}
+		siteRules := map[int64][]cachedRule{}
+		for site, rules := range shadow.SiteRules {
+			siteRules[site] = cacheRules(rules)
+		}
+		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey, Rules: cacheRules(shadow.Rules), SiteRules: siteRules, RulesReady: shadow.RulesReady}
+	}
+	for id, shadow := range s.ruleSetWatches {
+		setID := ""
+		if shadow.ManagedSet != nil {
+			setID = shadow.ManagedSet.ID
+		}
+		cache.RuleSetWatches[id] = cachedRuleSetWatch{WatchID: shadow.WatchID, FromSetID: shadow.FromSetID, ToSetID: shadow.ToSetID, WindowEnd: shadow.WindowEnd, MinCompared: shadow.MinCompared, AllowedResult: shadow.AllowedResult, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey}
 	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
@@ -277,7 +331,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 			if b.ManagedSet != nil {
 				setID = b.ManagedSet.ID
 			}
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			for hash, ref := range b.canaries {
 				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
 				if !ref.expires.IsZero() {
@@ -462,6 +516,10 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, e
 			}
 			p.connectionMode = b.ConnectionMode
+			p.websocket, e = validateCachedWebsocket(b.Websocket)
+			if e != nil {
+				return nil, e
+			}
 			if p.connectionLimits != nil && p.connectionMode != "off" && p.connectionMode != "observe" && p.connectionMode != "block" {
 				return nil, errors.New("invalid cached connection mode")
 			}
@@ -570,13 +628,49 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, errors.New("cached policy fallback missing")
 		}
 	}
+	s.ruleSetWatches = map[int64]*ruleSetWatchShadow{}
+	for id, c := range cached.RuleSetWatches {
+		options, e := normalizeManagedSignatures(c.ManagedOptions)
+		if e != nil {
+			return nil, e
+		}
+		shadow := &ruleSetWatchShadow{WatchID: c.WatchID, PolicyID: id, FromSetID: c.FromSetID, ToSetID: c.ToSetID, WindowEnd: c.WindowEnd, MinCompared: c.MinCompared, AllowedResult: c.AllowedResult, ManagedOptions: options}
+		if options.Mode != "off" && options.Mode != "" {
+			set, ok := s.managedSets[c.ManagedSetID]
+			if !ok {
+				return nil, errors.New("cached rule set watch signature set missing")
+			}
+			validated, e := validateManagedOptions(set, options)
+			if e != nil {
+				return nil, e
+			}
+			key := managedEngineKey(validated)
+			if c.ManagedKey != key && !strings.HasPrefix(c.ManagedKey, key+"+") {
+				return nil, errors.New("cached rule set watch engine key mismatch")
+			}
+			shadow.ManagedOptions = validated
+			shadow.ManagedKey = c.ManagedKey
+			shadow.ManagedSet = &set
+		}
+		s.ruleSetWatches[id] = shadow
+	}
 	s.canaries = map[int64]*canaryShadow{}
 	for id, c := range cached.Canaries {
 		options, e := normalizeManagedSignatures(c.ManagedOptions)
 		if e != nil {
 			return nil, e
 		}
-		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options}
+		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options, RulesReady: c.RulesReady}
+		rules, e := restoreRules(c.Rules)
+		if e != nil {
+			return nil, errors.New("cached canary policy rules are invalid")
+		}
+		shadow.Rules = rules
+		siteRules, restoreErr := restoreCanarySiteRules(c.SiteRules)
+		if restoreErr != nil {
+			return nil, restoreErr
+		}
+		shadow.SiteRules = siteRules
 		if options.Mode != "off" && options.Mode != "" {
 			set, ok := s.managedSets[c.ManagedSetID]
 			if !ok {

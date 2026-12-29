@@ -52,10 +52,12 @@ func scopeKey(cidrs []string) string {
 	return strings.Join(joined, ",")
 }
 
-// policyScope is one site scope with its ordered contributing members.
+// policyScope is one site scope with its ordered contributing members and the
+// application's own technology labels (which decide technology-scoped guards).
 type policyScope struct {
-	CIDRs   []string
-	Members []scopeMember
+	CIDRs        []string
+	Technologies []string
+	Members      []scopeMember
 }
 
 // loadPolicyScopes walks every enabled site's assignments grouped into
@@ -65,17 +67,17 @@ type policyScope struct {
 // apart from the substitution; address-selection expansion is the caller's
 // concern (it needs the catalog).
 func loadPolicyScopes(ctx context.Context, q sqlQuerier, replacementID int64, replacement *policySpec) (map[int64][]policyScope, error) {
-	rows, e := q.Query(ctx, "SELECT b.site_id,b.source_cidrs,b.priority,p.id,p.revision,coalesce(p.spec->>'name',''),p.spec FROM policy_assignments b JOIN policies p ON p.id=b.policy_id JOIN sites s ON s.id=b.site_id WHERE s.enabled ORDER BY b.site_id,b.priority,p.id")
+	rows, e := q.Query(ctx, "SELECT b.site_id,b.source_cidrs,b.priority,p.id,p.revision,coalesce(p.spec->>'name',''),p.spec,s.technologies FROM policy_assignments b JOIN policies p ON p.id=b.policy_id JOIN sites s ON s.id=b.site_id WHERE s.enabled ORDER BY b.site_id,b.priority,p.id")
 	if e != nil {
 		return nil, e
 	}
 	scopes := map[int64][]policyScope{}
 	for rows.Next() {
 		var site int64
-		var cidrs []string
+		var cidrs, technologies []string
 		var raw []byte
 		member := scopeMember{}
-		if e = rows.Scan(&site, &cidrs, &member.Priority, &member.ID, &member.Revision, &member.Name, &raw); e != nil {
+		if e = rows.Scan(&site, &cidrs, &member.Priority, &member.ID, &member.Revision, &member.Name, &raw, &technologies); e != nil {
 			rows.Close()
 			return nil, e
 		}
@@ -105,7 +107,7 @@ func loadPolicyScopes(ctx context.Context, q sqlQuerier, replacementID int64, re
 			}
 		}
 		if !placed {
-			siteScopes = append(siteScopes, policyScope{CIDRs: cidrs, Members: []scopeMember{member}})
+			siteScopes = append(siteScopes, policyScope{CIDRs: cidrs, Technologies: technologies, Members: []scopeMember{member}})
 		}
 		scopes[site] = siteScopes
 	}
@@ -155,7 +157,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), FieldLearning: composeFieldLearning(members), BotIntelligence: composeBotIntelligence(members), DeceptionActions: composeDeceptionActions(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), Websocket: composeWebsocket(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), FieldLearning: composeFieldLearning(members), BotIntelligence: composeBotIntelligence(members), DeceptionActions: composeDeceptionActions(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -335,6 +337,56 @@ func composeBotChallenge(members []scopeMember) botChallengeSettings {
 	out.ClearanceMinutes = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.ClearanceMinutes }))
 	out.RequestsPerSecond = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.RequestsPerSecond }))
 	out.Burst = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.Burst }))
+	return out
+}
+
+// composeWebsocket merges WebSocket control blocks: any member enabling the
+// control enables it, the stricter mode wins, any member refusing upgrades
+// refuses them, permitted origins intersect (an empty list means same-origin
+// only, which adds no extra origins) and each numeric limit takes the smallest
+// value. With no configured block the lead's value (absent or off) carries.
+func composeWebsocket(members []scopeMember) *websocketSettings {
+	enabled := []scopeMember{}
+	for _, member := range members {
+		ws := member.Spec.Websocket
+		if ws != nil && ws.Mode != "" && ws.Mode != "off" {
+			enabled = append(enabled, member)
+		}
+	}
+	if len(enabled) == 0 {
+		return members[0].Spec.Websocket
+	}
+	out := *enabled[0].Spec.Websocket
+	out.Mode = "observe"
+	allow := true
+	for _, member := range enabled {
+		if member.Spec.Websocket.Mode == "block" {
+			out.Mode = "block"
+		}
+		allow = allow && member.Spec.Websocket.allows()
+	}
+	out.Allow = &allow
+	out.AllowedOrigins = composeWebsocketOrigins(enabled)
+	out.MaxMessageBytes = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxMessageBytes }))
+	out.MaxMessagesPerSecond = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxMessagesPerSecond }))
+	out.MaxOpenPerClient = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxOpenPerClient }))
+	return &out
+}
+
+func composeWebsocketOrigins(members []scopeMember) []string {
+	seen := map[string]int{}
+	for _, member := range members {
+		for _, origin := range member.Spec.Websocket.AllowedOrigins {
+			seen[origin]++
+		}
+	}
+	out := []string{}
+	for origin, count := range seen {
+		if count == len(members) {
+			out = append(out, origin)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 

@@ -1,4 +1,20 @@
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
+import { modeBadge } from "./status";
+import {
+  drawSection,
+  loadArray,
+  loadSection,
+  sectionFailure,
+  UserError,
+} from "./failure";
+import {
+  ruleEffectNeedsWarning,
+  ruleEffectRemedyFor,
+  ruleEffectSentence,
+  type RuleEffect,
+} from "./rule-effectiveness";
+import { confirmDialog } from "./confirm-dialog";
 export type RuleSpec = {
   schema_version: number;
   name: string;
@@ -16,7 +32,7 @@ type Rule = {
   expires_at: string | null;
   revision: number;
   status: string;
-};
+} & Partial<RuleEffect>;
 type Settings = {
   redact_patterns?: string[];
   enabled: boolean;
@@ -52,7 +68,7 @@ type Context = {
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
   refresh: () => Promise<void>;
-  notice: (message: string, error?: boolean) => void;
+  notice: (message: string, error?: boolean | "warning") => void;
 };
 const esc = (v: unknown) =>
   String(v ?? "").replace(
@@ -82,11 +98,15 @@ const checkbox = (name: string, label: string, checked = false) =>
 const actions = (label: string) =>
   `<div class="form-actions">${btn("cancel", "Cancel", "secondary")}<button class="primary" type="submit" data-label="${label}">${label}</button></div>`;
 const badge = (value: string) =>
-  `<span class="badge ${value === "block" ? "danger" : value === "observe" ? "info" : value === "enabled" ? "success" : "neutral"}">${esc(value)}</span>`;
+  `<span class="badge ${value === "enabled" ? "success" : "neutral"}">${esc(value)}</span>`;
+// A rule's active mode is a policy mode, never a request outcome: Observe and
+// Block use the shared neutral mode chip, other statuses stay plain badges.
+const ruleStatusBadge = (value: string) =>
+  value === "block" || value === "observe"
+    ? modeBadge(value)
+    : `<span class="badge neutral">${esc(value)}</span>`;
 const table = (columns: string[], rows: string[][], label: string) =>
   `<div class="table-wrap" tabindex="0" role="region" aria-label="${label}"><table><thead><tr>${columns.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-const heading = (title: string, text: string, buttons: string) =>
-  `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
 const empty = (title: string, text: string) =>
   `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
@@ -119,92 +139,152 @@ export function makePolicyUI(c: Context) {
           `<option value="${s.id}" ${s.id === selected ? "selected" : ""}>${esc(s.name)} · ${esc(s.hostnames.join(", "))}</option>`,
       )
       .join("");
+  const ruleEffectOf = (rule: Partial<RuleEffect>): RuleEffect | undefined =>
+    rule.effective_scope === undefined
+      ? undefined
+      : {
+          effective: !!rule.effective,
+          effective_scope: rule.effective_scope,
+          effective_source: rule.effective_source,
+          effective_reason: rule.effective_reason,
+          effective_policies: rule.effective_policies || [],
+        };
+  const ruleEffectLine = (rule: Rule) => {
+    const effect = ruleEffectOf(rule);
+    if (!effect || !ruleEffectNeedsWarning(effect)) return "";
+    return `<div class="rule-effect">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))}</div>`;
+  };
   async function renderRules() {
-    rules = await c.api<Rule[]>("/rules");
+    const result = await loadArray("Rules", () => c.api<Rule[]>("/rules"));
+    rules = result.ok ? result.value : [];
+    const info = `<div class="info-panel rule-intro"><h3>You control activation</h3><p>New and edited rules are drafts. Observe records matches; Block returns HTTP 403. Active rules expire automatically. JSON proposals use the same validated format as this editor.</p></div>`;
+    const rulesBody = result.ok
+      ? drawSection(
+          "Rules",
+          rules,
+          () =>
+            rules.length
+              ? table(
+                  ["Rule", "Application", "Mode", "Expires", ""],
+                  rules.map((r) => [
+                    `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
+                    `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
+                    ruleStatusBadge(r.status) + ruleEffectLine(r),
+                    r.expires_at
+                      ? esc(new Date(r.expires_at).toLocaleString())
+                      : "Not activated",
+                    `<div class="row-actions">${btn("view-rule", "Details", "secondary compact", r.id)}${r.enabled && r.status !== "expired" ? btn("disable-rule", "Disable", "danger compact", r.id) : btn("observe-rule", "Observe", "secondary compact", r.id)}${btn("test-rule", "Test", "subtle compact", r.id)}</div>`,
+                  ]),
+                  "Rules",
+                )
+              : empty(
+                  "No rules yet",
+                  "Create a rule or import a JSON proposal. Nothing blocks traffic until you explicitly activate it.",
+                ),
+          "section",
+        )
+      : sectionFailure(result.kind, "Rules", "section");
     return (
-      heading(
-        "Rules",
-        "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
-        btn("import-rule", "Import JSON", "secondary") +
-          btn("new-rule", "Create rule", "primary"),
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
+        secondary: [btn("import-rule", "Import JSON", "secondary")],
+        primary: btn("new-rule", "Create rule", "primary"),
+      }) +
       ruleTabs() +
-      `<div class="info-panel rule-intro"><h3>You control activation</h3><p>New and edited rules are drafts. Observe records matches; Block returns HTTP 403. Active rules expire automatically. JSON proposals use the same validated format as this editor.</p></div>` +
-      (rules.length
-        ? table(
-            ["Rule", "Application", "Mode", "Expires", ""],
-            rules.map((r) => [
-              `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
-              `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
-              badge(r.status),
-              r.expires_at
-                ? esc(new Date(r.expires_at).toLocaleString())
-                : "Not activated",
-              `<div class="row-actions">${btn("view-rule", "Details", "secondary compact", r.id)}${r.enabled && r.status !== "expired" ? btn("disable-rule", "Disable", "danger compact", r.id) : btn("observe-rule", "Observe", "secondary compact", r.id)}${btn("test-rule", "Test", "subtle compact", r.id)}</div>`,
-            ]),
-            "Rules",
-          )
-        : empty(
-            "No rules yet",
-            "Create a rule or import a JSON proposal. Nothing blocks traffic until you explicitly activate it.",
-          )) +
+      info +
+      rulesBody +
       `<div class="page-note">Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.</div>`
     );
   }
   async function renderTraffic() {
-    [settings, events] = await Promise.all([
-      c.api<typeof settings>("/traffic-settings"),
-      c.api<Event[]>("/traffic-events"),
+    const [settingsResult, eventsResult] = await Promise.all([
+      loadArray("Traffic capture settings", () =>
+        c.api<typeof settings>("/traffic-settings"),
+      ),
+      loadArray("Recent evidence", () => c.api<Event[]>("/traffic-events")),
     ]);
-    return (
-      heading(
-        "Traffic",
-        "Opt-in, bounded samples for investigating requests and testing rule proposals.",
-        btn("refresh", "Refresh", "secondary"),
-      ) +
-      `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>` +
-      (c.sites().length
-        ? table(
-            ["Application", "Capture", "Limits", ""],
-            c.sites().map((site) => {
-              const s =
-                settings.find((v) => v.site_id === site.id)?.settings ||
-                defaults();
-              return [
-                `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                badge(s.enabled ? "enabled" : "disabled"),
-                `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
-                btn(
-                  "capture-settings",
-                  "Configure",
-                  "secondary compact",
-                  site.id,
+    settings = settingsResult.ok ? settingsResult.value : [];
+    events = eventsResult.ok ? eventsResult.value : [];
+    const info = `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>`;
+    const settingsMarkup = settingsResult.ok
+      ? drawSection(
+          "Traffic capture settings",
+          settings,
+          () =>
+            c.sites().length
+              ? table(
+                  ["Application", "Capture", "Limits", ""],
+                  c.sites().map((site) => {
+                    const s =
+                      settings.find((v) => v.site_id === site.id)?.settings ||
+                      defaults();
+                    return [
+                      `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
+                      badge(s.enabled ? "enabled" : "disabled"),
+                      `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
+                      btn(
+                        "capture-settings",
+                        "Configure",
+                        "secondary compact",
+                        site.id,
+                      ),
+                    ];
+                  }),
+                  "Traffic capture settings",
+                )
+              : empty(
+                  "Add an application first",
+                  "Traffic capture is configured separately for each application.",
                 ),
-              ];
-            }),
-            "Traffic capture settings",
-          )
-        : empty(
-            "Add an application first",
-            "Traffic capture is configured separately for each application.",
-          )) +
-      `<section class="section"><div class="section-heading"><h2>Recent evidence</h2><span class="muted">Latest 100 unexpired samples</span></div>${
-        events.length
-          ? table(
-              ["Time", "Application / path", "Inspection", ""],
-              events.map((e) => [
-                esc(new Date(e.at).toLocaleString()),
-                `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
-                `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
-                btn("view-evidence", "Inspect", "secondary compact", e.id),
-              ]),
-              "Traffic evidence",
-            )
-          : empty(
-              "No captured evidence",
-              "Enable capture for an application, then send requests through it. Samples expire and may be limited by sampling budgets.",
-            )
-      }</section>`
+          "section",
+        )
+      : sectionFailure(
+          settingsResult.kind,
+          "Traffic capture settings",
+          "section",
+        );
+    const evidenceMarkup = eventsResult.ok
+      ? drawSection(
+          "Recent evidence",
+          events,
+          () =>
+            `<section class="section"><div class="section-heading"><h2>Recent evidence</h2><span class="muted">Latest 100 unexpired samples</span></div>${
+              events.length
+                ? table(
+                    ["Time", "Application / path", "Inspection", ""],
+                    events.map((e) => [
+                      esc(new Date(e.at).toLocaleString()),
+                      `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
+                      `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
+                      btn(
+                        "view-evidence",
+                        "Inspect",
+                        "secondary compact",
+                        e.id,
+                      ),
+                    ]),
+                    "Traffic evidence",
+                  )
+                : empty(
+                    "No captured evidence",
+                    "Enable capture for an application, then send requests through it. Samples expire and may be limited by sampling budgets.",
+                  )
+            }</section>`,
+          "section",
+        )
+      : sectionFailure(eventsResult.kind, "Recent evidence", "section");
+    return (
+      pageHeader({
+        title: "Traffic",
+        description:
+          "Opt-in, bounded samples for investigating requests and testing rule proposals.",
+        refresh: true,
+      }) +
+      info +
+      settingsMarkup +
+      evidenceMarkup
     );
   }
   function conditionRow(
@@ -323,7 +403,7 @@ export function makePolicyUI(c: Context) {
       try {
         spec = JSON.parse(String(f.get("rule_json")));
       } catch {
-        throw new Error(
+        throw new UserError(
           "The rule is not valid JSON. Your input has been preserved.",
         );
       }
@@ -345,16 +425,26 @@ export function makePolicyUI(c: Context) {
         spec: RuleSpec;
       }[]
     >(`/rules/${rule.id}/history`);
+    const effect = ruleEffectOf(rule);
+    const warning = effect ? ruleEffectNeedsWarning(effect) : false;
+    const effectMarkup = !effect
+      ? ""
+      : warning
+        ? `<div class="notice warning rule-effect-warning">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))} ${esc(ruleEffectRemedyFor(effect))}</div>`
+        : `<p class="form-intro">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))}</p>`;
+    const activationCopy = warning
+      ? `Both states expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`
+      : `Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`;
     c.openEditor(
       rule.spec.name,
-      `<div class="detail-status">${badge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div><pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? esc(h.spec.action) : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
+      `<div class="detail-status">${ruleStatusBadge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? esc(h.spec.action) : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
     );
   }
   function captureForm(id: number) {
     const s = settings.find((v) => v.site_id === id)?.settings || defaults();
     c.openEditor(
       `Traffic capture · ${siteName(id)}`,
-      `<p class="form-intro">Capture only what this application needs. Fields not selected here are not persisted in evidence. Treat samples as untrusted data.</p><form id="capture-form">${checkbox("enabled", "Enable bounded traffic sampling", s.enabled)}${checkbox("security_samples", "Include retained redacted samples in security events", !!s.security_samples)}<small>All request metadata goes to container stdout after the traffic decision. Samples require enabled sampling and field allowlists, and are capped at 2 KiB. Exporting samples can expose personal data; leave off unless required.</small>${checkbox("capture_path", "Capture paths with common token/identifier redaction", s.capture_path)}<small>Paths can still contain personal data. Leave this off when the application uses sensitive URL segments.</small>${field("query_keys", "Query keys (up to four)", s.query_keys.join(", "), "text", 'placeholder="q, file"')}${field("header_keys", "Header keys (up to four)", s.header_keys.join(", "), "text", 'placeholder="user-agent, content-type"')}${field("json_body_keys", "JSON pointers (up to four)", s.json_body_keys.join(", "), "text", 'placeholder="/query, /file"')}<small>Comma-separated allowlists. Passwords, tokens, cookies, authorization and forwarding headers are rejected.</small><label class="field" for="capture-redactions">Additional redaction patterns (one regex per line)</label><textarea id="capture-redactions" name="redact_patterns" rows="3" maxlength="2056">${esc((s.redact_patterns || []).join("\n"))}</textarea><small>Up to eight RE2 patterns, 256 bytes each. A matching evidence value is fully redacted before storage. This does not anonymize access-log IP addresses or existing samples.</small><div class="form-row">${field("sample_every", "Sample one in N requests", String(s.sample_every), "number", 'required min="1" max="10000"')}${field("max_per_minute", "Maximum samples/minute per replica", String(s.max_per_minute), "number", 'required min="1" max="600"')}</div>${field("retention_hours", "Retention for new samples (hours)", String(s.retention_hours), "number", 'required min="1" max="168"')}<small>Samples expire at the shorter of their capture expiry or System log retention. Sampling limits are local to each replica.</small>${actions("Save capture settings")}</form>`,
+      `<p class="form-intro">Capture only what this application needs. Fields not selected here are not persisted in evidence. Treat samples as untrusted data.</p><form id="capture-form">${checkbox("enabled", "Enable bounded traffic sampling", s.enabled)}${checkbox("security_samples", "Include retained redacted samples in security events", !!s.security_samples)}<small>All request metadata goes to container stdout after the traffic decision. Samples require enabled sampling and field allowlists, and are capped at 2 KiB. Exporting samples can expose personal data; leave off unless required.</small>${checkbox("capture_path", "Capture paths with common token/identifier redaction", s.capture_path)}<small>Paths can still contain personal data. Leave this off when the application uses sensitive URL segments.</small>${field("query_keys", "Query keys (up to four)", s.query_keys.join(", "), "text", 'placeholder="q, file"')}${field("header_keys", "Header keys (up to four)", s.header_keys.join(", "), "text", 'placeholder="user-agent, content-type"')}${field("json_body_keys", "JSON pointers (up to four)", s.json_body_keys.join(", "), "text", 'placeholder="/query, /file"')}<small>Comma-separated allowlists. Passwords, tokens, cookies, authorization and forwarding headers are rejected.</small><label class="field" for="capture-redactions">Additional redaction patterns (one regex per line)</label><textarea id="capture-redactions" name="redact_patterns" class="mono" rows="3" maxlength="2056">${esc((s.redact_patterns || []).join("\n"))}</textarea><small>Up to eight RE2 patterns, 256 bytes each. A matching evidence value is fully redacted before storage. This does not anonymize access-log IP addresses or existing samples.</small><div class="form-row">${field("sample_every", "Sample one in N requests", String(s.sample_every), "number", 'required min="1" max="10000"')}${field("max_per_minute", "Maximum samples/minute per replica", String(s.max_per_minute), "number", 'required min="1" max="600"')}</div>${field("retention_hours", "Retention for new samples (hours)", String(s.retention_hours), "number", 'required min="1" max="168"')}<small>Samples expire at the shorter of their capture expiry or System log retention. Sampling limits are local to each replica.</small>${actions("Save capture settings")}</form>`,
     );
     c.formHandler("capture-form", async (f) => {
       await c.api(`/traffic-settings/${id}`, "PUT", {
@@ -432,14 +522,14 @@ export function makePolicyUI(c: Context) {
       case "add-condition": {
         const box = document.getElementById("conditions")!;
         if (box.children.length >= 12)
-          throw new Error("A rule can contain at most 12 conditions.");
+          throw new UserError("A rule can contain at most 12 conditions.");
         box.insertAdjacentHTML("beforeend", conditionRow());
         bindCondition(box.lastElementChild as HTMLElement);
         return true;
       }
       case "remove-condition":
         if (document.querySelectorAll(".rule-condition").length <= 1)
-          throw new Error("A rule needs at least one condition.");
+          throw new UserError("A rule needs at least one condition.");
         document.querySelector(`[data-condition="${id}"]`)?.remove();
         return true;
       case "capture-settings":
@@ -464,7 +554,7 @@ export function makePolicyUI(c: Context) {
       case "rollback-rule":
       case "delete-rule":
         if (!rule)
-          throw new Error(
+          throw new UserError(
             "Rule state changed. Refresh the page and try again.",
           );
         break;
@@ -494,26 +584,39 @@ export function makePolicyUI(c: Context) {
         break;
       }
       case "observe-rule":
-      case "block-rule":
-        if (
-          action === "block-rule" &&
-          !confirm(
-            `Activate HTTP 403 blocking for “${rule!.spec.name}” for ${rule!.spec.ttl_seconds} seconds?`,
-          )
-        )
-          return true;
-        await c.api(`/rules/${id}/activate`, "POST", {
-          action: action === "block-rule" ? "block" : "observe",
-          ttl_seconds: rule!.spec.ttl_seconds,
-        });
+      case "block-rule": {
+        const effect = ruleEffectOf(rule!);
+        if (action === "block-rule") {
+          const warning =
+            effect && ruleEffectNeedsWarning(effect)
+              ? ` ${ruleEffectSentence(effect, siteName(rule!.site_id))} ${ruleEffectRemedyFor(effect)}`
+              : "";
+          const confirmed = await confirmDialog({
+            title: "Enforce blocking",
+            body: `<p>Activate HTTP 403 blocking for <strong>${esc(rule!.spec.name)}</strong> for ${rule!.spec.ttl_seconds} seconds?${esc(warning)}</p>`,
+            action: "Enforce blocking",
+          });
+          if (!confirmed) return true;
+        }
+        const result = await c.api<RuleEffect & { message?: string }>(
+          `/rules/${id}/activate`,
+          "POST",
+          {
+            action: action === "block-rule" ? "block" : "observe",
+            ttl_seconds: rule!.spec.ttl_seconds,
+          },
+        );
         c.closeEditor();
         await c.refresh();
         c.notice(
-          action === "block-rule"
-            ? "Blocking activated with a bounded expiry."
-            : "Observation activated. Matching traffic will continue to the upstream.",
+          result.message ||
+            (action === "block-rule"
+              ? "Blocking activated with a bounded expiry."
+              : "Observation activated. Matching traffic will continue to the upstream."),
+          ruleEffectNeedsWarning(result) ? "warning" : false,
         );
         break;
+      }
       case "disable-rule":
       case "rollback-rule":
         await c.api(
@@ -529,13 +632,19 @@ export function makePolicyUI(c: Context) {
             : "Previous rule state restored without extending its expiry.",
         );
         break;
-      case "delete-rule":
-        if (!confirm("Delete this rule and its revision history?")) return true;
+      case "delete-rule": {
+        const confirmed = await confirmDialog({
+          title: "Delete rule",
+          body: `<p>Delete <strong>${esc(rule!.spec.name)}</strong> and its revision history?</p>`,
+          action: "Delete rule",
+        });
+        if (!confirmed) return true;
         await c.api(`/rules/${id}`, "DELETE");
         c.closeEditor();
         await c.refresh();
         c.notice("Rule deleted.");
         break;
+      }
     }
     return true;
   }

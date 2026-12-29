@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "policies"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -144,7 +145,8 @@ const path = require("node:path");
         { id: 1, revision: 3, spec: structuredClone(original), applications },
       ],
       saved,
-      failSave = false;
+      failSave = false,
+      rollbacks = [];
     await page.route("**/api/**", async (route) => {
       const request = route.request(),
         p = new URL(request.url()).pathname;
@@ -192,14 +194,19 @@ const path = require("node:path");
           })),
         };
       if (p === "/api/rule-catalog") json = [
-        {id: 101, official: true, revision: 1, spec: {name: "Official guard"}},
+        {id: 101, official: true, recommended: true, revision: 1, spec: {name: "Official guard"}},
         {id: 102, official: false, revision: 1, spec: {name: "Custom guard"}},
+        {id: 103, official: true, revision: 1, spec: {name: "Containment guard"}},
+        {id: 104, official: true, retired: true, replaced_by: "Official guard", revision: 1, spec: {name: "Retired guard"}},
       ];
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 536870912,
+          estimated_bytes: 314572800,
           distinct: 1,
-          remaining: 7,
+          engines: 1,
+          evictions: 2,
+          recompiles: 1,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -225,6 +232,15 @@ const path = require("node:path");
           },
         ];
       if (p === "/api/policies") json = policies;
+      if (p === "/api/policies/1/history")
+        json = [
+          { revision: 4, at: "2026-12-28T10:00:00Z", actor: "operator", spec: policies[0].spec },
+          { revision: 3, at: "2026-12-27T10:00:00Z", actor: "operator", spec: structuredClone(original) },
+        ];
+      if (p === "/api/policies/1/rollback" && request.method() === "POST") {
+        rollbacks.push(request.postDataJSON());
+        json = {};
+      }
       if (p === "/api/emergency-rules")
         json = [
           {
@@ -264,7 +280,7 @@ const path = require("node:path");
         saved = request.postDataJSON();
         if (failSave) {
           status = 503;
-          json = { error: "Database unavailable" };
+          json = { error: "Database unavailable", operator_message: true };
         } else {
           policies = [
             {
@@ -277,6 +293,9 @@ const path = require("node:path");
                   enabled: saved.spec.community_mitigations.enabled,
                   mode: saved.spec.community_mitigations.mode,
                   update_mode: saved.spec.community_mitigations.update_mode,
+                  ...(saved.spec.community_mitigations.selection
+                    ? { selection: saved.spec.community_mitigations.selection }
+                    : {}),
                   technologies:
                     saved.spec.community_mitigations.technologies || [],
                   rules: [],
@@ -349,6 +368,102 @@ const path = require("node:path");
       }
     }
     await open();
+    const saveAction = page.getByRole("button", {
+      name: "Save policy",
+      exact: true,
+    });
+    const saveImpact = form().locator("[data-save-applications]");
+    assert.equal(
+      await saveImpact.textContent(),
+      "Shared by 2 applications",
+      "the save action names the affected application count",
+    );
+    assert.equal(
+      await saveImpact.evaluate(
+        (el) =>
+          el.nextElementSibling ===
+          el.parentElement?.querySelector('button[type="submit"]'),
+      ),
+      true,
+      "the affected-application count sits beside the save button",
+    );
+    // Policy editing is a routed page, deep-linkable and reload-stable, with
+    // focus moved into the view instead of a modal.
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/1/edit",
+      "policy editor has its own address",
+    );
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "policy editor renders in the document flow, not a modal",
+    );
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Edit policy", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.title(),
+      "Edit policy · Aegis WAF",
+      "routed policy editor sets the page title",
+    );
+    const capacityCaption = await form()
+      .locator("[data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
+    );
+    assert.equal(
+      await page
+        .locator(".topbar strong")
+        .textContent()
+        .then((text) => text.trim()),
+      "Policy editor",
+      "header names the routed policy editor location",
+    );
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Policies", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "policy editor keeps the Policies group current in the sidebar",
+    );
+    assert.equal(
+      await page
+        .locator("nav.group-tabs")
+        .getByRole("link", { name: "Policies", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "policy editor marks the Policies tab current",
+    );
+    await page.waitForFunction(() => {
+      const active = document.activeElement;
+      return active?.tagName === "H1" && active.textContent === "Edit policy";
+    });
+    await page.reload();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/1/edit",
+      "reloading keeps the policy editor address",
+    );
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "solid",
+      "the routed heading takes the token focus ring, not the user-agent default",
+    );
     assert.equal(await form().locator(".policy-editor-nav button").count(), 6);
     assert.match(
       await form().locator(".policy-live-summary").innerText(),
@@ -806,10 +921,10 @@ const path = require("node:path");
       await section("Bot & flood protection");
       assert.equal(
         await page
-          .locator("dialog")
+          .locator("#view")
           .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
         true,
-        `dialog overflow at ${width}`,
+        `editor overflow at ${width}`,
       );
       assert.equal(
         await page.evaluate(
@@ -818,6 +933,23 @@ const path = require("node:path");
         true,
         `page overflow at ${width}`,
       );
+      assert.equal(
+        await form()
+          .locator("[data-rate-match]")
+          .first()
+          .evaluate((e) => getComputedStyle(e).textOverflow),
+        "ellipsis",
+        `endpoint selects ellipsize clipped values at ${width}`,
+      );
+      if (width <= 850) {
+        assert.equal(
+          await form()
+            .locator(".policy-editor-nav")
+            .evaluate((e) => getComputedStyle(e, "::after").position),
+          "sticky",
+          `stepper shows its scroll affordance at ${width}`,
+        );
+      }
       await page.screenshot({
         path: path.join(artifacts, `width-${width}.png`),
       });
@@ -830,10 +962,10 @@ const path = require("node:path");
     await section("Policy basics");
     assert.equal(
       await page
-        .locator("dialog")
+        .locator("#view")
         .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
       true,
-      "zoomed dialog overflow",
+      "zoomed editor overflow",
     );
     await page.screenshot({ path: path.join(artifacts, "dark-zoom-200.png") });
     await page.evaluate(() => {
@@ -841,13 +973,55 @@ const path = require("node:path");
       document.documentElement.style.zoom = "1";
     });
     await form().getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.dataset.action === "edit-policy",
+      null,
+      { timeout: 5000 },
+    );
+    // A background poll repaints the same list. Mark the current row action,
+    // let the poll repaint, and wait until the marked node is replaced.
+    await page.evaluate(() => {
+      const row = document.querySelector('#view [data-action="edit-policy"]');
+      if (row) row.dataset.repaint = "before";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#view [data-action="edit-policy"]')?.dataset
+          .repaint !== "before",
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(200);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.dataset.action),
+      "edit-policy",
+      "a background list repaint must not drop the restored row-action focus",
+    );
     await page
       .getByRole("button", { name: "Create policy", exact: true })
       .click();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/new",
+      "creating a policy has its own address",
+    );
     await page
-      .getByRole("dialog")
+      .locator("#view")
       .getByRole("heading", { name: "Create policy", exact: true })
       .waitFor();
+    await page.reload();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/new",
+      "reloading keeps the create policy address",
+    );
     assert.equal(await form().locator("[name=mode]").inputValue(), "observe");
     await expand("Client risk scoring");
     assert.equal(
@@ -886,12 +1060,32 @@ const path = require("node:path");
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
     const officialRule = form().locator('[data-community-rule][value="101"]');
     const customRule = form().locator('[data-community-rule][value="102"]');
+    const containmentRule = form().locator('[data-community-rule][value="103"]');
+    const retiredRule = form().locator('[data-community-rule][value="104"]');
+    const selectionField = form().locator("[name=community_selection]");
+    // A following policy defaults to the curated Recommended set: the
+    // recommended official rule is checked and the other official rule is not.
+    assert.equal(await selectionField.inputValue(), "recommended");
     assert.equal(await officialRule.isChecked(), true);
     assert.equal(await officialRule.isDisabled(), true);
+    assert.equal(await containmentRule.isChecked(), false);
+    assert.equal(await containmentRule.isDisabled(), true);
+    // A retired rule is never selected or editable while following.
+    assert.equal(await retiredRule.isChecked(), false);
+    assert.equal(await retiredRule.isDisabled(), true);
     assert.equal(await customRule.isChecked(), false);
     assert.equal(await customRule.isDisabled(), false);
+    await selectionField.selectOption("all");
+    assert.equal(await containmentRule.isChecked(), true);
+    assert.equal(await retiredRule.isChecked(), false);
+    assert.equal(await retiredRule.isDisabled(), true);
+    await selectionField.selectOption("recommended");
+    assert.equal(await containmentRule.isChecked(), false);
+    assert.equal(await officialRule.isChecked(), true);
     await form().getByLabel("Follow official feed automatically", { exact: true }).uncheck();
     assert.equal(await officialRule.isDisabled(), false);
+    assert.equal(await retiredRule.isDisabled(), false);
+    assert.equal(await retiredRule.isChecked(), false);
     await officialRule.uncheck();
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
     // Technology selection drives technology-scoped guards; duplicates collapse.
@@ -956,6 +1150,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Save policy", exact: true })
       .click();
     await form().waitFor({ state: "detached" });
+    await page.waitForFunction(() => location.hash === "#policies");
     assert.equal(saved.spec.managed_signatures.stream_window_bytes, 16384);
     assert.deepEqual(saved.spec.managed_signatures.allowed_content_types, [
       "application/x-ndjson",
@@ -964,6 +1159,7 @@ const path = require("node:path");
     assert.equal(saved.spec.mode, "observe");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
+    assert.equal(saved.spec.community_mitigations.selection, "recommended");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
     assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
@@ -1041,6 +1237,194 @@ const path = require("node:path");
       Object.hasOwn(saved.spec.managed_signatures, "detection_pack"),
       false,
     );
+    // Observe-first save: adding a scoped exception on a Block policy asks
+    // before enforcing it, and a cancelled choice leaves the policy untouched.
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    await open();
+    await section("Application assignments");
+    assert.match(
+      await form().locator("[data-save-applications]").textContent(),
+      /^Affects 0 applications$/,
+      "a new policy with no assignments shows zero affected applications",
+    );
+    await form()
+      .getByRole("button", { name: "Add application", exact: true })
+      .click();
+    const firstName = await form()
+      .locator("[data-policy-assignment]")
+      .first()
+      .locator("[data-assignment-site]")
+      .inputValue();
+    const impactLabel = await form()
+      .locator("[data-save-applications]")
+      .textContent();
+    const affectedCount = Number(impactLabel.match(/(\d+)/)[1]);
+    assert.equal(affectedCount, 1);
+    const affectedApplications = `${affectedCount} application${affectedCount === 1 ? "" : "s"}`;
+    await form()
+      .getByRole("button", { name: "Add application", exact: true })
+      .click();
+    const duplicateAssignment = form()
+      .locator("[data-policy-assignment]")
+      .last();
+    await duplicateAssignment
+      .getByLabel("Assignment application", { exact: true })
+      .selectOption(firstName);
+    assert.equal(
+      await form().locator("[data-save-applications]").textContent(),
+      impactLabel,
+      "the count names distinct applications, not assignment rows",
+    );
+    await duplicateAssignment
+      .getByRole("button", { name: "Remove assignment", exact: true })
+      .click();
+    await section("Policy basics");
+    await form()
+      .getByRole("radiogroup", { name: "Policy mode", exact: true })
+      .getByRole("radio", { name: /^Block/ })
+      .click();
+    await section("Signature protection");
+    await form()
+      .locator("[name=signature_mode]")
+      .selectOption("block", { force: true });
+    await expand("Signature exceptions");
+    await form()
+      .getByRole("button", { name: "Add scoped exception", exact: true })
+      .click();
+    const observeRow = form().locator(".policy-exception-row").last();
+    await observeRow
+      .getByLabel("Signature rule IDs", { exact: true })
+      .fill("942100");
+    await observeRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/observe-check");
+    const savedBeforeChoice = JSON.stringify(saved);
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const observeDialog = page.getByRole("dialog", {
+      name: "Save with Observe first?",
+    });
+    await observeDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    assert.match(
+      await observeDialog.innerText(),
+      new RegExp(`shared by ${affectedApplications}`),
+      "the choice names the affected applications",
+    );
+    assert.deepEqual(
+      await observeDialog
+        .getByRole("button")
+        .evaluateAll((buttons) =>
+          buttons.map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
+        ),
+      ["Close dialog", "Cancel", "Save in Block mode", "Save in Observe mode"],
+    );
+    assert.equal(
+      await page.locator("dialog.confirm-dialog[open]").count(),
+      1,
+      "the choice is a styled in-system dialog",
+    );
+    assert.equal(await form().count(), 1, "the editor stays open behind the choice");
+    await page.keyboard.press("Escape");
+    await observeDialog.waitFor({ state: "detached" });
+    await page.waitForFunction(
+      () => document.activeElement?.textContent === "Save policy",
+    );
+    assert.equal(
+      JSON.stringify(saved),
+      savedBeforeChoice,
+      "cancelling the choice saves nothing",
+    );
+    assert.equal(await form().count(), 1);
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await observeDialog
+      .getByRole("button", { name: "Save in Observe mode", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.mode,
+      "observe",
+      "Observe-first saves the policy in Observe mode",
+    );
+    assert.deepEqual(saved.spec.managed_signatures.scoped_exclusions.at(-1), {
+      rule_ids: [942100],
+      path_prefix: "/observe-check",
+    });
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    assert.match(
+      await page.locator("tbody tr").first().innerText(),
+      /Observe/,
+      "the policy list reflects the Observe-first save",
+    );
+    // Restoring a version opens a styled, labelled dialog; Escape returns
+    // focus to the Restore control and only the confirmation rolls back.
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.locator('[data-action="policy-history"]').first().click();
+    await page
+      .locator("#editor[open]")
+      .getByRole("heading", { name: /history/ })
+      .waitFor();
+    const restoreButton = page.locator(
+      '[data-action="rollback-policy"][data-version="3"]',
+    );
+    await restoreButton.click();
+    const restoreDialog = page.getByRole("dialog", {
+      name: "Restore version 3",
+    });
+    await restoreDialog
+      .getByRole("heading", { name: "Restore version 3" })
+      .waitFor();
+    assert.deepEqual(
+      await restoreDialog.evaluate((dialog) => {
+        const heading = dialog.querySelector("h2");
+        const body = dialog.querySelector(".confirm-body");
+        return {
+          styled: dialog.classList.contains("confirm-dialog") && dialog.open,
+          labelled: dialog.getAttribute("aria-labelledby") === heading?.id,
+          described: dialog.getAttribute("aria-describedby") === body?.id,
+          rounded: getComputedStyle(dialog).borderRadius !== "0px",
+          parentHidden: document
+            .querySelector("#editor")
+            .classList.contains("dialog-behind"),
+        };
+      }),
+      {
+        styled: true,
+        labelled: true,
+        described: true,
+        rounded: true,
+        parentHidden: true,
+      },
+      "the restore dialog is styled, described and hides the dialog behind it",
+    );
+    assert.match(
+      await restoreDialog.innerText(),
+      new RegExp(`Shared by ${affectedApplications}\\.`),
+    );
+    await page.keyboard.press("Escape");
+    await restoreDialog.waitFor({ state: "detached" });
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.dataset?.version === "3" &&
+        !document.querySelector("#editor").classList.contains("dialog-behind"),
+    );
+    assert.equal(rollbacks.length, 0, "dismissing Restore does not roll back");
+    await restoreButton.click();
+    await restoreDialog
+      .getByRole("button", { name: "Restore version", exact: true })
+      .click();
+    await page
+      .locator("#message")
+      .getByText(/Policy version restored/)
+      .waitFor();
+    assert.equal(rollbacks.length, 1);
+    assert.deepEqual(rollbacks[0], { revision: 4, target_revision: 3 });
     assert.deepEqual(errors, []);
     console.log(
       "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults; detection pack",

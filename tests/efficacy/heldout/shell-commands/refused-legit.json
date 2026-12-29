@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-tool-comparison",
+      "reason": "`dig | host | nslookup comparison` is read as a piped shell command by 932235 and 932380 (#161)."
+    },
+    {
+      "id": "ben-json-getent-manpage",
+      "reason": "`getent(1)` in a JSON note is read as SQL by 942100 (#161)."
+    }
+  ]
+}

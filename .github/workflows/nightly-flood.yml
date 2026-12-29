@@ -1,0 +1,55 @@
+name: Nightly flood test
+# Runs the short flood test (tests/flood-test.py --short) on main every night
+# and on demand. It is not a required check: a failed run is red and keeps its
+# reports and logs, but it blocks no merge and no image publication.
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-flood
+  cancel-in-progress: false
+jobs:
+  flood-suite:
+    name: Short flood suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      FLOOD_ARTIFACT_DIR: /tmp/aegis-flood-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the application image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          pull: true
+          platforms: linux/amd64
+          tags: aegis-waf:flood-test
+          labels: |
+            org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run the short flood suite
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLOOD_ARTIFACT_DIR"
+          python3 tests/flood-test.py --short --no-build --image aegis-waf:flood-test --out "$FLOOD_ARTIFACT_DIR" 2>&1 | tee "$FLOOD_ARTIFACT_DIR/run.log"
+      - name: Keep the flood reports for seven days
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-flood-report
+          path: /tmp/aegis-flood-test
+          retention-days: 7
+          if-no-files-found: warn

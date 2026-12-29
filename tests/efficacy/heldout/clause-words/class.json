@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#392 ordinary words behind a semicolon or ampersand that 932235 reads as commands, not pack rules"
+}

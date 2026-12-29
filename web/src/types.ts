@@ -40,6 +40,7 @@ export type Certificate = {
   pending_dns_cleanup?: boolean;
   renew_before_days?: number | null;
   renewal_due_at?: string | null;
+  renewal_source?: "ca" | "default" | "manual" | null;
   id: number;
   name: string;
   origin: string;
@@ -104,6 +105,7 @@ export type Access = {
   policy_revision?: number;
   signals?: string[];
   protection_exemptions?: string[];
+  observed?: boolean;
   rule_results: { rule_id: number; action: string; result: string }[];
 };
 export type State = {

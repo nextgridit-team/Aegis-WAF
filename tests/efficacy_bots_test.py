@@ -48,6 +48,12 @@ class ScenarioModelTest(unittest.TestCase):
         self.assertEqual(scenarios["credential-stuffing-loop"]["client"], "helper")
         self.assertEqual(scenarios["spoofed-crawler"]["host"], efficacy_lib.API_SITE_HOST)
 
+    def test_scenario_warmup_teaches_the_asset_profile(self):
+        scenarios = {s["id"]: s for s in efficacy_lib.bot_scenarios()}
+        self.assertEqual(scenarios["scripted-scraper"]["warmup"],
+                         [{"method": "GET", "path": "/static/site.css"}])
+        self.assertEqual(scenarios["spoofed-crawler"]["warmup"], [])
+
     def test_loader_refuses_malformed_scenarios(self):
         cases = {
             "id-mismatch": {"id": "other", "requests": [{"method": "GET", "path": "/"}], "expect": {"statuses": [200]}},
@@ -55,6 +61,9 @@ class ScenarioModelTest(unittest.TestCase):
             "unknown-expect": {"id": "unknown-expect", "requests": [{"method": "GET", "path": "/"}], "expect": {"signals": ["bot_asset_ratio"], "extra": 1}},
             "no-outcome": {"id": "no-outcome", "requests": [{"method": "GET", "path": "/"}], "expect": {}},
             "bad-path": {"id": "bad-path", "requests": [{"method": "GET", "path": "no-slash"}], "expect": {"statuses": [200]}},
+            "bad-warmup-method": {"id": "bad-warmup-method", "requests": [{"method": "GET", "path": "/"}], "warmup": [{"method": "FETCH", "path": "/site.css"}], "expect": {"statuses": [200]}},
+            "bad-warmup-path": {"id": "bad-warmup-path", "requests": [{"method": "GET", "path": "/"}], "warmup": [{"method": "GET", "path": "site.css"}], "expect": {"statuses": [200]}},
+            "bad-warmup-shape": {"id": "bad-warmup-shape", "requests": [{"method": "GET", "path": "/"}], "warmup": {"method": "GET", "path": "/site.css"}, "expect": {"statuses": [200]}},
         }
         for name, data in cases.items():
             with tempfile.TemporaryDirectory() as temp:

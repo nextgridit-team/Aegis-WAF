@@ -14,7 +14,8 @@ import (
 //
 //   - session_behaviour scores per-session request cadence, navigation order
 //     (a state-changing request before any page read, a form posted to a path
-//     the session never loaded) and the asset-to-page ratio;
+//     the session never loaded) and the asset-to-page ratio, the last only
+//     where the application has served static assets to unflagged traffic;
 //   - endpoint_sequences scores the application's learned endpoint
 //     transitions: an improbable transition from a well-established endpoint,
 //     an enumeration walk and a credential-stuffing loop;
@@ -47,13 +48,16 @@ func normalizeBotIntelligence(in *botIntelligenceSettings) (*botIntelligenceSett
 		return nil, nil
 	}
 	out := *in
-	for _, field := range []*string{&out.SessionBehaviour, &out.EndpointSequences, &out.Reputation} {
-		switch *field {
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{{"session_behaviour", &out.SessionBehaviour}, {"endpoint_sequences", &out.EndpointSequences}, {"reputation", &out.Reputation}} {
+		switch *field.value {
 		case "":
-			*field = "off"
+			*field.value = "off"
 		case "off", "signal":
 		default:
-			return nil, invalid("bot_intelligence modes must be off or signal")
+			return nil, refused("bot_intelligence modes must be off or signal", refusalProblem{Code: codeInvalidValue, Field: "spec.bot_intelligence." + field.name, Received: *field.value, Allowed: []string{"off", "signal"}, Hint: "set the mode to off or signal"})
 		}
 	}
 	return &out, nil
@@ -138,14 +142,17 @@ type botIntelCall struct {
 	modes   botIntelModes
 	req     botIntelRequest
 	crawler botCrawlerClaim
-	// teach allows the request to shape the learned endpoint model: true only
-	// for an allowed, unflagged request, the field learning poisoning bar.
+	// teach allows the request to shape the application's learned state (the
+	// static asset profile and the endpoint model): true only for an allowed,
+	// unflagged request that produced no stage 2 signal, the field learning
+	// poisoning bar.
 	teach bool
 }
 
 // botIntelligence is the replica's bounded behavioural state. One mutex
 // guards every store: the per-application session table holds the session
-// state, the learned transitions and the reputation records.
+// state, the learned asset profile, the learned transitions and the
+// reputation records.
 type botIntelligence struct {
 	mu    sync.Mutex
 	sites map[int64]*botIntelSite
@@ -178,7 +185,7 @@ func (a *App) botIntelKey(site int64, fingerprint string, ip netip.Addr, reliabl
 	case fingerprint != "":
 		identity = "fp:" + fingerprint
 	case reliable && ip.IsValid():
-		identity = "ip:" + ip.String()
+		identity = "ip:" + clientLimitKey(ip)
 	default:
 		return "", false
 	}
@@ -222,7 +229,7 @@ func (b *botIntelligence) observe(call botIntelCall) []string {
 	site.expire(now)
 	var out []string
 	if call.modes.session {
-		out = append(out, session.behaviourSignals(call.req, now)...)
+		out = append(out, site.behaviourSignals(session, call.req, now)...)
 	}
 	var sequence []string
 	if call.modes.sequences {
@@ -232,8 +239,14 @@ func (b *botIntelligence) observe(call botIntelCall) []string {
 	if call.modes.reputation {
 		out = append(out, site.reputationSignals(call, len(out)-len(sequence), len(sequence), now)...)
 	}
-	if call.modes.sequences && call.teach && len(sequence) == 0 {
-		site.learn(session, call.req)
+	// A request that produced a stage 2 signal does not teach either model:
+	// the poisoning bar covers the stage 1 bot score and rule hits, and the
+	// signals recorded here are the same reason not to trust its shape.
+	if call.teach && len(out) == 0 {
+		site.learnAssetProfile(call.req)
+		if call.modes.sequences {
+			site.learn(session, call.req)
+		}
 	}
 	session.record(call.req, now)
 	return out

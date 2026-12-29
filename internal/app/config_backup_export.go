@@ -193,7 +193,7 @@ func exportSignatureSets(ctx context.Context, tx pgx.Tx) ([]exportSignatureSet, 
 }
 
 func exportSites(ctx context.Context, tx pgx.Tx, certNames map[int64]string) ([]exportSite, error) {
-	rows, e := tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,p.settings,h.settings,t.settings,d.declarations,coalesce((SELECT (aa.settings->>'enabled')::bool FROM application_access aa WHERE aa.site_id=s.id),false) FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id LEFT JOIN traffic_settings t ON t.site_id=s.id LEFT JOIN application_declarations d ON d.site_id=s.id ORDER BY s.id")
+	rows, e := tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,p.settings,h.settings,t.settings,d.declarations,coalesce((SELECT (aa.settings->>'enabled')::bool FROM application_access aa WHERE aa.site_id=s.id),false) FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id LEFT JOIN traffic_settings t ON t.site_id=s.id LEFT JOIN application_declarations d ON d.site_id=s.id ORDER BY s.id")
 	if e != nil {
 		return nil, e
 	}
@@ -203,7 +203,7 @@ func exportSites(ctx context.Context, tx pgx.Tx, certNames map[int64]string) ([]
 		var item exportSite
 		var id, certID *int64
 		var upstreamTLS []byte
-		if e = rows.Scan(&id, &item.Name, &item.Hostnames, &item.Upstream, &certID, &item.RedirectHTTPS, &item.PreserveHost, &item.Enabled, &item.TrafficProfile, &item.StreamWindow, &upstreamTLS, &item.BlockTitle, &item.BlockContact, &item.BlockReference, &item.Protection, &item.Headers, &item.Traffic, &item.Declarations, &item.AccessRequired); e != nil {
+		if e = rows.Scan(&id, &item.Name, &item.Hostnames, &item.Technologies, &item.Upstream, &certID, &item.RedirectHTTPS, &item.PreserveHost, &item.Enabled, &item.TrafficProfile, &item.StreamWindow, &upstreamTLS, &item.BlockTitle, &item.BlockContact, &item.BlockReference, &item.Protection, &item.Headers, &item.Traffic, &item.Declarations, &item.AccessRequired); e != nil {
 			return nil, e
 		}
 		if len(upstreamTLS) > 0 {
@@ -346,7 +346,7 @@ func exportRuleFeeds(ctx context.Context, tx pgx.Tx, siteNames map[int64]string)
 }
 
 func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportAlertRule, error) {
-	rows, e := tx.Query(ctx, "SELECT r.spec->>'name',(r.spec->>'enabled')::bool,r.spec->>'kind',coalesce((r.spec->>'site_id')::bigint,0),coalesce((r.spec->>'threshold')::int,0),coalesce((r.spec->>'critical_threshold')::int,0),coalesce((r.spec->>'window_minutes')::int,0),coalesce((r.spec->>'cooldown_minutes')::int,0),coalesce(array_agg(c.name ORDER BY c.name) FILTER(WHERE c.id IS NOT NULL),'{}') FROM alert_rules r LEFT JOIN notification_channels c ON c.id=ANY(r.channel_ids) GROUP BY r.id,r.spec ORDER BY r.id")
+	rows, e := tx.Query(ctx, "SELECT r.spec->>'name',(r.spec->>'enabled')::bool,r.spec->>'kind',coalesce((r.spec->>'site_id')::bigint,0),coalesce((r.spec->>'threshold')::int,0),coalesce((r.spec->>'critical_threshold')::int,0),coalesce((r.spec->>'window_minutes')::int,0),coalesce((r.spec->>'cooldown_minutes')::int,0),coalesce((r.spec->>'follows_renewal')::bool,false),coalesce(array_agg(c.name ORDER BY c.name) FILTER(WHERE c.id IS NOT NULL),'{}') FROM alert_rules r LEFT JOIN notification_channels c ON c.id=ANY(r.channel_ids) GROUP BY r.id,r.spec ORDER BY r.id")
 	if e != nil {
 		return nil, e
 	}
@@ -355,7 +355,7 @@ func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string
 	for rows.Next() {
 		var item exportAlertRule
 		var site int64
-		if e = rows.Scan(&item.Name, &item.Enabled, &item.Kind, &site, &item.Threshold, &item.CriticalThreshold, &item.WindowMinutes, &item.CooldownMinutes, &item.Channels); e != nil {
+		if e = rows.Scan(&item.Name, &item.Enabled, &item.Kind, &site, &item.Threshold, &item.CriticalThreshold, &item.WindowMinutes, &item.CooldownMinutes, &item.FollowsRenewal, &item.Channels); e != nil {
 			return nil, e
 		}
 		if site != 0 {

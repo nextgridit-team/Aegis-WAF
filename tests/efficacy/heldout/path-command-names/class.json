@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#701 URL paths ending in a command name on stored v4.30.0 sets, not pack rules"
+}

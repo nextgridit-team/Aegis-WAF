@@ -373,8 +373,19 @@ func TestProtectionCreationCapacityRollback(t *testing.T) {
 	if e := f.a.db.QueryRow(context.Background(), "SELECT policy_id FROM built_in_policies WHERE key=$1", baselinePolicyKey).Scan(&baselineID); e != nil {
 		t.Fatal(e)
 	}
+	var baselineRaw []byte
+	if e := f.a.db.QueryRow(context.Background(), "SELECT spec FROM policies WHERE id=$1", baselineID).Scan(&baselineRaw); e != nil {
+		t.Fatal(e)
+	}
+	var baselineSpec policySpec
+	if e := json.Unmarshal(baselineRaw, &baselineSpec); e != nil {
+		t.Fatal(e)
+	}
+	// 1000 assigned rule instances is the ceiling; each assignment of the
+	// baseline consumes its rule count, so size the loop from that count.
+	attempts := 1000/max(1, policyRuleCount(baselineSpec)) + 10
 	failed := false
-	for n := 0; n < 20 && !failed; n++ {
+	for n := 0; n < attempts && !failed; n++ {
 		before := countRows(t, f.a, "sites")
 		type capacitySite struct {
 			InitialPolicyID int64    `json:"initial_policy_id"`
@@ -490,7 +501,7 @@ func protectionPolicySnapshot(t *testing.T, a *App, site int64) string {
 	return b.String()
 }
 
-func protectionFixCall(t *testing.T, api testAPI, site int64, action string, want int) {
+func protectionFixCall(t *testing.T, api testAPI, site int64, action string, want int) []byte {
 	t.Helper()
 	var policies []struct {
 		ID       int64 `json:"id"`
@@ -504,7 +515,7 @@ func protectionFixCall(t *testing.T, api testAPI, site int64, action string, wan
 		revisions = append(revisions, map[string]int64{"id": p.ID, "revision": p.Revision})
 	}
 	body := map[string]any{"action": action, "revisions": revisions}
-	api.call("POST", fmt.Sprintf("/api/sites/%d/protection/fix", site), body, want)
+	return api.call("POST", fmt.Sprintf("/api/sites/%d/protection/fix", site), body, want)
 }
 
 func TestProtectionFixActions(t *testing.T) {

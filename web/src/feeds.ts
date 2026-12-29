@@ -1,4 +1,7 @@
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 type Source = {
   id: number;
   name: string;
@@ -16,6 +19,8 @@ type Source = {
 type Candidate = {
   catalog_id?: number;
   revision?: number;
+  retired?: boolean;
+  replaced_by?: string;
   metadata?: {
     pack: string;
     cves: string[];
@@ -43,7 +48,6 @@ type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   sites: () => { id: number; name: string }[];
   esc: (v: unknown) => string;
-  heading: (title: string, text: string, buttons?: string) => string;
   table: (headers: string[], rows: string[][], label: string) => string;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
@@ -52,7 +56,12 @@ type Context = {
   notice: (message: string, error?: boolean) => void;
 };
 const community =
+  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json";
+// v1.0 installations read the published schema-3/4 channel; both official
+// addresses are release-signed and verified by the server.
+const communityV1 =
   "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
+const isOfficial = (url: string) => url === community || url === communityV1;
 export function makeFeedsUI(c: Context) {
   const { api, esc } = c;
   let sources: Source[] = [];
@@ -60,57 +69,74 @@ export function makeFeedsUI(c: Context) {
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   const date = (value: string | null) =>
     value ? new Date(value).toLocaleString() : "Not yet";
-  // Only the official release URL is signature-verified by the client;
-  // every other catalogue is surfaced as an explicitly untrusted source.
+  // Only the two official release channels are signature-verified by the
+  // client; every other catalogue is surfaced as an explicitly untrusted
+  // source.
   const trustBadge = (s: Source) =>
-    s.url === community
+    isOfficial(s.url)
       ? `<span class="badge ${s.error || !s.last_success ? "warning" : "success"}">${s.error ? "Official · sync needs attention" : s.last_success ? "Official · signature-verified" : "Official · not yet synced"}</span>`
       : '<span class="badge warning">Custom · untrusted source</span>';
   async function render() {
-    sources = await api<Source[]>("/rule-feeds");
+    const result = await loadArray("Rule sources", () =>
+      api<Source[]>("/rule-feeds"),
+    );
+    sources = result.ok ? result.value : [];
+    const sourcesMarkup = result.ok
+      ? drawSection(
+          "Rule sources",
+          sources,
+          () =>
+            `${
+              (sources.length
+                ? c.table(
+                    ["Source", "Scope", "Sync status", "Rules", ""],
+                    sources.map((s) => [
+                      `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
+                      esc(
+                        !s.site_id
+                          ? "Workspace catalogue"
+                          : c.sites().find((site) => site.id === s.site_id)
+                              ?.name || s.site_id,
+                      ),
+                      `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
+                      `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
+                      `<div class="row-actions">${button("sync-feed", "Sync now", s.id)}${button("review-feed", "Review", s.id)}${button("remove-feed", "Remove", s.id)}</div>`,
+                    ]),
+                    "Rule sources",
+                  )
+                : '<section class="empty-state"><h2>No rule sources yet</h2><p>Add a public HTTPS manifest to share independently versioned rules across policies.</p></section>') +
+              (sources.some((s) => s.error)
+                ? `<div class="notice error" role="alert"><span><strong>Rule feed problems.</strong> Feeds marked as needing attention keep retrying every 12 hours and protection stays on the last synced rules. <a href="#alerts">Create a feed-stale alert rule</a> to be notified instead of checking here.</span></div>`
+                : "")
+            }`,
+          "section",
+        )
+      : sectionFailure(result.kind, "Rule sources", "section");
     return (
-      c.heading(
-        "Rules",
-        "Subscribe to simple JSON signatures. Check for updates every 12 hours, or sync whenever you need.",
-        button("add-feed", "Add source"),
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Subscribe to simple JSON signatures. Check for updates every 12 hours, or sync whenever you need.",
+        primary:
+          '<button type="button" class="primary" data-action="add-feed">Add source</button>',
+      }) +
       ruleTabs(true) +
       `<div class="info-panel"><h3>Automatic and pinned protection</h3><p>Sync updates the shared catalogue. Policies following the official feed automatically adopt its new and revised rules; pinned selections need review in Policies. Legacy application feeds import disabled drafts. Disabled and Observe policy settings are preserved. Official releases are signature-verified by Aegis; custom sources are marked untrusted and never inherit official trust.</p></div>` +
-      (sources.length
-        ? c.table(
-            ["Source", "Scope", "Sync status", "Rules", ""],
-            sources.map((s) => [
-              `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
-              esc(
-                !s.site_id
-                  ? "Workspace catalogue"
-                  : c.sites().find((site) => site.id === s.site_id)?.name ||
-                      s.site_id,
-              ),
-              `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
-              `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
-              `<div class="row-actions">${button("sync-feed", "Sync now", s.id)}${button("review-feed", "Review", s.id)}${button("remove-feed", "Remove", s.id)}</div>`,
-            ]),
-            "Rule sources",
-          )
-        : '<section class="empty-state"><h2>No rule sources yet</h2><p>Add a public HTTPS manifest to share independently versioned rules across policies.</p></section>') +
-      (sources.some((s) => s.error)
-        ? `<div class="notice error" role="alert"><span><strong>Rule feed problems.</strong> Feeds marked as needing attention keep retrying every 12 hours and protection stays on the last synced rules. <a href="#alerts">Create a feed-stale alert rule</a> to be notified instead of checking here.</span></div>`
-        : "") +
+      sourcesMarkup +
       `<section class="section"><h2>Aegis community mitigation feed</h2><p class="muted">Independent CVE-labelled rules with checksums, revisions, regression cases and explicit partial-mitigation limits. Select only rules compatible with each application.</p>${button("community-feed", "Use Aegis community feed")}<p><a href="${community}" target="_blank" rel="noreferrer">View release metadata</a></p></section>`
     );
   }
   function add(communityFeed = false) {
     c.openEditor(
       "Add rule source",
-      `<form id="feed-form"><label class="field">Name<input name="name" maxlength="120" required value="${communityFeed ? "Aegis community mitigations" : ""}" placeholder="My rule source"></label><label class="field">Feed URL<input name="url" type="url" required maxlength="2048" value="${communityFeed ? community : ""}" placeholder="https://example.com/aegis-rules.json"></label><label class="field" for="feed-site">Application</label><select id="feed-site" name="site_id"><option value="0" selected>Workspace catalogue · all policies (release v3 / legacy v2)</option>${c
+      `<form id="feed-form"><label class="field">Name<input name="name" maxlength="120" required value="${communityFeed ? "Aegis community mitigations" : ""}" placeholder="My rule source"></label><label class="field">Feed URL<input name="url" type="url" required maxlength="2048" value="${communityFeed ? community : ""}" placeholder="https://example.com/aegis-rules.json"></label><label class="field" for="feed-site">Application</label><select id="feed-site" name="site_id"><option value="0" selected>Workspace catalogue · all policies (release v3-v5 / legacy v2)</option>${c
         .sites()
         .map(
           (s) => `<option value="${s.id}" >${esc(s.name)} · legacy v1</option>`,
         )
         .join(
           "",
-        )}</select><p class="muted">Public HTTPS only. Workspace catalogues use a small version 3 release descriptor and one verified package of individual rule files. Legacy version 2 manifests remain supported. Application-bound sources retain legacy version 1 JSON imports. ModSecurity and vendor formats need conversion. Sync is coordinated across replicas and checks every 12 hours. The first check runs within 30 seconds, or use Sync now. Only the official community release is signature-verified; any other URL is marked as an untrusted source.</p><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Add source">Add source</button></div></form>`,
+        )}</select><p class="muted">Public HTTPS only. Workspace catalogues use a small release descriptor (schema 3, 4 or 5) and one verified package of individual rule files. Legacy version 2 manifests remain supported. Application-bound sources retain legacy version 1 JSON imports. ModSecurity and vendor formats need conversion. Sync is coordinated across replicas and checks every 12 hours. The first check runs within 30 seconds, or use Sync now. Only the official community release is signature-verified; any other URL is marked as an untrusted source.</p><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Add source">Add source</button></div></form>`,
     );
     c.formHandler("feed-form", async (f) => {
       await api("/rule-feeds", "POST", {
@@ -135,13 +161,13 @@ export function makeFeedsUI(c: Context) {
     }
     c.openEditor(
       source.name,
-      `<p class="muted">New and changed candidates can be imported as drafts. Existing local rules remain unchanged, including rules that were imported previously. Disable older rules yourself after reviewing a replacement.</p>${items.length ? items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>${esc(item.entry_id)} · ${!item.available ? "Removed from source" : item.pending ? "Pending import" : "Imported"}${item.rule_id ? ` · local rule #${item.rule_id}` : ""}</small><details class="advanced"><summary>View rule JSON</summary><pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") : "<p>No candidates available. Sync the source first.</p>"}<div class="form-actions">${button("cancel", "Close")}${items.some((item) => item.available && item.pending) ? button("import-feed", "Import pending as drafts", id) : ""}</div>`,
+      `<p class="muted">New and changed candidates can be imported as drafts. Existing local rules remain unchanged, including rules that were imported previously. Disable older rules yourself after reviewing a replacement.</p>${items.length ? items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>${esc(item.entry_id)} · ${!item.available ? "Removed from source" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : item.pending ? "Pending import" : "Imported"}${item.rule_id ? ` · local rule #${item.rule_id}` : ""}</small><details class="advanced"><summary>View rule JSON</summary><pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") : "<p>No candidates available. Sync the source first.</p>"}<div class="form-actions">${button("cancel", "Close")}${items.some((item) => item.available && item.pending) ? button("import-feed", "Import pending as drafts", id) : ""}</div>`,
     );
   }
   function catalogueReview(source: Source, items: Candidate[]) {
     c.openEditor(
       source.name,
-      `<p class="muted">This page manages subscriptions and shows downloaded rules. Enable mitigations and choose individual rules in the policy editor.</p><p>Configure selections under Policies → Edit → Community mitigations.</p>${items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>r${item.revision} · ${item.available ? "Available" : "Removed from feed"} · ${esc((item.metadata?.cves || []).join(", "))}</small><p>${esc(item.metadata?.description)}</p><p><strong>Compatibility:</strong> ${esc(item.metadata?.false_positive_risk)}</p><small>${(item.policies || []).map((p) => `${esc(p.name)}: pinned r${p.revision}${p.update_available ? " · Update available" : ""}`).join(" · ")}</small><details class="advanced"><summary>Coverage, advisories and rule definition</summary><p><strong>Affected versions:</strong> ${esc(item.metadata?.affected_versions)}</p><p>${esc(item.metadata?.coverage)}</p><p>${esc(item.metadata?.limitations)}</p>${(item.metadata?.references || []).map((url) => `<p><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></p>`).join("")}<pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") || "<p>No candidates available.</p>"}<div class="form-actions">${button("cancel", "Close")}</div>`,
+      `<p class="muted">This page manages subscriptions and shows downloaded rules. Enable mitigations and choose individual rules in the policy editor.</p><p>Configure selections under Policies → Edit → Community mitigations.</p>${items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>r${item.revision} · ${!item.available ? "Removed from feed" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : "Available"} · ${esc((item.metadata?.cves || []).join(", "))}</small><p>${esc(item.metadata?.description)}</p><p><strong>Compatibility:</strong> ${esc(item.metadata?.false_positive_risk)}</p><small>${(item.policies || []).map((p) => `${esc(p.name)}: pinned r${p.revision}${p.update_available ? " · Update available" : ""}`).join(" · ")}</small><details class="advanced"><summary>Coverage, advisories and rule definition</summary><p><strong>Affected versions:</strong> ${esc(item.metadata?.affected_versions)}</p><p>${esc(item.metadata?.coverage)}</p><p>${esc(item.metadata?.limitations)}</p>${(item.metadata?.references || []).map((url) => `<p><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></p>`).join("")}<pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") || "<p>No candidates available.</p>"}<div class="form-actions">${button("cancel", "Close")}</div>`,
     );
   }
   async function handle(action: string | undefined, id: number) {
@@ -150,9 +176,11 @@ export function makeFeedsUI(c: Context) {
         add();
         return true;
       case "community-feed": {
-        const existing = sources.find(
-          (source) => !source.site_id && source.url === community,
-        );
+        const existing =
+          sources.find(
+            (source) => !source.site_id && source.url === community,
+          ) ||
+          sources.find((source) => !source.site_id && isOfficial(source.url));
         if (existing) {
           if (!existing.candidates) {
             await api(`/rule-feeds/${existing.id}/sync`, "POST", {});
@@ -187,12 +215,15 @@ export function makeFeedsUI(c: Context) {
         );
         return true;
       }
-      case "remove-feed":
-        if (
-          confirm(
-            "Remove this source? Published policy snapshots and previously imported rules will be kept.",
-          )
-        ) {
+      case "remove-feed": {
+        const source = sources.find((s) => s.id === id);
+        if (!source) return true;
+        const confirmed = await confirmDialog({
+          title: "Remove rule source",
+          body: `<p>Remove <strong>${esc(source.name)}</strong>? Published policy snapshots and previously imported rules are kept.</p>`,
+          action: "Remove source",
+        });
+        if (confirmed) {
           await api(`/rule-feeds/${id}`, "DELETE");
           await c.refresh();
           c.notice(
@@ -200,6 +231,7 @@ export function makeFeedsUI(c: Context) {
           );
         }
         return true;
+      }
       default:
         return false;
     }

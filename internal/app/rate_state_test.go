@@ -25,6 +25,21 @@ func sharedTestSettings(t *testing.T) rateStateSettings {
 	}
 	return rateStateSettings{Backend: "redis", Address: address, TimeoutMS: 250}
 }
+
+// sharedTestStored builds the stored shared-backend record the shared-fixture
+// tests compile. The local Redis/Dragonfly fixture starts with --requirepass
+// and exports TEST_REDIS_PASSWORD, so the record seals that password with
+// cfg's key exactly as the management API does; an empty password seals an
+// empty secret and the client sends no AUTH, matching an unauthenticated
+// fixture.
+func sharedTestStored(t *testing.T, cfg Config, settings rateStateSettings, namespace string) storedRateState {
+	t.Helper()
+	cipher, e := seal(cfg.Key, cfg.KeyID+":rate-state-password", []byte(os.Getenv("TEST_REDIS_PASSWORD")))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return storedRateState{Settings: settings, Cipher: cipher, KeyID: cfg.KeyID, Namespace: namespace, Revision: 1}
+}
 func TestRateStateValidation(t *testing.T) {
 	for _, s := range []rateStateSettings{{Backend: "other"}, {Backend: "redis", Address: "redis://user:secret@server:6379"}, {Backend: "redis", Address: "server:0"}, {Backend: "redis", Address: "server:65536"}, {Backend: "redis", Address: "server:6379", TimeoutMS: 251}, {Backend: "redis", Address: "server:6379", Username: "bad\nuser"}} {
 		if _, e := normalizeRateState(s); e == nil {
@@ -114,7 +129,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 			if i%2 != 0 {
 				state = second
 			}
-			decisions, _, e := state.Take(context.Background(), []rateLimit{{rateKey{site, "concurrent"}, 1, 5}}, time.Now())
+			decisions, _, e := state.Take(context.Background(), "concurrent-client", []rateLimit{{Key: rateKey{site, "concurrent"}, Rate: 1, Burst: 5}}, time.Now())
 			if e != nil {
 				t.Error(e)
 				return
@@ -161,7 +176,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 			t.Fatalf("populate capacity fixture at %d: %v", start, err)
 		}
 	}
-	if _, _, e = second.Take(context.Background(), []rateLimit{{rateKey{site, "capacity-test"}, 1, 1}}, time.Now()); e == nil {
+	if _, _, e = second.Take(context.Background(), "capacity-client", []rateLimit{{Key: rateKey{site, "capacity-test"}, Rate: 1, Burst: 1}}, time.Now()); e == nil {
 		t.Fatal("shared bucket capacity was not bounded")
 	}
 	if e = client.Del(context.Background(), registry).Err(); e != nil {
@@ -170,7 +185,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	// Retired snapshots can finish a late-acquired operation without closing an
 	// active client's connection; their pool closes again after release.
 	first.retire()
-	if _, _, e = first.Take(context.Background(), []rateLimit{{rateKey{site, "late"}, 1, 1}}, time.Now()); e != nil {
+	if _, _, e = first.Take(context.Background(), "late-client", []rateLimit{{Key: rateKey{site, "late"}, Rate: 1, Burst: 1}}, time.Now()); e != nil {
 		t.Fatal("retired snapshot broke late request", e)
 	}
 	// Missing shared state fails closed instead of returning to local budgets.
@@ -241,11 +256,7 @@ func TestSharedBotFrequencyAcrossReplicas(t *testing.T) {
 	settings := sharedTestSettings(t)
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
-	cipher, e := seal(cfg.Key, cfg.KeyID+":rate-state-password", []byte(os.Getenv("TEST_REDIS_PASSWORD")))
-	if e != nil {
-		t.Fatal(e)
-	}
-	stored := storedRateState{Settings: settings, Namespace: token(), Cipher: cipher, KeyID: cfg.KeyID, Revision: 1}
+	stored := sharedTestStored(t, cfg, settings, token())
 	first, _ := a.compileRateState(stored)
 	second, _ := b.compileRateState(stored)
 	defer first.retire()

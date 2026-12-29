@@ -4,14 +4,17 @@
 
 New to the terminology? Open the dashboard’s **Help & glossary**, or read the [plain-language glossary](glossary.md). Click **?** beside a setting for a short explanation and its detailed guide.
 
+For everything Aegis does in technical terms, read [Features and technical overview](features.md).
+
 Start in **[Applications](applications.md)** to review routing, certificates, effective protection and recent requests for one application, or to connect your first application.
 
 ## Install and operate
 
 | Goal                                                                         | Guide                                                                                     |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Protect your first application                                               | [Guided setup](getting-started.md)                                                        |
+| Install with one line and protect your first application                    | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
+| Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
@@ -26,7 +29,9 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Require visitor sign-in and restrict application groups | [OIDC and LDAP application access](application-access.md)                                                                                                                                                                                   |
 | Coordinate flood/bot budgets across replicas            | [Optional shared counters](shared-rate-state.md)                                                                                                                                                                                            |
+| Connect Cloudflare to prepare edge blocking             | [Cloudflare edge connection](cloudflare-edge.md)                                                                                                                                                                                             |
 | Assign policies and source-specific protection          | [Policies](policies.md) · [Temporary blocks](temporary-blocks.md) · [Emergency rules](emergency-rules.md)                                                                                                                                     |
+| Say when an attack is better stopped outside Aegis       | [Suggestions](suggestions.md)                                                                                                                                                                                                              |
 | Validate API requests against an imported OpenAPI contract | [API contract validation](api-contract.md)                                                                                                                                                                                                  |
 | Load CRS, curate detection sets and tune sensitivity    | [Managed signatures](managed-signatures.md)                                                                                                                                                                                                 |
 | Author rules and synchronize external rule sources      | [Custom rules](rules.md) · [Shared catalogues and rule feeds](rule-feeds.md) · [Packaged distribution](rule-feed-distribution.md) · [Contribute a rule](rule-contributions.md) · [Retirement and selection design](rule-feed-retirement.md) |
@@ -62,6 +67,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md)                                                                                  |
 | List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
+| Know what visitors see during a flood and what one replica can handle | [Flood test and capacity](flood-results.md)                             |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Update Coraza or the bundled OWASP CRS with a before/after comparison | [Protection updates](protection-updates.md)                                  |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
@@ -80,7 +86,7 @@ These documents record past reviews, measurements, design decisions and proposal
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
 - [Agent defence drills](agent-defence-drills.md): five rerunnable MCP-only scenarios (new CVE with and without a community rule, live attack, false-positive storm, unattended), their measured results and the ranked gaps filed from them.
 - [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.
-- [Rule retirement metadata and selection policy](rule-feed-retirement.md): a design proposal for retiring catalogue rules; not implemented.
+- [Rule retirement metadata and selection policy](rule-feed-retirement.md): retirement metadata (`deprecated_by`/`supersedes`), the curated Recommended selection and the All available choice.
 - [AI endpoint and external MCP protection profiles](ai-gateway-proposal.md) (proposed), including Ollama and the **LiteLLM gateway**.
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.

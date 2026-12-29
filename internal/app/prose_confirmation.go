@@ -195,7 +195,15 @@ type waiverModes struct {
 	decoded bool
 	// structured: also lists and Boolean searches (#232); only with prose.
 	structured bool
-	graphql    bool
+	// graphql: the grammar-weight waiver of GraphQL confirmation (#166),
+	// on the setting alone.
+	graphql bool
+	// graphqlLiterals: the GraphQL documents are read for the literal pass
+	// whatever the graphql_confirmation setting decided about the waiver,
+	// because a document's escapes are decoded by no other pass; the read
+	// runs whenever the runtime carries the inbound blocking evaluation
+	// the literal pass hangs from.
+	graphqlLiterals bool
 	// body is the request body as inspected, for the operator check (#276).
 	body []byte
 	// files is the rule set in use, for the list of 930120 (#371).
@@ -208,8 +216,14 @@ type waiverModes struct {
 	// xmlDocuments: a request argument that is one complete, well-formed XML
 	// document (issue #664).
 	xmlDocuments bool
-	uploads      bool
-	images       bool
+	// xmlDocumentLiterals: the confirmed XML documents are read for the
+	// literal pass whatever the xml_document_confirmation setting decided
+	// about the waiver, because a document's element text is decoded by
+	// no other pass; the read runs whenever the runtime carries the
+	// inbound blocking evaluation the literal pass hangs from.
+	xmlDocumentLiterals bool
+	uploads             bool
+	images              bool
 	// templates: the ${name} text waiver (#305).
 	templates bool
 	// odata bounds the literals of OData confirmation; 0 is off.
@@ -282,7 +296,7 @@ type waiverContext struct {
 	richText  waiverFamily
 	// declarationRules maps each declaration that waived a match to the rule
 	// ids it claimed, so the evidence names the declaration.
-	declarationRules map[fieldDeclaration]*waiverFamily
+	declarationRules map[declarationKey]*waiverFamily
 	search           waiverFamily
 	// structured is the per-argument memo of structured_text.go.
 	structured structuredArguments
@@ -294,14 +308,14 @@ type waiverContext struct {
 	expressions expressionArguments
 	markup      waiverFamily
 	arguments   markupArguments
-	// xmlDocuments and xmlDocumentKeys: the confirmed XML documents of the
-	// request (issue #664) and the arguments whose weight was waived.
-	xmlDocument     waiverFamily
-	xmlDocuments    map[string]*xmlDocument
-	xmlDocumentKeys map[string]bool
-	operators       operatorVariables
-	uploads         uploadNames
-	quoted          waiverFamily
+	// xmlDocuments: the confirmed XML documents of the request (issue
+	// #664), read for the literal pass whatever the setting decided about
+	// the waiver.
+	xmlDocument  waiverFamily
+	xmlDocuments map[string]*xmlDocument
+	operators    operatorVariables
+	uploads      uploadNames
+	quoted       waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
@@ -382,6 +396,33 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	return verdict
 }
 
+// declarationKey identifies one waiving declaration in the request evidence.
+// It carries the four placement fields only: the import host list belongs to
+// theme-css declarations, which waive no rule through the fixed mapping, so
+// every declaration that can appear here is identified exactly.
+type declarationKey struct {
+	pathPrefix, location, fieldName, contentType string
+}
+
+// key returns the evidence identity of one declaration.
+func (d fieldDeclaration) key() declarationKey {
+	return declarationKey{pathPrefix: d.PathPrefix, location: d.Location, fieldName: d.FieldName, contentType: d.ContentType}
+}
+
+// less orders two declaration keys by every field.
+func (k declarationKey) less(o declarationKey) bool {
+	if k.pathPrefix != o.pathPrefix {
+		return k.pathPrefix < o.pathPrefix
+	}
+	if k.location != o.location {
+		return k.location < o.location
+	}
+	if k.fieldName != o.fieldName {
+		return k.fieldName < o.fieldName
+	}
+	return k.contentType < o.contentType
+}
+
 // waiveDeclaration removes the weight of one matched value when an operator
 // field declaration claims it under its content type's fixed rule mapping,
 // and records the declaration and rule for the evidence.
@@ -398,12 +439,12 @@ func (w *waiverContext) waiveDeclaration(state plugintypes.TransactionState, id 
 		w.richText.add(id)
 	}
 	if w.declarationRules == nil {
-		w.declarationRules = map[fieldDeclaration]*waiverFamily{}
+		w.declarationRules = map[declarationKey]*waiverFamily{}
 	}
-	family := w.declarationRules[declaration]
+	family := w.declarationRules[declaration.key()]
 	if family == nil {
 		family = &waiverFamily{seen: map[int]bool{}}
-		w.declarationRules[declaration] = family
+		w.declarationRules[declaration.key()] = family
 	}
 	family.add(id)
 	return true
@@ -411,24 +452,24 @@ func (w *waiverContext) waiveDeclaration(state plugintypes.TransactionState, id 
 
 // declarationWaiverEvidence orders the declarations that waived matches for
 // the access-log evidence, with each declaration's waived rule ids sorted.
-func declarationWaiverEvidence(rules map[fieldDeclaration]*waiverFamily) []declarationWaiver {
+func declarationWaiverEvidence(rules map[declarationKey]*waiverFamily) []declarationWaiver {
 	if len(rules) == 0 {
 		return nil
 	}
-	ordered := make([]fieldDeclaration, 0, len(rules))
-	for declaration := range rules {
-		ordered = append(ordered, declaration)
+	ordered := make([]declarationKey, 0, len(rules))
+	for key := range rules {
+		ordered = append(ordered, key)
 	}
-	sort.Slice(ordered, func(i, j int) bool { return declarationLess(ordered[i], ordered[j]) })
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].less(ordered[j]) })
 	out := make([]declarationWaiver, 0, len(ordered))
-	for _, declaration := range ordered {
-		ids := append([]int(nil), rules[declaration].ids...)
+	for _, key := range ordered {
+		ids := append([]int(nil), rules[key].ids...)
 		sort.Ints(ids)
 		out = append(out, declarationWaiver{
-			PathPrefix:    declaration.PathPrefix,
-			Location:      declaration.Location,
-			FieldName:     declaration.FieldName,
-			ContentType:   declaration.ContentType,
+			PathPrefix:    key.pathPrefix,
+			Location:      key.location,
+			FieldName:     key.fieldName,
+			ContentType:   key.contentType,
 			WaivedRuleIDs: ids,
 		})
 	}
@@ -498,9 +539,18 @@ func inboundAnomalyScore(tx types.Transaction) (int, bool) {
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
-// is set (issue #166; parsed only once the threshold was reached, and
-// returned for the literal pass), HTML-tag weight on inert markup when markup
-// confirmation is set (issue #231), 920120 weight on ordinary upload file
+// is set (issue #166; the documents are read for every request the literal
+// pass runs on, whatever the setting decided about the waiver, and
+// returned for that pass, which inspects the literals of every document
+// with or without a waiver), HTML-tag
+// weight on inert markup when markup
+// confirmation is set (issue #231), the HTML-shape rules' weight on
+// arguments that are one confirmed XML document when XML document
+// confirmation is set (issue #664; the documents are read for every
+// request the literal pass runs on, whatever the setting decided about
+// the waiver, and returned for that pass, which inspects the element
+// text and attribute values of every document with or without a waiver),
+// 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
 // image data URLs (issue #296), SQL weight on OData query options (issue #297;
 // their strings are returned for the detectors), 920440 weight on paths that end
@@ -511,6 +561,23 @@ func inboundAnomalyScore(tx types.Transaction) (int, bool) {
 // whose weight was not counted. Anything it cannot read fails closed
 // (block).
 func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (evaluated, block bool, outcome waiverOutcome) {
+	// The GraphQL documents are read before the decision's early returns:
+	// their literals are inspected on their own (#863), whether or not the
+	// threshold was reached and weight waived, so the parse happens exactly
+	// once per request, here.
+	var confirmed map[string]*graphqlDocument
+	if modes.graphqlLiterals {
+		outcome.documents, confirmed = graphqlArguments(tx)
+	}
+	// The XML documents are read before the decision's early returns as
+	// well: their element text is inspected on its own (#952), whether or
+	// not the threshold was reached and weight waived, so the parse happens
+	// exactly once per request, here.
+	var confirmedDocuments map[string]*xmlDocument
+	if modes.xmlDocumentLiterals {
+		confirmedDocuments = xmlDocumentArguments(tx)
+		outcome.xmlDocumentValues = xmlDocumentCandidates(confirmedDocuments)
+	}
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
 			evaluated = true
@@ -554,11 +621,11 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		template:       waiverFamily{seen: map[int]bool{}},
 		templates:      templateArguments{},
 	}
-	if modes.graphql {
-		ctx.documents = graphqlArguments(tx)
+	if modes.graphqlLiterals {
+		ctx.documents = confirmed
 	}
-	if modes.xmlDocuments {
-		ctx.xmlDocuments = xmlDocumentArguments(tx)
+	if modes.xmlDocumentLiterals {
+		ctx.xmlDocuments = confirmedDocuments
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
@@ -578,7 +645,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		declarationWaivers: declarationWaiverEvidence(ctx.declarationRules),
 		markupWaived:       ctx.markup.ids,
 		xmlDocumentWaived:  ctx.xmlDocument.ids,
-		xmlDocumentValues:  xmlDocumentCandidates(ctx.xmlDocuments, ctx.xmlDocumentKeys),
+		xmlDocumentValues:  outcome.xmlDocumentValues,
 		uploadNames:        ctx.uploads.confirmed,
 		quotedWaived:       ctx.quoted.ids,
 		templateWaived:     ctx.template.ids,
@@ -586,7 +653,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		odataWaived:        ctx.odataRules.ids,
 		domainWaived:       ctx.domain.ids,
 		odataStrings:       ctx.odata.literals,
-		documents:          ctx.documents,
+		documents:          outcome.documents,
 	}
 }
 
@@ -597,13 +664,13 @@ func normalizeProseOptions(o *managedSignatureOptions) error {
 		o.ProseConfirmation = "on"
 	}
 	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
-		return invalid("prose confirmation must be on or off")
+		return refused("prose confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.prose_confirmation", Received: o.ProseConfirmation, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	if o.ProseDecoded == "" {
 		o.ProseDecoded = "on"
 	}
 	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
-		return invalid("prose confirmation of decoded values must be on or off")
+		return refused("prose confirmation of decoded values must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.prose_confirmation_decoded", Received: o.ProseDecoded, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	v, e := normalizeStructuredText(o.ProseStructured)
 	if e != nil {

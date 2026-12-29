@@ -39,6 +39,12 @@ type alertRule struct {
 	WindowMinutes     int     `json:"window_minutes"`
 	CooldownMinutes   int     `json:"cooldown_minutes"`
 	ChannelIDs        []int64 `json:"channel_ids"`
+	// FollowsRenewal makes a certificate_expiry rule follow each certificate's
+	// renewal schedule instead of a fixed horizon for ACME certificates: it
+	// fires when renewal is overdue with no active job, or the certificate has
+	// expired. Uploaded certificates use threshold days or one-third of their
+	// lifetime, whichever is shorter.
+	FollowsRenewal bool `json:"follows_renewal,omitempty"`
 }
 type alertEvent struct {
 	ID             int64      `json:"id"`
@@ -73,6 +79,9 @@ func alertAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/alert-deliveries", a.wrap(true, a.listAlertDeliveries))
 	alertSetupAPI(a, m)
 }
+
+func init() { registerRoutes(alertAPI) }
+
 func (a *App) listNotificationChannels(w http.ResponseWriter, r *http.Request, _ identity) error {
 	rows, err := a.db.Query(r.Context(), "SELECT id,name,provider,enabled,revision FROM notification_channels ORDER BY id")
 	if err != nil {
@@ -256,6 +265,9 @@ func normalizeAlertRule(in *alertRule) error {
 	if err := normalizeAlertKind(in); err != nil {
 		return err
 	}
+	if in.FollowsRenewal && in.Kind != "certificate_expiry" {
+		return invalid("follows_renewal applies only to certificate_expiry")
+	}
 	seen := map[int64]bool{}
 	for _, id := range in.ChannelIDs {
 		if id <= 0 || seen[id] {
@@ -278,6 +290,7 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"acme_failure":                      normalizeCountAlertRule,
 	"inspection_saturation":             normalizeCountAlertRule,
 	"flood_capacity_exceeded":           normalizeCountAlertRule,
+	"connection_limit_reached":          normalizeConnectionLimitAlertRule,
 	"canary_trip":                       normalizeCountAlertRule,
 	"certificate_expiry":                normalizeCertificateExpiryRule,
 	"feed_stale":                        normalizeFeedStaleRule,
@@ -285,12 +298,13 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"access_log_loss":                   normalizeAccessLossAlertRule,
 	"storage_pressure":                  normalizeStoragePressureRule,
 	"storage_growth":                    normalizeStorageGrowthRule,
+	"suggestion_opened":                 normalizeCountAlertRule,
 }
 
 func normalizeAlertKind(in *alertRule) error {
 	validator, ok := alertKindValidators[in.Kind]
 	if !ok {
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure or storage_growth")
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, connection_limit_reached, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure, storage_growth or suggestion_opened")
 	}
 	return validator(in)
 }
@@ -334,6 +348,16 @@ func normalizeManagementPlaintextAlertRule(in *alertRule) error {
 	}
 	if in.SiteID != 0 {
 		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeConnectionLimitAlertRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.SiteID != 0 {
+		return invalid("connection limit alerts are per replica, not per application; do not scope them to an application")
 	}
 	return nil
 }
@@ -467,6 +491,9 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			}
 		}
 		if e := recordAlertRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+			return e
+		}
+		if e := recordCertificateRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
 		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))

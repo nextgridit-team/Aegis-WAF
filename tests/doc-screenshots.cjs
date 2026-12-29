@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "documentation screenshot tool run by make doc-screenshots"} */
 /* Documentation screenshot command.
  *
  * Serves the built dashboard bundle (internal/app/assets) against a synthetic
@@ -31,6 +32,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const SIZES = {
   "overview.png": [1440, 900, false],
   "live-page/live-page-simple-1440-light.png": [1440, 1200, true],
+  "live-page/live-page-top-1440-light.png": [1440, 942, false],
   "live-page/live-page-analyst-1440-light.png": [1440, 1200, true],
   "live-page/live-page-390-light.png": [390, 844, true],
   "certificates-current.png": [1440, 1000, false],
@@ -62,7 +64,7 @@ const SIZES = {
 
 const NOW = "2026-12-25T15:00:00Z";
 const COMMUNITY_URL =
-  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
+  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json";
 
 // One timed rule in its warning window and one permanent entry; site ids match the applications below.
 const emergencyRules = [
@@ -1101,7 +1103,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (/^\/api\/policies\/\d+\/history$/.test(p)) json = policies.slice(0, 2).map((x, i) => ({ revision: x.revision - i, at: NOW, actor: "operator", spec: x.spec }));
       else if (p === "/api/emergency-rules") json = emergencyRules;
       else if (p === "/api/temporary-blocks") json = temporaryBlocks;
-      else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 }, limit: 8, remaining: 7 };
+      else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 } };
       else if (p === "/api/policy-capacity/check") json = { memory_budget: 4294967296, estimated_bytes: 58000000, candidate_bytes: 58000000, distinct: 1, distinct_after: 1, would_create_new: false, nearest_policy_id: 1, nearest_policy: "Baseline protection (Observe)", differing_fields: [], blocked: false };
       else if (p === "/api/rule-catalog") json = ruleCatalog;
       else if (p === "/api/signature-sets") json = [{ id: "crs-fixture", name: "OWASP CRS", version: "4.30.0", rule_count: 627, digest: "a".repeat(64) }];
@@ -1201,7 +1203,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("protection-status/applications-all-states-820-light.png");
     await shot("protection-status/applications-all-states-390-light.png");
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await go("applications/1", "#application-traffic");
+    await go("applications/1/traffic", "#application-traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor({ timeout: 8000 });
     await shot("application-detail.png");
     await shot("application-dark.png", "dark");
@@ -1253,12 +1255,13 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await go("rules", "#view table");
     await shot("rules.png");
 
-    // Request details dialog from a blocked row.
+    // Request details page from a blocked row.
     await go("dashboard", "#dashboard-data .dashboard-protection");
     await page.locator('[data-action="request-details"]').first().click();
     await page.locator(".request-detail").waitFor({ timeout: 8000 });
     await shot("request-details.png");
-    await closeDialog();
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash.startsWith("#dashboard"));
 
     // Self-hosted verification page.
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -1274,6 +1277,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await page.locator('#live-view [data-view="simple"]').click();
     await page.locator("#live-view [data-view=\"simple\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
     await shot("live-page/live-page-simple-1440-light.png");
+    await page.mouse.move(0, 0);
+    await shot("live-page/live-page-top-1440-light.png");
     await page.locator('#live-view [data-view="analyst"]').click();
     await page.locator("#live-view [data-view=\"analyst\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
     await page.waitForTimeout(400);

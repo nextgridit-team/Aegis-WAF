@@ -104,9 +104,11 @@ type managedSignatureRuntime struct {
 	// detection pack mounted in the set; nil without the pack. The
 	// per-transaction modes gate its use on mail confirmation.
 	MailHeaders *regexp.Regexp
-	// LiteralWAF inspects GraphQL string literals and confirmed upload
-	// names: the decode engine's detectors, compiled even when decode
-	// inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals, confirmed upload names,
+	// OData query literals and XML document values: the decode engine's
+	// detectors, compiled even when decode inspection itself is off,
+	// whenever the set carries the inbound blocking evaluation the literal
+	// pass hangs from.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
 	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
@@ -160,10 +162,10 @@ type managedSignatureResult struct {
 	// the argument is a Boolean search that cannot be valid SQL (issue
 	// #232); they stay in RuleIDs.
 	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
-	// GraphQLFields names the arguments confirmed as valid GraphQL documents
-	// and GraphQLWaived the regex rules whose weight on them was not counted;
-	// their string literals were inspected separately (Decoded, chain
-	// graphql_string).
+	// GraphQLFields names the arguments read as GraphQL documents — every
+	// value that parsed had its string literals inspected separately
+	// (Decoded, chain graphql_string) — and GraphQLWaived the regex rules
+	// whose weight on the confirmed documents was not counted.
 	GraphQLFields []string `json:"graphql_fields,omitempty"`
 	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
 	// RichTextWaived lists the rules whose weight on a declared rich-text
@@ -266,14 +268,14 @@ func runOptionNormalisers(o *managedSignatureOptions) error {
 
 func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOptions, error) {
 	if len(o.AllowedMethods) > 16 {
-		return o, invalid("at most 16 allowed HTTP methods")
+		return o, refused("at most 16 allowed HTTP methods", refusalProblem{Code: codeTooMany, Field: "spec.managed_signatures.allowed_methods", Received: len(o.AllowedMethods), Limit: maxLimit(16, "methods"), Hint: "keep at most 16 allowed HTTP methods"})
 	}
 	seenMethods := map[string]bool{}
 	methods := []string{}
-	for _, method := range o.AllowedMethods {
+	for n, method := range o.AllowedMethods {
 		method = strings.ToUpper(strings.TrimSpace(method))
 		if !methodName.MatchString(method) {
-			return o, invalid("allowed methods must be HTTP method names of 1–24 letters")
+			return o, refused("allowed methods must be HTTP method names of 1–24 letters", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.managed_signatures.allowed_methods[%d]", n), Received: method, Hint: "use an HTTP method name of 1–24 letters"})
 		}
 		if !seenMethods[method] {
 			methods = append(methods, method)
@@ -287,14 +289,14 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		o.AllowedMethods = nil
 	}
 	if len(o.AllowedContentTypes) > 16 {
-		return o, invalid("at most 16 allowed request content types")
+		return o, refused("at most 16 allowed request content types", refusalProblem{Code: codeTooMany, Field: "spec.managed_signatures.allowed_content_types", Received: len(o.AllowedContentTypes), Limit: maxLimit(16, "content types"), Hint: "keep at most 16 allowed content types"})
 	}
 	seenContentTypes := map[string]bool{}
 	contentTypes := []string{}
-	for _, contentType := range o.AllowedContentTypes {
+	for n, contentType := range o.AllowedContentTypes {
 		contentType = strings.ToLower(strings.TrimSpace(contentType))
 		if !mediaTypeToken.MatchString(contentType) {
-			return o, invalid("allowed content types must be type/subtype tokens of 1–64 characters each, without parameters")
+			return o, refused("allowed content types must be type/subtype tokens of 1–64 characters each, without parameters", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.managed_signatures.allowed_content_types[%d]", n), Received: contentType, Hint: "use a type/subtype token of 1–64 characters without parameters"})
 		}
 		if !seenContentTypes[contentType] {
 			contentTypes = append(contentTypes, contentType)
@@ -308,13 +310,13 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		o.AllowedContentTypes = nil
 	}
 	if o.StreamWindowBytes != 0 && (o.StreamWindowBytes < 4096 || o.StreamWindowBytes > 65536) {
-		return o, invalid("policy streaming window must be 4096–65536 bytes or 0 to retain the legacy host setting")
+		return o, refused("policy streaming window must be 4096–65536 bytes or 0 to retain the legacy host setting", refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.stream_window_bytes", Received: o.StreamWindowBytes, Limit: rangeLimit(4096, 65536), Hint: "use 4096–65536 bytes, or 0 to keep the host setting"})
 	}
 	if o.Mode == "" {
 		o.Mode = "off"
 	}
 	if o.Mode != "off" && o.Mode != "observe" && o.Mode != "block" {
-		return o, invalid("managed signature mode must be off, observe or block")
+		return o, refused("managed signature mode must be off, observe or block", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.mode", Received: o.Mode, Allowed: []string{"off", "observe", "block"}, Hint: "set mode to off, observe or block"})
 	}
 	if e := runOptionNormalisers(&o); e != nil {
 		return o, e
@@ -346,32 +348,55 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.ArgumentLimit == 0 {
 		o.ArgumentLimit = 1000
 	}
-	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
-		return o, invalid("body limit action must be reject or process_partial")
+	if o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial" {
+		return o, refused("body limit action must be reject or process_partial", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.body_limit_action", Received: o.BodyLimitAction, Allowed: []string{"reject", "process_partial"}, Hint: "set body_limit_action to reject or process_partial"})
+	}
+	if o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial" {
+		return o, refused("body limit action must be reject or process_partial", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.response_body_limit_action", Received: o.ResponseBodyLimitAction, Allowed: []string{"reject", "process_partial"}, Hint: "set response_body_limit_action to reject or process_partial"})
 	}
 	if o.ResponseMode != "off" && o.ResponseMode != "observe" && o.ResponseMode != "block" {
-		return o, invalid("response mode must be off, observe or block")
+		return o, refused("response mode must be off, observe or block", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.response_mode", Received: o.ResponseMode, Allowed: []string{"off", "observe", "block"}, Hint: "set response_mode to off, observe or block"})
 	}
-	if o.ResponseBodyLimit < 4096 || o.ResponseBodyLimit > 1<<20 || o.OutboundThreshold < 1 || o.OutboundThreshold > 100 {
-		return o, invalid("provide response body limit 4096–1048576 bytes and outbound threshold 1–100")
+	problems := []refusalProblem{}
+	if o.ResponseBodyLimit < 4096 || o.ResponseBodyLimit > 1<<20 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.response_body_limit_bytes", Received: o.ResponseBodyLimit, Limit: rangeLimit(4096, 1<<20), Hint: "use 4096–1048576 bytes"})
 	}
-	if o.Paranoia < 1 || o.Paranoia > 4 || o.Threshold < 1 || o.Threshold > 100 || o.BodyLimit < 4096 || o.BodyLimit > 1<<20 {
-		return o, invalid("provide signature paranoia 1–4, threshold 1–100 and body limit 4096–1048576 bytes")
+	if o.OutboundThreshold < 1 || o.OutboundThreshold > 100 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.outbound_threshold", Received: o.OutboundThreshold, Limit: rangeLimit(1, 100), Hint: "use 1–100"})
+	}
+	if len(problems) > 0 {
+		return o, refused("provide response body limit 4096–1048576 bytes and outbound threshold 1–100", problems...)
+	}
+	problems = []refusalProblem{}
+	if o.Paranoia < 1 || o.Paranoia > 4 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.paranoia_level", Received: o.Paranoia, Limit: rangeLimit(1, 4), Hint: "use 1–4"})
+	}
+	if o.Threshold < 1 || o.Threshold > 100 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.inbound_threshold", Received: o.Threshold, Limit: rangeLimit(1, 100), Hint: "use 1–100"})
+	}
+	if o.BodyLimit < 4096 || o.BodyLimit > 1<<20 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.body_limit_bytes", Received: o.BodyLimit, Limit: rangeLimit(4096, 1<<20), Hint: "use 4096–1048576 bytes"})
+	}
+	if len(problems) > 0 {
+		return o, refused("provide signature paranoia 1–4, threshold 1–100 and body limit 4096–1048576 bytes", problems...)
 	}
 	if o.ArgumentLimit < 1 || o.ArgumentLimit > 10000 {
-		return o, invalid("provide body argument limit 1–10000 values")
+		return o, refused("provide body argument limit 1–10000 values", refusalProblem{Code: codeOutOfRange, Field: "spec.managed_signatures.argument_limit", Received: o.ArgumentLimit, Limit: rangeLimit(1, 10000), Hint: "use 1–10000 values"})
 	}
-	if len(o.SetID) > 128 || (o.Mode != "off" && o.SetID == "") {
-		return o, invalid("load and select a managed signature set")
+	if len(o.SetID) > 128 {
+		return o, refused("load and select a managed signature set", refusalProblem{Code: codeTooLarge, Field: "spec.managed_signatures.set_id", Received: len(o.SetID), Limit: maxLimit(128, "bytes"), Hint: "use a signature set id of at most 128 bytes"})
+	}
+	if o.Mode != "off" && o.SetID == "" {
+		return o, refused("load and select a managed signature set", refusalProblem{Code: codeMissingField, Field: "spec.managed_signatures.set_id", Hint: "select a loaded set id, or set mode off"})
 	}
 	if len(o.Exclusions) > 100 {
-		return o, invalid("at most 100 managed rule exclusions")
+		return o, refused("at most 100 managed rule exclusions", refusalProblem{Code: codeTooMany, Field: "spec.managed_signatures.excluded_rule_ids", Received: len(o.Exclusions), Limit: maxLimit(100, "rule ids"), Hint: "keep at most 100 policy-wide exclusions; use scoped exclusions for narrower ones"})
 	}
 	ids := map[int]bool{}
 	out := []int{}
-	for _, id := range o.Exclusions {
+	for n, id := range o.Exclusions {
 		if (id < 900000 || id > 999999) && !detectionPackBand(id) {
-			return o, invalid("excluded rule IDs must be CRS or detection pack rule IDs")
+			return o, refused("excluded rule IDs must be CRS or detection pack rule IDs", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.managed_signatures.excluded_rule_ids[%d]", n), Received: id, Hint: "use a CRS rule id (900000–999999) or a detection pack id (600000–609999)"})
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -559,7 +584,7 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	var raw, provenance []byte
 	e := tx.QueryRow(ctx, "SELECT id,name,version,digest,rule_count,files,curation FROM signature_sets WHERE id=$1", id).Scan(&set.ID, &set.Name, &set.Version, &set.Digest, &set.RuleCount, &raw, &provenance)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return set, invalid("managed signature set is not loaded")
+		return set, refused("managed signature set is not loaded", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.set_id", Received: id, Hint: "list signature sets, load the wanted set with POST /api/signature-sets, then use its id"})
 	}
 	if e != nil {
 		return set, e
@@ -591,7 +616,7 @@ func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
 	}
 	for name, content := range packFiles {
 		if _, clash := merged[name]; clash {
-			return nil, invalid("detection pack file collides with a signature set file")
+			return nil, refused("detection pack file collides with a signature set file", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.detection_pack", Received: name, Hint: "the detection pack file name collides with the selected signature set; refresh the pack or choose another set"})
 		}
 		merged[name] = content
 	}
@@ -835,7 +860,54 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 		}
 		next.policyBindings[site] = bindings
 	}
-	return a.attachCanaryEngines(ctx, tx, next, pack)
+	if e := a.attachCanaryEngines(ctx, tx, next, pack); e != nil {
+		return e
+	}
+	return a.attachRuleSetWatchEngines(ctx, tx, next, pack)
+}
+
+// signatureRuleRefusal refuses one rule id the policy's resolved signature set
+// does not carry, naming the set, the policy field path and — for a detection
+// pack id — why the pack did not supply it (#873).
+func signatureRuleRefusal(set signatureSet, options managedSignatureOptions, field string, id int, kind string) error {
+	message := fmt.Sprintf("rule %d is not in this signature set", id)
+	hint := fmt.Sprintf("rule %d is not in signature set %s; choose a rule id the set carries or select another set", id, set.ID)
+	if kind == "scoped" {
+		message = "scoped exception rule is not in this set"
+	}
+	if detectionPackBand(id) {
+		if options.DetectionPack {
+			hint = fmt.Sprintf("rule %d is a detection pack rule and signature set %s does not carry it; install or refresh the detection pack, or remove the rule id", id, set.ID)
+		} else {
+			hint = fmt.Sprintf("rule %d is a detection pack rule (600000–609999) and detection_pack is off for this policy; enable spec.managed_signatures.detection_pack, or remove the rule id", id)
+		}
+	}
+	if kind == "scoped" {
+		message += fmt.Sprintf(": rule %d in %s is not in signature set %s", id, refusalExceptionLabel(field), set.ID)
+	}
+	return refused(message, refusalProblem{Code: codeNotInSet, Field: field, Received: id, Hint: hint})
+}
+
+// refusalExceptionLabel turns a scoped_exclusions field path into the
+// "exception N" wording a person reads.
+func refusalExceptionLabel(field string) string {
+	start := strings.Index(field, "scoped_exclusions[")
+	if start < 0 {
+		return "the scoped exception"
+	}
+	rest := field[start+len("scoped_exclusions["):]
+	end := strings.IndexByte(rest, ']')
+	if end < 0 {
+		return "the scoped exception"
+	}
+	number := 0
+	for _, c := range rest[:end] {
+		if c < '0' || c > '9' {
+			return "the scoped exception"
+		}
+		number = number*10 + int(c-'0')
+	}
+	return fmt.Sprintf("exception %d", number+1)
 }
 
 // validateManagedOptions runs the compile's option validation without
@@ -848,15 +920,15 @@ func validateManagedOptions(set signatureSet, options managedSignatureOptions) (
 	}
 	options = effectiveManagedOptions(options, options.Mode)
 	known := signatureIDs(set.Files)
-	for _, id := range options.Exclusions {
+	for n, id := range options.Exclusions {
 		if !known[id] {
-			return options, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return options, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.excluded_rule_ids[%d]", n), id, "excluded")
 		}
 	}
-	for _, exception := range options.ScopedExclusions {
-		for _, id := range exception.RuleIDs {
+	for n, exception := range options.ScopedExclusions {
+		for j, id := range exception.RuleIDs {
 			if !known[id] {
-				return options, invalid("scoped exception rule is not in this set")
+				return options, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].rule_ids[%d]", n, j), id, "scoped")
 			}
 		}
 	}
@@ -895,12 +967,12 @@ func signatureAPI(a *App, m *http.ServeMux) {
 		}
 		if input.SourceID != "" {
 			if input.ID != "" {
-				return invalid("choose either a bundled ID or a curated source")
+				return refused("choose either a bundled ID or a curated source", refusalProblem{Code: codeInvalidValue, Field: "id", Received: input.ID, Hint: "send a bundled id or a source_set_id, not both"})
 			}
 			return a.createCuratedSet(w, r, i, input.Name, input.SourceID, input.Selected)
 		}
 		if input.Name != "" || input.Selected != nil {
-			return invalid("curation requires an installed source set")
+			return refused("curation requires an installed source set", refusalProblem{Code: codeMissingField, Field: "source_set_id", Hint: "set source_set_id to an installed signature set and list selected_rule_ids"})
 		}
 
 		set, e := bundledSignatureSet()
@@ -908,7 +980,7 @@ func signatureAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		if input.ID != set.ID {
-			return invalid("choose a bundled signature set from the catalogue")
+			return refused("choose a bundled signature set from the catalogue", refusalProblem{Code: codeInvalidValue, Field: "id", Received: input.ID, Hint: "read GET /api/signature-sets/catalogue and use its bundled set id"})
 		}
 		raw, _ := json.Marshal(set.Files)
 		e = a.change(r.Context(), func(tx pgx.Tx) error {
@@ -929,3 +1001,5 @@ func signatureAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(signatureAPI) }

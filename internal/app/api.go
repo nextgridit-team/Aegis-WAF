@@ -37,18 +37,26 @@ func respond(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
+
+// respondOperatorError answers with a sentence Aegis wrote for the operator.
+// The additive operator_message field marks it so the dashboard shows the
+// sentence on any status, while a proxy page or an unexpected internal
+// failure (which never carries the field) keeps the general message.
+func respondOperatorError(w http.ResponseWriter, status int, message string) {
+	respond(w, status, map[string]any{"error": message, "operator_message": true})
+}
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
-		return apiError{415, "Content-Type must be application/json"}
+		return refusedAt(415, "Content-Type must be application/json", refusalProblem{Code: codeInvalidValue, Field: "content_type", Hint: "send the request body as application/json"})
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
-		return invalid("invalid JSON request: " + decodeFailure(e))
+		return refused("invalid JSON request: "+decodeFailure(e), decodeProblem(e))
 	}
 	if e := d.Decode(new(any)); e != io.EOF {
-		return invalid("provide one JSON object")
+		return refused("provide one JSON object", refusalProblem{Code: codeInvalidValue, Field: "body", Hint: "send one JSON object"})
 	}
 	return nil
 }
@@ -167,7 +175,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				var refusal agentRefusedError
 				if errors.As(e, &refusal) {
 					a.auditAgentRefusal(ctx, invocation.Principal, refusal, r.Pattern)
-					respond(w, 403, map[string]string{"error": refusal.message})
+					respond(w, 403, refusal.payload())
 					return
 				}
 				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
@@ -253,9 +261,14 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 		}
 		e = fn(w, r, who)
 		if e != nil {
+			var re *refusalError
+			if errors.As(e, &re) {
+				respond(w, re.status, re.payload())
+				return
+			}
 			var ae apiError
 			if errors.As(e, &ae) {
-				respond(w, ae.status, map[string]string{"error": ae.message})
+				respondOperatorError(w, ae.status, ae.message)
 			} else {
 				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
 			}
@@ -264,97 +277,9 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 }
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
-	applicationAccessAPI(a, m)
-	applicationDeclarationsAPI(a, m)
-	m.Handle("GET /metrics", a.metricsHandler())
-	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
-	alertAPI(a, m)
-	changesAPI(a, m)
-	rateStateAPI(a, m)
-	clientRiskAPI(a, m)
-	canaryAPI(a, m)
-	logSettingsAPI(a, m)
-	dashboardAPI(a, m)
-	signatureAPI(a, m)
-	aiAPI(a, m)
-	agentAPI(a, m)
-	agentProposalAPI(a, m)
-	policyAPI(a, m)
-	temporaryBlockAPI(a, m)
-	emergencyRuleAPI(a, m)
-	feedAPI(a, m)
-	catalogueAPI(a, m)
-	m.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]bool{"alive": true}) })
-	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !a.ready() {
-			respond(w, 503, map[string]bool{"ready": false})
-			return
-		}
-		respond(w, 200, map[string]bool{"ready": true})
-	})
-	m.HandleFunc("GET /api/setup", a.wrap(false, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		var count int
-		e := a.db.QueryRow(r.Context(), "SELECT count(*) FROM administrators").Scan(&count)
-		if e != nil {
-			return e
-		}
-		respond(w, 200, map[string]bool{"setup_required": count == 0})
-		return nil
-	}))
-	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
-	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
-	adminAPI(a, m)
-	adminSSORoutes(a, m)
-	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
-	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
-		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
-		return nil
-	}))
-	m.HandleFunc("GET /api/status", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		var v int64
-		if s := a.active.Load(); s != nil {
-			v = s.version
-		}
-		storage := a.storageStatusForEndpoint(r.Context())
-		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback(), "storage": storage})
-		return nil
-	}))
-	m.HandleFunc("GET /api/key-rotation", a.wrap(true, a.serveKeyRotation))
-	m.HandleFunc("GET /api/sites", a.wrap(true, a.listSites))
-	m.HandleFunc("GET /api/config-export", a.wrap(true, a.exportConfig))
-	m.HandleFunc("POST /api/config-import", a.wrap(true, a.importConfig))
-	m.HandleFunc("POST /api/upstreams/test", a.wrap(true, a.testUpstream))
-	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
-	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
-	m.HandleFunc("POST /api/sites/{id}/protection/fix", a.wrap(true, a.fixProtection))
-	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
-	m.HandleFunc("POST /api/sites/{id}/recovery/waive", a.wrap(true, a.waiveSiteRecovery))
-	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
-	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
-	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
-	m.HandleFunc("GET /api/certificates", a.wrap(true, a.listCertificates))
-	m.HandleFunc("POST /api/certificates", a.wrap(true, a.upload))
-	m.HandleFunc("PUT /api/certificates/{id}", a.wrap(true, a.upload))
-	m.HandleFunc("DELETE /api/certificates/{id}", a.wrap(true, a.deleteCertificate))
-	m.HandleFunc("GET /api/acme/directory", a.wrap(true, a.directoryTerms))
-	m.HandleFunc("GET /api/acme/accounts", a.wrap(true, a.listAccounts))
-	m.HandleFunc("POST /api/acme/accounts", a.wrap(true, a.registerAccount))
-	m.HandleFunc("POST /api/acme/certificates", a.wrap(true, a.issue))
-	m.HandleFunc("POST /api/certificates/{id}/renew", a.wrap(true, a.renewCertificate))
-	m.HandleFunc("PUT /api/certificates/{id}/renewal", a.wrap(true, a.updateCertificateRenewal))
-	m.HandleFunc("GET /api/acme/jobs", a.wrap(true, a.listJobs))
-	m.HandleFunc("POST /api/acme/jobs/{id}/retry", a.wrap(true, a.retryJob))
-	m.HandleFunc("GET /api/audit", a.wrap(true, a.listAudit))
-	savedSearchAPI(a, m)
-	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
-	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
-	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))
-	explainAPI(a, m)
-	m.HandleFunc("GET /api/endpoint-costs", a.wrap(true, a.endpointCosts))
-	addressAPI(a, m)
-	ruleAPI(a, m)
-	dnsAPI(a, m)
-	m.Handle("GET /", embeddedConsole())
+	for _, register := range routeRegistrars {
+		register(a, m)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -376,7 +301,9 @@ func (a *App) throttle(ctx context.Context, bucket string, limit int, window tim
 }
 func (a *App) authLimit(r *http.Request) error {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if e := a.throttle(r.Context(), "peer:"+hash(peer), 20, 10*time.Minute); e != nil {
+	// The peer bucket counts the per-client limit identity, so an IPv6
+	// peer cannot reset its sign-in budget by changing address within its /64.
+	if e := a.throttle(r.Context(), "peer:"+hash(clientLimitText(peer)), 20, 10*time.Minute); e != nil {
 		return e
 	}
 	return a.throttle(r.Context(), "global", 200, time.Minute)
@@ -572,13 +499,13 @@ func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args 
 // siteListColumns is the sites projection for application list reads. It
 // names every column a client may see; recovery_enable is internal restore
 // intent and stays out of the management API (#410).
-const siteListColumns = "s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,s.recovery_pending,s.recovery_dependencies"
+const siteListColumns = "s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,s.recovery_pending,s.recovery_dependencies"
 
 func (a *App) listSites(w http.ResponseWriter, r *http.Request, i identity) error {
 	return a.serveSiteList(w, r, i.ApplicationScope)
 }
 func (a *App) listCertificates(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, `SELECT c.id,c.name,c.origin,c.domains,c.issuer,c.not_before,c.not_after,c.account_id,c.challenge_type,c.dns_credential_id,c.renew_before_days,CASE WHEN c.origin='acme' THEN c.not_after-(`+certificateRenewalWindowSQL+`) END AS renewal_due_at,c.updated_at,EXISTS(SELECT 1 FROM dns_challenges d JOIN jobs j ON j.id=d.job_id WHERE j.certificate_id=c.id) AS pending_dns_cleanup,CASE WHEN c.not_before IS NULL THEN 'pending' WHEN now()<c.not_before THEN 'not yet valid' WHEN now()>=c.not_after THEN 'expired' ELSE 'valid' END AS validity,coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.id,'name',s.name)) FROM sites s WHERE s.certificate_id=c.id),'[]'::jsonb) AS assigned_sites FROM certificates c ORDER BY c.id`)
+	return a.list(w, r, `SELECT c.id,c.name,c.origin,c.domains,c.issuer,c.not_before,c.not_after,c.account_id,c.challenge_type,c.dns_credential_id,c.renew_before_days,CASE WHEN c.origin='acme' AND c.not_after IS NOT NULL THEN `+certificateRenewalDueSQL+` END AS renewal_due_at,CASE WHEN c.origin='acme' AND c.not_after IS NOT NULL THEN `+certificateRenewalSourceSQL+` END AS renewal_source,c.updated_at,EXISTS(SELECT 1 FROM dns_challenges d JOIN jobs j ON j.id=d.job_id WHERE j.certificate_id=c.id) AS pending_dns_cleanup,CASE WHEN c.not_before IS NULL THEN 'pending' WHEN now()<c.not_before THEN 'not yet valid' WHEN now()>=c.not_after THEN 'expired' ELSE 'valid' END AS validity,coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.id,'name',s.name)) FROM sites s WHERE s.certificate_id=c.id),'[]'::jsonb) AS assigned_sites FROM certificates c ORDER BY c.id`)
 }
 func (a *App) listAccounts(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return a.list(w, r, "SELECT id,directory,email,account_url,tos_accepted_at FROM acme_accounts ORDER BY id")
@@ -589,7 +516,7 @@ func (a *App) listJobs(w http.ResponseWriter, r *http.Request, _ identity) error
 func resourceID(r *http.Request) (int64, error) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil || id < 1 {
-		return 0, invalid("invalid resource id")
+		return 0, refused("invalid resource id", refusalProblem{Code: codeInvalidValue, Field: "id", Hint: "use a positive integer id in the path"})
 	}
 	return id, nil
 }
@@ -630,7 +557,7 @@ func resolveInitialPolicyID(ctx context.Context, tx pgx.Tx, requested *int64) (i
 	var id *int64
 	e := tx.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key=$1", baselineObservePolicyKey).Scan(&id)
 	if errors.Is(e, pgx.ErrNoRows) || (e == nil && id == nil) {
-		return 0, apiError{409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy"}
+		return 0, refusedAt(409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy", refusalProblem{Code: codeConflict, Field: "initial_policy_id", Hint: "choose an existing initial_policy_id or send 0 to create the application without a policy"})
 	}
 	if e != nil {
 		return 0, e
@@ -645,7 +572,7 @@ func assignInitialPolicy(ctx context.Context, tx pgx.Tx, siteID, policyID int64,
 	var raw []byte
 	e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", policyID).Scan(&revision, &raw)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return invalid("selected initial policy no longer exists")
+		return refused("selected initial policy no longer exists", refusalProblem{Code: codeNotFound, Field: "initial_policy_id", Received: policyID, Hint: "list policies and choose a current policy id"})
 	}
 	if e != nil {
 		return e
@@ -673,7 +600,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	}
 	s := input.Site
 	if s.RecoveryPending || len(s.RecoveryDependencies) > 0 {
-		return invalid("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route")
+		return refused("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route", refusalProblem{Code: codeConflict, Field: "recovery_pending", Received: s.RecoveryPending, Hint: "omit recovery fields and restore dependencies or use the site recovery waiver route"})
 	}
 	if input.UpstreamTLS != nil {
 		s.UpstreamTLS = *input.UpstreamTLS
@@ -681,36 +608,49 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	if e := normalizeSiteTraffic(&s); e != nil {
 		return e
 	}
+	if s.Technologies != nil {
+		normalized, e := normalizeTechnologyLabels(s.Technologies)
+		if e != nil {
+			return e
+		}
+		s.Technologies = normalized
+	} else if r.Method != "PUT" {
+		s.Technologies = []string{}
+	}
 	if input.InitialPolicyID != nil && (*input.InitialPolicyID < 0 || (r.Method != "POST" && *input.InitialPolicyID != 0)) {
-		return invalid("initial policy is only supported when creating an application")
+		return refused("initial policy is only supported when creating an application", refusalProblem{Code: codeInvalidValue, Field: "initial_policy_id", Received: *input.InitialPolicyID, Hint: "set initial_policy_id only when creating an application with POST /api/sites"})
 	}
 	if s.Headers != nil {
 		normalized, e := normalizeHeaders(*s.Headers)
 		if e != nil {
-			return e
+			return prefixedRefusal(e, "headers")
 		}
 		s.Headers = &normalized
 	}
 	if s.Protection != nil {
 		compiled, e := compileProtection(*s.Protection)
 		if e != nil {
-			return e
+			return prefixedRefusal(e, "protection")
 		}
 		s.Protection = &compiled.ProtectionSettings
 	}
 	if len(strings.TrimSpace(s.Name)) == 0 || len(s.Name) > 120 {
-		return invalid("site name must be 1–120 characters")
+		problem := refusalProblem{Code: codeMissingField, Field: "name", Hint: "give the application a name of 1–120 bytes"}
+		if len(s.Name) > 120 {
+			problem = refusalProblem{Code: codeTooLarge, Field: "name", Received: len(s.Name), Limit: maxLimit(120, "bytes"), Hint: "shorten the name to at most 120 bytes"}
+		}
+		return refused("site name must be 1–120 characters", problem)
 	}
 	var e error
 	s.Hostnames, e = domains(s.Hostnames)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if e = validateUpstream(s.Upstream); e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if s.RedirectHTTPS && s.CertificateID == nil {
-		return invalid("attach a valid certificate before enabling HTTPS redirect")
+		return refused("attach a valid certificate before enabling HTTPS redirect", refusalProblem{Code: codeMissingField, Field: "certificate_id", Hint: "attach a valid certificate or disable redirect_https"})
 	}
 	if r.Method == "PUT" {
 		s.ID, e = resourceID(r)
@@ -725,12 +665,23 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			var raw []byte
 			e := tx.QueryRow(r.Context(), "SELECT upstream_tls FROM sites WHERE id=$1", s.ID).Scan(&raw)
 			if errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "site not found"}
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 			if e != nil {
 				return e
 			}
 			if s.UpstreamTLS, e = decodeUpstreamTLS(raw); e != nil {
+				return e
+			}
+		}
+		if s.ID != 0 && s.Technologies == nil {
+			// An update that omits technologies keeps the stored labels;
+			// an explicit empty list clears them.
+			e := tx.QueryRow(r.Context(), "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
+			if errors.Is(e, pgx.ErrNoRows) {
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
+			}
+			if e != nil {
 				return e
 			}
 		}
@@ -744,7 +695,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 					return e
 				}
 				if pending {
-					return apiError{409, "application is recovery pending: missing " + recoverySummary(deps) + "; restore each missing dependency or waive it before enabling"}
+					return refusedAt(409, "application is recovery pending: missing "+recoverySummary(deps)+"; restore each missing dependency or waive it before enabling", refusalProblem{Code: codeConflict, Field: "enabled", Received: s.Enabled, Hint: "restore each missing dependency or waive it before enabling the application"})
 				}
 			}
 		}
@@ -762,7 +713,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 					}
 				}
 				if !found {
-					return invalid("update application access before removing its public hostname")
+					return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
 				}
 			}
 		}
@@ -770,17 +721,17 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			var chain string
 			e := tx.QueryRow(r.Context(), "SELECT chain_pem FROM certificates WHERE id=$1", *s.CertificateID).Scan(&chain)
 			if errors.Is(e, pgx.ErrNoRows) {
-				return invalid("certificate not found")
+				return refused("certificate not found", refusalProblem{Code: codeNotFound, Field: "certificate_id", Received: *s.CertificateID, Hint: "list certificates and attach an existing certificate id"})
 			}
 			if e != nil {
 				return e
 			}
 			b, _ := pemLeaf(chain)
 			if b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
-				return invalid("attach a currently valid certificate")
+				return refused("attach a currently valid certificate", refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "attach a certificate that is currently within its validity period"})
 			}
 			if e = covers(b, s.Hostnames); e != nil {
-				return invalid(e.Error())
+				return refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "choose a certificate whose DNS names cover every hostname, or update hostnames"})
 			}
 		}
 		for _, h := range s.Hostnames {
@@ -789,20 +740,20 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 			if exists {
-				return apiError{409, "hostname is already assigned to another site"}
+				return refusedAt(409, "hostname is already assigned to another site", refusalProblem{Code: codeConflict, Field: "hostnames", Received: h, Hint: "remove the hostname from the other application first"})
 			}
 		}
 		if s.ID == 0 {
-			if e := tx.QueryRow(r.Context(), "INSERT INTO sites(name,hostnames,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id", s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
+			if e := tx.QueryRow(r.Context(), "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE sites SET name=$2,hostnames=$3,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference)
+			tag, e := tx.Exec(r.Context(), "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
-				return apiError{404, "site not found"}
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 		}
 		if _, e := tx.Exec(r.Context(), "DELETE FROM site_hosts WHERE site_id=$1", s.ID); e != nil {
@@ -872,7 +823,7 @@ func (a *App) deleteSite(w http.ResponseWriter, r *http.Request, i identity) err
 			return e
 		}
 		if tag.RowsAffected() == 0 {
-			return apiError{404, "site not found"}
+			return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
 		return audit(r.Context(), tx, i.Username, "site.deleted", strconv.FormatInt(id, 10))
 	})

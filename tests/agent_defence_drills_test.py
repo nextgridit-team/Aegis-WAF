@@ -9,6 +9,7 @@ Run with: python3 tests/agent_defence_drills_test.py
 (the Go wrapper tests/agent_defence_drills_test.go runs this through go test).
 """
 
+import json
 import sys
 import time
 import unittest
@@ -16,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_defence import (lib, scenario_cve_feed_rule, scenario_cve_no_rule,
-    scenario_false_positive, scenario_live_attack, scenario_unattended)
+from agent_defence import (lib, scenario_canary_rollback, scenario_cve_feed_rule,
+    scenario_cve_no_rule, scenario_false_positive, scenario_live_attack, scenario_unattended)
 
 DEPENDENCIES = ["agent_defence"]
 
@@ -133,6 +134,20 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(session.window_from("missing"), "")
 
 
+class AttributionTest(unittest.TestCase):
+    def test_false_positive_attribution_uses_at_most_two_reads(self):
+        session = empty_session({
+            "list_rules": json.dumps([{"id": 101, "created_by": "agent-key:1",
+                "updated_by": "agent-key:1", "revision": 1}]),
+            "list_policies": json.dumps([{"id": 5, "created_by": "agent-key:1",
+                "updated_by": "agent-key:1", "revision": 2}])})
+        scenario_false_positive._attribute(session, {"rule_id": 101, "policy_id": 5})
+        self.assertEqual(session.observations["attribution_calls"], 2)
+        self.assertEqual(session.observations["attribution_actors"], ["agent-key:1"])
+        self.assertEqual(session.observations["attribution_rule"]["revision"], 1)
+        self.assertEqual(session.observations["attribution_policy"]["revision"], 2)
+
+
 class GroupingTest(unittest.TestCase):
     ROWS = [
         {"peer": "198.51.100.20", "path_class": "/search", "rule_results":
@@ -209,7 +224,7 @@ class SummaryTest(unittest.TestCase):
 class ScenarioContractTest(unittest.TestCase):
     def test_every_scenario_declares_name_title_and_run(self):
         for module in (scenario_cve_no_rule, scenario_cve_feed_rule, scenario_live_attack,
-                scenario_false_positive, scenario_unattended):
+                scenario_false_positive, scenario_canary_rollback, scenario_unattended):
             self.assertTrue(module.NAME)
             self.assertTrue(module.TITLE)
             self.assertTrue(callable(module.setup))
@@ -229,6 +244,36 @@ class ScenarioContractTest(unittest.TestCase):
         finally:
             lib.wait_until, lib.http_request = original_wait, original_request
         self.assertFalse(session.observations["rollback_restored_observe"])
+
+
+class CanaryRollbackScenarioTest(unittest.TestCase):
+    def test_canary_body_adds_one_blocking_group_and_auto_promotes(self):
+        policy = {"id": 4, "revision": 1, "built_in": False, "applications": [], "spec": {
+            "name": "Docs", "mode": "block", "groups": [],
+            "community_mitigations": {"enabled": True, "rules": [{"rule_id": 9}]}}}
+        body = scenario_canary_rollback.canary_body(policy,
+            [{"site_id": 2, "source_cidrs": [], "priority": 10000}], 33)
+        self.assertEqual(body["spec"]["groups"][-1]["rule_ids"], [33])
+        self.assertEqual(body["spec"]["groups"][-1]["name"], "Canary guard")
+        self.assertTrue(body["auto_promote"])
+        self.assertEqual(body["canary_window_minutes"], 1)
+        self.assertEqual(body["revision"], policy["revision"])
+
+    def test_rolled_back_state_predicate(self):
+        self.assertFalse(scenario_canary_rollback.rolled_back({"status": "canary"}))
+        self.assertFalse(scenario_canary_rollback.rolled_back(None))
+        self.assertTrue(scenario_canary_rollback.rolled_back({"status": "rolled_back"}))
+
+    def test_rollback_entry_matches_action_and_policy(self):
+        changes = {"changes": [
+            {"type": "config", "id": 1, "action": "policy.canary_rolled_back", "resource": "5"},
+            {"type": "config", "id": 2, "action": "policy.saved", "resource": "5"},
+            {"type": "config", "id": 3, "action": "policy.canary_rolled_back", "resource": "6"},
+        ]}
+        entry = scenario_canary_rollback.rollback_entry(changes, 5)
+        self.assertEqual(entry.get("id"), 1)
+        self.assertEqual(scenario_canary_rollback.rollback_entry(changes, 9), {})
+        self.assertEqual(scenario_canary_rollback.rollback_entry(None, 5), {})
 
 
 if __name__ == "__main__":

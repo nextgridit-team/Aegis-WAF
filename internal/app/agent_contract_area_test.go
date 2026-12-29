@@ -9,10 +9,12 @@ import (
 
 // TestAgentManagementContractMatchesAreaFiles proves the served contract is
 // exactly the area files on disk: the files matching [0-9][0-9]-*.md under
-// docs/management-api/, concatenated in numeric name order (#404). This is
-// the replacement for the old generate-management-contract.py --check: with
-// the generated twins gone, the guarantee that remains is that the runtime
-// concatenation loses, reorders or duplicates nothing the area files carry.
+// docs/management-api/, concatenated in numeric name order (#404), with each
+// file's soft-wrapped prose lines joined as the contract serves them (#847).
+// This is the replacement for the old generate-management-contract.py --check:
+// with the generated twins gone, the guarantee that remains is that the
+// runtime concatenation loses, reorders or duplicates nothing the area files
+// carry.
 func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 	dir := filepath.Join("..", "..", "docs", "management-api")
 	entries, e := os.ReadDir(dir)
@@ -44,10 +46,81 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 		if len(data) == 0 {
 			t.Fatalf("area file is empty: %s", name)
 		}
-		b.Write(data)
+		b.WriteString(unwrapContractFile(string(data)))
 	}
 	if b.String() != agentManagementContract {
 		t.Fatal("the served contract does not equal the area files concatenated in name order")
+	}
+}
+
+// TestManagementContractJoinsSentenceLines proves the served contract joins
+// the sentence lines the area files carry (#847): a contract that still held
+// them would show soft-wrapped prose lines, and the paragraph that used to be
+// one line would break after a sentence.
+func TestManagementContractJoinsSentenceLines(t *testing.T) {
+	if unwrapContractFile(agentManagementContract) != agentManagementContract {
+		t.Fatal("the served contract still carries soft-wrapped prose lines")
+	}
+	if !strings.Contains(agentManagementContract, "`verified_crawler_rdns`. Verification is bounded:") {
+		t.Fatal("a multi-sentence paragraph is not joined into one line in the served contract")
+	}
+	if strings.Contains(agentManagementContract, "\nDashboard adds `response_statuses`") {
+		t.Fatal("a list item continuation line reaches the served contract unjoined")
+	}
+}
+
+// TestUnwrapContractFile pins the joining the served contract applies to the
+// area files: prose lines continue their paragraph, list items continue their
+// item, and table rows, headings, blank lines and code blocks keep their own
+// lines and bytes.
+func TestUnwrapContractFile(t *testing.T) {
+	const split = `# Area
+
+First sentence of the paragraph.
+Second sentence of the paragraph.
+
+- First item sentence.
+  Second item sentence.
+- Another item.
+
+1. Numbered first sentence.
+   Numbered second sentence.
+
+| Operation | Scope |
+| --- | --- |
+| GET /sites | read |
+
+~~~json
+{
+  "key": "value"
+}
+~~~
+
+Last paragraph.
+`
+	const want = `# Area
+
+First sentence of the paragraph. Second sentence of the paragraph.
+
+- First item sentence. Second item sentence.
+- Another item.
+
+1. Numbered first sentence. Numbered second sentence.
+
+| Operation | Scope |
+| --- | --- |
+| GET /sites | read |
+
+~~~json
+{
+  "key": "value"
+}
+~~~
+
+Last paragraph.
+`
+	if got := unwrapContractFile(split); got != want {
+		t.Fatalf("unwrapped contract file:\n%q\nwant:\n%q", got, want)
 	}
 }
 

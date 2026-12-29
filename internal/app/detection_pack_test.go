@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -19,7 +23,7 @@ import (
 // pack namespace a feed's row would use.
 func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/release.json")
+	raw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -31,8 +35,11 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if manifest.SchemaVersion != 4 {
-		t.Fatalf("shipped release must be schema 4 (detections), got %d", manifest.SchemaVersion)
+	if manifest.SchemaVersion != 4 && manifest.SchemaVersion != 5 {
+		t.Fatalf("shipped release must be schema 4 or schema 5 (detections), got %d", manifest.SchemaVersion)
+	}
+	if manifest.Package.Detections == nil {
+		t.Fatal("shipped release must declare a detection pack")
 	}
 	raw, e = os.ReadFile("../../rules/community/" + manifest.Package.Path)
 	if e != nil {
@@ -93,69 +100,6 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 		t.Fatal(e)
 	}
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
-}
-
-// nonPackClasses are held-out sets recorded for detection mechanisms the pack
-// does not own; see the skip in heldOutCases for why they are not walked here.
-var nonPackClasses = map[string]bool{
-	"upload-names":         true, // #252 upload-name confirmation: attacks in multipart file names
-	"base64":               true, // #154 decode inspection: {{b64:...}} templates
-	"tag-parentheses":      true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
-	"natural-language":     true, // #156 prose confirmation: {{url:...}} templates
-	"script-words":         true, // #459 words such as confirm or import in front of a remark in parentheses, beside JavaScript calls, {{url:...}} templates, not pack rules
-	"calculations":         true, // #432 arithmetic and functions with numbers beside SQL and PHP expressions, {{url:...}} templates, not pack rules
-	"browser-beacons":      true, // #286 browser reports and beacons: media-type handling, not pack rules
-	"formulas":             true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
-	"image-data-urls":      true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
-	"semicolon-verbs":      true, // #445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules
-	"semicolon-statements": true, // #602 complete SQL statements behind a semicolon beside ordinary sentences with one, {{url:...}} templates
-	"domain-paths":         true, // #319 domain confirmation: file names in URL paths, not pack rules
-	"command-mentions":     true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
-	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
-	"regex-counts":         true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
-	"list-verbs":           true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
-	"list-verb-items":      true, // #490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules
-	"menu-legends":         true, // #568 restaurant menu allergen legends that 932235 reads as shell commands, not pack rules
-	"number-statements":    true, // #518 statements behind a plain number beside prose and list text, {{url:...}} templates, not pack rules
-	"custom-headers":       true, // #169 header inspection: payloads in headers
-	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads
-	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
-	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
-	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
-	"path-command-names":   true, // #701 URL paths ending in a command name on stored v4.30.0 sets, not pack rules
-	"directory-settings":   true, // #570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules
-	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
-	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
-	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
-	"odata-options":        true, // #297 OData confirmation: query options beside operators, not pack rules
-	"json-lines":           true, // #304 JSON lines as text/plain: body format handling, not pack rules
-	"graphql":              true, // #166 GraphQL confirmation: injection in document literals
-	"text-media-types":     true, // #182 CSV/TSV bodies: media-type handling, not pack rules
-	"xml-media-types":      true, // #165 XML media types: media-type handling, not pack rules
-	"link-values":          true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
-	"entity-words":         true, // #352 words behind an ampersand or entity that 932235 reads as commands, not pack rules
-	"clause-words":         true, // #392 ordinary words behind a semicolon or ampersand that 932235 reads as commands, not pack rules
-	"saml-post":            true, // #233 SAML confirmation: {{b64:...}} templates
-	"saml-attributes":      true, // #255 SAML attribute names and values: {{b64:...}} templates
-	"math-notation":        true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
-	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
-	"bracketed-sums":       true, // #491 products of bracketed sums and exercise-sheet markers that 600010 reads as LDAP filters, {{url:...}} templates
-	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
-	"job-ad-sentences":     true, // #500, #600 sentences: ordinary words such as time or make that 932230, 932235, 932250 and 932340 read as commands, not pack rules
-	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
-	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
-	"url-path":             true, // #195 path inspection: payloads in URL path segments
-	"encoded-prose":        true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
-	"html-documents":       true, // #311 markup confirmation: complete documents and comments, not pack rules
-	"html-markup":          true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
-	"html-image-data-urls": true, // #300 picture confirmation: data URLs in img src, inert-markup rules
-	"list-search-text":     true, // #251 list/search text confirmation: {{url:...}} templates
-
-	"quoted-placeholders":   true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
-	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
-	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
-	"plain-text-documents":  true, // #665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules
-	"plain-text-percent":    true, // #734 bare percent sign beside = in text/plain: body format handling, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
@@ -283,6 +227,44 @@ func expandHeldOutJSON(value any) (any, error) {
 	}
 }
 
+// heldOutClass is the per-class metadata in class.json beside each cases.json.
+// It carries the settings this walker needs, so a new detection class lands as
+// a new directory instead of an edit to a shared list in the test.
+type heldOutClass struct {
+	SchemaVersion int    `json:"schema_version"`
+	Pack          *bool  `json:"pack"`
+	Reason        string `json:"reason"`
+}
+
+// readHeldOutClass reads and validates one class's class.json. The pack flag
+// is required so a missing setting cannot silently skip a class, and a class
+// the pack walk skips must say why.
+func readHeldOutClass(class string) (heldOutClass, error) {
+	raw, e := os.ReadFile("../../tests/efficacy/heldout/" + class + "/class.json")
+	if e != nil {
+		return heldOutClass{}, e
+	}
+	var metadata heldOutClass
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if e := decoder.Decode(&metadata); e != nil {
+		return heldOutClass{}, fmt.Errorf("decode class.json: %w", e)
+	}
+	if e := decoder.Decode(&struct{}{}); !errors.Is(e, io.EOF) {
+		return heldOutClass{}, errors.New("class.json must hold one JSON object")
+	}
+	if metadata.SchemaVersion != 1 {
+		return heldOutClass{}, fmt.Errorf("class.json schema_version is %d, want 1", metadata.SchemaVersion)
+	}
+	if metadata.Pack == nil {
+		return heldOutClass{}, errors.New("class.json must set pack true or false")
+	}
+	if !*metadata.Pack && strings.TrimSpace(metadata.Reason) == "" {
+		return heldOutClass{}, errors.New("class.json with pack false must give a reason")
+	}
+	return metadata, nil
+}
+
 func heldOutCases(t *testing.T) map[string][]map[string]any {
 	t.Helper()
 	classes := map[string][]map[string]any{}
@@ -294,7 +276,11 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 		if !entry.IsDir() {
 			continue // README.md and scratch directories are not case sets.
 		}
-		if nonPackClasses[entry.Name()] {
+		metadata, e := readHeldOutClass(entry.Name())
+		if e != nil {
+			t.Fatalf("%s: %v", entry.Name(), e)
+		}
+		if !*metadata.Pack {
 			// Recorded for a detection mechanism the pack does not own: the
 			// cases carry {{...}} templates or header/DOCTYPE payloads that
 			// tests/efficacy.py expands, and their attacks are credited to

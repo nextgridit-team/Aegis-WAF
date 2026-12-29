@@ -33,15 +33,28 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 		s.VerifiedCrawlerMode = "off"
 	case "off", "allow", "signal":
 	default:
-		return s, invalid("verified_crawler_mode must be off, allow or signal")
+		return s, refused("verified_crawler_mode must be off, allow or signal", refusalProblem{Code: codeInvalidValue, Field: "spec.bot_challenge.verified_crawler_mode", Received: s.VerifiedCrawlerMode, Allowed: []string{"off", "allow", "signal"}, Hint: "set verified_crawler_mode to off, allow or signal"})
 	}
 	return s, nil
 }
 
 // validateBotChallengeBounds checks the numeric fields after defaults.
 func validateBotChallengeBounds(s botChallengeSettings) error {
-	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
-		return invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	problems := []refusalProblem{}
+	if s.Threshold < 1 || s.Threshold > 100 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.score_threshold", Received: s.Threshold, Limit: rangeLimit(1, 100), Hint: "use 1–100"})
+	}
+	if s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.clearance_minutes", Received: s.ClearanceMinutes, Limit: rangeLimit(1, 120), Hint: "use 1–120 minutes"})
+	}
+	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.risk_requests_per_second", Received: s.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use 1–100000 requests per second"})
+	}
+	if s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.bot_challenge.risk_burst", Received: s.Burst, Limit: rangeLimit(s.RequestsPerSecond, 1000000), Hint: "set risk_burst at least risk_requests_per_second and at most 1000000"})
+	}
+	if len(problems) > 0 {
+		return refused("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate", problems...)
 	}
 	return nil
 }
@@ -100,7 +113,11 @@ func (a *App) botContext(p *protectionPolicy, site int64, policyID, revision int
 	// Scope changes invalidate clearance on policy/trust/tuning changes. No visitor
 	// data is stored in the clear in the challenge and clearance tables.
 	scope := hash(strconv.FormatInt(site, 10) + ":" + requestHost(r.Host) + ":" + strconv.FormatInt(policyID, 10) + ":" + strconv.FormatInt(revision, 10) + ":" + p.botFingerprint)
-	return botRequest{site: site, scope: scope, binding: a.botMAC("binding", scope+":"+ip.String()+":"+r.UserAgent()), bucket: a.botMAC("bucket", strconv.FormatInt(site, 10)+":"+ip.String()), secure: secure, result: botResult{Threshold: p.BotChallenge.Threshold}}
+	// The binding and bucket are keyed on the per-client limit identity, so
+	// an IPv6 sender cannot reset its challenge state by changing address
+	// within its /64.
+	limitKey := clientLimitKey(ip)
+	return botRequest{site: site, scope: scope, binding: a.botMAC("binding", scope+":"+limitKey+":"+r.UserAgent()), bucket: a.botMAC("bucket", strconv.FormatInt(site, 10)+":"+limitKey), secure: secure, result: botResult{Threshold: p.BotChallenge.Threshold}}
 }
 
 // botRequestHeuristics computes the request-local bot suspicion score and
@@ -167,9 +184,9 @@ func botBrowserShapeScore(_ *protectionPolicy, r *http.Request, profile ...strin
 //nolint:revive // bot scoring takes the request context fields explicitly
 func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, profile ...string) botResult {
 	result := botRequestHeuristics(p, r, profile...)
-	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
+	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + clientLimitKey(ip)}
 	var decisions [1]bool
-	saturated, err := takeRateState(r.Context(), &a.botRates, []rateLimit{{key, p.BotChallenge.RequestsPerSecond, p.BotChallenge.Burst}}, decisions[:], now)
+	saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, clientLimitKey(ip)), local: &a.botRates, limits: []rateLimit{{Key: key, Rate: p.BotChallenge.RequestsPerSecond, Burst: p.BotChallenge.Burst}}, out: decisions[:]}, now)
 	if err != nil {
 		result.StateUnavailable = true
 		result.Reasons = append(result.Reasons, "rate_state_unavailable")

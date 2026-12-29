@@ -1,4 +1,6 @@
+/* aegis-browser-suite: {"name": "alerts"} */
 const { chromium } = require("playwright");
+const alertRuleLabels = require("./alert-rule-labels.cjs");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
   fs = require("node:fs"),
@@ -34,7 +36,9 @@ const assert = require("node:assert/strict"),
       }),
       errors = [],
       created = [],
+      edits = [],
       offer = { open: true, created: 0, dismissed: 0 },
+      certificateOffer = { open: false, created: 0, dismissed: 0 },
       defaultRule = {
         id: 3,
         revision: 0,
@@ -59,6 +63,31 @@ const assert = require("node:assert/strict"),
           window_minutes: 5,
           cooldown_minutes: 15,
           channel_ids: [4],
+        },
+        {
+          id: 6,
+          revision: 2,
+          name: "Fixed certificate days",
+          enabled: true,
+          kind: "certificate_expiry",
+          site_id: 0,
+          threshold: 14,
+          window_minutes: 5,
+          cooldown_minutes: 60,
+          channel_ids: [],
+        },
+        {
+          id: 7,
+          revision: 1,
+          name: "Scheduled certificate expiry",
+          enabled: true,
+          kind: "certificate_expiry",
+          site_id: 0,
+          threshold: 14,
+          window_minutes: 5,
+          cooldown_minutes: 60,
+          follows_renewal: true,
+          channel_ids: [],
         },
       ],
       inbox = [
@@ -145,9 +174,22 @@ const assert = require("node:assert/strict"),
           json = { id: 2 };
         } else json = rules;
       }
+      if (p.startsWith("/api/alert-rules/") && req.method() === "PUT") {
+        const id = Number(p.split("/").pop());
+        const body = req.postDataJSON();
+        edits.push({ id, body });
+        const index = rules.findIndex((r) => r.id === id);
+        if (index >= 0) rules[index] = { ...rules[index], ...body };
+        json = { ...body };
+      }
       if (p === "/api/alerts") json = inbox;
       if (p === "/api/alert-setup")
-        json = { default_rule_offer: offer.open, default_rule: defaultRule };
+        json = {
+          default_rule_offer: offer.open,
+          default_rule: defaultRule,
+          certificate_rules_offer: certificateOffer.open,
+          certificate_rules: [],
+        };
       if (p === "/api/alert-setup/default-rule" && req.method() === "POST") {
         offer.created++;
         offer.open = false;
@@ -157,6 +199,22 @@ const assert = require("node:assert/strict"),
       if (p === "/api/alert-setup/default-rule/dismiss" && req.method() === "POST") {
         offer.dismissed++;
         offer.open = false;
+        json = { dismissed: true };
+      }
+      if (
+        p === "/api/alert-setup/certificate-rules" &&
+        req.method() === "POST"
+      ) {
+        certificateOffer.created++;
+        certificateOffer.open = false;
+        json = { ids: [4, 5] };
+      }
+      if (
+        p === "/api/alert-setup/certificate-rules/dismiss" &&
+        req.method() === "POST"
+      ) {
+        certificateOffer.dismissed++;
+        certificateOffer.open = false;
         json = { dismissed: true };
       }
       if (p === "/api/alert-deliveries") json = [];
@@ -176,7 +234,7 @@ const assert = require("node:assert/strict"),
     await banner.waitFor({ state: "detached" });
     assert.equal(offer.dismissed, 1);
     offer.open = true;
-    await page.locator("[data-alert-refresh]").click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await banner.waitFor();
     await page
       .getByRole("button", { name: "Create alert rule", exact: true })
@@ -189,7 +247,69 @@ const assert = require("node:assert/strict"),
       .filter({ hasText: "Inspection pool exhausted" })
       .getByText("Signature inspection saturation")
       .waitFor();
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
+    // A rule without a destination says plainly that nobody is notified.
+    await page
+      .locator("[data-alert-no-destination]")
+      .getByText("No destination is set")
+      .waitFor();
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Unusual blocked requests" })
+      .getByText("No destination — nobody is notified")
+      .waitFor();
+    // The renewal-schedule option belongs to certificate rules only and an
+    // untouched save of a fixed-day rule leaves it out of the request body.
+    const ruleDialog = page.getByRole("dialog");
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Fixture blocks" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(
+      await ruleDialog.locator('input[name="follows_renewal"]').isVisible(),
+      false,
+    );
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].id, 1);
+    assert.equal("follows_renewal" in edits[0].body, false);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Fixed certificate days" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    const renewalBox = ruleDialog.locator('input[name="follows_renewal"]');
+    assert.equal(await renewalBox.isVisible(), true);
+    assert.equal(await renewalBox.isChecked(), false);
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 2);
+    assert.equal(edits[1].id, 6);
+    assert.equal(edits[1].body.kind, "certificate_expiry");
+    assert.equal(edits[1].body.threshold, 14);
+    assert.equal("follows_renewal" in edits[1].body, false);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Scheduled certificate expiry" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(await renewalBox.isChecked(), true);
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 3);
+    assert.equal(edits[2].id, 7);
+    assert.equal(edits[2].body.follows_renewal, true);
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();
@@ -220,7 +340,7 @@ const assert = require("node:assert/strict"),
       .waitFor();
     // The feed-stale trigger is offered with hour-scale threshold semantics:
     // inbox label, detail reason and the feeds named in the alert.
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.getByRole("link", { name: /^Inbox ·/ }).click();
     await page
       .locator("tbody tr")
       .filter({ hasText: "Stale rule feeds" })
@@ -241,7 +361,7 @@ const assert = require("node:assert/strict"),
       .getByRole("button", { name: "Close dialog" })
       .click();
     await detail.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();
@@ -250,6 +370,8 @@ const assert = require("node:assert/strict"),
       .getByLabel("Trigger", { exact: true })
       .selectOption("feed_stale");
     await dialog.getByLabel(/hours for feed staleness/).waitFor();
+    // The browser suite fills this field through the same shared pattern.
+    await dialog.getByLabel(alertRuleLabels.threshold).waitFor();
     await dialog.getByText(/threshold hours \(1–2160\)/).waitFor();
     await dialog.getByLabel("Name", { exact: true }).fill("Feeds stale");
     await dialog.getByLabel(/hours for feed staleness/).fill("48");
@@ -302,7 +424,7 @@ const assert = require("node:assert/strict"),
       .getByText("80% (critical 90%)")
       .waitFor();
     // A cleared storage alert shows its cleared time in the inbox and details.
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.getByRole("link", { name: /^Inbox ·/ }).click();
     await page
       .locator("tbody tr")
       .filter({ hasText: "Database volume" })
@@ -326,6 +448,56 @@ const assert = require("node:assert/strict"),
       .getByRole("button", { name: "Close dialog" })
       .click();
     await storageDetail.waitFor({ state: "detached" });
+    // Existing installations are offered the certificate alert rules once.
+    // The fixture changes outside the app: reload for a fresh read store.
+    certificateOffer.open = true;
+    await page.reload();
+    await page
+      .getByRole("heading", { name: "Alerts", exact: true })
+      .waitFor();
+    const certBanner = page.locator("[data-alert-certificate-offer]");
+    await certBanner
+      .getByText("Certificate alert rules are available")
+      .waitFor();
+    await certBanner.getByText(/nobody is notified/).waitFor();
+    await certBanner
+      .getByRole("button", { name: "Dismiss", exact: true })
+      .click();
+    await certBanner.waitFor({ state: "detached" });
+    assert.equal(certificateOffer.dismissed, 1);
+    certificateOffer.open = true;
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await certBanner.waitFor();
+    await certBanner
+      .getByRole("button", { name: "Create certificate rules", exact: true })
+      .click();
+    await certBanner.waitFor({ state: "detached" });
+    assert.equal(certificateOffer.created, 1);
+    // A new certificate rule shows the renewal-schedule option and opts into
+    // following the renewal schedule by default.
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(
+      await ruleDialog.locator('input[name="follows_renewal"]').isVisible(),
+      false,
+    );
+    await ruleDialog
+      .getByLabel("Trigger", { exact: true })
+      .selectOption("certificate_expiry");
+    const newRenewalBox = ruleDialog.locator('input[name="follows_renewal"]');
+    assert.equal(await newRenewalBox.isVisible(), true);
+    assert.equal(await newRenewalBox.isChecked(), true);
+    await ruleDialog.getByLabel("Name", { exact: true }).fill("Certificate watch");
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(created.length, 4);
+    assert.equal(created[3].kind, "certificate_expiry");
+    assert.equal(created[3].follows_renewal, true);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules"
+}

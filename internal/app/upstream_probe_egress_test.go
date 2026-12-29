@@ -95,6 +95,41 @@ func TestUpstreamProbeNAT64Prefix48Positions(t *testing.T) {
 	}
 }
 
+// Every wrapped spelling the shared unwrap covers is judged by the IPv4
+// address it embeds: wrapped forms of refused destinations are refused, while
+// wrapped forms of legitimate upstreams and the IPv6 loopback stay reachable.
+func TestUpstreamProbeRefusesWrappedTranslationSpellings(t *testing.T) {
+	for _, raw := range []string{
+		"2002:a9fe:a9fe::",  // 6to4 form of the metadata endpoint
+		"2002:a9fe:a9fe::1", // 6to4 host suffix
+		"2001::5601:5601",   // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",       // IPv4-compatible form of the metadata endpoint
+	} {
+		if !probeAddressRefused(netip.MustParseAddr(raw)) {
+			t.Fatalf("wrapped form not refused: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		"2002:808:808::",  // 6to4 form of a public upstream
+		"2002:c0a8:101::", // 6to4 form of a private upstream
+		"2001::f7f7:f7f7", // Teredo form of a public upstream
+		"::808:808",       // IPv4-compatible form of a public upstream
+		"::1",             // IPv6 loopback keeps its own verdict
+	} {
+		if probeAddressRefused(netip.MustParseAddr(raw)) {
+			t.Fatalf("wrapped form of a legitimate upstream refused: %s", raw)
+		}
+	}
+	result := probeUpstream(context.Background(), "http://[2002:a9fe:a9fe::]/", upstreamTLSSettings{}, "")
+	if result.Reachable || result.Stage != "refused" {
+		t.Fatalf("wrapped metadata probe not refused: %+v", result)
+	}
+	result = probeUpstream(context.Background(), "http://[::a9fe:a9fe]/", upstreamTLSSettings{}, "")
+	if result.Reachable || result.Stage != "refused" {
+		t.Fatalf("wrapped metadata probe not refused: %+v", result)
+	}
+}
+
 // An unresolvable hostname must be diagnosed at the DNS stage, not reported
 // as a connection failure.
 func TestUpstreamProbeReportsDNSStage(t *testing.T) {

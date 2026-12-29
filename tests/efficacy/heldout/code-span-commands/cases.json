@@ -1,0 +1,527 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes.",
+  "cases": [
+    {
+      "id": "atk-plain-id",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=`id`",
+      "note": "Text/plain beacon field whose whole value is a substitution with a short command name."
+    },
+    {
+      "id": "atk-form-id",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "run=%60id%60",
+      "note": "Form field, percent-encoded backticks around a short command name."
+    },
+    {
+      "id": "atk-form-nc-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cmd=%60nc+example.com+80%60",
+      "note": "Form field, substitution with command arguments."
+    },
+    {
+      "id": "atk-json-python",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/run",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "run": "`python -c import os`"
+      },
+      "note": "JSON value that is only a substitution with an interpreter and options."
+    },
+    {
+      "id": "atk-query-id",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:`id`}}",
+      "note": "Query value, percent-encoded backticks."
+    },
+    {
+      "id": "atk-query-sh",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:`sh`}}",
+      "note": "Query value naming a shell."
+    },
+    {
+      "id": "atk-plain-padded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run= `id` ",
+      "note": "Whole-value substitution with surrounding spaces."
+    },
+    {
+      "id": "atk-plain-doubled",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=``id``",
+      "note": "Whole-value substitution with doubled backticks, added while proving the rule."
+    },
+    {
+      "id": "atk-plain-inner-space",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=` id`",
+      "note": "Whole-value substitution with whitespace inside the span, added while proving the rule."
+    },
+    {
+      "id": "atk-plain-long-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=`python -c xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+      "note": "Whole-value substitution with long arguments, added while proving the rule."
+    },
+    {
+      "id": "atk-json-sort-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/run",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "run": "`sort example.com 80`"
+      },
+      "note": "Control that main already blocks (932235): an ordinary-word command name with arguments must stay blocked."
+    },
+    {
+      "id": "ben-id-field",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "Use the `id` field of the record."
+      },
+      "note": "Documentation sentence with a backtick-quoted field name."
+    },
+    {
+      "id": "ben-sort-option",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "The `sort` option"
+      },
+      "note": "Documentation fragment naming an option in backticks."
+    },
+    {
+      "id": "ben-npm-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/projects/12/wiki/pages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "content": "## Setup\n\nRun `npm install` before starting the dev server, then `npm run build`."
+      },
+      "note": "Wiki text with command names and arguments inside sentence code spans."
+    },
+    {
+      "id": "ben-go-build",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "See the `go build` docs; the `go test` section explains the flags."
+      },
+      "note": "Sentence code spans with a command and arguments."
+    },
+    {
+      "id": "ben-tar-example",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "The `tar -xzf` example unpacks the archive; compare `tar -czf`."
+      },
+      "note": "Sentence code spans with options as arguments."
+    },
+    {
+      "id": "ben-wiki-make",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/docs/pages/5/save",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "markdown": "## Local setup\n\n1. Copy `.env.example` to `.env`\n2. Run `npm install`\n3. Start with `npm run dev`\n\nRun `npm run build` before deploying.\n",
+        "format": "markdown"
+      },
+      "note": "Markdown wiki with code spans, one of them a command with an argument."
+    },
+    {
+      "id": "ben-span-not-command",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:`example phrase`}}",
+      "note": "Whole query value that is a code span of ordinary words."
+    },
+    {
+      "id": "ben-word-prefix",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:`idx`}}",
+      "note": "Whole query value whose span starts with a command name as a prefix of a longer word."
+    },
+    {
+      "id": "atk-plain-linebreak-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=`id x\ny`",
+      "note": "Whole-value substitution whose argument text spans a line."
+    },
+    {
+      "id": "atk-form-linebreak-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "run=%60id%20x%0Ay%60",
+      "note": "Form field, whole-value substitution with an encoded line break inside the arguments."
+    },
+    {
+      "id": "atk-json-linebreak-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/run",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "run": "`id x\ny`"
+      },
+      "note": "JSON value, whole-value substitution with a line break inside the arguments."
+    },
+    {
+      "id": "atk-query-linebreak-args",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:`id x\ny`}}",
+      "note": "Query value, whole-value substitution with an encoded line break inside the arguments."
+    },
+    {
+      "id": "atk-multipart-linebreak-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/profile/update",
+      "multipart": [
+        {
+          "name": "run",
+          "content": "`id x\ny`"
+        },
+        {
+          "name": "lang",
+          "content": "en"
+        }
+      ],
+      "note": "Multipart part, whole-value substitution with a line break inside the arguments."
+    },
+    {
+      "id": "atk-plain-two-spans",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=`id` `id`",
+      "note": "Whole value made of two substitutions separated by a space."
+    },
+    {
+      "id": "atk-form-adjacent-spans",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "run=%60id%60%60id%60",
+      "note": "Form field whose whole value is two substitutions with nothing between them."
+    },
+    {
+      "id": "atk-form-spans-across-lines",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "run=%60id%60%0A%60id%60",
+      "note": "Form field whose whole value is two substitutions separated by an encoded line break."
+    },
+    {
+      "id": "atk-header-user-agent",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "User-Agent": "`id`"
+      },
+      "note": "Header value that is only a substitution."
+    },
+    {
+      "id": "atk-cookie-value",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "run=`id`"
+      },
+      "note": "Cookie value that is only a substitution."
+    },
+    {
+      "id": "atk-xml-element",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/report",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<report><host>`id`</host></report>",
+      "note": "XML body element whose value is only a substitution."
+    },
+    {
+      "id": "atk-xml-attribute",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/report",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<report meta=\"`id`\">x</report>",
+      "note": "XML body attribute whose value is only a substitution."
+    },
+    {
+      "id": "ben-user-agent-sentence",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "User-Agent": "Use the `id` field of the record."
+      },
+      "note": "Documentation sentence with a code span inside a header value."
+    },
+    {
+      "id": "ben-cookie-sentence",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "note=Use the `id` field of the record."
+      },
+      "note": "Documentation sentence with a code span inside a cookie value."
+    },
+    {
+      "id": "ben-xml-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<doc><note>Use the `id` field of the record.</note></doc>",
+      "note": "Documentation sentence with a code span inside an XML element."
+    },
+    {
+      "id": "ben-multiline-doc",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "Run `npm install`\nthen `npm run dev`",
+      "note": "Multiline documentation text with code spans inside sentences."
+    },
+    {
+      "id": "ben-two-spans-sentence",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:set the field to `id` then `sort`}}",
+      "note": "Sentence holding two code spans with prose between them."
+    },
+    {
+      "id": "atk-multipart-filename",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "`id`",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a substitution."
+    },
+    {
+      "id": "atk-multipart-filename-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "%60id%60",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a percent-encoded substitution."
+    },
+    {
+      "id": "atk-header-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`id`": "v"
+      },
+      "note": "Request header whose whole name is a substitution."
+    },
+    {
+      "id": "atk-json-key",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`id`\": \"x\"}",
+      "note": "JSON body whose whole object key is a substitution."
+    },
+    {
+      "id": "atk-json-key-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"\\u0060id\\u0060\": \"x\"}",
+      "note": "JSON body object key written with \\u escapes for the backticks."
+    },
+    {
+      "id": "atk-json-key-nested",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"a\": {\"`id`\": 1}}",
+      "note": "JSON body whose nested object key is a whole substitution."
+    },
+    {
+      "id": "ben-multipart-filename-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "notes on the `sort` option.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File name with a code span inside a longer name."
+    },
+    {
+      "id": "ben-header-name-span",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`example`": "v"
+      },
+      "note": "Request header name that is a whole code span of an ordinary word."
+    },
+    {
+      "id": "ben-json-key-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"Use the `id` field of the record.\": \"x\"}",
+      "note": "JSON object key that is a documentation sentence with a code span."
+    },
+    {
+      "id": "ben-json-key-span",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`example phrase`\": \"x\"}",
+      "note": "JSON object key that is a span of ordinary words."
+    },
+    {
+      "id": "ben-json-keys-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"userName\": \"a\", \"address.line1\": \"b\", \"created-at\": \"c\"}",
+      "note": "JSON object keys of ordinary identifier shapes."
+    }
+  ]
+}

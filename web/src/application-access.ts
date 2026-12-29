@@ -5,9 +5,11 @@ import {
   dateTime,
   esc,
   field,
-  heading,
   table,
 } from "./ui";
+import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 
 type ProviderSettings = {
   name: string;
@@ -90,109 +92,167 @@ export function makeApplicationAccess(c: Context) {
   let providers: Provider[] = [],
     applications: Access[] = [],
     presets: ProviderSettings[] = [],
+    sessions: Session[] = [],
     currentView: HTMLElement,
     serial = 0;
   async function render(view: HTMLElement) {
     currentView = view;
     const stamp = ++serial;
-    const result = await Promise.all([
-      c.api<Provider[]>("/identity-providers"),
-      c.api<Access[]>("/application-access"),
-      c.api<ProviderSettings[]>("/identity-providers/presets"),
-      c.api<Session[]>("/application-sessions"),
-    ]);
+    const [providersResult, applicationsResult, presetsResult, sessionsResult] =
+      await Promise.all([
+        loadArray("Identity providers", () =>
+          c.api<Provider[]>("/identity-providers"),
+        ),
+        loadArray("Application assignments", () =>
+          c.api<Access[]>("/application-access"),
+        ),
+        loadArray("Provider presets", () =>
+          c.api<ProviderSettings[]>("/identity-providers/presets"),
+        ),
+        loadArray("Active sessions", () =>
+          c.api<Session[]>("/application-sessions"),
+        ),
+      ]);
     if (
       stamp !== serial ||
       !view.isConnected ||
       !location.hash.startsWith("#application-access")
     )
       return;
-    [providers, applications, presets] = result;
-    const sessions = result[3];
+    providers = providersResult.ok ? providersResult.value : [];
+    applications = applicationsResult.ok ? applicationsResult.value : [];
+    presets = presetsResult.ok ? presetsResult.value : [];
+    sessions = sessionsResult.ok ? sessionsResult.value : [];
     const siteName = (id: number) =>
       applications.find((s) => s.site_id === id)?.name || `Application #${id}`;
     const providerName = (id: number) =>
-      providers.find((p) => p.id === id)?.settings.name || "No provider";
-    view.innerHTML =
-      heading(
-        "Application access",
-        "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
-        action("new", "Add identity provider", "", "primary"),
-      ) +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>1. Identity providers</h2></div><p>OIDC connects to your sign-in provider, including its MFA. LDAP verifies passwords over TLS against your directory.</p>${
-        providers.length
-          ? table(
-              ["Provider", "Type", "Status", "Applications", "Actions"],
-              providers.map((p) => [
-                esc(p.settings.name),
-                p.settings.type.toUpperCase(),
-                badge(
-                  p.settings.enabled ? "Enabled" : "Disabled",
-                  p.settings.enabled ? "success" : "neutral",
-                ),
-                esc(
-                  (p.applications || []).map((s) => s.name).join(", ") ||
-                    "Not assigned",
-                ),
-                action("test", "Test connection", String(p.id)) +
-                  action("provider", "Edit", String(p.id)) +
-                  action("delete", "Delete", String(p.id), "danger compact"),
-              ]),
-              "Identity providers",
-            )
-          : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider", "", "primary")}</div>`
-      }</section>` +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>2. Application assignments</h2></div><p>Login requirements apply in every WAF inspection mode. Public applications continue to use their existing protection policies.</p>${
-        applications.length
-          ? table(
-              [
-                "Application",
-                "Access",
-                "Provider",
-                "Allowed identities",
-                "Actions",
-              ],
-              applications.map((s) => [
-                esc(s.name) +
-                  `<small>${s.hostnames.map(esc).join(", ")}</small>`,
-                badge(
-                  s.settings.enabled ? "Sign-in required" : "Public",
-                  s.settings.enabled ? "success" : "neutral",
-                ),
-                esc(providerName(s.settings.provider_id)),
-                s.settings.enabled
-                  ? s.settings.allow_any_authenticated
-                    ? "Any authenticated identity"
-                    : `${s.settings.allowed_groups.length} allowed groups / roles`
-                  : "No sign-in requirement",
-                action("application", "Configure access", String(s.site_id)) +
-                  (s.settings.enabled
-                    ? action(
-                        "revoke-site",
-                        "Revoke sessions",
+      providers.find((p) => p.id === id)?.settings.name ||
+      (providersResult.ok ? "No provider" : "Unavailable provider");
+    const presetsFailure = presetsResult.ok
+      ? ""
+      : sectionFailure(presetsResult.kind, "Provider presets", "section");
+    const providersPanel = providersResult.ok
+      ? drawSection(
+          "Identity providers",
+          providers,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>1. Identity providers</h2></div><p>OIDC connects to your sign-in provider, including its MFA. LDAP verifies passwords over TLS against your directory.</p>${
+              providers.length
+                ? table(
+                    ["Provider", "Type", "Status", "Applications", "Actions"],
+                    providers.map((p) => [
+                      esc(p.settings.name),
+                      p.settings.type.toUpperCase(),
+                      badge(
+                        p.settings.enabled ? "Enabled" : "Disabled",
+                        p.settings.enabled ? "success" : "neutral",
+                      ),
+                      esc(
+                        (p.applications || []).map((s) => s.name).join(", ") ||
+                          "Not assigned",
+                      ),
+                      action("test", "Test connection", String(p.id)) +
+                        action("provider", "Edit", String(p.id)) +
+                        action(
+                          "delete",
+                          "Delete",
+                          String(p.id),
+                          "danger compact",
+                        ),
+                    ]),
+                    "Identity providers",
+                  )
+                : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider", "", "secondary")}</div>`
+            }</section>`,
+        )
+      : sectionFailure(providersResult.kind, "Identity providers");
+    const assignmentsPanel = applicationsResult.ok
+      ? drawSection(
+          "Application assignments",
+          applications,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>2. Application assignments</h2></div><p>Login requirements apply in every WAF inspection mode. Public applications continue to use their existing protection policies.</p>${
+              applications.length
+                ? table(
+                    [
+                      "Application",
+                      "Access",
+                      "Provider",
+                      "Allowed identities",
+                      "Actions",
+                    ],
+                    applications.map((s) => [
+                      esc(s.name) +
+                        `<small>${s.hostnames.map(esc).join(", ")}</small>`,
+                      badge(
+                        s.settings.enabled ? "Sign-in required" : "Public",
+                        s.settings.enabled ? "success" : "neutral",
+                      ),
+                      esc(providerName(s.settings.provider_id)),
+                      s.settings.enabled
+                        ? s.settings.allow_any_authenticated
+                          ? "Any authenticated identity"
+                          : `${s.settings.allowed_groups.length} allowed groups / roles`
+                        : "No sign-in requirement",
+                      action(
+                        "application",
+                        "Configure access",
                         String(s.site_id),
-                      )
-                    : ""),
-              ]),
-              "Application assignments",
-            )
-          : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
-      }</section>` +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2>${action("refresh", "Refresh")}</div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
-        sessions.length
-          ? table(
-              ["Identity", "Application", "Provider", "Expires", "Actions"],
-              sessions.map((s) => [
-                esc(s.identity.username || s.identity.subject),
-                esc(siteName(s.site_id)),
-                esc(providerName(s.provider_id)),
-                esc(dateTime(s.expires_at)),
-                action("revoke", "Revoke", s.id, "danger compact"),
-              ]),
-              "Application sessions",
-            )
-          : '<div class="simple-empty">No active application sessions.</div>'
-      }</section>`;
+                      ) +
+                        (s.settings.enabled
+                          ? action(
+                              "revoke-site",
+                              "Revoke sessions",
+                              String(s.site_id),
+                            )
+                          : ""),
+                    ]),
+                    "Application assignments",
+                  )
+                : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
+            }</section>`,
+        )
+      : sectionFailure(applicationsResult.kind, "Application assignments");
+    const sessionsPanel = sessionsResult.ok
+      ? drawSection(
+          "Active sessions",
+          sessions,
+          () =>
+            `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2></div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
+              sessions.length
+                ? table(
+                    [
+                      "Identity",
+                      "Application",
+                      "Provider",
+                      "Expires",
+                      "Actions",
+                    ],
+                    sessions.map((s) => [
+                      esc(s.identity.username || s.identity.subject),
+                      esc(siteName(s.site_id)),
+                      esc(providerName(s.provider_id)),
+                      esc(dateTime(s.expires_at)),
+                      action("revoke", "Revoke", s.id, "danger compact"),
+                    ]),
+                    "Application sessions",
+                  )
+                : '<div class="simple-empty">No active application sessions.</div>'
+            }</section>`,
+        )
+      : sectionFailure(sessionsResult.kind, "Active sessions");
+    view.innerHTML =
+      pageHeader({
+        title: "Application access",
+        description:
+          "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
+        primary: action("new", "Add identity provider", "", "primary"),
+        refresh: true,
+      }) +
+      presetsFailure +
+      providersPanel +
+      assignmentsPanel +
+      sessionsPanel;
     view.onclick = (e) => {
       const target = (e.target as HTMLElement).closest<HTMLButtonElement>(
         "[data-access-action]",
@@ -226,22 +286,33 @@ export function makeApplicationAccess(c: Context) {
       if (s) accessForm(s);
       return;
     }
-    if (kind === "refresh") {
-      await reload();
-      return;
+    if (kind === "delete") {
+      const provider = providers.find((p) => p.id === Number(id));
+      if (!provider) return;
+      const confirmed = await confirmDialog({
+        title: "Delete identity provider",
+        body: `<p>Delete <strong>${esc(provider.settings.name)}</strong>? Remove its application assignments first.</p>`,
+        action: "Delete provider",
+      });
+      if (!confirmed) return;
     }
-    if (
-      kind === "delete" &&
-      !confirm(
-        "Delete this identity provider? Remove its application assignments first.",
-      )
-    )
-      return;
-    if (
-      (kind === "revoke" || kind === "revoke-site") &&
-      !confirm("Require the affected users to sign in again?")
-    )
-      return;
+    if (kind === "revoke" || kind === "revoke-site") {
+      const session = sessions.find((s) => s.id === id);
+      const siteID = kind === "revoke-site" ? Number(id) : session?.site_id;
+      const application =
+        applications.find((s) => s.site_id === siteID)?.name ||
+        (siteID === undefined ? "this application" : `Application #${siteID}`);
+      const who =
+        kind === "revoke"
+          ? `Sign <strong>${esc(session?.identity.username || session?.identity.subject || "this user")}</strong> out of <strong>${esc(application)}</strong>?`
+          : `Sign out everyone signed in to <strong>${esc(application)}</strong>?`;
+      const confirmed = await confirmDialog({
+        title: kind === "revoke" ? "Revoke session" : "Revoke sessions",
+        body: `<p>${who} They must sign in again.</p>`,
+        action: kind === "revoke" ? "Revoke session" : "Revoke sessions",
+      });
+      if (!confirmed) return;
+    }
     button.disabled = true;
     try {
       if (kind === "test") {
@@ -278,8 +349,8 @@ export function makeApplicationAccess(c: Context) {
       provider ? "Edit identity provider" : "Connect an identity provider",
       `<form id="identity-provider-form">${!provider ? `<label class="field">Provider template<select name="preset">${presets.map((p, i) => `<option value="${i}" ${i === preset ? "selected" : ""}>${esc(p.name)} · ${p.type.toUpperCase()}</option>`).join("")}</select></label>` : `<p>${s.type.toUpperCase()} provider · Saving changes signs out existing application sessions.</p>`}${field("name", "Display name", s.name, "text", 'required maxlength="120"')}${check("enabled", "Provider enabled", s.enabled)}${
         oidc
-          ? `${field("issuer", "Issuer URL", o?.issuer, "url", 'required placeholder="https://identity.example.com/"')}${field("client_id", "Client ID", o?.client_id, "text", "required")}${field("secret", "Client secret", "", "password", 'autocomplete="new-password" maxlength="8192"')}<p class="muted">${provider?.has_secret ? "A secret is saved. Leave blank to keep it. Re-enter it when changing the issuer, client ID or CA." : "Use the secret from your provider’s application registration. Public clients may leave it empty."}</p>${provider?.has_secret ? check("clear_secret", "Remove the saved client secret (public client)") : ""}${field("groups_claim", "Group / role claim", o?.groups_claim || "groups", "text", "required")}<p class="muted">Enter exact values from this claim when assigning an application. Entra application roles use <code>roles</code>; assign users or groups to those roles in Entra. Google does not provide Workspace groups in its ID token.</p><details><summary>Scopes and CA trust</summary>${field("scopes", "Scopes (space separated)", (o?.scopes || ["openid", "profile", "email"]).join(" "), "text", "required")}${textarea("ca_pem", "Additional trusted CA (PEM, optional)", s.ca_pem || "")}</details>`
-          : `${field("url", "Directory URL", l?.url, "url", 'required placeholder="ldaps://directory.example.com:636"')}<p class="muted">Use LDAPS or ldap:// with mandatory StartTLS. Certificate verification is always enabled.</p>${field("bind_dn", "Service bind DN", l?.bind_dn, "text", 'required placeholder="cn=aegis,ou=service,dc=example,dc=com"')}${field("secret", "Service bind password", "", "password", `autocomplete="new-password" ${provider?.has_secret ? "" : "required"}`)}<p class="muted">${provider?.has_secret ? "Leave blank to keep the saved password. Re-enter it when changing the directory, bind DN or CA." : "Use a directory account that can read users and group membership."}</p>${field("user_base_dn", "User search base DN", l?.user_base_dn, "text", 'required placeholder="ou=people,dc=example,dc=com"')}${field("group_base_dn", "Group search base DN", l?.group_base_dn, "text", 'placeholder="ou=groups,dc=example,dc=com"')}<p class="muted">A group base enables group browsing and a membership search. Without it, membership comes from the configured user group attribute.</p><details><summary>Search filters, attributes and CA trust</summary>${field("user_filter", "User filter", l?.user_filter || "(uid={username})", "text", "required")}${field("group_filter", "Membership filter", l?.group_filter || "(member={dn})", "text", "required")}${field("username_attribute", "Username attribute", l?.username_attribute || "uid", "text", "required")}${field("email_attribute", "Email attribute", l?.email_attribute || "mail", "text", "required")}${field("groups_attribute", "User group attribute", l?.groups_attribute || "memberOf", "text", "required")}${field("group_name_attribute", "Group display attribute", l?.group_name_attribute || "cn", "text", "required")}${textarea("ca_pem", "Additional trusted CA (PEM, optional)", s.ca_pem || "")}</details>`
+          ? `${field("issuer", "Issuer URL", o?.issuer, "url", 'required placeholder="https://identity.example.com/"')}${field("client_id", "Client ID", o?.client_id, "text", "required")}${field("secret", "Client secret", "", "password", 'autocomplete="new-password" maxlength="8192"')}<p class="muted">${provider?.has_secret ? "A secret is saved. Leave blank to keep it. Re-enter it when changing the issuer, client ID or CA." : "Use the secret from your provider’s application registration. Public clients may leave it empty."}</p>${provider?.has_secret ? check("clear_secret", "Remove the saved client secret (public client)") : ""}${field("groups_claim", "Group / role claim", o?.groups_claim || "groups", "text", "required")}<p class="muted">Enter exact values from this claim when assigning an application. Entra application roles use <code>roles</code>; assign users or groups to those roles in Entra. Google does not provide Workspace groups in its ID token.</p><details><summary>Scopes and CA trust</summary>${field("scopes", "Scopes (space separated)", (o?.scopes || ["openid", "profile", "email"]).join(" "), "text", "required")}${textarea("ca_pem", "Additional trusted CA (PEM, optional)", s.ca_pem || "", 'class="mono"')}</details>`
+          : `${field("url", "Directory URL", l?.url, "url", 'required placeholder="ldaps://directory.example.com:636"')}<p class="muted">Use LDAPS or ldap:// with mandatory StartTLS. Certificate verification is always enabled.</p>${field("bind_dn", "Service bind DN", l?.bind_dn, "text", 'required placeholder="cn=aegis,ou=service,dc=example,dc=com"')}${field("secret", "Service bind password", "", "password", `autocomplete="new-password" ${provider?.has_secret ? "" : "required"}`)}<p class="muted">${provider?.has_secret ? "Leave blank to keep the saved password. Re-enter it when changing the directory, bind DN or CA." : "Use a directory account that can read users and group membership."}</p>${field("user_base_dn", "User search base DN", l?.user_base_dn, "text", 'required placeholder="ou=people,dc=example,dc=com"')}${field("group_base_dn", "Group search base DN", l?.group_base_dn, "text", 'placeholder="ou=groups,dc=example,dc=com"')}<p class="muted">A group base enables group browsing and a membership search. Without it, membership comes from the configured user group attribute.</p><details><summary>Search filters, attributes and CA trust</summary>${field("user_filter", "User filter", l?.user_filter || "(uid={username})", "text", "required")}${field("group_filter", "Membership filter", l?.group_filter || "(member={dn})", "text", "required")}${field("username_attribute", "Username attribute", l?.username_attribute || "uid", "text", "required")}${field("email_attribute", "Email attribute", l?.email_attribute || "mail", "text", "required")}${field("groups_attribute", "User group attribute", l?.groups_attribute || "memberOf", "text", "required")}${field("group_name_attribute", "Group display attribute", l?.group_name_attribute || "cn", "text", "required")}${textarea("ca_pem", "Additional trusted CA (PEM, optional)", s.ca_pem || "", 'class="mono"')}</details>`
       }${actions(provider ? "Save provider" : "Save provider and test")}</form>`,
     );
     document

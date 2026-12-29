@@ -42,8 +42,10 @@ import (
 //     java.lang.String.length()'";
 //   - inside the fixed module and loader explanation the JVM writes at the end
 //     of a ClassCastException message, naming only the two cast classes, with
-//     a listed module name, module version or plain or array-type loader class
-//     name refused.
+//     a module name, module version or loader class name that holds a listed
+//     name, in any spelling the rule's own matcher can find, refused, and
+//     a whole loader class name that is one of the JDK's own class loaders
+//     accepted.
 //
 // An exception suffix explains nothing by itself: a listed class name with
 // Exception, Error or Throwable appended keeps its weight everywhere, except
@@ -329,24 +331,6 @@ func (names javaClassIndex) contains(lower string) bool {
 	for i := 0; i+javaClassKey <= len(lower); i++ {
 		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
 			if strings.HasPrefix(lower[i:], name) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// holdsWholeName reports whether a lower-case text holds a listed name that
-// is not part of a longer identifier.
-func (names javaClassIndex) holdsWholeName(lower string) bool {
-	for i := 0; i+javaClassKey <= len(lower); i++ {
-		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
-			if !strings.HasPrefix(lower[i:], name) {
-				continue
-			}
-			end := i + len(name)
-			if (i == 0 || !isJavaIdentifierByte(lower[i-1])) &&
-				(end == len(lower) || !isJavaIdentifierByte(lower[end])) {
 				return true
 			}
 		}

@@ -26,8 +26,10 @@ jobs:
         run: |
           npm --prefix tests ci
           tests/node_modules/.bin/playwright install --with-deps chromium
-      - name: Dashboard dev dependencies for the local-flow fixture
-        run: npm --prefix web ci --no-audit --no-fund
+      - name: Build the dashboard from the locked packages
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
       - name: Contextual help, links, anchors and pictures stay current
         run: |
           python3 scripts/check-docs.py --root .
@@ -36,10 +38,4 @@ jobs:
       - name: Nightly browser suite stays scheduled, pinned and non-blocking
         run: python3 tests/nightly-browser_test.py
       - name: Fixture suites over the built dashboard bundle
-        run: |
-          set -eu
-          for suite in onboarding renewal feeds policies capacity help upstreams logging alerts applications exceptions dashboard-banner endpoint-costs local-flow application-access investigation saved-searches traffic-page sidebar-routes proposals; do
-            echo "::group::tests suite $suite"
-            npm --prefix tests run "test:$suite"
-            echo "::endgroup::"
-          done
+        run: python3 tests/browser_suites.py run

@@ -1,0 +1,7 @@
+---
+category: Added
+title: Change attribution names the actor and revision on rule and policy reads
+---
+- **Rule and policy provenance.** Rule and policy reads now name the actor that created and last changed them: `created_by` and `updated_by` carry an administrator name or `agent-key:<id>`, and `revision` names the revision that actor introduced. The fields appear in `GET /api/rules`, `GET /api/policies`, `GET /api/policies/{id}`, the MCP `list_rules`, `list_policies` and `get_policy` reads (summary and complete forms), and each matched custom rule in `GET /api/access-logs/{id}` / `get_request_details` carries `created_by`, `updated_by` and `revision` beside its recorded policy revision. Existing rules are backfilled from the retained rule audit rows and revision history during the schema upgrade.
+- **Audit object filters.** `GET /api/audit` accepts `resource`, `rule_id` and `policy_id`. `resource` matches the stored resource text exactly; `rule_id` and `policy_id` match that object id on `rule.*` and `policy.*` change rows, so a matched rule or changed policy joins its change row in one read.
+- **Key identity.** The MCP `get_agent_identity` tool returns the calling key's own `{id, name, actor, scopes, boundary}` metadata without the `agent_admin` scope, so a key can filter the audit trail by its own `actor`. The false-positive drill now attributes its block with two summary reads and no policy history or policy specification.

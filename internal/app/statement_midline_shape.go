@@ -12,6 +12,12 @@ import (
 // that a database would accept, and nothing but a further clause of that
 // statement, a semicolon, a comment or the end of the value follows. A verb
 // with an object word alone, as in "create table members", is not complete.
+// A table name may be qualified, as in "db.members", and a select list of
+// plain words counts when the clause behind it carries its operand or names
+// a set (issue #777); a bare alias behind DELETE FROM, SELECT FROM or MERGE
+// INTO counts only where a clause with its operand follows, so ordinary text
+// such as "select a card from the deck where the ace is hidden" stays
+// unread as a source with an alias.
 //
 // The parser is deliberately small and conservative: where it cannot tell an
 // ordinary phrase from a statement, the text stays accepted and the weight
@@ -57,8 +63,37 @@ var (
 	selectClauses = wordSet(`where order group having limit offset union intersect except join inner outer left right full cross on using into for with fetch returning window natural straight_join as set`)
 	// systemDatabases are the databases USE is read for at the start of a value.
 	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
-	// midlineGrantPrivileges lists the privilege words GRANT can start with.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint connect control create delete drop event exec execute function impersonate index insert lock privilege privileges process receive references reload replication role routine schema select server showplan shutdown table take trigger update usage user view`)
+	// midlineGrantPrivileges lists the privilege words a GRANT or REVOKE
+	// statement accepts in its privilege list in the grammars of MySQL 8.4
+	// and MariaDB, PostgreSQL 17 and SQL Server. A multi-word privilege is
+	// read word by word, so every word of one is listed; the MySQL dynamic
+	// privileges close the list. Rule 600151's grant alternation carries the
+	// same words.
+	midlineGrantPrivileges = wordSet(`
+	access admin administer aggregate all allow_nonexistent_definer alter any application
+	application_password_admin assembly asymmetric audit audit_abort_exempt audit_admin
+	authenticate authentication_policy_admin availability backup backup_admin binding binlog
+	binlog_admin binlog_encryption_admin bulk catalog certificate change checkpoint classification
+	client clone_admin collection column configuration connect connection connection_admin
+	contract control create create_spatial_reference_system credential data database databases
+	dataspace ddl default definition delete drop encryption encryption_key_admin endpoint event
+	exec execute external federated file firewall_admin firewall_exempt firewall_user
+	flush_optimizer_costs flush_privileges flush_status flush_tables flush_user_resources format
+	fulltext function governor grant group group_replication_admin group_replication_stream history
+	impersonate index innodb_redo_log_archive innodb_redo_log_enable insert key kill library
+	linked list lock log login maintain mask masking_dictionaries_admin master message monitor
+	ndb_stored_user notification notifications only operations optimize_local_table option
+	ownership password passwordless_user_admin performance persist_ro_variables_admin policy privilege
+	privileges procedure process property proxy query queue read read_only receive references
+	reload remote replay replica replication replication_applier replication_slave_admin resource
+	resource_group_admin resource_group_user resources role role_admin route routine rule schema
+	scoped script search securables security select send sensitive_variables_observer sensitivity
+	sequence server service service_connection_admin session session_variables_admin set
+	set_any_definer set_optimizer_costs set_user_id settings show show_routine showplan shutdown
+	skip_query_rewrite slave source specification sql state stoplist subscribe super symmetric
+	synonym system system_user system_variables_admin table table_encryption_admin tables
+	tablespace take telemetry_log_admin temp temporary tp_connection_admin trace tracking transaction_gtid_tag trigger
+	truncate type unmask unsafe update usage user version_token_admin view xa_recover_admin xml`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 	// createTableTypes are the column types a CREATE TABLE column definition
@@ -96,6 +131,12 @@ var statementParsers = map[string]func([]stmtToken) bool{
 	"rename":   renameComplete,
 	"use":      useComplete,
 	"waitfor":  waitforComplete,
+	"begin":    beginComplete,
+	"commit":   commitComplete,
+	"lock":     lockComplete,
+	"restore":  restoreComplete,
+	"revoke":   revokeComplete,
+	"set":      setComplete,
 }
 
 // completeStatement reports whether the text that starts with a statement verb
@@ -355,6 +396,19 @@ func isTableName(t stmtToken) bool {
 	return isIdent(t) || isVariable(t)
 }
 
+// tableNameEnd returns the index behind an optionally qualified name at i,
+// such as members or db.members (issue #777), or -1 when no name is there.
+func tableNameEnd(tokens []stmtToken, i int) int {
+	if i >= len(tokens) || !isTableName(tokens[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isTableName(tokens[i+1]) {
+		i += 2
+	}
+	return i
+}
+
 // statementEnds reports whether only an allowed clause, a semicolon, a comma
 // when allowed, or the end of the value follows the statement.
 func statementEnds(tokens []stmtToken, i int, clauses map[string]bool, comma bool) bool {
@@ -429,10 +483,11 @@ func createTarget(tokens []stmtToken) (int, string, bool) {
 	}
 	object := tokens[i].lower
 	i++
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
 		return 0, "", false
 	}
-	return i + 1, object, true
+	return end, object, true
 }
 
 func createTableComplete(tokens []stmtToken, i int) bool {
@@ -583,10 +638,11 @@ func alterComplete(tokens []stmtToken) bool {
 	if len(tokens) < 5 || tokens[1].kind != stmtWord || !midlineObjectTypes[tokens[1].lower] {
 		return false
 	}
-	if !isIdent(tokens[2]) || tokens[3].kind != stmtWord || !alterActions[tokens[3].lower] {
+	i := tableNameEnd(tokens, 2)
+	if i < 0 || i >= len(tokens) || tokens[i].kind != stmtWord || !alterActions[tokens[i].lower] {
 		return false
 	}
-	return len(tokens) > 4
+	return len(tokens) > i
 }
 
 func dropComplete(tokens []stmtToken) bool {
@@ -603,10 +659,11 @@ func dropComplete(tokens []stmtToken) bool {
 	} else if dropNeedsIfExists(object) {
 		return false
 	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	i = tableNameEnd(tokens, i)
+	if i < 0 {
 		return false
 	}
-	return statementEnds(tokens, i+1, dropClauses, true)
+	return statementEnds(tokens, i, dropClauses, true)
 }
 
 func dropObjectAllowed(object string) bool {
@@ -625,20 +682,44 @@ func dropIfExists(tokens []stmtToken, i int) (int, bool) {
 }
 
 func truncateComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "table") {
 		return false
 	}
-	return statementEnds(tokens, 3, nil, false)
+	i := tableNameEnd(tokens, 2)
+	if i < 0 {
+		return false
+	}
+	return statementEnds(tokens, i, nil, false)
 }
 
 func deleteComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") || !isIdent(tokens[2]) {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") {
 		return false
 	}
-	if hasWordAt(tokens, 3, "where") {
-		return conditionComplete(tokens, 4)
+	i := deleteSourceEnd(tokens, 2)
+	if i < 0 {
+		return false
 	}
-	return statementEnds(tokens, 3, deleteClauses, false)
+	if hasWordAt(tokens, i, "where") {
+		return conditionComplete(tokens, i+1)
+	}
+	return statementEnds(tokens, i, deleteClauses, false)
+}
+
+// deleteSourceEnd returns the index behind the name behind FROM and its
+// optional alias, or -1 when no name is there. A bare alias counts only in
+// front of WHERE with a comparison operand (issue #777), so ordinary text
+// such as "delete from the shelf where the label is missing" does not read
+// as a table with an alias.
+func deleteSourceEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "where") && tailConditionComplete(tokens, end+2) {
+		return end + 1
+	}
+	return end
 }
 
 // conditionComplete reports whether a WHERE or ON clause behind its keyword
@@ -686,10 +767,10 @@ func insertComplete(tokens []stmtToken) bool {
 	if hasWordAt(tokens, i, "into") {
 		i++
 	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	i = tableNameEnd(tokens, i)
+	if i < 0 {
 		return false
 	}
-	i++
 	if i < len(tokens) && tokens[i].kind == stmtPunct && tokens[i].text == "(" {
 		end, ok := skipParen(tokens, i)
 		if !ok {
@@ -740,9 +821,12 @@ func updateComplete(tokens []stmtToken) bool {
 
 // updateTargetEnd returns the index of SET behind the table and its optional
 // alias, or -1 when SET is missing. SQL accepts `table alias SET` and
-// `table AS alias SET`.
+// `table AS alias SET`, and the table name may be qualified (issue #777).
 func updateTargetEnd(tokens []stmtToken) int {
-	i := 2
+	i := tableNameEnd(tokens, 1)
+	if i < 0 {
+		return -1
+	}
 	if hasWordAt(tokens, i, "set") {
 		return i
 	}
@@ -805,14 +889,56 @@ func selectNoFromComplete(list []stmtToken) bool {
 // selectNoFromListComplete reports whether a select list without FROM is
 // complete: comma-separated literals, variables, dotted names or function calls,
 // with at least one item that marks the list as SQL rather than ordinary words,
-// and a clause behind it only with its operand. A function call must have its
-// parenthesis attached to the name, as a database reads a built-in function.
+// and a clause behind it only with its operand. A list of plain words also
+// counts when the clause behind it carries a comparison operand or names a
+// set clause (issue #777): the clause, not an item, then marks the text as
+// SQL. A function call must have its parenthesis attached to the name, as a
+// database reads a built-in function.
 func selectNoFromListComplete(list []stmtToken) bool {
 	ok, marked, end := selectNoFromListScan(list)
-	if !ok || !marked {
+	if !ok {
 		return false
 	}
-	return end == len(list) || selectNoFromTailComplete(list, end)
+	if end == len(list) {
+		return marked
+	}
+	if marked {
+		return selectNoFromTailComplete(list, end)
+	}
+	return selectNoFromPlainTailComplete(list, end)
+}
+
+// selectPlainTailChecks validates the clause word behind a select list of
+// plain words without FROM: only a clause that carries its operand or names
+// a set counts. An AS alias or INTO tail does not, because those clauses
+// read like ordinary sentences.
+var selectPlainTailChecks map[string]func([]stmtToken, int) bool
+
+func init() {
+	selectPlainTailChecks = map[string]func([]stmtToken, int) bool{
+		"where":     tailConditionAfter,
+		"having":    tailConditionAfter,
+		"order":     selectOrderByAfter,
+		"group":     selectOrderByAfter,
+		"limit":     selectLimitAfter,
+		"offset":    selectLimitAfter,
+		"for":       selectForAfter,
+		"union":     selectSetAfter,
+		"intersect": selectSetAfter,
+		"except":    selectSetAfter,
+	}
+}
+
+// selectNoFromPlainTailComplete reports whether the clause behind a select
+// list of plain words carries its operand or names a set, so a clause word
+// alone, an alias or an ordinary word behind the list does not count.
+func selectNoFromPlainTailComplete(list []stmtToken, at int) bool {
+	t := list[at]
+	if t.kind != stmtWord {
+		return false
+	}
+	check := selectPlainTailChecks[t.lower]
+	return check != nil && check(list, at)
 }
 
 // selectNoFromListPlain reports whether a select list without FROM is valid
@@ -1128,14 +1254,30 @@ func selectCallArgsValid(args []stmtToken) bool {
 }
 
 func selectSourceEnds(tokens []stmtToken, i int) bool {
-	if i >= len(tokens) || !isIdent(tokens[i]) {
+	end := selectSourceEnd(tokens, i)
+	if end < 0 {
 		return false
 	}
-	i++
-	if hasWordAt(tokens, i, "where") {
-		return conditionComplete(tokens, i+1)
+	if hasWordAt(tokens, end, "where") {
+		return conditionComplete(tokens, end+1)
 	}
-	return statementEnds(tokens, i, selectClauses, false)
+	return statementEnds(tokens, end, selectClauses, false)
+}
+
+// selectSourceEnd returns the index behind the source name behind FROM and
+// its optional alias, or -1 when no name is there. A bare alias counts only
+// in front of WHERE with a comparison operand (issue #777), so ordinary text
+// such as "select a card from the deck where the ace is hidden" does not
+// read as a source with an alias.
+func selectSourceEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "where") && tailConditionComplete(tokens, end+2) {
+		return end + 1
+	}
+	return end
 }
 
 func selectListValid(list []stmtToken) bool {
@@ -1312,7 +1454,8 @@ func grantComplete(tokens []stmtToken) bool {
 		return grantOnComplete(tokens, i)
 	}
 	if hasWordAt(tokens, i, "to") {
-		return i+2 <= len(tokens) && statementEnds(tokens, i+2, grantClauses, false)
+		end, ok := grantGranteeListEnd(tokens, i+1)
+		return ok && grantClauseEnds(tokens, end)
 	}
 	return false
 }
@@ -1336,10 +1479,376 @@ func grantOnComplete(tokens []stmtToken, on int) bool {
 	if to <= on+1 || to+1 >= len(tokens) {
 		return false
 	}
-	return statementEnds(tokens, to+2, grantClauses, false)
+	end, ok := grantGranteeListEnd(tokens, to+1)
+	if !ok {
+		return false
+	}
+	return grantClauseEnds(tokens, end)
 }
 
-var grantClauses = wordSet(`with`)
+// grantGranteeListEnd returns the end of the grantees behind TO: one or more
+// comma-separated names or quoted names, each optionally host-qualified as
+// 'user'@'host' or user@host, and each optionally followed by the IDENTIFIED
+// clause MySQL and MariaDB document for a grantee.
+func grantGranteeListEnd(tokens []stmtToken, i int) (int, bool) {
+	end, ok := grantGranteeEnd(tokens, i)
+	if !ok {
+		return 0, false
+	}
+	for end < len(tokens) {
+		if hasWordAt(tokens, end, "identified") {
+			if end, ok = grantIdentifiedEnd(tokens, end); !ok {
+				return 0, false
+			}
+		}
+		if end >= len(tokens) || !isPunct(tokens[end], ",") {
+			break
+		}
+		if end, ok = grantGranteeEnd(tokens, end+1); !ok {
+			return 0, false
+		}
+	}
+	return end, true
+}
+
+// grantGranteeEnd returns the end of one grantee: the GROUP keyword of a
+// role specification before a name or quoted name, or a name or quoted name
+// alone, optionally followed by @ and a second name or quoted name.
+func grantGranteeEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "group") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		i++ // the group keyword of a role specification before the name
+	}
+	if i >= len(tokens) || tokens[i].kind != stmtString && !isIdent(tokens[i]) {
+		return 0, false
+	}
+	name := tokens[i]
+	i++
+	if name.kind == stmtWord && strings.HasSuffix(name.text, "@") {
+		// an unquoted user part carries its host separator; its host follows
+		if !isGranteeHost(tokens, i) {
+			return 0, false
+		}
+		return i + 1, true
+	}
+	return grantGranteeHostEnd(tokens, i)
+}
+
+// isGranteeHost reports whether tokens[i] can be the host of a grantee: a
+// name, a quoted name or the any-host sign %.
+func isGranteeHost(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	t := tokens[i]
+	return t.kind == stmtString || isIdent(t) || isPunct(t, "%")
+}
+
+// grantGranteeHostEnd returns the end of one grantee behind its name: the
+// name's end, or the end of a host behind @, written as 'user'@'host' or
+// user@host.
+func grantGranteeHostEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtWord || !strings.HasPrefix(tokens[i].text, "@") {
+		return i, true
+	}
+	if tokens[i].text != "@" {
+		return i + 1, true
+	}
+	if !isGranteeHost(tokens, i+1) {
+		return 0, false
+	}
+	return i + 2, true
+}
+
+// grantClauseEnds reports whether only a clause the supported databases
+// document behind the grantees, a semicolon or the end of the value follows
+// the statement. Every clause reads its own operand, so an ordinary
+// continuation behind the grantees does not read as a clause and the text
+// keeps the sentence confirmation.
+func grantClauseEnds(tokens []stmtToken, i int) bool {
+	for i < len(tokens) {
+		if isPunct(tokens[i], ";") {
+			return true
+		}
+		end, ok := grantClauseEnd(tokens, i)
+		if !ok {
+			return false
+		}
+		i = end
+	}
+	return true
+}
+
+// grantClauseEnd returns the end of one clause behind the grantees: the
+// options behind WITH, the grantor clause behind AS, the grantor clause
+// behind GRANTED BY, or the tls options behind REQUIRE.
+func grantClauseEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "with") {
+		return grantWithEnd(tokens, i)
+	}
+	if hasWordAt(tokens, i, "as") {
+		return grantGrantorEnd(tokens, i)
+	}
+	if hasWordAt(tokens, i, "granted") {
+		return grantGrantedByEnd(tokens, i)
+	}
+	if hasWordAt(tokens, i, "require") {
+		return grantRequireEnd(tokens, i)
+	}
+	return 0, false
+}
+
+// grantResourceOptions are the resource options MySQL and MariaDB document
+// behind WITH, each naming a number.
+var grantResourceOptions = wordSet(`max_queries_per_hour max_updates_per_hour max_connections_per_hour max_user_connections max_statement_time`)
+
+// grantWithEnd returns the end of the options behind WITH: the grant option,
+// the role-admin option of MariaDB role grants, or the resource options, one
+// or more of them behind one WITH as MySQL and MariaDB read them, and the
+// role membership options of PostgreSQL role grants as a comma-separated
+// list behind one WITH as its grammar reads them.
+func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
+	i++ // behind with
+	read := 0
+	for i < len(tokens) {
+		next, ok := grantWithOptionEnd(tokens, i)
+		if !ok {
+			break
+		}
+		i = next
+		read++
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			if _, ok := grantWithOptionEnd(tokens, i+1); !ok {
+				break // a trailing comma joins no further option
+			}
+			i++
+		}
+	}
+	if read == 0 {
+		return 0, false
+	}
+	return i, true
+}
+
+// grantWithOptionEnd returns the end of one option behind WITH: the grant
+// option, a role option of a role grant with its fixed value word (the
+// admin, inherit and set options), or one resource option with its number.
+func grantWithOptionEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") {
+		return i + 2, true
+	}
+	for _, word := range []string{"admin", "inherit", "set"} {
+		if hasWordAt(tokens, i, word) && roleOptionValueAt(tokens, i+1) {
+			return i + 2, true
+		}
+	}
+	if i < len(tokens) && tokens[i].kind == stmtWord && grantResourceOptions[tokens[i].lower] {
+		if i+1 >= len(tokens) || tokens[i+1].kind != stmtNumber {
+			return 0, false
+		}
+		return i + 2, true
+	}
+	return 0, false
+}
+
+// roleOptionValueAt reports whether tokens[i] is one of the fixed value
+// words a role option of a role grant carries.
+func roleOptionValueAt(tokens []stmtToken, i int) bool {
+	for _, word := range []string{"option", "true", "false"} {
+		if hasWordAt(tokens, i, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// grantGrantorEnd returns the end of the grantor clause behind AS: one name
+// or quoted name, a bracketed name as SQL Server writes it, or a name with
+// domain parts, and the role list MySQL 8 reads behind WITH ROLE.
+func grantGrantorEnd(tokens []stmtToken, i int) (int, bool) {
+	i++
+	if i >= len(tokens) {
+		return 0, false
+	}
+	if isPunct(tokens[i], "[") {
+		end := i + 1
+		for end < len(tokens) && !isPunct(tokens[end], "]") {
+			end++
+		}
+		if end == i+1 || end >= len(tokens) {
+			return 0, false
+		}
+		i = end + 1
+	} else {
+		if !isIdent(tokens[i]) {
+			return 0, false
+		}
+		i = grantDomainNameEnd(tokens, i+1)
+	}
+	if hasWordAt(tokens, i, "with") && hasWordAt(tokens, i+1, "role") {
+		return grantRoleListEnd(tokens, i+2)
+	}
+	return i, true
+}
+
+// grantDomainNameEnd returns the end of a name with domain parts, as a
+// grantor such as domain\user is written.
+func grantDomainNameEnd(tokens []stmtToken, i int) int {
+	for i+1 < len(tokens) && isPunct(tokens[i], "\\") && isIdent(tokens[i+1]) {
+		i += 2
+	}
+	return i
+}
+
+// grantGrantedByEnd returns the end of the grantor clause behind GRANTED BY:
+// one name or quoted name in the spellings the grantee reader accepts, the
+// same principal reader the REVOKE grammar carries behind FROM.
+func grantGrantedByEnd(tokens []stmtToken, i int) (int, bool) {
+	if !hasWordAt(tokens, i+1, "by") {
+		return 0, false
+	}
+	return grantGranteeEnd(tokens, i+2)
+}
+
+// grantRequireEnd returns the end of the tls options behind REQUIRE: NONE
+// alone, or one or more of the option words, each reading its own operand,
+// joined by AND as MySQL and MariaDB read them.
+func grantRequireEnd(tokens []stmtToken, i int) (int, bool) {
+	i++ // behind require
+	if hasWordAt(tokens, i, "none") {
+		return i + 1, true
+	}
+	read := 0
+	for i < len(tokens) {
+		next, ok := grantRequireOptionEnd(tokens, i)
+		if !ok {
+			break
+		}
+		i = next
+		read++
+		if hasWordAt(tokens, i, "and") {
+			if _, ok := grantRequireOptionEnd(tokens, i+1); !ok {
+				break // a trailing and joins no further option
+			}
+			i++
+		}
+	}
+	if read == 0 {
+		return 0, false
+	}
+	return i, true
+}
+
+// grantRequireOptionEnd returns the end of one tls option behind REQUIRE:
+// one of the fixed words, or ISSUER, SUBJECT or CIPHER with its string.
+func grantRequireOptionEnd(tokens []stmtToken, i int) (int, bool) {
+	for _, word := range []string{"ssl", "x509"} {
+		if hasWordAt(tokens, i, word) {
+			return i + 1, true
+		}
+	}
+	for _, word := range []string{"issuer", "subject", "cipher"} {
+		if hasWordAt(tokens, i, word) {
+			if i+1 >= len(tokens) || tokens[i+1].kind != stmtString {
+				return 0, false
+			}
+			return i + 2, true
+		}
+	}
+	return 0, false
+}
+
+// grantRoleListEnd returns the end of the role list behind WITH ROLE: one of
+// the fixed words DEFAULT, NONE and ALL, ALL EXCEPT a list of names, or a
+// list of names.
+func grantRoleListEnd(tokens []stmtToken, i int) (int, bool) {
+	for _, word := range []string{"default", "none", "all"} {
+		if hasWordAt(tokens, i, word) {
+			i++
+			if word == "all" && hasWordAt(tokens, i, "except") {
+				return grantNameListEnd(tokens, i+1)
+			}
+			return i, true
+		}
+	}
+	return grantNameListEnd(tokens, i)
+}
+
+// grantNameListEnd returns the end of a comma-separated list of names.
+func grantNameListEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return 0, false
+	}
+	i++
+	for i < len(tokens) && isPunct(tokens[i], ",") {
+		if i+1 >= len(tokens) || !isIdent(tokens[i+1]) {
+			return 0, false
+		}
+		i += 2
+	}
+	return i, true
+}
+
+// grantIdentifiedEnd returns the end of the IDENTIFIED clause a grantee can
+// carry: IDENTIFIED BY one string, with the password-hash word MariaDB
+// documents, or IDENTIFIED VIA or WITH the authentication rules MariaDB
+// documents, each naming a plugin with its optional argument.
+func grantIdentifiedEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i+1, "by") {
+		return grantIdentifiedByEnd(tokens, i)
+	}
+	if !hasWordAt(tokens, i+1, "via") && !hasWordAt(tokens, i+1, "with") {
+		return 0, false
+	}
+	return grantAuthRulesEnd(tokens, i+2)
+}
+
+// grantIdentifiedByEnd returns the end of IDENTIFIED BY: the optional
+// password-hash word MariaDB documents and one string.
+func grantIdentifiedByEnd(tokens []stmtToken, i int) (int, bool) {
+	i += 2
+	if hasWordAt(tokens, i, "password") {
+		i++
+	}
+	if i >= len(tokens) || tokens[i].kind != stmtString {
+		return 0, false
+	}
+	return i + 1, true
+}
+
+// grantAuthRulesEnd returns the end of the authentication rules behind
+// IDENTIFIED VIA or WITH: one or more rules joined by OR, each naming a
+// plugin with its optional argument.
+func grantAuthRulesEnd(tokens []stmtToken, i int) (int, bool) {
+	for {
+		if i >= len(tokens) || !isIdent(tokens[i]) {
+			return 0, false
+		}
+		i++
+		if hasWordAt(tokens, i, "by") || hasWordAt(tokens, i, "as") || hasWordAt(tokens, i, "using") {
+			var ok bool
+			if i, ok = grantPluginArgumentEnd(tokens, i+1); !ok {
+				return 0, false
+			}
+		}
+		if !hasWordAt(tokens, i, "or") {
+			return i, true
+		}
+		i++
+	}
+}
+
+// grantPluginArgumentEnd returns the end of an authentication plugin's
+// argument: one string, or the parenthesised password form MariaDB documents.
+func grantPluginArgumentEnd(tokens []stmtToken, i int) (int, bool) {
+	if i < len(tokens) && tokens[i].kind == stmtString {
+		return i + 1, true
+	}
+	if hasWordAt(tokens, i, "password") && i+3 < len(tokens) &&
+		isPunct(tokens[i+1], "(") && tokens[i+2].kind == stmtString && isPunct(tokens[i+3], ")") {
+		return i + 4, true
+	}
+	return 0, false
+}
 
 func execComplete(tokens []stmtToken) bool {
 	i := 1
@@ -1422,24 +1931,41 @@ func mergeComplete(tokens []stmtToken) bool {
 	if hasWordAt(tokens, i, "into") {
 		i++
 	}
-	if i >= len(tokens) || !isTableName(tokens[i]) || !hasWordAt(tokens, i+1, "using") {
+	i = mergeTargetEnd(tokens, i)
+	if i < 0 || !hasWordAt(tokens, i, "using") || i+2 >= len(tokens) {
 		return false
 	}
-	if i+2 >= len(tokens) {
-		return false
+	on := topLevelWord(tokens, i+2, "on")
+	return on > i+1 && on+1 < len(tokens) && conditionComplete(tokens, on+1)
+}
+
+// mergeTargetEnd returns the index behind the MERGE target and its optional
+// alias, or -1 when no name is there. A bare alias counts only in front of
+// USING (issue #777), so ordinary text such as "merge into lane 2 using
+// your mirrors" does not read as a target with an alias.
+func mergeTargetEnd(tokens []stmtToken, i int) int {
+	end := tableNameEnd(tokens, i)
+	if end < 0 {
+		return -1
 	}
-	on := topLevelWord(tokens, i+3, "on")
-	return on > i+2 && on+1 < len(tokens) && conditionComplete(tokens, on+1)
+	if hasWordAt(tokens, end, "as") && end+1 < len(tokens) && isIdent(tokens[end+1]) {
+		return end + 2
+	}
+	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "using") {
+		return end + 1
+	}
+	return end
 }
 
 func backupComplete(tokens []stmtToken) bool {
 	if len(tokens) < 5 || !hasWordAt(tokens, 1, "database") && !hasWordAt(tokens, 1, "log") {
 		return false
 	}
-	if !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") {
+	i := tableNameEnd(tokens, 2)
+	if i < 0 || !hasWordAt(tokens, i, "to") {
 		return false
 	}
-	return len(tokens) > 4
+	return len(tokens) > i
 }
 
 func loadComplete(tokens []stmtToken) bool {
@@ -1457,10 +1983,18 @@ func loadComplete(tokens []stmtToken) bool {
 }
 
 func renameComplete(tokens []stmtToken) bool {
-	if len(tokens) < 5 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") || !isIdent(tokens[4]) {
+	if len(tokens) < 5 || !hasWordAt(tokens, 1, "table") {
 		return false
 	}
-	return statementEnds(tokens, 5, nil, true)
+	from := tableNameEnd(tokens, 2)
+	if from < 0 || !hasWordAt(tokens, from, "to") {
+		return false
+	}
+	to := tableNameEnd(tokens, from+1)
+	if to < 0 {
+		return false
+	}
+	return statementEnds(tokens, to, nil, true)
 }
 
 func useComplete(tokens []stmtToken) bool {

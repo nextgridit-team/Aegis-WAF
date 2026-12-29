@@ -1,0 +1,13 @@
+# Aegis and PostgreSQL on Kubernetes. Steps: README.md "Getting started";
+# details: docs/kubernetes.md. OKD and OpenShift use ../okd instead.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aegis-waf
+resources:
+  - app.yaml
+  - database.yaml
+  - network-policy.yaml
+images:
+  # Change newTag to a version tag for production, for example v1.0.0.
+  - name: ghcr.io/nextgridit-team/aegis-waf
+    newTag: latest

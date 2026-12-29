@@ -393,7 +393,7 @@ export function mountLiveMap(
         if (activeSource === pin.id) className += " on";
         node.style.setProperty(
           "--h",
-          `var(--${pin.blocked * 2 > pin.count ? "danger" : pin.observed * 2 > pin.count ? "warn" : "accent"})`,
+          `var(--${pin.blocked * 2 > pin.count ? "danger" : pin.observed * 2 > pin.count ? "warning" : "success"})`,
         );
         node.style.setProperty(
           "--k",
@@ -419,7 +419,7 @@ export function mountLiveMap(
         R: node.R,
       };
       lanes.set(pin.id, lane);
-      arcMarkup += `<path class="live-arc${away}" style="--h:var(--${pin.blocked ? "danger" : pin.observed ? "warn" : lan ? "lan" : "accent"})" d="M${lane.x},${lane.y}Q${lane.a},${lane.b} ${Hh.x},${Hh.y}"/>`;
+      arcMarkup += `<path class="live-arc${away}" style="--h:var(--${pin.blocked ? "danger" : pin.observed ? "warning" : lan ? "lan" : "success"})" d="M${lane.x},${lane.y}Q${lane.a},${lane.b} ${Hh.x},${Hh.y}"/>`;
       const v = node.R - 2;
       const circumference = 2 * Math.PI * v;
       const fraction = pin.count ? pin.blocked / pin.count : 0;
@@ -502,7 +502,7 @@ export function mountLiveMap(
         for (const offset of [0, 0.5]) {
           const f = (time / 1600 + offset) % 1;
           context.globalAlpha = (1 - f) * 0.7;
-          context.strokeStyle = "#b3302f";
+          context.strokeStyle = ink("--danger");
           context.lineWidth = 2;
           context.beginPath();
           context.arc(lane.x, lane.y, lane.R + f * 26, 0, Math.PI * 2);
@@ -539,10 +539,10 @@ export function mountLiveMap(
         context.strokeStyle = context.fillStyle = blocked
           ? ink("--danger")
           : observed
-            ? ink("--warn")
+            ? ink("--warning")
             : dot.src === "LAN"
               ? ink("--lan")
-              : ink("--accent");
+              : ink("--success");
         let px = x,
           py = y;
         for (let i = 1; i <= 4; i++) {

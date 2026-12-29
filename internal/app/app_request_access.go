@@ -29,7 +29,8 @@ func (f *requestFlow) observeFieldLearning() {
 	if f.managedResult.LearningFields == nil || f.requestTeachesNothing() {
 		return
 	}
-	f.app.learning().observe(f.rt.site.ID, f.r.Method, normalizePathClass(f.path), f.app.learningClientKey(f.rt.site.ID, f.clientIP), f.managedResult.LearningFields)
+	window := time.Duration(policy.FieldLearning.WindowSeconds) * time.Second
+	f.app.learning().observe(learningObservation{site: f.rt.site.ID, method: f.r.Method, path: normalizePathClass(f.path), client: f.app.learningClientKey(f.rt.site.ID, f.clientIP), fields: f.managedResult.LearningFields, window: window})
 	// The captured values are consumed: the store keeps shapes and counts
 	// only, and the transient snapshot does not outlive the fold.
 	f.managedResult.LearningFields = nil
@@ -100,7 +101,7 @@ func (f *requestFlow) appendConnectionSignals() {
 // buildAccessEvent assembles the access row for the completed request,
 // applies the capture policy's evidence settings, and observes it.
 func (f *requestFlow) buildAccessEvent() accessEvent {
-	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, contractMethod: f.contractMethod, contractPath: f.contractPath, contractDeclared: f.contractDeclared, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
+	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, contractMethod: f.contractMethod, contractPath: f.contractPath, contractDeclared: f.contractDeclared, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked || f.websocketRefused, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint, websocket: f.websocketAccessLog()}
 	f.app.prom.observeEvent(event)
 	f.app.assignAccessSequence(&event)
 	if capture := f.s.capture[f.rt.site.ID]; capture != nil {
