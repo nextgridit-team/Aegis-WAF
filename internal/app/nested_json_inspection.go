@@ -20,13 +20,14 @@ import (
 // or cookie value, a path segment. The signature engine scores the carrier
 // text raw, and a whole-value detector anchored on the carrier cannot match
 // the members the document carries, while an application that parses the
-// value receives them. This channel unwraps every such value — parsed
-// strictly, so a value a JSON decoder refuses is left to the raw scoring it
-// already has — and adds the document's object keys and text values to the
-// main signature transaction as arguments named json_doc.<n>, like the
-// object keys of a JSON body (json_key_inspection.go) and the header and
-// path values: the same detectors, threshold, confirmations and exclusions
-// apply, at no extra transaction. Routine documents add nothing:
+// value receives them. This channel unwraps every such value — read with a
+// leading byte order mark skipped, the way a text reader reads the value,
+// and parsed strictly, so a value a JSON decoder refuses is left to the raw
+// scoring it already has — and adds the document's object keys and text
+// values to the main signature transaction as arguments named json_doc.<n>,
+// like the object keys of a JSON body (json_key_inspection.go) and the
+// header and path values: the same detectors, threshold, confirmations and
+// exclusions apply, at no extra transaction. Routine documents add nothing:
 // identifier-shaped members are skipped (syntaxFree, header_inspection.go).
 //
 // Nothing is confirmed and no weight is waived: the raw carrier keeps
@@ -48,11 +49,20 @@ const (
 	jsonDocumentLimitInspection = "json_document_limit"
 )
 
+// jsonDocumentText returns a carrier's text with leading white space and one
+// byte order mark skipped: the same text a consumer that reads past the mark
+// receives. The strict parse still decides whether the value is a document.
+func jsonDocumentText(value string) string {
+	trimmed := strings.TrimLeft(value, " 	\r\n")
+	return strings.TrimPrefix(trimmed, "\ufeff")
+}
+
 // jsonDocumentCandidate reports whether a value can be a JSON document:
-// after leading white space it opens with an object or array brace. The
-// parse itself decides; this keeps the common non-document value out of it.
+// after leading white space and a byte order mark it opens with an object
+// or array brace. The parse itself decides; this keeps the common
+// non-document value out of it.
 func jsonDocumentCandidate(value string) bool {
-	trimmed := strings.TrimLeft(value, " \t\r\n")
+	trimmed := jsonDocumentText(value)
 	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 }
 
@@ -112,11 +122,12 @@ func (f *jsonDocumentFeeder) value(value string) {
 		return
 	}
 	f.seen[value] = true
-	if !jsonDocumentCandidate(value) {
+	text := jsonDocumentText(value)
+	if !jsonDocumentCandidate(text) {
 		return
 	}
 	var document any
-	if json.Unmarshal([]byte(value), &document) != nil {
+	if json.Unmarshal([]byte(text), &document) != nil {
 		return
 	}
 	f.document(document, 1)
@@ -151,9 +162,10 @@ func (f *jsonDocumentFeeder) document(node any, depth int) {
 func (f *jsonDocumentFeeder) memberValue(node any, depth int) {
 	switch typed := node.(type) {
 	case string:
-		if depth < jsonDocumentMaxDepth && jsonDocumentCandidate(typed) {
+		text := jsonDocumentText(typed)
+		if depth < jsonDocumentMaxDepth && jsonDocumentCandidate(text) {
 			var nested any
-			if json.Unmarshal([]byte(typed), &nested) == nil {
+			if json.Unmarshal([]byte(text), &nested) == nil {
 				f.document(nested, depth+1)
 				return
 			}
