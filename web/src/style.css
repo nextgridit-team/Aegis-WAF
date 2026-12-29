@@ -2393,6 +2393,15 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 .application-components > div > span:first-child { font-size: var(--text-sm); font-weight: 550; }
 .application-components small { grid-column: 1 / -1; color: var(--text-muted); line-height: var(--leading-relaxed); }
 .application-policy-note { color: var(--text-muted); font-size: var(--text-xs); margin-top: var(--space-4); }
+.scope-group + .scope-group { border-top: 1px solid var(--line); margin-top: var(--space-5); padding-top: var(--space-5); }
+.scope-group-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4); }
+.scope-group-heading .application-eyebrow { margin-bottom: var(--space-2); }
+.scope-group-heading h3 { font-size: var(--text-md); margin: 0; overflow-wrap: anywhere; }
+.scope-exclusions { margin-top: var(--space-4); border-top: 1px solid var(--line); padding-top: var(--space-4); }
+.scope-exclusions h4 { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--space-3); }
+.scope-exclusions ul { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); font-size: var(--text-sm); color: var(--text-secondary); }
+.policy-history-table { min-width: 0; }
+.policy-history-table th, .policy-history-table td { padding: var(--space-3); vertical-align: middle; }
 .application-local { display: grid; justify-items: start; gap: var(--space-4); }
 .application-traffic-totals { display: flex; gap: var(--space-7); }
 .application-traffic-totals strong { font-size: var(--text-xl); font-variant-numeric: tabular-nums; }
