@@ -118,13 +118,13 @@ class StyleRules(unittest.TestCase):
         )
 
     def test_adjacent_buttons_keep_their_gap(self) -> None:
-        self.assertEqual(self.rule(".tab-bar").get("gap"), "var(--space-2)")
+        self.assertEqual(self.rule(".workspace-tabs").get("gap"), "var(--space-5)")
         self.assertEqual(self.rule(".button-row").get("gap"), "var(--space-2)")
         self.assertEqual(self.rule("td > button + button").get("margin-left"), "var(--space-2)")
         alerts = ALERTS.read_text(encoding="utf-8")
-        self.assertIn('<div class="tab-bar" role="group" aria-label="Alert views">', alerts)
+        self.assertIn('viewTabs("Alert views", tabs)', alerts)
         address = ADDRESS.read_text(encoding="utf-8")
-        self.assertIn('<div class="heading-actions">', address)
+        self.assertIn("pageHeader({", address)
         self.assertNotIn('<div class="actions">', address)
 
     def test_dashboard_chart_and_controls(self) -> None:
