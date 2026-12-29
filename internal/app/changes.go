@@ -126,6 +126,8 @@ func changesAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/changes", a.wrap(true, a.listChanges))
 }
 
+func init() { registerRoutes(changesAPI) }
+
 // parseChangesQuery validates every recognized parameter; unknown parameters
 // are refused so a mistyped filter cannot silently widen the answer.
 func parseChangesQuery(r *http.Request) (changesQuery, error) {

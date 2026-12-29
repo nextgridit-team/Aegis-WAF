@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,5 +125,62 @@ func TestAIProviderIntegration(t *testing.T) {
 	json.Unmarshal(c.call("GET", "/api/ai/provider", nil, 200), &view)
 	if view.Configured || view.HasAPIKey {
 		t.Fatal("provider/key not removed")
+	}
+}
+
+// The AI dial guard judges a NAT64-wrapped destination by the IPv4 address
+// it embeds, the same unwrapping the upstream probe and the forwarding guard
+// share: a translating gateway reaches the metadata endpoint and every other
+// refused destination through its wrapped form, while NAT64 forms of
+// legitimate public and private endpoints stay dialable.
+func TestAITargetIPRefusesNAT64WrappedDestinations(t *testing.T) {
+	for _, raw := range []string{
+		"64:ff9b::a9fe:a9fe",       // metadata endpoint behind the well-known /96
+		"64:ff9b:1::a9fe:a9fe",     // non-canonical /48 form: the reading cannot be trusted
+		"64:ff9b:1:a9fe:a9:fe00::", // canonical /48 form of the metadata endpoint
+		"64:ff9b::6464:64c8",       // the 100.100.100.200 metadata literal, wrapped
+	} {
+		if aiTargetIP(netip.MustParseAddr(raw)) {
+			t.Fatalf("NAT64-wrapped refused destination accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		"64:ff9b::808:808",      // public endpoint
+		"64:ff9b:1:808:8:800::", // canonical /48 form of a public endpoint
+		"64:ff9b::a00:1",        // private endpoint
+	} {
+		if !aiTargetIP(netip.MustParseAddr(raw)) {
+			t.Fatalf("legitimate NAT64 destination refused: %s", raw)
+		}
+	}
+}
+
+// The AI dial guard judges every wrapped spelling the shared unwrap covers
+// by the IPv4 address it embeds — 6to4, Teredo and IPv4-compatible spellings
+// like the NAT64 forms above — so a wrapped form of a refused destination is
+// rejected while wrapped forms of legitimate endpoints and the IPv6 loopback
+// stay dialable.
+func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
+	for _, raw := range []string{
+		"2002:a9fe:a9fe::",  // 6to4 form of the metadata endpoint
+		"2002:a9fe:a9fe::1", // 6to4 host suffix
+		"2002:6464:64c8::",  // 6to4 form of the 100.100.100.200 literal
+		"2001::5601:5601",   // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",       // IPv4-compatible form of the metadata endpoint
+	} {
+		if aiTargetIP(netip.MustParseAddr(raw)) {
+			t.Fatalf("wrapped refused destination accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		"2002:808:808::",  // public endpoint
+		"2002:c0a8:101::", // private endpoint
+		"2001::f7f7:f7f7", // public endpoint
+		"::808:808",       // public endpoint
+		"::1",             // IPv6 loopback keeps its own verdict
+	} {
+		if !aiTargetIP(netip.MustParseAddr(raw)) {
+			t.Fatalf("legitimate wrapped destination refused: %s", raw)
+		}
 	}
 }

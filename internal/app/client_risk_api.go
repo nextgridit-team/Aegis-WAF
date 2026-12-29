@@ -350,3 +350,5 @@ func clientRiskAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/client-risk/{id}", a.wrap(true, a.explainClientRisk))
 	m.HandleFunc("POST /api/client-risk/{id}/forgive", a.wrap(true, a.forgiveClientRisk))
 }
+
+func init() { registerRoutes(clientRiskAPI) }

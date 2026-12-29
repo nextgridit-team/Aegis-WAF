@@ -1001,3 +1001,5 @@ func signatureAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(signatureAPI) }
