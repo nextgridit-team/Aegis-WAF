@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#432 arithmetic and functions with numbers beside SQL and PHP expressions, {{url:...}} templates, not pack rules"
+}

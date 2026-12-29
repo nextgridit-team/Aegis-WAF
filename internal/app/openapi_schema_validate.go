@@ -770,10 +770,9 @@ func contractCleanText(text string, limit int) string {
 // materialising powers of ten, so no input exponent can force a huge
 // allocation.
 type contractDecimal struct {
-	digits    string
-	exp       int
-	saturated bool
-	negative  bool
+	digits   string
+	exp      int
+	negative bool
 }
 
 const contractDecimalExponentLimit = 1_000_000_000
@@ -796,19 +795,18 @@ func contractParseDecimal(text string) (contractDecimal, bool) {
 	if !ok {
 		return contractDecimal{}, false
 	}
-	exponent, saturated, ok := contractParseExponent(exponentText)
+	exponent, ok := contractParseExponent(exponentText)
 	if !ok {
 		return contractDecimal{}, false
 	}
 	decimal.digits, decimal.exp = whole+fraction, exponent-len(fraction)
 	decimal.normalize()
 	if decimal.exp > contractDecimalExponentLimit {
-		decimal.exp, saturated = contractDecimalExponentLimit, true
+		decimal.exp = contractDecimalExponentLimit
 	}
 	if decimal.exp < -contractDecimalExponentLimit {
-		decimal.exp, saturated = -contractDecimalExponentLimit, true
+		decimal.exp = -contractDecimalExponentLimit
 	}
-	decimal.saturated = saturated
 	return decimal, true
 }
 
@@ -838,9 +836,9 @@ func contractAllDigits(text string) bool {
 	return true
 }
 
-func contractParseExponent(text string) (int, bool, bool) {
+func contractParseExponent(text string) (int, bool) {
 	if text == "" {
-		return 0, false, true
+		return 0, true
 	}
 	sign := 1
 	if text[0] == '+' || text[0] == '-' {
@@ -850,20 +848,19 @@ func contractParseExponent(text string) (int, bool, bool) {
 		text = text[1:]
 	}
 	if text == "" || !contractAllDigits(text) {
-		return 0, false, false
+		return 0, false
 	}
-	value, saturated := 0, false
+	value := 0
 	for index := 0; index < len(text); index++ {
 		if value > contractDecimalExponentLimit/10 {
-			saturated = true
-			continue
+			return sign * value, true
 		}
 		value = value*10 + int(text[index]-'0')
 		if value > contractDecimalExponentLimit {
-			value, saturated = contractDecimalExponentLimit, true
+			return sign * contractDecimalExponentLimit, true
 		}
 	}
-	return sign * value, saturated, true
+	return sign * value, true
 }
 
 // normalize strips leading and trailing zeros from digits and folds the
@@ -1068,28 +1065,60 @@ func (v *contractValidation) validateExactNumberFormat(field string, decimal con
 	return true
 }
 
-// contractExactMultiple checks multipleOf on the exact value for a decimal
-// beyond float64 range. The exact path only holds integers (type matching
-// required it); an exponent past the parse clamp skips the remainder test
-// because the range check records that value anyway.
+// contractExactMultiple checks multipleOf on the exact decimal value for a
+// number beyond the float64 range. A positive exponent is checked modulo the
+// multiple's numerator, so even a saturated exponent needs no power of ten
+// materialised; a negative exponent divides the exact product by the numerator
+// and counts the decimal trailing zeros the division leaves.
 func contractExactMultiple(decimal contractDecimal, multiple float64) bool {
-	if decimal.digits == "" || decimal.exp < 0 || decimal.saturated {
+	if decimal.digits == "" {
 		return true
 	}
 	rational := new(big.Rat).SetFloat64(multiple)
 	if rational == nil {
-		return true
+		return false
 	}
-	remainder, ok := new(big.Int).SetString(decimal.digits, 10)
+	digits, ok := new(big.Int).SetString(decimal.digits, 10)
 	if !ok {
 		return false
 	}
+	if decimal.exp >= 0 {
+		return contractGeneralMultiple(digits, decimal.exp, rational)
+	}
+	product := new(big.Int).Mul(digits, rational.Denom())
+	quotient, remainder := new(big.Int).QuoRem(product, rational.Num(), new(big.Int))
+	if remainder.Sign() != 0 {
+		return false
+	}
+	return contractDivisibleByPowerOfTen(quotient, -decimal.exp)
+}
+
+func contractGeneralMultiple(digits *big.Int, exp int, rational *big.Rat) bool {
 	numerator := rational.Num()
-	remainder.Mod(remainder, numerator)
+	remainder := new(big.Int).Mod(digits, numerator)
 	remainder.Mul(remainder, rational.Denom())
 	remainder.Mod(remainder, numerator)
-	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimal.exp)), numerator)
+	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(exp)), numerator)
 	remainder.Mul(remainder, power)
 	remainder.Mod(remainder, numerator)
 	return remainder.Sign() == 0
+}
+
+func contractDivisibleByPowerOfTen(value *big.Int, power int) bool {
+	if value.Sign() == 0 || power <= 0 {
+		return true
+	}
+	if power > value.BitLen() {
+		return false
+	}
+	text := value.String()
+	if len(text) < power {
+		return false
+	}
+	for index := len(text) - power; index < len(text); index++ {
+		if text[index] != '0' {
+			return false
+		}
+	}
+	return true
 }

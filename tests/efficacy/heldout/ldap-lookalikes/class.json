@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates"
+}

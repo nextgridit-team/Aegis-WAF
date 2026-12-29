@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules"
+}

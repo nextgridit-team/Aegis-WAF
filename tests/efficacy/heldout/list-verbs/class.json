@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules"
+}
