@@ -17,9 +17,10 @@ import (
 // addresses as well as volume.
 const (
 	suggestionWindowMinutes   = 15
-	suggestionPeerBlocked     = 20 // blocked requests from one address that list it
-	suggestionListedPeers     = 5  // addresses one suggestion lists at most
-	suggestionSprayPeers      = 20 // distinct blocked addresses that mean a spray
+	suggestionPeerBlocked     = 20  // blocked requests from one address that list it
+	suggestionPeerRowsPerSite = 200 // busiest at-threshold rows one application's evidence keeps
+	suggestionListedPeers     = 5   // addresses one suggestion lists at most
+	suggestionSprayPeers      = 20  // distinct blocked addresses that mean a spray
 	suggestionSprayBlocked    = 100
 	suggestionSprayHeavyPeers = 6 // listed addresses that mean a spray
 	suggestionFloodCapacity   = 5 // flood_capacity_exceeded rows that mean a spray
@@ -75,9 +76,14 @@ type suggestionPolicyFacts struct {
 // suggestionSiteFacts is one application's evidence in the window, with the
 // addresses already restricted to eligible ones.
 type suggestionSiteFacts struct {
-	SiteID                       int64
-	SiteName                     string
-	BehindCloudflare             bool
+	SiteID           int64
+	SiteName         string
+	BehindCloudflare bool
+	// CloudflareConnected reports that the Cloudflare edge connection is
+	// configured and this application is selected into it (#1045): the
+	// address suggestion must never ask for a connection the owner
+	// already has.
+	CloudflareConnected          bool
 	Blocked                      int64
 	BlockedPeers                 int64
 	ConnectionLimitExceeded      int64
@@ -329,10 +335,21 @@ type suggestionAddressCopy struct {
 }
 
 // suggestionAddressTexts returns the type and server-authored text of the
-// address suggestion: block at the owner's firewall, or turn on the Cloudflare
-// connection when the application already sits behind Cloudflare.
+// address suggestion: block at the owner's firewall, or at Cloudflare when
+// the application already sits behind Cloudflare. An application already
+// selected into the configured Cloudflare edge connection is told to block
+// the addresses there and is never asked to turn on the connection it
+// already has (#1045).
 func suggestionAddressTexts(site suggestionSiteFacts, c suggestionAddressTextCount) suggestionAddressCopy {
 	if site.BehindCloudflare {
+		if site.CloudflareConnected {
+			return suggestionAddressCopy{
+				kind:    suggestionTypeCloudflareConnection,
+				title:   "Block these addresses at Cloudflare",
+				summary: fmt.Sprintf("Aegis refuses requests from %s for %s, which is behind Cloudflare and already selected into your Cloudflare connection: %d blocked requests since %s.", c.count, site.SiteName, c.total, suggestionTime(c.first)),
+				action:  fmt.Sprintf("Add %s to a Cloudflare block rule for this application until %s. Aegis keeps refusing them meanwhile.", c.joined, suggestionTime(c.end)),
+			}
+		}
 		return suggestionAddressCopy{
 			kind:    suggestionTypeCloudflareConnection,
 			title:   "Turn on the Cloudflare connection",
