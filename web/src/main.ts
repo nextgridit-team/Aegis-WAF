@@ -14,6 +14,7 @@ import {
   type ProtectionTotals,
 } from "./protection-status";
 import { installContextHelp } from "./context-help";
+import { installFieldLayout } from "./field-layout";
 import { botChallengeMarkup, readBotChallenge } from "./bot-challenge";
 import { makeLivePage } from "./live-page";
 import {
@@ -1478,5 +1479,6 @@ const addressUI = makeAddressObjects({
   refresh,
   notice,
 });
+installFieldLayout(root);
 installContextHelp(root);
 void start();
