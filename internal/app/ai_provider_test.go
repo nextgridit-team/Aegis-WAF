@@ -176,6 +176,12 @@ func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 		"2002:808:808::5efe:a9fe:a9fe",  // marker reading of the metadata endpoint under a 6to4 prefix
 		"2002:a9fe:a9fe::5efe:808:808",  // 6to4 reading of the metadata endpoint beside an allowed marker reading
 		"2001::5efe:5601:5601",          // Teredo reading of the metadata endpoint beside an allowed marker reading
+		"fe80::5efe:808:808",            // marker spelling under a link-local prefix
+		"fe80::0200:5efe:808:808",       // marker spelling under a link-local prefix, identifier bits set
+		"fe80::0100:5efe:a9fe:a9fe",     // marker spelling of the metadata endpoint under a link-local prefix
+		"ff02::5efe:808:808",            // marker spelling under a multicast prefix
+		"ff02::0200:5efe:808:808",       // marker spelling under a multicast prefix, identifier bits set
+		"ff0e::5efe:808:808",            // marker spelling under a global-scope multicast prefix
 	} {
 		if aiTargetIP(netip.MustParseAddr(raw)) {
 			t.Fatalf("wrapped refused destination accepted: %s", raw)

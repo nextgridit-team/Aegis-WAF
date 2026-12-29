@@ -116,20 +116,21 @@ func (a *App) aiCredentials(ctx context.Context, input aiProviderInput) (aiProvi
 }
 
 // aiTargetIP reports whether the AI provider dialer may connect to an
-// address. A wrapped destination — any IPv6 spelling that embeds an IPv4
-// destination — is judged by every address it embeds, through the same
-// unwrapping the upstream probe and the forwarding guard share: a
-// translating gateway or tunnel reaches the metadata endpoint and every
-// other refused destination through its wrapped form, so the dial is
-// allowed only when every embedded reading is allowed. Non-canonical NAT64
-// forms unwrap to the zero address and are refused with it.
+// address. The spelled address keeps its own verdict — the guard's address
+// classes apply to it as spelled — and a wrapped destination — any IPv6
+// spelling that embeds an IPv4 destination — is judged by every address
+// it embeds as well, through the same unwrapping the upstream probe and
+// the forwarding guard share: a translating gateway or tunnel reaches
+// the metadata endpoint and every other refused destination through its
+// wrapped form, so the dial is allowed only when the spelled address and
+// every embedded reading is allowed. Non-canonical NAT64 forms unwrap
+// to the zero address and are refused with it.
 func aiTargetIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	readings := wrappedEmbedded(ip)
-	if len(readings) == 0 {
-		readings = []netip.Addr{ip}
+	if !aiAddressAllowed(ip) {
+		return false
 	}
-	for _, candidate := range readings {
+	for _, candidate := range wrappedEmbedded(ip) {
 		if !aiAddressAllowed(candidate) {
 			return false
 		}
