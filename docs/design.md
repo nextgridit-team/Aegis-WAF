@@ -25,6 +25,14 @@ Protection states (computed by the gateway for each application; see [Applicatio
 | `off`         | The application is disabled.                                          | neutral                        | power             | Off                |
 | `unavailable` | The protection state could not be computed.                           | neutral                        | alert triangle    | Status unavailable |
 
+Health verdict states (the overview's first panel; derived from replica reporting, dropped logs, protection totals, blocked share and certificate state):
+
+| Outcome    | Meaning                                                     | Colour          | Icon               | Text            |
+| ---------- | ----------------------------------------------------------- | --------------- | ------------------ | --------------- |
+| `healthy`  | Nothing on the view needs attention right now.              | success (green) | shield with check  | Healthy         |
+| `degraded` | One or more warning items may need attention.               | warning (amber) | shield with alert  | Degraded        |
+| `attention`| At least one item needs attention now.                      | danger (red)    | shield with cross  | Needs attention |
+
 Policy modes (configuration on a policy or component; neutral square chips so a mode never looks like a request outcome):
 
 | Outcome        | Meaning                                                         | Colour  | Icon  | Text    |

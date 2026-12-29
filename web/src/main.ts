@@ -588,6 +588,7 @@ async function render() {
         undefined,
       state.gateway.management_plaintext_non_loopback,
       role !== "read_only",
+      state.certs,
     );
   if (page === "applications") {
     await applicationsUI.mount(view, route.applicationID);
