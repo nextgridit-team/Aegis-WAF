@@ -53,6 +53,11 @@ const { execFileSync } = require("node:child_process");
     });
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
+  // Row actions sit in each row's menu; open the menu before choosing one.
+  const rowAction = async (row, name) => {
+    await row.locator("[data-row-menu]").click();
+    await row.getByRole("menuitem", { name, exact: true }).click();
+  };
   const policyEditor = () => page.locator("#policy-form");
   // Saving a policy may ask about a new or over-budget managed-signature
   // configuration in an in-system dialog; answer it and let the save finish.
@@ -450,7 +455,7 @@ const { execFileSync } = require("node:child_process");
     manual = page
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
-    await manual.getByRole("button", { name: "Details", exact: true }).click();
+    await rowAction(manual, "Details");
     await dialog()
       .getByRole("heading", { name: "Manual TLS", exact: true })
       .waitFor();
@@ -680,7 +685,7 @@ const { execFileSync } = require("node:child_process");
         (await httpsRequest(port, "manual.example.test", null, "/.env")).status,
         200,
       );
-    await ruleRow().getByRole("button", { name: "Test", exact: true }).click();
+    await rowAction(ruleRow(), "Test");
     await dialog()
       .getByRole("button", { name: "Evaluate locally", exact: true })
       .click();
@@ -692,9 +697,7 @@ const { execFileSync } = require("node:child_process");
       (await dialog().getByRole("status").textContent()).includes("0 unknown"),
     );
     await page.keyboard.press("Escape");
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
@@ -725,9 +728,7 @@ const { execFileSync } = require("node:child_process");
           200,
         ),
       );
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Rollback previous", exact: true })
       .click();
@@ -740,9 +741,7 @@ const { execFileSync } = require("node:child_process");
           403,
         ),
       );
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Edit draft", exact: true })
       .click();
@@ -760,9 +759,7 @@ const { execFileSync } = require("node:child_process");
         ),
       );
     // JSON proposals remain drafts; invalid input stays editable, exports round-trip.
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     const downloaded = page.waitForEvent("download");
     await dialog()
       .getByRole("button", { name: "Export JSON", exact: true })
@@ -804,9 +801,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("region", { name: "Rules", exact: true })
       .locator("tbody tr")
       .filter({ hasText: exported.name });
-    await importedRow
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(importedRow, "Details");
     await dialog()
       .getByRole("heading", { name: exported.name, exact: true })
       .waitFor();
@@ -859,9 +854,7 @@ const { execFileSync } = require("node:child_process");
         { exact: true },
       )
       .waitFor();
-    await policyRuleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(policyRuleRow(), "Details");
     const policyDialogText = await dialog().textContent();
     assert.ok(
       policyDialogText.includes(
@@ -1054,9 +1047,7 @@ const { execFileSync } = require("node:child_process");
     await nav("Applications").click();
     const headerSite = () =>
       page.locator("#application-list tbody tr").filter({ hasText: "Manual TLS" });
-    await headerSite()
-      .getByRole("button", { name: "Edit", exact: true })
-      .click();
+    await rowAction(headerSite(), "Edit");
     await dialog().getByText("Client identity, trusted proxies and exemptions", { exact: true }).click();
     assert.equal(
       await dialog()
@@ -1165,9 +1156,7 @@ const { execFileSync } = require("node:child_process");
     const limited = await headerProbe("1.1.1.1", "ordinary-browser");
     assert.equal(limited.status, 429);
     assert.equal(limited.headers["x-aegis-response"], "protected");
-    await headerSite()
-      .getByRole("button", { name: "Edit", exact: true })
-      .click();
+    await rowAction(headerSite(), "Edit");
     await dialog().getByText("Proxy headers", { exact: true }).click();
     assert.equal(await dialog().getByLabel("Enforce HSTS", { exact: true }).isChecked(), true);
     assert.equal(await dialog().getByLabel("HSTS max age (seconds)", { exact: true }).inputValue(), "86400");
@@ -1226,7 +1215,7 @@ const { execFileSync } = require("node:child_process");
       Date.now() - failedSyncStarted < 15000,
       "a failed feed sync must end at once and name the page error",
     );
-    await unavailableRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await rowAction(unavailableRow, "Remove");
     await answerConfirm("Remove rule source", "Remove source");
     await unavailableRow.waitFor({ state: "detached" });
     await addFeedSource(
@@ -1238,7 +1227,7 @@ const { execFileSync } = require("node:child_process");
       .filter({ hasText: "Aegis starter rules" });
     await starterRow.getByRole("button", { name: "Sync now", exact: true }).click();
     await waitForFeedSync(starterRow, "3 pending import");
-    await starterRow.getByRole("button", { name: "Review", exact: true }).click();
+    await rowAction(starterRow, "Review");
     await dialog()
       .getByText("Exposed configuration probes", { exact: true })
       .waitFor();
@@ -1252,7 +1241,8 @@ const { execFileSync } = require("node:child_process");
       .waitFor();
     await screenshot("rule-feeds-live");
     await nav("Signature sets").click();
-    await page.getByRole("region",{name:"Available signature sets",exact:true}).getByRole("button",{name:"View signatures",exact:true}).click();
+    const availableSetRow = page.getByRole("region",{name:"Available signature sets",exact:true}).locator("tbody tr").first();
+    await rowAction(availableSetRow, "View signatures");
     await dialog().getByLabel("Search signatures",{exact:true}).fill("942100");
     await dialog().getByRole("region",{name:"Signature inventory",exact:true}).getByText(/SQL Injection Attack Detected/i).waitFor();
     await dialog().getByLabel("Search signatures",{exact:true}).fill("");
@@ -1421,7 +1411,7 @@ const { execFileSync } = require("node:child_process");
     assert.equal(await resources.locator("tbody tr").count(),2,"missing replica resource rows");
     assert.match(await resources.innerText(), /MiB|GiB/);
     await screenshot("system-performance");
-    await page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("button",{name:"View details",exact:true}).first().click();
+    await page.getByRole("region",{name:"Recent requests",exact:true}).locator('tr[data-action="request-details"]').first().click();
     await page.waitForFunction(()=>location.hash.startsWith("#requests/"));
     await requestDetails().getByRole("heading",{name:/Request #/}).waitFor();
     await requestDetails().getByRole("heading",{name:"Retained request evidence",exact:true}).waitFor();
@@ -1486,7 +1476,7 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("combobox",{name:"Application",exact:true}).selectOption("");
     const namedRow=page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("row").filter({hasText:"Recorded client"}).first();
     await namedRow.waitFor();
-    await namedRow.getByRole("button",{name:"View details",exact:true}).click();
+    await namedRow.click();
     await page.waitForFunction(()=>location.hash.startsWith("#requests/"));
     await requestDetails().getByText("Current IP objects",{exact:true}).waitFor();
     await requestDetails().getByText(loggedPeer,{exact:true}).first().waitFor();
@@ -1651,7 +1641,7 @@ const { execFileSync } = require("node:child_process");
       assert.equal(response.status(),403);
     });
     // A streaming host can be changed to API, persisted, and still enforce CRS.
-    await page.locator("tbody tr").filter({hasText:"Baseline-protected app"}).getByRole("button",{name:"Edit",exact:true}).click();
+    await rowAction(page.locator("tbody tr").filter({hasText:"Baseline-protected app"}), "Edit");
     await dialog().getByLabel("Endpoint type",{exact:true}).selectOption("api");
     await dialog().getByRole("button",{name:"Save application",exact:true}).click();
     await dialog().waitFor({state:"detached"});
@@ -1673,7 +1663,8 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByLabel("Allow private-network destination (HTTP allowed only to private/loopback addresses)",{exact:true}).check();
     await dialog().getByRole("button",{name:"Save destination",exact:true}).click();
     await dialog().waitFor({state:"detached"});
-    await page.locator("tbody tr").filter({hasText:"Fixture agent receiver"}).getByRole("button",{name:"Send test",exact:true}).click();
+    const receiverRow = page.locator("tbody tr").filter({hasText:"Fixture agent receiver"});
+    await rowAction(receiverRow, "Send test");
     await page.getByText("Test notification delivered.",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Trigger rules",exact:true}).click();
     await page.getByRole("button",{name:"Add alert rule",exact:true}).click();
@@ -1686,8 +1677,9 @@ const { execFileSync } = require("node:child_process");
     await page.request.get(process.env.BROWSER_PROXY_URL+"/search?q="+encodeURIComponent("1' UNION SELECT password FROM users --"),{headers:{Host:"baseline.example.test","User-Agent":"browser",Accept:"application/json"}});
     await page.getByRole("button",{name:/^Inbox/}).click();
     await page.getByRole("heading",{name:"Alert inbox",exact:true}).waitFor();
-    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();assert.equal(await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).count(),1)});
-    await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).click();
+    const alertRow = () => page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"});
+    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();assert.equal(await alertRow().locator("[data-alert-ack]").count(),1)});
+    await rowAction(alertRow(), "Acknowledge");
     await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("cell",{name:/^Acknowledged/}).waitFor();
     for(const width of [390,1440]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(out,`alerts-${width}.png`)});}
     await nav("Applications").click();
@@ -1755,7 +1747,7 @@ const { execFileSync } = require("node:child_process");
     const curatedSet=setList.find(s=>s.name==="SQL request guard");
     assert.deepEqual(curatedSet.curation.selected_rule_ids,[942100]);assert.equal(curatedSet.curation.source_set_id,sourceSet);
     const curatedRow=page.getByRole("region",{name:"Loaded signature sets",exact:true}).locator("tbody tr").filter({hasText:"SQL request guard"});
-    await curatedRow.getByRole("button",{name:"Review upstream",exact:true}).click();
+    await rowAction(curatedRow, "Review upstream");
     await message("No newer source is available").waitFor();
     await curatedRow.getByRole("button",{name:"Apply to policy",exact:true}).click();
     await dialog().getByLabel("Policy",{exact:true}).selectOption({label:"External test policy"});
@@ -1820,7 +1812,7 @@ const { execFileSync } = require("node:child_process");
     const manualSite = page
       .locator("#application-list tbody tr")
       .filter({ hasText: "Manual TLS" });
-    await manualSite.getByRole("button", { name: "Edit", exact: true }).click();
+    await rowAction(manualSite, "Edit");
     await dialog()
       .getByLabel("Domains", { exact: true })
       .fill("uncovered.example.test");
