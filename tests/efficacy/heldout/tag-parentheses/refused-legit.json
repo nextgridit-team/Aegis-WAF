@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-link",
+      "reason": "`(PDF)` after an HTML tag is read as process substitution by 932130 (#424)."
+    },
+    {
+      "id": "ben-number",
+      "reason": "`(12)` after an HTML tag is read as process substitution by 932130 (#424)."
+    },
+    {
+      "id": "ben-bold-inside",
+      "reason": "`(<b>new</b>)` is read as process substitution by 932130 (#424)."
+    },
+    {
+      "id": "ben-lower-noun",
+      "reason": "`(gluten free)` after a paragraph tag is read as process substitution by 932130 (#424)."
+    },
+    {
+      "id": "ben-two-lines",
+      "reason": "`<br>` before `(first floor)` is read as process substitution by 932130 (#424)."
+    },
+    {
+      "id": "ben-json-menu",
+      "reason": "`(vegan)` after a `<small>` tag is read as process substitution by 932130 (#424)."
+    }
+  ]
+}

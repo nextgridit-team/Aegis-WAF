@@ -253,7 +253,7 @@ const assert = require("node:assert/strict"),
       const inner = el.firstElementChild.getBoundingClientRect();
       const small = el.querySelector("small").getBoundingClientRect();
       const actions = el.querySelector(".row-actions").getBoundingClientRect();
-      const fields = [...el.querySelectorAll(".form-grid > .field")].map(
+      const fields = [...el.querySelectorAll(".form-grid > .field-group")].map(
         (field) => field.getBoundingClientRect(),
       );
       return {
@@ -294,7 +294,7 @@ const assert = require("node:assert/strict"),
     }
     await page.setViewportSize({ width: 390, height: 900 });
     const narrowLefts = await watchFor(1).evaluate((el) =>
-      [...el.querySelectorAll(".form-grid > .field")].map((field) =>
+      [...el.querySelectorAll(".form-grid > .field-group")].map((field) =>
         Math.round(field.getBoundingClientRect().left),
       ),
     );

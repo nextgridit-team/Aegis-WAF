@@ -522,6 +522,193 @@
       },
       "body": "{\"userName\": \"a\", \"address.line1\": \"b\", \"created-at\": \"c\"}",
       "note": "JSON object keys of ordinary identifier shapes."
+    },
+    {
+      "id": "atk-multipart-file-field-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "`id`",
+          "filename": "a.txt",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart file part whose whole field name is a substitution."
+    },
+    {
+      "id": "atk-multipart-file-field-name-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%60id%60",
+          "filename": "a.txt",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart file part field name percent-encoded around the backticks."
+    },
+    {
+      "id": "atk-nested-json-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f=%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Form value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Query value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-json-string",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"a\": \"{\\\"`id`\\\": \\\"x\\\"}\"}",
+      "note": "JSON string value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-multipart",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "content": "{\"`id`\": \"x\"}"
+        }
+      ],
+      "note": "Multipart part content that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-header",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "X-Context": "{\"`id`\": \"x\"}"
+      },
+      "note": "Header value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-cookie",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "session={\"`id`\": \"x\"}"
+      },
+      "note": "Cookie value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-path",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files/%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Path segment that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "ben-multipart-file-field-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "upload the `sort` option",
+          "filename": "notes.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File part field name with a code span inside a longer phrase."
+    },
+    {
+      "id": "ben-multipart-file-field-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "attachment",
+          "filename": "notes.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File part field name of an ordinary word."
+    },
+    {
+      "id": "ben-nested-json-form-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"userName\": \"a\", \"address.line1\": \"b\"}",
+      "note": "Form value that is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-nested-json-form-sentence-key",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"Use the `id` field of the record.\": \"x\"}",
+      "note": "Form value that is a JSON document whose key is a documentation sentence."
+    },
+    {
+      "id": "ben-nested-json-form-sentence-value",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"note\": \"run `npm install` first\"}",
+      "note": "Form value that is a JSON document with a code span inside a sentence value."
+    },
+    {
+      "id": "ben-nested-json-not-a-document",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={not json `id`}",
+      "note": "Form value with braces that a strict JSON parser refuses."
+    },
+    {
+      "id": "ben-nested-json-header-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "X-Trace": "{\"traceId\": \"abc-123\", \"spanId\": \"def\"}"
+      },
+      "note": "Header value that is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-nested-json-file-part-content",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "package.json", "content_type": "application/json", "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"build\": \"vite build && cp -r public dist\"}}"}],
+      "note": "JSON document uploaded as a file part's content, with a build script value."
     }
   ]
 }

@@ -102,7 +102,7 @@ func sensitiveKey(key string) bool {
 }
 func validSelector(field, key string) error {
 	switch field {
-	case "method", "path", "client_ip":
+	case "method", "path", "client_ip", "websocket_message":
 		if key != "" {
 			return errors.New("scalar fields cannot have a key")
 		}
