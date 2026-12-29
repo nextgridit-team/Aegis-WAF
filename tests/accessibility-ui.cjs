@@ -607,9 +607,9 @@ async function waitForRoute(page, route) {
       );
       if (!region) return { error: "Recent requests region missing" };
       const firstRow = region.querySelector("tbody tr");
-      const cells = [...firstRow.children];
-      const client = cells[2];
-      const clientWrap = client.querySelector(".recent-client");
+      const clientWrap = firstRow.querySelector(".recent-client");
+      const client = clientWrap ? clientWrap.closest("td") : null;
+      if (!client) return { error: "Recent requests client cell missing" };
       const smalls = [...client.querySelectorAll("small")];
       const lineBoxes = new Set();
       const walker = document.createTreeWalker(client, NodeFilter.SHOW_TEXT);
