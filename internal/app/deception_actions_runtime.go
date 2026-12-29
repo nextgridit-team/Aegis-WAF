@@ -103,7 +103,9 @@ func cachedDeceptionActionSettings(d *compiledDeceptionActions) *deceptionAction
 }
 
 // divertKey identifies one client's sticky diversion: the site and policy
-// the divert fired under, and the client address.
+// the divert fired under, and the client address, counted on the per-client
+// limit identity so the window follows the client's next address in the
+// same /64.
 type divertKey struct {
 	site, policy int64
 	client       netip.Addr
@@ -123,6 +125,7 @@ type deceptionRuntime struct {
 // diverted reports whether the client's diversion under this site and policy
 // is still active, dropping expired entries as it goes.
 func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
+	key.client = clientLimitAddr(key.client)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {
@@ -144,6 +147,7 @@ func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
 // skips remembering (the divert still answers this request), keeping the
 // table bounded no matter how many clients trip a divert rule.
 func (d *deceptionRuntime) markDiverted(key divertKey, window time.Duration, now time.Time) {
+	key.client = clientLimitAddr(key.client)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {
@@ -168,6 +172,9 @@ func (d *deceptionRuntime) markDiverted(key divertKey, window time.Duration, now
 // returns a nil release and the caller degrades to a plain block, so a
 // tarpit can never become a self-inflicted denial of service.
 func (d *deceptionRuntime) tarpitBegin(client netip.Addr, maxConcurrent, maxPerClient int) func() {
+	// The per-client cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its share by changing address within its /64.
+	client = clientLimitAddr(client)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.tarpits >= maxConcurrent {

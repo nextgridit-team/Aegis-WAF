@@ -311,6 +311,9 @@ type websocketSocketLimiter struct {
 }
 
 func (l *websocketSocketLimiter) acquire(key connectionBucketKey, client netip.Addr, limit int, mode string) (func(), bool) {
+	// The per-client cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its share by changing address within its /64.
+	client = clientLimitAddr(client)
 	l.mu.Lock()
 	if l.buckets == nil {
 		l.buckets = map[connectionBucketKey]map[netip.Addr]int{}

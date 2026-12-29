@@ -257,13 +257,18 @@ func (l *connectionAdmission) admit(peer netip.Addr) bool {
 		l.refusedTotal.Add(1)
 		return false
 	}
-	if l.maxPerAddress > 0 && peer.IsValid() && l.perAddress[peer] >= l.maxPerAddress && !l.app.connectionPeerTrusted(peer) {
+	// The per-address cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its allowance by changing address within its
+	// /64. The trusted-proxy exemption keeps the exact peer, because it
+	// matches the operator's CIDR list, not the limit identity.
+	key := clientLimitAddr(peer)
+	if l.maxPerAddress > 0 && peer.IsValid() && l.perAddress[key] >= l.maxPerAddress && !l.app.connectionPeerTrusted(peer) {
 		l.refusedAddr.Add(1)
 		return false
 	}
 	l.open++
 	if peer.IsValid() {
-		l.perAddress[peer]++
+		l.perAddress[key]++
 	}
 	return true
 }
@@ -277,12 +282,13 @@ func (l *connectionAdmission) release(peer netip.Addr) {
 	if !peer.IsValid() {
 		return
 	}
-	count := l.perAddress[peer]
+	key := clientLimitAddr(peer)
+	count := l.perAddress[key]
 	if count <= 1 {
-		delete(l.perAddress, peer)
+		delete(l.perAddress, key)
 		return
 	}
-	l.perAddress[peer] = count - 1
+	l.perAddress[key] = count - 1
 }
 
 func (a *App) connectionPeerTrusted(ip netip.Addr) bool {
