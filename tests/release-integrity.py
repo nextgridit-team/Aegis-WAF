@@ -19,6 +19,7 @@ touching a real tag, registry or release:
 * the shell of the publishing steps is run with stand-ins for `gh` and
   `docker`, for one candidate and one final tag, and the exact calls checked.
 """
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -841,6 +842,19 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertNotIn("$GITHUB_SHA", self.release)
         self.assertContains(self.release, '-f sha="$SOURCE_SHA"', "the descriptor branch base")
 
+    def test_release_publishes_the_schema_channel_descriptor_and_package(self):
+        step = find_step(self.release, "Resolve the community feed channel for this release")
+        self.assertIn("scripts/rule-feed-channel.py", step["run"])
+        self.assertIn('--write-output "$GITHUB_OUTPUT"', step["run"])
+        publish = find_step(self.release, "Publish the signed descriptor branch for merge")
+        self.assertEqual(publish["env"].get("DESCRIPTOR"), "${{ steps.feed.outputs.descriptor }}")
+        self.assertEqual(publish["env"].get("PACKAGE"), "${{ steps.feed.outputs.package }}")
+        self.assertIn('--arg descriptor "$DESCRIPTOR"', publish["run"])
+        self.assertIn('--arg package "$PACKAGE"', publish["run"])
+        self.assertIn("{path: $descriptor,", publish["run"])
+        self.assertIn("{path: $package,", publish["run"])
+        self.assertIn('release-assets/community-rules.zip', publish["run"])
+
     def test_signatures_are_verified_under_the_tag_identity(self):
         self.assertGreaterEqual(self.release.count("release\\.yml@refs/tags/"), 3, "cosign identity pins the tag ref")
         self.assertContains(self.release, '--certificate-oidc-issuer', "the OIDC issuer pin")
@@ -965,6 +979,69 @@ class PublishShellTests(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(len(calls), 1)
         return calls[0]
+
+    def test_descriptor_branch_carries_a_changelog_larger_than_one_argument(self):
+        changelog = "# Changelog\n" + "- An entry with \"quotes\", \\ and ümlauts.\n" * 6000
+        self.assertGreater(len(base64.b64encode(changelog.encode())), 131072, "larger than Linux allows for one argument")
+        (self.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+        (self.root / "changelog.d").mkdir()
+        (self.root / "release-assets").mkdir()
+        (self.root / "release-assets/release.json").write_text('{"revision": 67}\n')
+        package = b"PK\x03\x04fixture release package\n" * 4000
+        (self.root / "release-assets/community-rules.zip").write_bytes(package)
+        self.assertGreater(len(base64.b64encode(package)), 131072, "larger than Linux allows for one argument")
+        for command in (["init", "-q"], ["add", "-A"],
+                        ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "released"]):
+            subprocess.run(["git", *command], cwd=self.root, check=True, capture_output=True)
+        self.write_stub("gh", (
+            'method=""\n'
+            'url=""\n'
+            'input_path=""\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  case "$1" in\n'
+            '    -X) method="$2"; shift 2 ;;\n'
+            '    --input) input_path="$2"; shift 2 ;;\n'
+            '    -f) shift 2 ;;\n'
+            '    --jq) shift 2 ;;\n'
+            '    -*) shift ;;\n'
+            '    *) url="$1"; shift ;;\n'
+            '  esac\n'
+            'done\n'
+            'printf \'%s %s\\n\' "$method" "$url" >> "$HOME/calls.log"\n'
+            'case "$method $url" in\n'
+            '  "GET "*"/git/ref/heads/"*) exit 1 ;;\n'
+            '  "POST "*"/git/blobs")\n'
+            '    n=$(( $(cat "$HOME/blob_count" 2>/dev/null || echo 0) + 1 ))\n'
+            '    echo "$n" > "$HOME/blob_count"\n'
+            '    cp "$input_path" "$HOME/blob-$n.json"\n'
+            '    echo "blob-$n" ;;\n'
+            '  "POST "*"/git/trees")\n'
+            '    cp "$input_path" "$HOME/tree.json"\n'
+            '    echo "tree-sha" ;;\n'
+            '  "POST "*"/git/commits")\n'
+            '    cp "$input_path" "$HOME/commit.json"\n'
+            '    echo "commit-sha" ;;\n'
+            '  *) echo "" ;;\n'
+            'esac\n'
+        ))
+        step = find_step(RELEASE.read_text(), "Publish the signed descriptor branch for merge")
+        result = self.run_step(step, {
+            "TAG": "v1.0.0", "SOURCE_SHA": REVISION, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SERVER_URL": "https://example.com",
+            "DESCRIPTOR": "rules/community/release-v5.json", "PACKAGE": "rules/community/community-rules-v5.zip",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bodies = [json.loads((self.root / f"blob-{n}.json").read_text()) for n in (1, 2, 3)]
+        descriptor, package_body, changelog_body = bodies
+        self.assertEqual(base64.b64decode(descriptor["content"].encode(), validate=True).decode(), '{"revision": 67}\n')
+        self.assertEqual(base64.b64decode(package_body["content"].encode(), validate=True), package)
+        self.assertEqual(base64.b64decode(changelog_body["content"].encode(), validate=True).decode(), changelog)
+        tree = json.loads((self.root / "tree.json").read_text())
+        self.assertEqual(
+            [entry["path"] for entry in tree["tree"]],
+            ["rules/community/release-v5.json", "rules/community/community-rules-v5.zip", "CHANGELOG.md"],
+        )
+        log = (self.root / "calls.log").read_text()
+        self.assertNotIn("contents/", log, "the publish step must not write through the contents API")
 
     def test_candidate_release_is_a_prerelease_and_never_latest(self):
         call = self.release_create("v1.0.0-rc1", "true")
@@ -1308,6 +1385,7 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
         (assets / "release.json").write_text(
             f'{{"descriptor": "signed", "tag": "{self.TAG}"}}\n', encoding="utf-8"
         )
+        (assets / "community-rules.zip").write_bytes(b"PK\x03\x04fixture release package\n" * 8)
 
     def run_release_step(self, name):
         step = find_step(RELEASE.read_text(), name)
@@ -1321,6 +1399,8 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
             "GITHUB_REPOSITORY": "nextgridit-team/Aegis-WAF",
             "GITHUB_SERVER_URL": "https://github.com",
             "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            "DESCRIPTOR": "rules/community/release.json",
+            "PACKAGE": "rules/community/community-rules.zip",
         }
         return subprocess.run(
             ["bash", "-c", step["run"]],
@@ -1356,7 +1436,7 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
     def assert_one_git_data_publish(self):
         self.assertEqual(len(self.matching_calls("POST", "/git/commits")), 1)
         self.assertEqual(len(self.matching_calls("POST", "/git/trees")), 1)
-        self.assertEqual(len(self.matching_calls("POST", "/git/blobs")), 2)
+        self.assertEqual(len(self.matching_calls("POST", "/git/blobs")), 3)
         content_calls = [call for call in self.calls() if "/contents/" in call["url"]]
         self.assertEqual(content_calls, [])
 
@@ -1382,6 +1462,8 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
         entries = {entry["path"]: entry for entry in tree["tree"]}
         self.assert_blob_matches(entries, "rules/community/release.json",
                                  self.root / "release-assets" / "release.json")
+        self.assert_blob_matches(entries, "rules/community/community-rules.zip",
+                                 self.root / "release-assets" / "community-rules.zip")
         self.assert_blob_matches(entries, "CHANGELOG.md", self.root / "CHANGELOG.md")
         deleted = sorted(path for path, entry in entries.items() if entry.get("sha") is None)
         self.assertEqual(len(deleted), 160)
@@ -1407,7 +1489,10 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
         self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
         tree = self.tree_payload()
         entries = {entry["path"]: entry for entry in tree["tree"]}
-        self.assertEqual(set(entries), {"rules/community/release.json", "CHANGELOG.md"})
+        self.assertEqual(
+            set(entries),
+            {"rules/community/release.json", "rules/community/community-rules.zip", "CHANGELOG.md"},
+        )
         self.assertTrue(all(entry["sha"] for entry in entries.values()))
         commit = self.commit_payload()
         self.assertEqual(commit["parents"], [self.source_sha])

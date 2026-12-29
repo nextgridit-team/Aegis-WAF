@@ -249,11 +249,11 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	// The official sync keeps the deselection and reports it in its summary.
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, e := os.ReadFile("../../rules/community/community-rules.zip")
+	archive, e := os.ReadFile("../../rules/community/community-rules-v5.zip")
 	if e != nil {
 		t.Fatal(e)
 	}
-	manifestRaw, e := os.ReadFile("../../rules/community/release.json")
+	manifestRaw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -275,7 +275,7 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	}
 	a.feedHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		body := archive
-		if strings.HasSuffix(r.URL.Path, "release.json") {
+		if strings.HasSuffix(r.URL.Path, "release-v5.json") {
 			body = descriptorRaw
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
