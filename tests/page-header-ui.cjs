@@ -100,7 +100,7 @@ const fixtures = {
     { set: signatureSet("extra-set", "Extra set"), loaded: false, engine_version: "v1.0" },
     { set: signatureSet("other-set", "Other set"), loaded: false, engine_version: "v1.0" },
   ],
-  "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] },
+  "/api/policy-capacity": { memory_budget: 4294967296, estimated_bytes: 59752448, distinct: 1, engines: 1, evictions: 0, recompiles: 0, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] },
   "/api/policies": [policy],
   "/api/policies/7": policy,
   "/api/emergency-rules": [],
