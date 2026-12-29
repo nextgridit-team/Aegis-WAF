@@ -49,6 +49,8 @@ func adminSSORoutes(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/administrators/sso", a.wrap(true, a.adminSSOConfigPut))
 }
 
+func init() { registerRoutes(adminSSORoutes) }
+
 // loadAdminSSO reads the provider row. A missing row is the zero value:
 
 // managementOrigin returns the origin this management request was

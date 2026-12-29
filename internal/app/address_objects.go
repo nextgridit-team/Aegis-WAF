@@ -346,6 +346,8 @@ func addressAPI(a *App, m *http.ServeMux) {
 	}
 }
 
+func init() { registerRoutes(addressAPI) }
+
 // addressEntryProblems lists the name and description bounds one address
 // save breaks, so one refusal reports both (#873).
 func addressEntryProblems(name, description string) []refusalProblem {

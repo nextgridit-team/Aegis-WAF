@@ -336,6 +336,9 @@ func commitCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit) (ca
 func catalogueAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/rule-catalog", a.wrap(true, a.listRuleCatalogue))
 }
+
+func init() { registerRoutes(catalogueAPI) }
+
 func (a *App) listCatalogueItems(w http.ResponseWriter, r *http.Request, id int64) error {
 	return a.list(w, r, `SELECT c.id AS catalog_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.available,(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,
  coalesce((SELECT jsonb_agg(DISTINCT jsonb_build_object('id',p.id,'name',p.spec->>'name','revision',r->'feed'->'revision','update_available',(r->'feed'->>'digest') IS DISTINCT FROM c.digest)) FROM policies p CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.spec->'groups','[]') || jsonb_build_array(jsonb_build_object('rules',coalesce(p.spec->'community_mitigations'->'rules','[]')))) g CROSS JOIN LATERAL jsonb_array_elements(g->'rules') r WHERE (r->>'rule_id')::bigint=c.id),'[]') AS policies

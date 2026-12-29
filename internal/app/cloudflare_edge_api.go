@@ -443,3 +443,5 @@ func cloudflareEdgeAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/cloudflare", a.wrap(true, a.saveCloudflareConnection))
 	m.HandleFunc("DELETE /api/cloudflare", a.wrap(true, a.deleteCloudflareConnection))
 }
+
+func init() { registerRoutes(cloudflareEdgeAPI) }
