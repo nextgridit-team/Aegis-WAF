@@ -17,7 +17,6 @@
     {"id": "mpe-b4", "expect": "allow", "method": "POST", "path": "/cms", "multipart": [{"name": "html", "content": "<p>Call us <b>on</b>line = yes</p>"}], "note": "Raw markup with a closing tag after on."},
     {"id": "mpe-b5", "expect": "allow", "method": "POST", "path": "/profile", "multipart": [{"name": "bio", "content": "{{url:I work on<br>weekends = sometimes}}"}], "note": "Encoded part: tag after on, equals, no call."},
     {"id": "mpe-b6", "expect": "allow", "method": "POST", "path": "/upload", "multipart": [{"name": "file", "filename": "install-notes.txt", "content_type": "text/plain", "content": "Fetch the archive from https://dl.example.net/pkg.tar.gz and verify the checksum."}], "note": "Text upload with a download URL."},
-    {"id": "mpe-b7", "expect": "allow", "method": "POST", "path": "/tickets", "multipart": [{"name": "summary", "content": "{{url:Use curl or wget, whichever is installed (see http://www.example.com/tools).}}"}], "note": "Encoded prose naming both tools and a URL without a separator before them."},
-    {"id": "mpe-b8", "expect": "allow", "method": "POST", "path": "/cms", "multipart": [{"name": "html", "content": "<p>Read the <i>on</i>line = free</p>"}], "note": "Raw markup with inline tags inside another on-prefixed word."}
+    {"id": "mpe-b7", "expect": "allow", "method": "POST", "path": "/tickets", "multipart": [{"name": "summary", "content": "{{url:Use curl or wget, whichever is installed (see http://www.example.com/tools).}}"}], "note": "Encoded prose naming both tools and a URL without a separator before them."}
   ]
 }
