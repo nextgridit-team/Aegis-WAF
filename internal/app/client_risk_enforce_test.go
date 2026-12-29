@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 )
@@ -103,17 +102,14 @@ func TestRiskTierBoundaryTolerance(t *testing.T) {
 // block inside the window, and the standing block serves its remainder
 // through the script's reply.
 func TestRiskSharedEnforceLadder(t *testing.T) {
-	address := os.Getenv("TEST_REDIS_ADDRESS")
-	if address == "" {
-		t.Skip("set TEST_REDIS_ADDRESS for real Redis/Dragonfly tests")
-	}
+	settings := sharedTestSettings(t)
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	// A unique namespace per run: the records persist for ten half-lives, so
 	// a rerun against the same server must not inherit a previous run's
 	// block state.
 	namespace := fmt.Sprintf("risk210-%d", time.Now().UnixNano())
-	shared, e := a.compileRateState(storedRateState{Settings: rateStateSettings{Backend: "redis", Address: address, TimeoutMS: 250}, Namespace: namespace, Revision: 1})
+	shared, e := a.compileRateState(sharedTestStored(t, cfg, settings, namespace))
 	if e != nil {
 		t.Fatal(e)
 	}

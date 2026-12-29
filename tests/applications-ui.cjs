@@ -102,6 +102,18 @@ const path = require("node:path");
           ...structuredClone(base),
           name: "Office policy",
           mode: "block",
+          managed_signatures: {
+            ...structuredClone(managed),
+            excluded_rule_ids: [941100],
+            scoped_exclusions: [
+              {
+                rule_ids: [942100],
+                path_prefix: "/search",
+                parameters: ["q"],
+                client_cidrs: ["10.0.0.0/8"],
+              },
+            ],
+          },
         },
         applications: [
           { site_id: 1, source_cidrs: ["10.0.0.0/8"], priority: 100 },
@@ -542,8 +554,43 @@ const path = require("node:path");
         label,
       );
     }
-    assert.match(await baseline.innerText(), /bypass all WAF protection/);
+    assert.match(await baseline.innerText(), /bypass(?:es)? all WAF protection/);
     assert.match(await baseline.innerText(), /Shared by 2 applications/);
+    assert.match(
+      await page.locator("#application-protection").innerText(),
+      /Who gets which policy/,
+    );
+    const scopes = page.locator("#application-protection .scope-group");
+    assert.equal(await scopes.count(), 2, "one group per client scope");
+    const defaultScope = scopes.filter({ hasText: "All other clients" });
+    assert.match(
+      await defaultScope.locator(".scope-group-heading").innerText(),
+      /Client scope[\s\S]*All other clients/,
+    );
+    assert.match(
+      await defaultScope.innerText(),
+      /No detection rule exclusions/,
+    );
+    const officeScope = scopes.filter({ hasText: "10.0.0.0/8" });
+    assert.match(
+      await officeScope.locator(".scope-group-heading").innerText(),
+      /Protected/,
+    );
+    assert.match(await officeScope.innerText(), /Office policy/);
+    assert.match(await officeScope.innerText(), /Priority 100 · 10\.0\.0\.0\/8/);
+    const exclusions = await officeScope
+      .locator(".scope-exclusions")
+      .innerText();
+    assert.match(exclusions, /Detection rule exclusions/);
+    assert.match(exclusions, /Every client: #941100/);
+    assert.match(
+      exclusions,
+      /#942100 · path \/search · parameters q · clients 10\.0\.0\.0\/8/,
+    );
+    const panelText = await page.locator("#application-protection").innerText();
+    assert.doesNotMatch(panelText, /1 ranges|1 allow ranges/);
+    assert.match(panelText, /1 range \/ address selection/);
+    assert.match(panelText, /1 allow range \/ address selection bypasses all WAF protection/);
     await page.screenshot({
       path: path.join(artifacts, "application-detail.png"),
       fullPage: true,
@@ -845,7 +892,7 @@ const path = require("node:path");
     await page.getByRole("heading", { name: "Traffic unavailable" }).waitFor();
     assert.match(
       await page.locator("#view").innerText(),
-      /Assigned policy details/,
+      /Who gets which policy/,
     );
     failTraffic = false;
     delayTraffic = true;
@@ -1001,13 +1048,18 @@ const path = require("node:path");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-820-light");
-    // Dashboard: panel directly below the figures; needs-first order; at most
-    // eight rows with a link to all; totals still count every application.
+    // Dashboard: protection status shares the shared panel row with response
+    // status and bot/flood signals; needs-first order; at most eight rows with
+    // a link to all; totals still count every application.
     await page.setViewportSize({ width: 1440, height: 1050 });
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     const dashLayout = await page.evaluate(() => ({
-      next: document.querySelector("#dashboard-data")?.children[1]?.className || "",
+      shared: [
+        "#dashboard-data .dashboard-row-shared .dashboard-protection",
+        "#dashboard-data .dashboard-row-traffic .response-status-panel",
+        "#dashboard-data .dashboard-row-shared .signals-panel",
+      ].map((selector) => document.querySelector(selector) !== null),
       rows: [
         ...document.querySelectorAll(
           ".dashboard-protection .protection-row strong",
@@ -1022,7 +1074,7 @@ const path = require("node:path");
         ),
       ].reduce((n, el) => n + Number(el.textContent), 0),
     }));
-    assert.match(dashLayout.next, /dashboard-protection/);
+    assert.deepEqual(dashLayout.shared, [true, true, true]);
     assert.deepEqual(dashLayout.rows, [
       "New application",
       "Customer portal",

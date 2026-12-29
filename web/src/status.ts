@@ -7,7 +7,7 @@
 // outcome.
 import { esc } from "./ui";
 
-export type StatusKind = "protection" | "outcome" | "mode";
+export type StatusKind = "protection" | "outcome" | "mode" | "health";
 export type StatusTone = "success" | "warning" | "danger" | "info" | "neutral";
 
 export type StatusDefinition = {
@@ -160,6 +160,27 @@ export const statusTable = {
     meaning: "Aegis could not complete the request.",
     tone: "danger",
     icon: "alert",
+  },
+  "health-healthy": {
+    kind: "health",
+    label: "Healthy",
+    meaning: "Nothing on this view needs attention right now.",
+    tone: "success",
+    icon: "shield-check",
+  },
+  "health-degraded": {
+    kind: "health",
+    label: "Degraded",
+    meaning: "One or more items may need attention.",
+    tone: "warning",
+    icon: "shield-alert",
+  },
+  "health-attention": {
+    kind: "health",
+    label: "Needs attention",
+    meaning: "At least one item needs attention now.",
+    tone: "danger",
+    icon: "shield-x",
   },
 } as const satisfies Record<string, StatusDefinition>;
 
