@@ -12,8 +12,9 @@ import (
 // also reads a shell command name of the rule set's own Unix shell lists
 // behind such a word, in plain words: the word stands at the start of a
 // value or behind a shell separator, a substitution or a quote, is followed
-// by white space, and the next word is one of the names the rule set's
-// shell lists hold. The sentence checks (sentence_confirmation.go) keep
+// by white space and an optional quote, and the next word is one of the
+// names the rule set's shell lists hold. The sentence checks
+// (sentence_confirmation.go) keep
 // setting the ordinary words aside where the rest of a line reads as plain
 // text, so prose with "time", "watch" and "command" keeps passing. The
 // stored set bytes, digest, rule ids and the confirmation behavior stay
@@ -31,16 +32,19 @@ const starterWordCommandStarter = `(?:command|env|eval|time|watch)`
 const (
 	// starterWordCommandPrefix stands in front of the command names: the
 	// start of the value or a shell separator, quotation mark or
-	// substitution, white space and one quote, then the starter word, one
-	// optional quote and white space. \x22 and \x27 are the quote
-	// characters, \x60 the backtick, so the text stays valid in a rule
-	// file's escaped form.
-	starterWordCommandPrefix = `(?:\A|[;|&\n\r\x60]|\$\()[ \t]{0,32}[\x22\x27]?[ \t]{0,32}` +
-		starterWordCommandStarter + `[\x22\x27]?[\s\x0b]+(?:`
+	// substitution, white space and one quote, then the starter word, an
+	// optional quote, white space and another optional quote. \x22 and
+	// \x27 are the quote characters, \x60 the backtick, so the text stays
+	// valid in a rule file's escaped form.
+	starterWordCommandPrefix = `(?:\A|[;|&\n\r\x60]|\$\()[ 	]{0,32}[\x22\x27]?[ 	]{0,32}` +
+		starterWordCommandStarter + `[\x22\x27]?[\s\x0b]+[\x22\x27]?(?:`
 	// starterWordCommandSuffix closes the name group and requires the name
 	// to stand on its own: the next character is not one a command name can
-	// hold, or the value ends.
-	starterWordCommandSuffix = `)(?:[^a-zA-Z0-9_.-]|$)`
+	// hold, or the value ends. The hyphen stands first in the class: the
+	// engine compiles case-insensitive patterns through a rewrite that
+	// appends the folded case ranges after the members, and a class whose
+	// last member is a hyphen does not survive that unchanged.
+	starterWordCommandSuffix = `)(?:[^-a-zA-Z0-9_.]|$)`
 	// starterWordCommandFlags is the prefix every rule pattern of the
 	// command rules carries; the extension wraps the whole pattern, so its
 	// alternative is read under the same flags.

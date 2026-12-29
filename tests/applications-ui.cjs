@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const helpTopics = require("../web/src/help-topics.json");
+const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
 (async () => {
   const artifacts =
     process.env.BROWSER_ARTIFACT_DIR || "/tmp/aegis-applications-ui";
@@ -447,6 +449,38 @@ const path = require("node:path");
           evidence: null,
           policy_snapshot: { ...base, mode: "block" },
         };
+      if (p === "/api/sites" && req.method() === "POST") {
+        const b = req.postDataJSON();
+        const pol = policies.find((policy) => policy.id === b.initial_policy_id);
+        const state =
+          pol?.spec.mode === "observe"
+            ? protectionStatus("watching", "Request inspection records matches and allows traffic for every client.", [
+                { addresses: [], level: "watching", reason: "Request inspection is in Observe mode.", policies: [{ id: pol.id, name: pol.spec.name, revision: pol.revision, mode: pol.spec.mode, priority: 10000 }] },
+              ])
+            : pol?.spec.mode === "block"
+              ? protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+                  { addresses: [], level: "protected", reason: "Request inspection blocks attacks.", policies: [{ id: pol.id, name: pol.spec.name, revision: pol.revision, mode: pol.spec.mode, priority: 10000 }] },
+                ])
+              : protectionStatus("unprotected", "No policy is assigned; rate limits and bot checks do not inspect requests.");
+        sites.push({
+          ...app(99, b.name, state),
+          hostnames: b.hostnames,
+          upstream: b.upstream,
+          certificate_id: b.certificate_id,
+          traffic_profile: b.traffic_profile,
+          redirect_https: b.redirect_https,
+          preserve_host: b.preserve_host,
+          enabled: b.enabled,
+          policies: pol
+            ? [{ id: pol.id, name: pol.spec.name, mode: pol.spec.mode, revision: pol.revision, source_cidrs: [], priority: 10000 }]
+            : [],
+        });
+        if (pol) {
+          pol.applications = pol.applications || [];
+          pol.applications.push({ site_id: 99, source_cidrs: [], priority: 10000 });
+        }
+        json = { id: 99 };
+      }
       if (p.match(/^\/api\/sites\/\d+\/protection\/fix$/) && req.method() === "POST") {
         const sid = Number(p.split("/")[3]);
         const site = sites.find((s) => s.id === sid);
@@ -486,6 +520,35 @@ const path = require("node:path");
       if (page.url() === url + "#" + hash) await page.reload();
       else await page.goto(url + "#" + hash);
       await page.locator("#view h1").waitFor();
+    };
+    const assertHelpers = async () => {
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll("#site-form .field-help")]
+          .filter((el) => el.getClientRects().length > 0)
+          .map((el) => ({
+            text: (el.textContent || "").trim(),
+            href: el.querySelector("a")?.getAttribute("href") || "",
+          })),
+      );
+      assert.ok(rows.length >= 3, `visible helpers expected, got ${rows.length}`);
+      for (const row of rows) {
+        const prose = row.text.replace(/\s*Details\s*$/, "").trim();
+        const sentences = prose.split(/[.!?]+(?:\s|$)/).filter((part) => part.trim());
+        assert.ok(sentences.length <= 1, `helper must be one sentence: ${row.text}`);
+        if (row.href) {
+          assert.match(row.href, /^\/help\.html#[a-z0-9-]+$/);
+          assert.ok(
+            helpTopicIDs.has(row.href.split("#")[1]),
+            `help topic must exist: ${row.href}`,
+          );
+        }
+      }
+      return rows;
+    };
+    const assertButtonInViewport = async (selector, where) => {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box, `${where}: ${selector} must be laid out`);
+      assert.ok(box.y >= 0 && box.y + box.height <= (await page.evaluate(() => innerHeight)) + 1, `${where}: ${selector} must be visible without scrolling`);
     };
     await go("proxy-hosts"); // Existing bookmarks continue to work.
     await page
@@ -1213,6 +1276,10 @@ const path = require("node:path");
     const newAppRow = page.locator("#application-list tr").filter({ hasText: "New application" });
     assert.match(await newAppRow.locator("td").nth(3).innerText(), /^Not protected/);
     assert.match(await newAppRow.locator("td").nth(3).innerText(), /\+1 more to review/);
+    const newAppTls = newAppRow.locator("td").nth(1);
+    assert.match(await newAppTls.innerText(), /HTTP only/);
+    assert.equal(await newAppTls.locator(".badge.danger").count(), 0, "missing certificate is not a danger state");
+    assert.ok(await newAppTls.locator(".badge.neutral").count() >= 1);
     const gapSite = app(
       21,
       "Valid TLS gap",
@@ -1232,6 +1299,20 @@ const path = require("node:path");
     await page.getByLabel("Filter applications", { exact: true }).selectOption("attention");
     assert.equal(await page.locator("#application-list tbody tr").count(), 3);
     await page.getByLabel("Filter applications", { exact: true }).selectOption("all");
+    sites.pop();
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    const missingCert = app(22, "Missing certificate reference", protectionStatus("protected", "Request inspection blocks attacks for every client."));
+    missingCert.certificate_id = 404;
+    sites.push(missingCert);
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    const missingRow = page.locator("#application-list tr").filter({ hasText: "Missing certificate reference" });
+    assert.match(await missingRow.locator("td").nth(1).innerText(), /Certificate unavailable/);
+    assert.equal(await missingRow.locator("td").nth(1).locator(".badge.danger").count(), 0, "missing certificate reference is neutral");
+    assert.ok(await missingRow.locator("td").nth(1).locator(".badge.neutral").count() >= 1);
     sites.pop();
     await page.goto(url + "#applications");
     await page.reload();
@@ -1265,36 +1346,102 @@ const path = require("node:path");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-820-dark");
     await page.setViewportSize({ width: 1440, height: 1050 });
-    // Creation form preselects the Observe baseline.
+    // Creation form: two steps, sticky actions, one-sentence helpers.
     await go("applications");
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((t) => localStorage.setItem("aegis-theme", t), theme);
+      await page.reload();
+      await page.locator("#view h1").waitFor();
+      for (const width of [1440, 820, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 1050 });
+        await page.getByRole("button", { name: /Add application/ }).first().click();
+        await page.locator("#site-form").waitFor();
+        await page.evaluate(() => scrollTo(0, 0));
+        assert.equal(await page.evaluate(() => scrollY), 0);
+        assert.equal(await page.locator('[data-site-step="connection"]').isVisible(), true);
+        assert.equal(await page.locator('[data-site-step="protection"]').isVisible(), false);
+        assert.equal(await page.getByLabel("Initial protection policy").inputValue(), "3");
+        await assertButtonInViewport('[data-site-step-next]', `${width} ${theme} step 1`);
+        const stepOne = await assertHelpers();
+        assert.ok(stepOne.some((row) => row.href === "/help.html#endpoint-type"));
+        assert.equal(
+          await page.locator("#editor").evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+          true,
+          `step 1 dialog overflow ${width} ${theme}`,
+        );
+        await statusShot(`application-create-${width}-${theme}`, { fullPage: false });
+        await page.getByRole("button", { name: "Continue", exact: true }).click();
+        assert.equal(await page.locator('[data-site-step="connection"]').isVisible(), true);
+        assert.equal(await page.locator('[data-site-step="protection"]').isVisible(), false);
+        await page.getByLabel("Name", { exact: true }).fill("Create preview");
+        await page.getByLabel("Domains", { exact: true }).fill("preview.example.test");
+        await page.getByLabel("Upstream URL", { exact: true }).fill("http://192.0.2.10:8080");
+        await page.getByRole("button", { name: "Continue", exact: true }).click();
+        await page.locator('[data-site-step="protection"]').waitFor();
+        assert.equal(await page.locator('[data-site-step="protection"]').isVisible(), true);
+        assert.match(
+          await page.locator("[data-initial-policy-summary]").innerText(),
+          /New applications start with Baseline protection \(Observe\): matches are recorded without blocking\./,
+        );
+        await page.getByLabel("Initial protection policy").selectOption("1");
+        assert.match(
+          await page.locator("[data-initial-policy-summary]").innerText(),
+          /Public baseline: matches are recorded without blocking\./,
+        );
+        await page.getByLabel("Initial protection policy").selectOption("3");
+        await assertHelpers();
+        await assertButtonInViewport('button[type="submit"]', `${width} ${theme} step 2`);
+        assert.equal(
+          await page.locator("#editor").evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+          true,
+          `step 2 dialog overflow ${width} ${theme}`,
+        );
+        await statusShot(`application-create-protection-${width}-${theme}`, { fullPage: false });
+        await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+        await page.waitForFunction(() => !document.querySelector("#editor")?.open);
+        const closedEditor = await page.locator("#editor").evaluate((el) => ({
+          display: getComputedStyle(el).display,
+          rects: el.getClientRects().length,
+        }));
+        assert.equal(closedEditor.display, "none", `the closed application dialog is hidden (${width} ${theme})`);
+        assert.equal(closedEditor.rects, 0, `the closed application dialog takes no space (${width} ${theme})`);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await go("applications");
+    // Create an application and assign its initial policy in one flow.
     await page.getByRole("button", { name: /Add application/ }).first().click();
     await page.locator("#site-form").waitFor();
+    await page.getByLabel("Name", { exact: true }).fill("Onboarding app");
+    await page.getByLabel("Domains", { exact: true }).fill("onboard.example.test");
+    await page.getByLabel("Upstream URL", { exact: true }).fill("http://192.0.2.10:8080");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.locator('[data-site-step="protection"]').waitFor();
     assert.equal(await page.getByLabel("Initial protection policy").inputValue(), "3");
-    await page.evaluate(() => scrollTo(0, 0));
-    assert.equal(await page.evaluate(() => scrollY), 0);
-    await statusShot("application-create-1440-dark", { fullPage: false });
-    await page.setViewportSize({ width: 820, height: 1050 });
-    await page.evaluate(() => scrollTo(0, 0));
-    await statusShot("application-create-820-dark", { fullPage: false });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => scrollTo(0, 0));
-    await statusShot("application-create-390-dark", { fullPage: false });
-    await page.getByRole("button", { name: "Close dialog", exact: true }).click();
-    await page.getByRole("button", { name: "Switch color theme" }).click();
-    await page.waitForTimeout(200);
+    assert.match(
+      await page.locator("[data-initial-policy-summary]").innerText(),
+      /Baseline protection \(Observe\): matches are recorded without blocking\./,
+    );
+    await page.getByRole("button", { name: "Save application", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector("#editor")?.open);
+    await page.locator("#application-list tr").filter({ hasText: "Onboarding app" }).getByText("Watching", { exact: true }).waitFor();
+    const createWrite = writes.filter((w) => w.p === "/api/sites").at(-1);
+    assert.equal(createWrite.body.initial_policy_id, 3);
+    assert.equal(createWrite.body.name, "Onboarding app");
+    assert.deepEqual(createWrite.body.hostnames, ["onboard.example.test"]);
+    await go("applications/99/traffic");
+    await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Protection", exact: true }).click();
+    const assignedPolicy = page.locator("#application-protection");
+    await assignedPolicy.waitFor();
+    assert.match(await assignedPolicy.innerText(), /Baseline protection \(Observe\)/);
+    assert.doesNotMatch(await assignedPolicy.innerText(), /Local application settings/);
+    sites.pop();
+    for (const policy of policies)
+      if (policy.applications)
+        policy.applications = policy.applications.filter((a) => a.site_id !== 99);
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await page.getByRole("button", { name: /Add application/ }).first().click();
-    await page.locator("#site-form").waitFor();
-    await page.evaluate(() => scrollTo(0, 0));
-    await statusShot("application-create-1440-light", { fullPage: false });
-    await page.setViewportSize({ width: 820, height: 1050 });
-    await page.evaluate(() => scrollTo(0, 0));
-    await statusShot("application-create-820-light", { fullPage: false });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => scrollTo(0, 0));
-    await statusShot("application-create-390-light", { fullPage: false });
-    await page.getByRole("button", { name: "Close dialog", exact: true }).click();
-    await page.setViewportSize({ width: 1440, height: 1050 });
+    await go("applications");
     // Start watching one click on the unprotected application.
     const newRow = page.locator("#application-list tr").filter({ hasText: "New application" });
     assert.equal(await newRow.locator('[data-action="protection-fix"]').count(), 1);
