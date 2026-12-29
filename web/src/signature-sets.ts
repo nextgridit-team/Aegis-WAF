@@ -129,7 +129,7 @@ export function makeSignatureSetsUI(c: Context) {
                     ]),
                     "Loaded signature sets",
                   )
-                : '<p class="muted">No managed signature sets loaded yet.</p>'
+                : '<p class="muted">No detection rule sets loaded yet.</p>'
             }</section>`,
           "section",
         )
