@@ -128,6 +128,7 @@ var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
 	"GET /api/suggestions":          true,
+	"GET /api/protection-settings":  true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
