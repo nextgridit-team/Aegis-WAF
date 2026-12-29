@@ -113,6 +113,10 @@ func TestV1ChannelStoredDescriptorIsSigned(t *testing.T) {
 	if got.SchemaVersion != 4 || len(items) != manifest.Package.RuleCount {
 		t.Fatal("the stored v1.0 channel returned the wrong release", got.SchemaVersion, len(items))
 	}
+	// v1.0.0 carries revision 42 without a signature and compares the signature too, so it refuses a signed revision 42.
+	if got.Revision < 43 {
+		t.Fatal("v1.0.0 refuses this revision as conflicting contents", got.Revision)
+	}
 }
 
 func TestOfficialChannelsRejectOtherSchema(t *testing.T) {

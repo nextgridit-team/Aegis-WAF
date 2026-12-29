@@ -538,9 +538,12 @@ const fixtures = {
   "/api/live-traffic/summary": liveSummary,
   "/api/live-traffic": liveFeed,
   "/api/policy-capacity": {
-    limit: 8,
+    memory_budget: 536870912,
+    estimated_bytes: 314572800,
     distinct: 1,
-    remaining: 7,
+    engines: 1,
+    evictions: 2,
+    recompiles: 1,
     community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 },
     configurations: [],
   },
@@ -923,6 +926,16 @@ function auditSubtree(rootSelector) {
         assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
         assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
         assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
+        /* The capacity caption must render the fixture's real figures: the
+           stale pre-memory-budget shape used to print ~NaN MiB and
+           undefined counters here. */
+        const caption = await page.locator("#view [data-policy-capacity]").innerText();
+        assert.match(
+          caption,
+          /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+          `managed-signature caption renders the capacity report at ${where}`,
+        );
+        assert.doesNotMatch(caption, /NaN|undefined/, `managed-signature caption has no placeholder values at ${where}`);
         await page.locator('#policy-form button[data-action="cancel"]').click();
         await page.waitForFunction(() => location.hash === "#policies" && !document.querySelector("#view #policy-form"));
       }
