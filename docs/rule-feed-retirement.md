@@ -18,7 +18,7 @@ $ python3 scripts/build-rule-feed.py --check
 PASS: release 9, 100 individual rules, 133447 archive bytes
 ```
 
-`rules/community/release.json` records `rule_count: 100`; the directory holds 100
+`rules/community/release-v5.json` records `rule_count: 100`; the directory holds 100
 rule files (93 KEV-researched rules covering 100 CVEs, the .NET/Node.js Brotli
 guard, the PHP multipart guard, and five November 10 guards —
 [rule feeds](rule-feeds.md)). Policies hold at most 100 effective rules
@@ -321,7 +321,7 @@ Option **C**, adopted and shipped in three independently reviewable steps:
 
 ## Implementation notes
 
-- **Schema 5.** `rules/community/release.json` now carries
+- **Schema 5.** `rules/community/release-v5.json` now carries
   `schema_version: 5`, `selection.recommended` (currently 42 of the 100 shipped
   rules) and `selection.rationale`. The descriptor cap for schema 5 is
   16 KiB to hold a full 100-ID list; schema 3 and 4 stay at 4 KiB. The

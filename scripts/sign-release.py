@@ -3,7 +3,7 @@
 
 The release workflow signs the packaged rule archive with `cosign sign-blob
 --bundle`, then runs this script to embed the resulting certificate,
-signature and log-integrated time into rules/community/release.json as the
+signature and log-integrated time into the channel's release descriptor as the
 `signature` object. The Aegis feed client verifies that object against its
 pinned Fulcio trust anchors and the release workflow identity. The script
 parses the Sigstore bundle v0.3 that cosign v3 writes (media type
@@ -50,14 +50,14 @@ def build_parser() -> FullHelpArgumentParser:
         epilog=(
             "Examples:\n"
             "  %(prog)s --bundle community-rules.zip.bundle \\\n"
-            "    --release rules/community/release.json --output signed-release.json\n"
+            "    --release rules/community/release-v5.json --output signed-release.json\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--bundle", required=True,
                         help="Path to the cosign sign-blob --bundle JSON for the rule archive")
     parser.add_argument("--release", required=True,
-                        help="Path to the unsigned release.json descriptor")
+                        help="Path to the unsigned channel release descriptor")
     parser.add_argument("--output", required=True,
                         help="Path to write the signed descriptor (same JSON layout)")
     return parser

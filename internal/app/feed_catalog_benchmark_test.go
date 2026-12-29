@@ -12,7 +12,7 @@ import (
 // Measures this actual catalogue's bounded matcher path, including fresh fact
 // caches. It excludes TLS, upstream I/O, CRS, logging and network round trips.
 func BenchmarkCommunityCatalogue(b *testing.B) {
-	raw, e := community.Files.ReadFile("release.json")
+	raw, e := community.Files.ReadFile("release-v5.json")
 	if e != nil {
 		b.Fatal(e)
 	}
