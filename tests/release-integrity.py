@@ -714,15 +714,15 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("not for production", result.stdout)
 
     def test_notes_carry_the_written_text_of_the_release(self):
-        about = (ROOT / "docs/releases/v1.0.0.md").read_text(encoding="utf-8").strip()
-        self.assertIn("### Known problems", about)
-        self.assertNotIn("/blob/main/", about, "links must show the guides of the release")
-        for tag, prerelease in (("v1.0.0", "false"), ("v1.0.0-rc9", "true")):
+        for tag, prerelease in (("v1.0.0", "false"), ("v1.0.0-rc9", "true"), ("v1.0.1", "false"), ("v1.0.1-rc1", "true")):
             with self.subTest(tag=tag):
+                about = (ROOT / f"docs/releases/{tag.split('-')[0]}.md").read_text(encoding="utf-8").strip()
+                self.assertIn("### Known problems", about)
+                self.assertNotIn("/blob/main/", about, "links must show the guides of the release")
                 result = self.notes("--tag", tag, "--prerelease", prerelease)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(about, result.stdout)
-        result = self.notes("--tag", "v1.0.1", "--prerelease", "false")
+        result = self.notes("--tag", "v1.0.99", "--prerelease", "false")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("### Known problems", result.stdout)
 

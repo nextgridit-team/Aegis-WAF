@@ -12,7 +12,7 @@ Nothing updates itself. `latest` follows every change on main as soon as it is m
 For a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.1
 ```
 
 ## Back up first
