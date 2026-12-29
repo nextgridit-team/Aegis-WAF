@@ -68,7 +68,7 @@ focusable horizontal scroll region.
 
 ```sh
 make dashboard
-BROWSER_EXECUTABLE=/opt/brave-bin/brave python3 tests/browser_suites.py run accessibility keyboard-flows
+BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run accessibility keyboard-flows
 ```
 
 Both suites are discovered by `tests/browser_suites.py` and run in CI with the

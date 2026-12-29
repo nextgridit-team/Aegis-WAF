@@ -55,6 +55,31 @@ const ROUTES = [
   "requests/31",
   "live-map",
 ];
+// One distinctive rendered value per route, from the deterministic fixtures.
+// The walk waits for it before running axe and the audits, so a slow render
+// cannot be audited while it still shows a loading skeleton.
+const ROUTE_READY = {
+  dashboard: "Traffic over time",
+  applications: "Payments API",
+  "applications/2": "Office VPN bypass",
+  traffic: "No captured evidence",
+  activity: "5 events",
+  policies: "External traffic baseline",
+  rules: "No rules yet",
+  "address-objects": "Office VPN",
+  "application-access": "No active application sessions.",
+  ai: "nudge",
+  proposals: "Activate rule",
+  certificates: "0 automatically managed",
+  authorities: "Choose your certificate authority",
+  alerts: "Alert inbox",
+  system: "Rate-limit state",
+  account: "Administrators",
+  cloudflare: "Required permissions",
+  "policies/7/edit": "External traffic baseline · version 12",
+  "requests/31": "Verification required",
+  "live-map": "Live request log",
+};
 const VIEWPORTS = [
   { width: 1440, height: 1000 },
   { width: 390, height: 844 },
@@ -304,6 +329,20 @@ async function tabTo(page, match, { max = 160, key = "Tab" } = {}) {
   throw new Error("keyboard focus never reached the expected control");
 }
 
+async function waitForRoute(page, route) {
+  const ready = ROUTE_READY[route];
+  if (!ready) throw new Error(`no loaded-content marker for route ${route}`);
+  await page.waitForFunction(
+    (text) => {
+      const view = document.querySelector("#view");
+      if (!view || !(view.innerText || "").includes(text)) return false;
+      return !view.querySelector(".loading, .skeleton, [aria-busy='true']");
+    },
+    ready,
+    { timeout: 15000 },
+  );
+}
+
 (async () => {
   const state = createFixtures();
   const server = http.createServer((req, res) => {
@@ -328,7 +367,7 @@ async function tabTo(page, match, { max = 160, key = "Tab" } = {}) {
   let browser;
   try {
     browser = await chromium.launch({
-      executablePath: process.env.BROWSER_EXECUTABLE || "/opt/brave-bin/brave",
+      executablePath: process.env.BROWSER_EXECUTABLE,
       headless: true,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
     });
@@ -340,7 +379,7 @@ async function tabTo(page, match, { max = 160, key = "Tab" } = {}) {
     page.on("pageerror", (error) => pageErrors.push(error.message.slice(0, 200)));
     await attachApi(page, state);
     await page.goto(base + "/");
-    await page.waitForTimeout(1200);
+    await waitForRoute(page, "dashboard");
 
     const auditReport = { generatedAt: new Date().toISOString(), themes: {}, checks: [], axe: [] };
     const failures = [];
@@ -353,9 +392,7 @@ async function tabTo(page, match, { max = 160, key = "Tab" } = {}) {
         await page.setViewportSize(viewport);
         for (const route of ROUTES) {
           await page.goto(base + "/#" + route);
-          await page.waitForTimeout(route === "dashboard" ? 900 : 550);
-          if (route === "dashboard")
-            await page.waitForSelector("#dashboard-data .traffic-chart", { timeout: 10000 }).catch(() => {});
+          await waitForRoute(page, route);
           await page.evaluate((value) => {
             document.documentElement.dataset.theme = value;
           }, theme);
@@ -434,7 +471,7 @@ async function tabTo(page, match, { max = 160, key = "Tab" } = {}) {
     // Dialog controls and labels keep the same contrast and target sizes.
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(base + "/#applications");
-    await page.waitForTimeout(700);
+    await waitForRoute(page, "applications");
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "light";
     });

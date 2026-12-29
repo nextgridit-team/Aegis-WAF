@@ -120,7 +120,7 @@ async function startAt(page, base, route) {
   let browser;
   try {
     browser = await chromium.launch({
-      executablePath: process.env.BROWSER_EXECUTABLE || "/opt/brave-bin/brave",
+      executablePath: process.env.BROWSER_EXECUTABLE,
       headless: true,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
     });

@@ -2,6 +2,19 @@
    Every example uses RFC 2606/5737 reserved names and addresses and never contacts a
    real target. The keyboard flow and contrast/axe suites both load this module. */
 
+function protectionStatus(state, reason, scopes) {
+  return {
+    state,
+    reason,
+    scopes: scopes || [{
+      addresses: [],
+      level: state === "off" ? "unprotected" : state === "partial" ? "watching" : state,
+      reason,
+      policies: [],
+    }],
+  };
+}
+
 function createFixtures() {
   const now = "2026-12-22T15:04:00Z";
   const policySpec = {
@@ -41,10 +54,35 @@ function createFixtures() {
     mode: "block", requests_per_second: 20, burst: 60, site_requests_per_second: 200, site_burst: 600,
     bot_mode: "observe", bot_challenge: { enabled: true, score_threshold: 65, clearance_minutes: 30, risk_requests_per_second: 30, risk_burst: 90 },
   };
+  const protectedScope = (addresses, policies) => ({
+    addresses,
+    level: "protected",
+    reason: "Request inspection blocks attacks.",
+    policies,
+  });
   const sites = [
-    { id: 2, name: "Portal", hostnames: ["portal.example.com"], upstream: "http://10.0.0.10:8080", enabled: true, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
-    { id: 3, name: "Admin", hostnames: ["admin.example.com"], upstream: "http://10.0.0.11:8080", enabled: true, redirect_https: true, preserve_host: false, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
-    { id: 4, name: "Payments API", hostnames: ["api.example.com"], upstream: "http://10.0.0.12:8080", enabled: true, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
+    {
+      id: 2, name: "Portal", hostnames: ["portal.example.com"], upstream: "http://10.0.0.10:8080", enabled: true, redirect_https: true, preserve_host: true, protection,
+      protection_status: protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+        protectedScope([], [{ id: 7, name: "External traffic baseline", revision: 12, mode: "block", priority: 10000 }]),
+        protectedScope(["192.0.2.0/24"], [{ id: 8, name: "Office VPN bypass", revision: 4, mode: "block", priority: 100 }]),
+      ]),
+      policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} },
+    },
+    {
+      id: 3, name: "Admin", hostnames: ["admin.example.com"], upstream: "http://10.0.0.11:8080", enabled: true, redirect_https: true, preserve_host: false, protection,
+      protection_status: protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+        protectedScope([], [{ id: 7, name: "External traffic baseline", revision: 12, mode: "block", priority: 10000 }]),
+      ]),
+      policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} },
+    },
+    {
+      id: 4, name: "Payments API", hostnames: ["api.example.com"], upstream: "http://10.0.0.12:8080", enabled: true, redirect_https: true, preserve_host: true, protection,
+      protection_status: protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+        protectedScope([], [{ id: 7, name: "External traffic baseline", revision: 12, mode: "block", priority: 10000 }]),
+      ]),
+      policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} },
+    },
   ];
   const accessRow = (id, over = {}) => ({
     id, at: now, site_id: 2, method: "GET", status: 200, duration_ms: 12,
@@ -192,7 +230,10 @@ function createFixtures() {
       { id: 101, official: true, revision: 1, spec: { name: "Official guard" } },
       { id: 102, official: false, revision: 1, spec: { name: "Custom guard" } },
     ],
-    "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
+    "/api/policy-capacity": {
+      memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1,
+      limit: 8, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [],
+    },
     "/api/policies": [policy, vpnPolicy, baselinePolicy],
     "/api/policies/7": policy,
     "/api/policies/8": vpnPolicy,
@@ -305,6 +346,22 @@ async function handleApi(route, state) {
       enabled: body?.enabled !== false, redirect_https: Boolean(body?.redirect_https),
       preserve_host: Boolean(body?.preserve_host), certificate_id: body?.certificate_id ?? null,
       protection: body?.protection || protection,
+      protection_status: assigned
+        ? protectionStatus(assigned.spec.mode === "observe" ? "watching" : "protected",
+          assigned.spec.mode === "observe"
+            ? "Request inspection records matches and allows traffic for every client."
+            : "Request inspection blocks attacks for every client.",
+          [{
+            addresses: [], level: assigned.spec.mode === "observe" ? "watching" : "protected",
+            reason: assigned.spec.mode === "observe"
+              ? "Request inspection is in Observe mode."
+              : "Request inspection blocks attacks.",
+            policies: [{ id: assigned.id, name: assigned.spec.name, revision: assigned.revision, mode: assigned.spec.mode, priority: 10000 }],
+          }])
+        : protectionStatus("unprotected", "No policy is assigned; rate limits and bot checks do not inspect requests.", [{
+          addresses: [], level: "unprotected",
+          reason: "No policy is assigned; rate limits and bot checks do not inspect requests.", policies: [],
+        }]),
       policies: assigned ? [{
         id: assigned.id, name: assigned.spec.name, mode: assigned.spec.mode,
         revision: assigned.revision, priority: 10000, source_cidrs: [],
