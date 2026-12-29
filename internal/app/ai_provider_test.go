@@ -157,9 +157,10 @@ func TestAITargetIPRefusesNAT64WrappedDestinations(t *testing.T) {
 
 // The AI dial guard judges every wrapped spelling the shared unwrap covers
 // by the IPv4 address it embeds — 6to4, Teredo and IPv4-compatible spellings
-// like the NAT64 forms above — so a wrapped form of a refused destination is
-// rejected while wrapped forms of legitimate endpoints and the IPv6 loopback
-// stay dialable.
+// like the NAT64 forms above — and by the wrapped form's own outer verdict,
+// mirroring the other two guards: a wrapped spelling is rejected when its
+// outer form or any embedded reading is refused, while wrapped forms of
+// legitimate endpoints and the IPv6 loopback stay dialable.
 func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 	for _, raw := range []string{
 		"2002:a9fe:a9fe::",             // 6to4 form of the metadata endpoint
@@ -175,6 +176,8 @@ func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 		"2002:a9fe:a9fe::5efe:808:808", // 6to4 form of the metadata endpoint with a marker suffix
 		"2001:0:0:0:0:5efe:5601:5601",  // Teredo form of the metadata endpoint with a marker suffix
 		"2002:6464:64c8::5efe:808:808", // 6to4 form of the 100.100.100.200 literal with a marker suffix
+		"fe80::5efe:808:808",           // marker spelling under a link-local outer form
+		"ff02::5efe:808:808",           // marker spelling under a multicast outer form
 	} {
 		if aiTargetIP(netip.MustParseAddr(raw)) {
 			t.Fatalf("wrapped refused destination accepted: %s", raw)
