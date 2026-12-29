@@ -1898,6 +1898,13 @@ summary {
   .confirm-dialog .form-actions button {
     width: 100%;
   }
+  .form-actions.stacked-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .form-actions.stacked-actions button {
+    width: 100%;
+  }
   dialog > #form-message {
     padding-left: var(--space-5);
     padding-right: var(--space-5);
