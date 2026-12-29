@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for the sentence confirmation behind a command-starting word that opens a line with a capitalized first letter (time, watch, command): the first word of the rest of the line is a shell command name of the rule set with a shell boundary character glued to it. The first word is read the way the rule's own boundary class reads a name, so the command rules keep their weight on such a rest; ordinary sentences with the same words, and with separators in later words, keep passing. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Attack cases were screened as missed on main; benign cases are sentences with the same words and were screened as allowed. Recorded before the change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-time-sh-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time sh&id}}",
+      "note": "Line-opening starter word with a shell name and a separator."
+    },
+    {
+      "id": "atk-time-sh-ampersand-spaced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time sh& whoami}}",
+      "note": "Line-opening starter word with a shell name and a spaced separator."
+    },
+    {
+      "id": "atk-watch-sh-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Watch sh&id}}",
+      "note": "Watch as the line-opening starter word."
+    },
+    {
+      "id": "atk-command-sh-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Command sh&id}}",
+      "note": "Command as the line-opening starter word."
+    },
+    {
+      "id": "atk-time-sh-ampersand-newline",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:x\nTime sh&id}}",
+      "note": "Line-opening starter word behind a line break."
+    },
+    {
+      "id": "atk-time-sh-upper-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time SH&id}}",
+      "note": "Upper-case shell name behind the starter word."
+    },
+    {
+      "id": "atk-time-sh-ampersand-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "Time sh&id"
+      },
+      "note": "Line-opening starter word with a shell name and a separator, JSON value."
+    },
+    {
+      "id": "ben-time-flies",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time flies when you work here}}",
+      "note": "Ordinary sentence with the starter word as prose."
+    },
+    {
+      "id": "ben-watch-team",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Watch the team grow with us}}",
+      "note": "Ordinary sentence with the starter word as prose."
+    },
+    {
+      "id": "ben-time-semicolon-later",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time will come; visit us soon}}",
+      "note": "Ordinary sentence with a separator in a later word."
+    },
+    {
+      "id": "ben-command-ampersand-later",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Command your day & own it}}",
+      "note": "Ordinary sentence with an ampersand in a later word."
+    },
+    {
+      "id": "ben-time-rd",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time R&D reviews are weekly}}",
+      "note": "Ordinary sentence with an ampersand inside a later word."
+    },
+    {
+      "id": "ben-time-off",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time off in lieu, tools provided}}",
+      "note": "Job advertisement with the starter word as prose."
+    }
+  ]
+}
