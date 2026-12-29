@@ -79,6 +79,9 @@ func alertAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/alert-deliveries", a.wrap(true, a.listAlertDeliveries))
 	alertSetupAPI(a, m)
 }
+
+func init() { registerRoutes(alertAPI) }
+
 func (a *App) listNotificationChannels(w http.ResponseWriter, r *http.Request, _ identity) error {
 	rows, err := a.db.Query(r.Context(), "SELECT id,name,provider,enabled,revision FROM notification_channels ORDER BY id")
 	if err != nil {

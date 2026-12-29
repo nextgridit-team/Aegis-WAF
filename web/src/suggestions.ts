@@ -1,4 +1,5 @@
-import { badge, dateTime, esc, heading, table } from "./ui";
+import { badge, dateTime, esc, table } from "./ui";
+import { pageHeader } from "./page-header";
 
 export type SuggestionEvidence = {
   top_block_kind?: string;
@@ -178,10 +179,11 @@ export function makeSuggestionsPage(c: C) {
   function html(rows: Suggestion[], canManage: boolean) {
     const open = rows.filter((s) => s.state === "open");
     const decided = rows.filter((s) => s.state !== "open");
-    const headingMarkup = heading(
-      "Suggestions",
-      "When an attack is better stopped outside Aegis: at your firewall, through Cloudflare or in front of the gateway. Aegis suggests; it never changes your firewall or provider.",
-    );
+    const headingMarkup = pageHeader({
+      title: "Suggestions",
+      description:
+        "When an attack is better stopped outside Aegis: at your firewall, through Cloudflare or in front of the gateway. Aegis suggests; it never changes your firewall or provider.",
+    });
     if (!rows.length) {
       return (
         headingMarkup +

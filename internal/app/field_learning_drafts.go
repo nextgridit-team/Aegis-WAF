@@ -75,6 +75,8 @@ func fieldLearningRoutes(a *App, m *http.ServeMux) {
 	fieldLearningReviewRoutes(a, m)
 }
 
+func init() { registerRoutes(fieldLearningRoutes) }
+
 // listFieldLearningDrafts serves GET /api/field-learning/drafts?site_id=. The
 // thresholds are the resolved field_learning option's, so the listing shows
 // the gates the drafts were measured against; nothing is listed while the

@@ -1,6 +1,7 @@
 import { openSignatureBuilder } from "./signature-set-builder";
 import { mountSignatureBrowser } from "./signature-browser";
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 export type SignatureSet = {
   curation?: {
@@ -59,7 +60,6 @@ export const defaultManagedSignatures = (): ManagedSignatures => ({
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   esc: (value: unknown) => string;
-  heading: (title: string, text: string, buttons?: string) => string;
   table: (headers: string[], rows: string[][], label: string) => string;
   refresh: () => Promise<void>;
   notice: (message: string, error?: boolean) => void;
@@ -101,7 +101,7 @@ export function makeSignatureSetsUI(c: Context) {
                 `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
                 `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
                 String(item.set.rule_count),
-                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="primary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
+                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="secondary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
               ]),
               "Available signature sets",
             ),
@@ -135,11 +135,13 @@ export function makeSignatureSetsUI(c: Context) {
         )
       : sectionFailure(loadedResult.kind, "Loaded signature sets", "section");
     return (
-      c.heading(
-        "Rules",
-        "Load a source or craft a reusable detection set, then choose its sensitivity in a policy.",
-        `<button type="button" class="secondary" data-action="create-curated-set">Create curated set</button>`,
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Load a source or craft a reusable detection set, then choose its sensitivity in a policy.",
+        primary:
+          '<button type="button" class="primary" data-action="create-curated-set">Create curated set</button>',
+      }) +
       ruleTabs("sets") +
       `<div class="info-panel"><h3>Start in Observe</h3><p>OWASP CRS provides request signatures and optional response inspection through Coraza. Loading a set does not enable it. Policies choose its mode, body limit and targeted rule exclusions. Loaded versions stay unchanged until you explicitly select another version.</p></div>` +
       availableTable +

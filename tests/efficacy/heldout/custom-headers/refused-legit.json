@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-windows-path-header",
+      "reason": "Local Windows path in X-Client-Path is read as a file path attack by 920420 (#169)."
+    }
+  ]
+}

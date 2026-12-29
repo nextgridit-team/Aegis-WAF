@@ -267,6 +267,8 @@ func agentAPI(a *App, m *http.ServeMux) {
 	}
 }
 
+func init() { registerRoutes(agentAPI) }
+
 func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentPrincipal, error) {
 	var p agentPrincipal
 	peer, _, e := net.SplitHostPort(r.RemoteAddr)

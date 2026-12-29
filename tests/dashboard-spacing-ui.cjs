@@ -336,10 +336,10 @@ function measurePage() {
     ".stack",
   ])
     for (const el of view.querySelectorAll(sel)) checkChildren(el, 12, "card");
-  // Neighbouring buttons keep 8 px: heading actions, row actions, tab bars,
+  // Neighbouring buttons keep 8 px: heading actions, row actions, view tabs,
   // form actions and table cells.
   for (const btn of view.querySelectorAll(
-    "button, a.secondary, .heading-actions > *, .row-actions > *, .tab-bar > *, .form-actions > *",
+    "button, a.secondary, .heading-actions > *, .row-actions > *, nav.workspace-tabs a, .form-actions > *",
   )) {
     const rect = visible(btn);
     if (!rect) continue;

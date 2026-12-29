@@ -81,3 +81,5 @@ func logSettingsAPI(a *App, mux *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(logSettingsAPI) }

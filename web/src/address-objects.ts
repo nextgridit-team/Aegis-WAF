@@ -1,5 +1,6 @@
 import type { ReadOptions } from "./data-store";
 import { esc } from "./ui";
+import { pageHeader } from "./page-header";
 import {
   drawSection,
   inlineCopy,
@@ -119,7 +120,16 @@ export function makeAddressObjects(c: C) {
         )
       : sectionFailure(groupsResult.kind, "Address groups");
     return (
-      `<div class="page-heading"><div><h1>Address objects</h1><p>Reusable IP addresses and networks. Each object has one address or subnet; groups collect objects.</p></div><div class="heading-actions"><button class="secondary" data-action="address-group-new">New group</button><button class="primary" data-action="address-object-new">New object</button></div></div>` +
+      pageHeader({
+        title: "Address objects",
+        description:
+          "Reusable IP addresses and networks. Each object has one address or subnet; groups collect objects.",
+        secondary: [
+          '<button class="secondary" data-action="address-group-new">New group</button>',
+        ],
+        primary:
+          '<button class="primary" data-action="address-object-new">New object</button>',
+      }) +
       localPanel +
       objectsPanel +
       groupsPanel +
