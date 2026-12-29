@@ -187,7 +187,7 @@ async function startAt(page, base, route) {
       .getByRole("region", { name: "Recent requests", exact: true })
       .waitFor();
     await activate(page, "View details on the blocked request", (info) =>
-      info.tag === "BUTTON" && info.dataset.action === "request-details" && info.text === "View details",
+      info.tag === "TR" && info.dataset.action === "request-details" && info.dataset.id === "31",
     );
     await page.waitForFunction(() => location.hash === "#requests/31");
     await page
@@ -375,6 +375,12 @@ async function startAt(page, base, route) {
       .getByRole("row")
       .nth(1)
       .waitFor();
+    await tabTo(page, "Edit policy 7", (info) =>
+      info.tag === "BUTTON" && info.dataset.action === "edit-policy" && info.dataset.id === "7",
+    );
+    await activate(page, "Policy 7 row actions", (info) =>
+      info.tag === "BUTTON" && info.text === "More actions",
+    );
     await activate(page, "Policy history", (info) =>
       info.tag === "BUTTON" && info.dataset.action === "policy-history" && info.dataset.id === "7",
     );
