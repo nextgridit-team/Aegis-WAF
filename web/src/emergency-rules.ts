@@ -89,7 +89,7 @@ export function makeEmergencyRules(c: C) {
           : "";
       return [
         `<strong>${esc(siteName(e.site_id))}</strong>`,
-        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
+        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span class="emergency-rule-action" title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
         esc(e.created_by),
         esc(e.reason),
         `<span class="badge ${statusClass}" title="${esc(e.status)}">${esc(emergencyStatusLabel(e.status))}</span><small class="domain">${timing}</small>`,
