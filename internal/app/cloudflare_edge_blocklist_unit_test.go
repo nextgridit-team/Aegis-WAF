@@ -118,3 +118,19 @@ func TestCloudflareBlockExpression(t *testing.T) {
 		t.Fatalf("allowlist expression = %q want %q", only, wantOnly)
 	}
 }
+
+func TestCloudflarePrefixSubtractionWorkBound(t *testing.T) {
+	t.Parallel()
+	cuts := make([]string, 0, 200)
+	for n := 1; n <= 200; n++ {
+		cuts = append(cuts, fmt.Sprintf("10.%d.1.1", n))
+	}
+	small := parseCloudflareTestPrefixes(t, "10.0.0.0/8")
+	if got, e := subtractCloudflareAllowed(small, parseCloudflareTestPrefixes(t, cuts[:100]...)); e != nil || len(got) == 0 {
+		t.Fatalf("within-bound subtraction entries=%d err=%v", len(got), e)
+	}
+	_, e := subtractCloudflareAllowed(small, parseCloudflareTestPrefixes(t, cuts...))
+	if e == nil || !strings.Contains(e.Error(), "too large to expand safely") {
+		t.Fatalf("over-bound subtraction error = %v, want the step limit refusal", e)
+	}
+}

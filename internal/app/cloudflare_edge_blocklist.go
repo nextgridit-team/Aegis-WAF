@@ -158,14 +158,11 @@ func subtractSingleCloudflarePrefix(base, cut netip.Prefix) []netip.Prefix {
 func subtractCloudflareBase(base netip.Prefix, cuts []netip.Prefix, work *prefixWork) ([]netip.Prefix, error) {
 	parts := []netip.Prefix{base}
 	for _, cut := range cuts {
-		if e := work.tick(); e != nil {
-			return nil, e
-		}
-		if !partOverlapsCloudflare(parts, cut) {
-			continue
-		}
 		next := make([]netip.Prefix, 0, len(parts)+2)
 		for _, part := range parts {
+			if e := work.tick(); e != nil {
+				return nil, e
+			}
 			next = append(next, subtractSingleCloudflarePrefix(part, cut)...)
 			if len(next) > cloudflareMaxEntries {
 				return nil, cloudflareTooManyEntries()
@@ -177,15 +174,6 @@ func subtractCloudflareBase(base netip.Prefix, cuts []netip.Prefix, work *prefix
 		}
 	}
 	return parts, nil
-}
-
-func partOverlapsCloudflare(parts []netip.Prefix, cut netip.Prefix) bool {
-	for _, part := range parts {
-		if part.Overlaps(cut) {
-			return true
-		}
-	}
-	return false
 }
 
 func subtractCloudflareAllowed(blocked, allowed []netip.Prefix) ([]string, error) {
