@@ -329,6 +329,17 @@ func TestIdentityHeadersStrippedForDisabledForwarding(t *testing.T) {
 	settings.Enabled = false
 	settings.Username.Header = "Remote-User"
 	f.configure(settings)
+	if _, e := f.app.db.Exec(context.Background(), "UPDATE application_access SET settings = settings - 'identity_headers' WHERE site_id=$1", f.site); e != nil {
+		t.Fatal(e)
+	}
+	var listed []applicationAccess
+	if e := json.Unmarshal(f.api.call("GET", "/api/application-access", nil, 200), &listed); e != nil {
+		t.Fatal(e)
+	}
+	if len(listed) != 1 || listed[0].Settings.IdentityHeaders.Enabled || listed[0].Settings.IdentityHeaders.Username.Header != identityHeaderUser {
+		t.Fatal("legacy settings without identity_headers not normalized in list", listed)
+	}
+	f.configure(settings)
 	session := f.mintSession(applicationIdentity{Subject: "alice-subject", Username: "alice", Groups: []string{"finance"}})
 	recorder, _ := f.request("/app", func(r *http.Request) {
 		r.Header.Add("Remote-User", "spoofed")
