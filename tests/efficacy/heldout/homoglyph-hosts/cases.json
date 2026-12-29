@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot followed by a letter, with a homoglyph letter in the authority, like the bare-host shape. Later rounds added digit-initial labels followed by a further dotted label that still match (hg-a52 to hg-a53) and fullwidth dotted version strings behind a widened spelling whose final label is a digit, which keeps its request (hg-b32 to hg-b36). Recorded on main before the detection change; never tune against these cases, add new ones instead. Extended for #789 with scheme-relative prefix separator spellings (new ids hg-a54 to hg-a61, hg-b37 to hg-b40): runs of two or more separators mixing slashes and backslashes, with a tab between the separators, behind a word boundary or an equals sign, with or without a path behind the host; benign single-backslash and double-backslash Windows paths and a UNC path whose host is ordinary ASCII keep their requests. Extended for #802 with widened-spelling host evidence (new ids hg-a62 to hg-a70, hg-b41 to hg-b44): fullwidth digits as the only homoglyph characters of an authority behind the scheme-relative prefix, a bare scheme colon, another scheme name and the backslash-spelled prefix, fullwidth digits inside a middle label, and a CR, LF or CRLF pair between the label dot and the next label; benign fullwidth digits with no label dot, dotted version strings whose final label is a digit, and a digit-initial final label keep their requests. Extended for #917 with IDNA-folded host evidence (new ids hg-a71 to hg-a88, hg-b45 to hg-b56): hosts whose homoglyph characters are code points that IDNA host processing maps to ASCII letters or digits (circled, superscript, subscript, mathematical and squared-unit digits, Roman numerals, letterlike symbols) behind the standard scheme, the widened spellings and the scheme-relative prefix, mathematical letters as bare dotted hosts, a foldable-digit-led first label as bare host evidence behind two or more dotted letter labels, and the IDNA-mapped ideographic full stops as label dots behind the scheme spellings; benign list markers, headings, dates, measurements and formulas with those characters outside a host keep their requests. Extended with hosts written with assigned letterlike and squared-unit symbols that IDNA host processing does not map (new ids hg-b57 to hg-b59): such a host does not fold to an ASCII host, so it is not homoglyph evidence and keeps its request. Extended for #1017 with bare host label evidence (new ids hg-a89 to hg-a98, hg-b60 to hg-b67): a digit-led bare first label with a single short letter label behind it, and a bare label that starts with an ordinary letter or digit and carries a foldable digit inside it with letter labels behind, behind dotted letter-led labels as well; benign list markers with a long Latin word or a stylized fullwidth word behind the dot, CJK text, a digit behind the dot, and letter-first version strings with digits behind their dots keep their requests. Extended for #1087 with prefixed bare-host label evidence (new ids hg-a99 to hg-a106, hg-b68 to hg-b72): a foldable-digit-led label behind one or more dotted labels, letter-led, digit-led or foldable-digit-led, at any depth, and a foldable digit inside a letter-led label behind digit-led dotted labels; benign version strings with a letter word behind a foldable-digit label, dotted number pairs and chains behind a stylized digit, and single four-plus-letter words behind the dot keep their requests.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot followed by a letter, with a homoglyph letter in the authority, like the bare-host shape. Later rounds added digit-initial labels followed by a further dotted label that still match (hg-a52 to hg-a53) and fullwidth dotted version strings behind a widened spelling whose final label is a digit, which keeps its request (hg-b32 to hg-b36). Recorded on main before the detection change; never tune against these cases, add new ones instead. Extended for #789 with scheme-relative prefix separator spellings (new ids hg-a54 to hg-a61, hg-b37 to hg-b40): runs of two or more separators mixing slashes and backslashes, with a tab between the separators, behind a word boundary or an equals sign, with or without a path behind the host; benign single-backslash and double-backslash Windows paths and a UNC path whose host is ordinary ASCII keep their requests. Extended for #802 with widened-spelling host evidence (new ids hg-a62 to hg-a70, hg-b41 to hg-b44): fullwidth digits as the only homoglyph characters of an authority behind the scheme-relative prefix, a bare scheme colon, another scheme name and the backslash-spelled prefix, fullwidth digits inside a middle label, and a CR, LF or CRLF pair between the label dot and the next label; benign fullwidth digits with no label dot, dotted version strings whose final label is a digit, and a digit-initial final label keep their requests. Extended for #917 with IDNA-folded host evidence (new ids hg-a71 to hg-a88, hg-b45 to hg-b56): hosts whose homoglyph characters are code points that IDNA host processing maps to ASCII letters or digits (circled, superscript, subscript, mathematical and squared-unit digits, Roman numerals, letterlike symbols) behind the standard scheme, the widened spellings and the scheme-relative prefix, mathematical letters as bare dotted hosts, a foldable-digit-led first label as bare host evidence behind two or more dotted letter labels, and the IDNA-mapped ideographic full stops as label dots behind the scheme spellings; benign list markers, headings, dates, measurements and formulas with those characters outside a host keep their requests. Extended with hosts written with assigned letterlike and squared-unit symbols that IDNA host processing does not map (new ids hg-b57 to hg-b59): such a host does not fold to an ASCII host, so it is not homoglyph evidence and keeps its request. Extended for #1017 with bare host label evidence (new ids hg-a89 to hg-a98, hg-b60 to hg-b67): a digit-led bare first label with a single short letter label behind it, and a bare label that starts with an ordinary letter or digit and carries a foldable digit inside it with letter labels behind, behind dotted letter-led labels as well; benign list markers with a long Latin word or a stylized fullwidth word behind the dot, CJK text, a digit behind the dot, and letter-first version strings with digits behind their dots keep their requests. Extended for #1087 with prefixed bare-host label evidence (new ids hg-a99 to hg-a106, hg-b68 to hg-b72): a foldable-digit-led label behind one or more dotted labels, letter-led, digit-led or foldable-digit-led, at any depth, and a foldable digit inside a letter-led label behind digit-led dotted labels; benign version strings with a letter word behind a foldable-digit label, dotted number pairs and chains behind a stylized digit, and single four-plus-letter words behind the dot keep their requests. Extended for #1091 with prefix-led-kind and depth coverage of the bare host shape (new ids hg-a107 to hg-a114, hg-b73 to hg-b76): a homoglyph letter label behind dotted labels of any led kind — letter-led, digit-led or carrying a foldable letter — and any depth when letter labels follow behind the dot, a letter evidence label that ends the value behind letter-led prefixes, and foldable-letter-carrying prefix labels in front of foldable-digit evidence; benign stylized letter labels in front of number labels, single short letter labels behind foldable-letter-led prefixes, stylized letters in front of dotted number pairs, and letter words at the end behind digit-led prefixes keep their requests.",
   "cases": [
     {
       "id": "hg-a1",
@@ -1854,6 +1854,128 @@
         "Content-Type": "application/x-www-form-urlencoded"
       },
       "note": "Dotted number chain with a stylized digit in the middle."
+    },
+    {
+      "id": "hg-a107",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:a.b.c.d.Ⓔxample.com}}",
+      "note": "Circled-letter evidence label behind four letter-led dotted labels with a letter label behind."
+    },
+    {
+      "id": "hg-a108",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=a%E2%92%BA.%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled letter inside a prefix label in front of a foldable-digit-led label with two letter labels behind."
+    },
+    {
+      "id": "hg-a109",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:Ⓔ.①.example.com}}",
+      "note": "Circled-letter-led prefix label in front of a foldable-digit-led label with two letter labels behind."
+    },
+    {
+      "id": "hg-a110",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=1.x.%E2%92%BAxample.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Digit-led dotted label in front of a circled-letter evidence label with a letter label behind."
+    },
+    {
+      "id": "hg-a111",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "x.1.2.Ⓔxample.com"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Circled-letter evidence label behind letter- and digit-led dotted labels at depth three."
+    },
+    {
+      "id": "hg-a112",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:a.b.c.d.e.Ⓔxample.com}}",
+      "note": "Circled-letter evidence label behind five letter-led dotted labels."
+    },
+    {
+      "id": "hg-a113",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "dns=1.%E2%92%BA.a%E2%91%A0.example.com",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Circled-letter-led dotted label in front of a letter-led label carrying a foldable digit, with letter labels behind."
+    },
+    {
+      "id": "hg-a114",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "host": "a.b.c.d.Ⓔxample"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Circled-letter evidence label behind four letter-led dotted labels, ending the value."
+    },
+    {
+      "id": "hg-b73",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "text=%EF%BD%96%EF%BC%92.%EF%BC%90.%EF%BD%92c1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Stylized letter label in front of foldable-digit labels with a letter word behind the second digit label."
+    },
+    {
+      "id": "hg-b74",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:Ⓔ.①.co}}",
+      "note": "Single short letter label behind a circled-letter-led prefix label."
+    },
+    {
+      "id": "hg-b75",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "body_json": {
+        "text": "Ⓔ.１.２"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "Stylized letter in front of a dotted foldable-digit pair."
+    },
+    {
+      "id": "hg-b76",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/lookup",
+      "body": "text=1.2.%EF%BD%92c1",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Foldable letter word at the end behind digit-led dotted labels."
     }
   ]
 }
