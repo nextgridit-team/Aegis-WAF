@@ -238,7 +238,7 @@ func (b *decisionBuilder) addReason(reason string) {
 // bot, client risk) answer before a plain custom-rule block and the method
 // allowlist; the application sign-in gate answers before all of them, and the
 // temporary block overlay right after it.
-var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method", "websocket", "websocket_message"}
+var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method", "api_contract", "websocket", "websocket_message"}
 
 func (b *decisionBuilder) finish() requestExplanation {
 	switch {
@@ -344,6 +344,7 @@ func evaluateRequestDecision(ctx context.Context, ev requestEvaluation) (request
 	b.applyCustomRules()
 	b.applyMethodPolicy()
 	b.applyTrapPolicy()
+	b.applyAPIContract()
 	if err := b.applyManaged(ctx); err != nil {
 		return requestExplanation{}, err
 	}

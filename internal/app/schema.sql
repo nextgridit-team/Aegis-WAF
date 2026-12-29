@@ -1032,3 +1032,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id
 CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
 INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;
+
+-- Version 70: optional API contract enforcement per application (#593 stage 2).
+-- Each application carries one settings row: whether schema violations and
+-- undeclared endpoints are blocked or only observed (default observe), plus a
+-- bounded list of endpoint-scoped exceptions. Existing applications get no row
+-- and keep the Observe-only behavior; no stored row changes on upgrade.
+-- Numbered 70 because the attack-stopping suggestions work (#920) claimed 69
+-- on the default branch.
+CREATE TABLE IF NOT EXISTS api_contract_enforcement(
+  site_id bigint PRIMARY KEY REFERENCES sites ON DELETE CASCADE,
+  schema_violations text NOT NULL DEFAULT 'observe' CHECK(schema_violations IN ('observe','block')),
+  undeclared_endpoints text NOT NULL DEFAULT 'observe' CHECK(undeclared_endpoints IN ('observe','block')),
+  exceptions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  revision bigint NOT NULL DEFAULT 1
+);
+INSERT INTO schema_version VALUES (70) ON CONFLICT DO NOTHING;
