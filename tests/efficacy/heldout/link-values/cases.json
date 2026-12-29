@@ -381,6 +381,16 @@
         "Content-Type": "application/x-www-form-urlencoded"
       },
       "body": "title=Note&text={{url:Please read [the notes](https://example.com/notes?format=script&v=3) today.}}"
+    },
+    {
+      "id": "ben-link-many-params",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"<p>See <a href=\\\"https://shop.example.com/new?utm_source=post&amp;utm_medium=mail&amp;utm_campaign=spring&amp;ref=home\\\">the list</a></p>\"}"
     }
   ]
 }
