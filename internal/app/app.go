@@ -85,6 +85,8 @@ type snapshot struct {
 	capture           map[int64]*capturePolicy
 	protection        map[int64]*protectionPolicy
 	geo               *maxminddb.Reader
+
+	contractEnforcement map[int64]contractEnforcementSettings
 }
 type accessEvent struct {
 	requestID, host, siteName                            string
@@ -604,6 +606,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadAPIContracts(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadAPIContractEnforcement(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil

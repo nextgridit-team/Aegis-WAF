@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -27,13 +30,19 @@ type policyEditRequest struct {
 // policyEdit names one small change. Only the fields its kind uses may be
 // set; the others must be omitted.
 type policyEdit struct {
-	Kind            string              `json:"kind"`
-	Mode            string              `json:"mode,omitempty"`
-	Threshold       string              `json:"threshold,omitempty"`
-	Value           *int                `json:"value,omitempty"`
-	ScopedExclusion *signatureException `json:"scoped_exclusion,omitempty"`
-	Group           string              `json:"group,omitempty"`
-	RuleID          int64               `json:"rule_id,omitempty"`
+	Kind                  string              `json:"kind"`
+	Mode                  string              `json:"mode,omitempty"`
+	Threshold             string              `json:"threshold,omitempty"`
+	Value                 *int                `json:"value,omitempty"`
+	ScopedExclusion       *signatureException `json:"scoped_exclusion,omitempty"`
+	Group                 string              `json:"group,omitempty"`
+	RuleID                int64               `json:"rule_id,omitempty"`
+	Action                string              `json:"action,omitempty"`
+	Enabled               *bool               `json:"enabled,omitempty"`
+	RequestsPerSecond     *int                `json:"requests_per_second,omitempty"`
+	Burst                 *int                `json:"burst,omitempty"`
+	SiteRequestsPerSecond *int                `json:"site_requests_per_second,omitempty"`
+	SiteBurst             *int                `json:"site_burst,omitempty"`
 }
 
 // editPolicy applies one named edit to a stored policy and saves it through
@@ -115,48 +124,83 @@ func readPolicyAssignmentsForEdit(ctx context.Context, tx pgx.Tx, id int64) ([]p
 	return assignments, nil
 }
 
+// policyEditAppliers holds one handler per edit kind. Each feature registers
+// its own kinds from an init function, so adding a kind does not grow a
+// central switch (G18).
+var policyEditAppliers = map[string]func(*policySpecInput, policyEdit) error{}
+
+func registerPolicyEdit(kind string, apply func(*policySpecInput, policyEdit) error) {
+	policyEditAppliers[kind] = apply
+}
+
+func init() {
+	registerPolicyEdit("add_scoped_exclusion", applyAddScopedExclusion)
+	registerPolicyEdit("remove_scoped_exclusion", applyRemoveScopedExclusion)
+	registerPolicyEdit("set_mode", applySetMode)
+	registerPolicyEdit("set_threshold", applySetThreshold)
+	registerPolicyEdit("add_rule", applyAddGroupRule)
+	registerPolicyEdit("remove_rule", applyRemoveGroupRule)
+}
+
+// policyEditKindNames lists the registered kinds in stable order.
+func policyEditKindNames() []string {
+	names := make([]string, 0, len(policyEditAppliers))
+	for name := range policyEditAppliers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // applyPolicyEdit changes only the field the named edit targets and rejects
 // an edit kind that carries fields it does not use.
 func applyPolicyEdit(spec *policySpecInput, edit policyEdit) error {
-	switch edit.Kind {
-	case "add_scoped_exclusion":
-		return applyAddScopedExclusion(spec, edit)
-	case "remove_scoped_exclusion":
-		return applyRemoveScopedExclusion(spec, edit)
-	case "set_mode":
-		return applySetMode(spec, edit)
-	case "set_threshold":
-		return applySetThreshold(spec, edit)
-	case "add_rule":
-		return applyAddGroupRule(spec, edit)
-	case "remove_rule":
-		return applyRemoveGroupRule(spec, edit)
-	default:
-		return refused("unknown policy edit kind; use add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule or remove_rule", refusalProblem{Code: codeInvalidValue, Field: "edit.kind", Received: edit.Kind, Allowed: []string{"add_scoped_exclusion", "remove_scoped_exclusion", "set_mode", "set_threshold", "add_rule", "remove_rule"}, Hint: "set edit.kind to one of the six edit kinds"})
+	apply, ok := policyEditAppliers[edit.Kind]
+	if !ok {
+		allowed := policyEditKindNames()
+		return refused("unknown policy edit kind; use one of "+strings.Join(allowed, ", "), refusalProblem{Code: codeInvalidValue, Field: "edit.kind", Received: edit.Kind, Allowed: allowed, Hint: "set edit.kind to one of the supported edit kinds"})
 	}
+	return apply(spec, edit)
 }
 
 // onlyEditFields rejects edit fields a kind does not use, so a misspelled or
-// misplaced field cannot be silently ignored.
+// misplaced field cannot be silently ignored. It derives every set field from
+// the struct's JSON tags, so a new edit field needs no change here.
 func onlyEditFields(edit policyEdit, allowed ...string) error {
-	used := map[string]bool{
-		"mode":             edit.Mode != "",
-		"threshold":        edit.Threshold != "",
-		"value":            edit.Value != nil,
-		"scoped_exclusion": edit.ScopedExclusion != nil,
-		"group":            edit.Group != "",
-		"rule_id":          edit.RuleID != 0,
-	}
 	allowedSet := map[string]bool{}
 	for _, field := range allowed {
 		allowedSet[field] = true
 	}
-	for _, field := range []string{"mode", "threshold", "value", "scoped_exclusion", "group", "rule_id"} {
-		if used[field] && !allowedSet[field] {
+	for _, field := range editSetFields(edit) {
+		if !allowedSet[field] {
 			return refused(edit.Kind+" does not accept "+field, refusalProblem{Code: codeInvalidValue, Field: "edit." + field, Hint: "remove edit." + field + " or use an edit kind that accepts it"})
 		}
 	}
 	return nil
+}
+
+// editSetFields lists the JSON names of the edit's set fields, excluding kind.
+func editSetFields(edit policyEdit) []string {
+	value := reflect.ValueOf(edit)
+	kind := value.Type()
+	fields := []string{}
+	for n := 0; n < value.NumField(); n++ {
+		name := editFieldName(kind.Field(n))
+		if name == "kind" || value.Field(n).IsZero() {
+			continue
+		}
+		fields = append(fields, name)
+	}
+	return fields
+}
+
+// editFieldName reads one struct field's JSON name.
+func editFieldName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" {
+		return strings.ToLower(field.Name)
+	}
+	return name
 }
 
 func applyAddScopedExclusion(spec *policySpecInput, edit policyEdit) error {

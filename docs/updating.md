@@ -130,9 +130,9 @@ Schema 32 removes the per-site assignment uniqueness constraint: policies assign
 
 Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS fingerprinting identity. The column defaults empty and requires no operator action; applications record a value only after Client TLS fingerprinting is enabled per application.
 
-## Deception robots.txt option (cache format 16)
+## Deception robots.txt option (cache format 17)
 
-Adding `deception.robots_txt` moves the sealed recovery cache to format 16 so a restored cache keeps the compiled refresh interval; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required, no stored policy changes on upgrade or load (the option is off by default), and a stored `client_risk.weights` object without `robots_ignored` compiles with weight 4 until saved with an explicit value.
+Adding `deception.robots_txt` moves the sealed recovery cache to format 17 so a restored cache keeps the compiled refresh interval; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required, no stored policy changes on upgrade or load (the option is off by default), and a stored `client_risk.weights` object without `robots_ignored` compiles with weight 4 until saved with an explicit value.
 
 ## Policy canaries and canary credentials (schema 42–43)
 
@@ -145,6 +145,10 @@ Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured m
 ## API contract validation (schema 44)
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## API contract enforcement (schema 70)
+
+Schema 70 adds the `api_contract_enforcement` table for optional per-application API contract enforcement; it is additive and existing applications have no row, so they keep the Observe-only behavior and require no operator action. Sealed recovery caches move to format 16 (per-application API contract enforcement settings): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
 ## Application protection status and Observe defaults
 

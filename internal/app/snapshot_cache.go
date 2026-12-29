@@ -53,9 +53,12 @@ const snapshotCacheLimit = 64 << 20
 // cache cannot carry the compiled block, so it is rejected and rebuilt.
 // Format 15 added rule set watch shadows (#717): an older cache would silently
 // drop an open watch's candidate comparison, so it is rejected and rebuilt.
-// Format 16 added the deception robots.txt option (#372): an older cache
+// Format 16 added per-application API contract enforcement settings (#593
+// stage 2): an older cache cannot carry the opt-in switches and endpoint
+// exceptions, so it is rejected and rebuilt from the database.
+// Format 17 added the deception robots.txt option (#372): an older cache
 // cannot carry the compiled refresh setting, so it is rejected and rebuilt.
-const snapshotCacheFormat = 16
+const snapshotCacheFormat = 17
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -186,6 +189,8 @@ type cachedSnapshot struct {
 	TemporaryBlocks map[int64][]cachedTemporaryBlock
 	EmergencyRules  map[int64][]cachedEmergencyRule
 	Geo             []byte
+
+	ContractEnforcement map[int64]contractEnforcementSettings
 }
 
 // resolveCachedBindingSet returns the signature set a cached binding used,
@@ -265,7 +270,7 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]contractEnforcementSettings{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
 	for site, blocks := range s.temporaryBlocks {
 		for _, block := range blocks {
 			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
@@ -305,6 +310,9 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 		if contract != nil {
 			cache.Contracts[site] = json.RawMessage(contract.document)
 		}
+	}
+	for site, settings := range s.contractEnforcement {
+		cache.ContractEnforcement[site] = settings
 	}
 	for id, cert := range s.certificates {
 		key, e := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
@@ -380,7 +388,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
 	for site, blocks := range cached.TemporaryBlocks {
 		if len(blocks) > maxActiveTemporaryBlocks {
 			return nil, errors.New("cached temporary block capacity exceeded")
@@ -421,6 +429,13 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, errors.New("invalid cached API contract")
 		}
 		s.contracts[site] = validator
+	}
+	for site, settings := range cached.ContractEnforcement {
+		normalized, e := normalizeContractEnforcement(settings)
+		if e != nil {
+			return nil, errors.New("invalid cached API contract enforcement")
+		}
+		s.contractEnforcement[site] = normalized
 	}
 	if cached.RateState != nil {
 		s.rateState, e = a.compileRateState(*cached.RateState)

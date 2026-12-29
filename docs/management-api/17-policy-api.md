@@ -142,7 +142,13 @@ The body is `{revision, edit}`: `revision` is the stored revision the edit is ba
 
 - `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs in any order and spelling, ignoring its expiry).
 - `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.
+- `set_enforcement_mode` with `mode` (`off`, `observe` or `block`) moves the policy mode and, when the policy carries a managed signature set, the managed-signature mode together, so an application moves from Observe to Block for both in one edit.
+- `set_signature_mode` with `mode` (`off`, `observe` or `block`) for the managed-signature mode only.
 - `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value` (1–100) for the managed-signature anomaly thresholds.
+- `set_paranoia_level` with `value` (1–4) for the managed-signature paranoia level.
+- `set_body_limit` with `value` (4096–1048576 bytes) and/or `action` (`reject` or `process_partial`) for the inspected request body limit and its action.
+- `set_flood_limits` with one or more of `requests_per_second` (1–100000), `burst` (at least `requests_per_second`, at most 1000000), `site_requests_per_second` (1–1000000) and `site_burst` (at least `site_requests_per_second`, at most 2000000); the resulting values are checked together.
+- `set_detection_pack` with `enabled` (`true` or `false`) for the policy's detection pack switch.
 - `add_rule` or `remove_rule` with `group` (the stored group name) and `rule_id` (a library rule ID).
 
 Each edit rebuilds the stored spec and its unchanged application assignments inside one transaction and saves them through the same code as `PUT /api/policies/{id}`, so validation, assignment composition, permission checks, the MCP simulation receipt requirement, tighten-only classification and the `policy.saved` audit apply unchanged.
