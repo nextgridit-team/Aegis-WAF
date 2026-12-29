@@ -175,7 +175,7 @@ async function startAt(page, base, route) {
     await page.waitForFunction((id) => location.hash === `#applications/${id}`, createdSite.id);
     await page.locator("#application-protection").waitFor();
     const job1Text = await page.locator("#application-protection").innerText();
-    assert.match(job1Text, /Assigned policy details/);
+    assert.match(job1Text, /Who gets which policy/);
     assert.match(job1Text, /Default · all other clients/);
     assert.match(job1Text, /Baseline protection/);
     assert.match(job1Text, /Observe/);
@@ -198,7 +198,7 @@ async function startAt(page, base, route) {
     const job2Text = await page.locator("#view").innerText();
     for (const expected of [
       "Verification required",
-      "Managed signature matches",
+      "Detection rule matches",
       "SQL Injection Attack Detected via libinjection",
       "Decision and signals",
       "Retained request evidence",
@@ -356,14 +356,14 @@ async function startAt(page, base, route) {
     );
     await page.waitForFunction(() => location.hash === "#traffic");
     await activate(page, "Activity group tab", (info) =>
-      info.tag === "A" && info.href === "#activity" && info.text === "Activity",
+      info.tag === "A" && info.href === "#activity" && info.text === "Audit & requests",
     );
     await page.waitForFunction(() => location.hash === "#activity");
     await page.getByRole("region", { name: "Administrative audit", exact: true }).waitFor();
     const auditText = await page
       .getByRole("region", { name: "Administrative audit", exact: true })
       .innerText();
-    for (const expected of ["agent-key:3", "policy.saved", "policy:7 revision 12"])
+    for (const expected of ["nudge (key 3)", "policy.saved", "External traffic baseline · revision 12"])
       assert.ok(auditText.includes(expected), `audit table shows ${expected}`);
     await activate(page, "Policies navigation link", (info) =>
       info.tag === "A" && info.href === "#policies" && info.text === "Policies",
