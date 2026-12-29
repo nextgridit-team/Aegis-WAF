@@ -146,26 +146,36 @@ jobs:
             --platform linux/arm64
       - name: Check the community release package
         run: python3 scripts/build-rule-feed.py --check
+      - name: Resolve the community feed channel for this release
+        id: feed
+        run: python3 scripts/rule-feed-channel.py --write-output "$GITHUB_OUTPUT"
       - name: Sign the packaged community rules keyless
-        run: cosign sign-blob --yes --bundle rules/community/community-rules.zip.bundle rules/community/community-rules.zip
+        env:
+          PACKAGE: ${{ steps.feed.outputs.package }}
+        run: cosign sign-blob --yes --bundle "${PACKAGE}.bundle" "$PACKAGE"
       - name: Embed the signature in the release descriptor
+        env:
+          DESCRIPTOR: ${{ steps.feed.outputs.descriptor }}
+          PACKAGE: ${{ steps.feed.outputs.package }}
         run: |
           python3 scripts/sign-release.py \
-            --bundle rules/community/community-rules.zip.bundle \
-            --release rules/community/release.json \
+            --bundle "${PACKAGE}.bundle" \
+            --release "$DESCRIPTOR" \
             --output release-assets/release.json
-          cp rules/community/community-rules.zip release-assets/community-rules.zip
-          cp rules/community/community-rules.zip.bundle release-assets/community-rules.zip.bundle
+          cp "$PACKAGE" release-assets/community-rules.zip
+          cp "${PACKAGE}.bundle" release-assets/community-rules.zip.bundle
       - name: Sign the signed descriptor keyless
         run: cosign sign-blob --yes --bundle release-assets/release.json.bundle release-assets/release.json
       - name: Sign the published image digest keyless
         run: cosign sign --yes "$IMAGE@$DIGEST"
       - name: Verify the artifacts this workflow just signed
+        env:
+          PACKAGE: ${{ steps.feed.outputs.package }}
         run: |
-          cosign verify-blob --bundle rules/community/community-rules.zip.bundle \
+          cosign verify-blob --bundle "${PACKAGE}.bundle" \
             --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/' \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-            rules/community/community-rules.zip
+            "$PACKAGE"
           cosign verify-blob --bundle release-assets/release.json.bundle \
             --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/' \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
@@ -234,29 +244,42 @@ jobs:
         if: needs.resolve.outputs.prerelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          DESCRIPTOR: ${{ steps.feed.outputs.descriptor }}
+          PACKAGE: ${{ steps.feed.outputs.package }}
         run: |
           branch="release/$TAG"
           # Create the branch at the resolved tag commit and update the
-          # descriptor through the API, so no git credentials are handled on
-          # the runner and the branch cannot drift from the released image.
+          # channel files through the API, so no git credentials are handled
+          # on the runner and the branch cannot drift from the released image.
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" >/dev/null
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$SOURCE_SHA" >/dev/null
-          old_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json" \
-            -f branch="$branch" \
-            -f message="Add the signed release descriptor for $TAG [skip ci]" \
-            -f content="$(base64 -w0 release-assets/release.json)" \
-            -f sha="$old_sha" >/dev/null
+          descriptor_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$DESCRIPTOR?ref=$branch" --jq .sha)"
+          base64 -w0 release-assets/release.json | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Add the signed release descriptor for $TAG [skip ci]" \
+            --arg sha "$descriptor_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$DESCRIPTOR" --input - >/dev/null
+          package_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$PACKAGE?ref=$branch" --jq .sha)"
+          base64 -w0 release-assets/community-rules.zip | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Add the signed release package for $TAG [skip ci]" \
+            --arg sha "$package_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$PACKAGE" --input - >/dev/null
           # The assembled changelog and the fragments it consumed ride the same
           # branch, so merging it lands the dated section on main.
           changelog_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
-            -f branch="$branch" \
-            -f message="Assemble the changelog for $TAG [skip ci]" \
-            -f content="$(base64 -w0 CHANGELOG.md)" \
-            -f sha="$changelog_sha" >/dev/null
+          # The changelog is larger than one command argument may be, so its
+          # content goes through standard input.
+          base64 -w0 CHANGELOG.md | jq -Rs \
+            --arg branch "$branch" \
+            --arg message "Assemble the changelog for $TAG [skip ci]" \
+            --arg sha "$changelog_sha" \
+            '{branch: $branch, message: $message, content: ., sha: $sha}' |
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" --input - >/dev/null
           for fragment in $(git diff --name-only --diff-filter=D HEAD -- changelog.d/); do
             fragment_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$fragment?ref=$branch" --jq .sha)"
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$fragment" \
@@ -264,4 +287,4 @@ jobs:
               -f message="Consume changelog fragment $(basename "$fragment") for $TAG [skip ci]" \
               -f sha="$fragment_sha" >/dev/null
           done
-          echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor and the changelog is assembled: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
+          echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor and package and the changelog is assembled: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"

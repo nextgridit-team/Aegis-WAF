@@ -157,11 +157,11 @@ func testDescriptor(t *testing.T, spec testDescriptorSpec) []byte {
 // signature covering those exact bytes.
 func signedPackageFixture(t *testing.T, authority testReleaseAuthority, signerURI string) ([]byte, int, int, *releaseSelection, *releaseSignature) {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/community-rules.zip")
+	raw, e := os.ReadFile("../../rules/community/community-rules-v5.zip")
 	if e != nil {
 		t.Fatal(e)
 	}
-	manifestRaw, e := os.ReadFile("../../rules/community/release.json")
+	manifestRaw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -194,7 +194,7 @@ func catalogueTestApp(t *testing.T, descriptor, archive []byte) *App {
 	t.Helper()
 	return &App{feedHTTP: dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		body := archive
-		if strings.HasSuffix(r.URL.Path, "release.json") {
+		if strings.HasSuffix(r.URL.Path, ".json") {
 			body = descriptor
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
@@ -391,7 +391,7 @@ func TestReleaseSignatureFromReleaseAssets(t *testing.T) {
 		t.Fatal(e)
 	}
 	if manifest.Package == nil || manifest.Signature == nil {
-		t.Fatal("release descriptor is not a signed schema 3 release")
+		t.Fatal("release descriptor is not a signed schema 3, 4 or 5 release")
 	}
 	if digestOf(t, archive) != manifest.Package.SHA256 {
 		t.Fatal("packaged rules do not match the descriptor checksum")
