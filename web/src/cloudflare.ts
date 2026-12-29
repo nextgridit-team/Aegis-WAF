@@ -338,7 +338,7 @@ export function makeCloudflarePage(c: Context) {
     if (!state) return "";
     const canManage = c.canManage();
     const syncError = state.blocklist_sync_error || "";
-    const summary = `<dl class="details"><dt>Entries in Cloudflare list</dt><dd>${state.blocklist_entry_count ?? 0}</dd><dt>Last synced</dt><dd>${esc(dateTime(state.blocklist_synced_at))}</dd></dl>`;
+    const summary = `<dl class="details"><dt>List entries</dt><dd>${state.blocklist_entry_count ?? 0}</dd><dt>Last synced</dt><dd>${esc(dateTime(state.blocklist_synced_at))}</dd></dl>`;
     const errorPanel = syncError
       ? `<section class="info-panel"><h3>Cloudflare list is not in step</h3><p>${esc(syncError)}</p></section>`
       : "";
