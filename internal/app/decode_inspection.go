@@ -271,7 +271,7 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 	// The joined element text of XML request values (issues #738 and #747)
 	// is a derived value like a decoded layer: it rides the same inspection,
 	// including the values the decode pass unwrapped.
-	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates)
+	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
 	if xmlLimit {
 		d.result.Inspection = "xml_limit"
 		if d.options.Mode == "block" {

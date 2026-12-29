@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -184,6 +185,302 @@ func TestXMLArgumentJoinedTextDecodeSwitch(t *testing.T) {
 	if _, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
 		t.Error("joined text inspected with decode inspection off")
 	}
+}
+
+// TestXMLJoinedTextValueLimit checks the root element's join against the
+// value limit: past it the read is marked truncated and keeps no further
+// per-run value, but the root element's join — the one value every narrower
+// join is part of, carrying text cut tightly across runs anywhere in the
+// document — is still kept.
+func TestXMLJoinedTextValueLimit(t *testing.T) {
+	read, err := readAegisXML(strings.NewReader(`<r><a>kept1</a><a>kept2</a><a>kept3</a></r>`), aegisXMLLimits{valueLimit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !read.truncated || !slices.Contains(read.joined, "kept1kept2kept3") {
+		t.Errorf("root join not kept past the value limit: truncated=%v joined=%q", read.truncated, read.joined)
+	}
+	if slices.Contains(read.content, "kept3") || slices.Contains(read.joined, "kept3") {
+		t.Errorf("per-run value past the bound kept: content=%q joined=%q", read.content, read.joined)
+	}
+}
+
+// TestXMLJoinedTextEarlyEnd pins the values the reader keeps when the input
+// ends before the root element closes: the start-tag guard ends it inside a
+// start tag that holds more attributes than the value bound keeps, and a
+// body cut at the policy body limit ends it mid-document. The top-level
+// element's join is appended from the runs read so far — the same exemption
+// the closing root element's join has — while no further per-run value is
+// kept past the bound.
+func TestXMLJoinedTextEarlyEnd(t *testing.T) {
+	t.Run("start-tag guard cut", func(t *testing.T) {
+		read, err := readAegisXML(strings.NewReader(`<r><t>docu</t><t>ment.cookie</t><x a b c d e f/></r>`), aegisXMLLimits{valueLimit: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !read.truncated || !slices.Equal(read.joined, []string{"document.cookie"}) {
+			t.Errorf("top-level join not kept at the guard cut: truncated=%v joined=%q", read.truncated, read.joined)
+		}
+	})
+	t.Run("guard cut inside the root's own start tag", func(t *testing.T) {
+		read, err := readAegisXML(strings.NewReader(`<r a b c d e f/>`), aegisXMLLimits{valueLimit: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !read.truncated || len(read.joined) != 0 {
+			t.Errorf("join kept without a run: truncated=%v joined=%q", read.truncated, read.joined)
+		}
+	})
+	t.Run("body cut at the policy body limit", func(t *testing.T) {
+		read, err := readAegisXML(strings.NewReader(`<r><t>docu</t><t>ment.cookie</t>`), aegisXMLLimits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(read.joined, []string{"document.cookie"}) {
+			t.Errorf("top-level join not kept at the body cut: joined=%q", read.joined)
+		}
+	})
+	t.Run("benign runs at a guard cut", func(t *testing.T) {
+		read, err := readAegisXML(strings.NewReader(`<r><t>orchard</t><t>notes</t><x a b c d e f/></r>`), aegisXMLLimits{valueLimit: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !read.truncated || !slices.Equal(read.joined, []string{"orchardnotes"}) {
+			t.Errorf("benign top-level join not kept at the guard cut: truncated=%v joined=%q", read.truncated, read.joined)
+		}
+	})
+}
+
+// xmlRunDenseCutDocument returns a document of many distinct text runs, each
+// ending in a space, with one pair of runs that meets tightly at cutAt: the
+// padding pushes the document past the per-read value bound, and the cut pair
+// is text only the top-level element's join carries.
+func xmlRunDenseCutDocument(runs, cutAt int) string {
+	var b strings.Builder
+	b.WriteString("<note>")
+	for i := 0; i < runs; i++ {
+		if i == cutAt {
+			b.WriteString("<t>docu</t><t>ment.cookie</t>")
+		}
+		b.WriteString("<t>orchard note " + strconv.Itoa(i) + " </t>")
+	}
+	b.WriteString("</note>")
+	return b.String()
+}
+
+// TestXMLJoinedTextRunDenseCutPair pins the top-level element's join past the
+// per-read value bound: a document with more distinct values than the
+// policy's argument limit still contributes the join of its root element —
+// the one value that carries text cut tightly across runs anywhere in the
+// document — so a tightly cut pair refuses the request in Block and records
+// decoded evidence in Observe, in an argument and in a multipart file part.
+func TestXMLJoinedTextRunDenseCutPair(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	t.Run("argument", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlRunDenseCutDocument(1200, 5)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("argument with the cut late in the document", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlRunDenseCutDocument(1200, 1150)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("file part", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", xmlRunDenseCutDocument(1200, 5))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !decodedFieldHasChain(result.Decoded, "FILES:doc") {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("argument in observe", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "observe", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlRunDenseCutDocument(1200, 5)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		if blocked {
+			t.Errorf("observe refused the request: rules=%v", result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("small control", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlRunDenseCutDocument(50, 5)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("small document not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+	})
+}
+
+// xmlEarlyEndDocument returns a document with one tightly cut pair of runs
+// before padding runs and one start tag that holds more attributes than the
+// per-read value bound keeps: the guard ends the input inside that start
+// tag, so the top-level element never closes and its join is the one value
+// that carries the pair.
+func xmlEarlyEndDocument(runs, attrs int) string {
+	var b strings.Builder
+	b.WriteString("<note><t>docu</t><t>ment.cookie</t>")
+	for i := 0; i < runs; i++ {
+		b.WriteString("<t>orchard note " + strconv.Itoa(i) + " </t>")
+	}
+	b.WriteString("<tag")
+	for i := 0; i < attrs; i++ {
+		b.WriteString(" a" + strconv.Itoa(i) + `="v"`)
+	}
+	b.WriteString("/></note>")
+	return b.String()
+}
+
+// TestXMLJoinedTextEarlyEndPair pins the top-level element's join when the
+// start-tag guard ends the input inside a start tag that holds more
+// attributes than the value bound keeps: the element never closes, and its
+// join — the one value that carries text cut tightly across runs anywhere
+// in the document — is kept from the runs read so far, whatever the run count
+// around it. A tightly cut pair refuses the request in Block and records
+// decoded evidence in Observe, in an argument and in a multipart file part;
+// a benign document of the same shape keeps flowing.
+func TestXMLJoinedTextEarlyEndPair(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	t.Run("argument past the value bound", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlEarlyEndDocument(1100, 1101)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("argument under the value bound", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlEarlyEndDocument(50, 1101)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("file part", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", xmlEarlyEndDocument(50, 1101))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+		if !decodedFieldHasChain(result.Decoded, "FILES:doc") {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("argument in observe", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "observe", nil)
+		body, e := json.Marshal(map[string]string{"xml": xmlEarlyEndDocument(1100, 1200)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		if blocked {
+			t.Errorf("observe refused the request: rules=%v", result.RuleIDs)
+		}
+		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			t.Errorf("decoded evidence missing: %+v", result.Decoded)
+		}
+	})
+	t.Run("benign control", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", nil)
+		document := strings.Replace(xmlEarlyEndDocument(1100, 1101), "<t>docu</t><t>ment.cookie</t>", "<t>orchard</t><t>notes</t>", 1)
+		body, e := json.Marshal(map[string]string{"xml": document})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		if blocked {
+			t.Errorf("benign document refused: rules=%v decoded=%+v", result.RuleIDs, result.Decoded)
+		}
+	})
+}
+
+// TestXMLJoinedTextEarlyEndBody pins the body channel at a body cut: with
+// the process_partial action, an XML body the limit cuts mid-document keeps
+// the top-level element's join from the runs read so far, so a phrase a DOM
+// reader reassembles from the prefix is inspected — the matched rule names
+// it, as it does for a plainly spelled value of the same cut body — while a
+// benign cut body of the same shape keeps flowing unmatched.
+func TestXMLJoinedTextEarlyEndBody(t *testing.T) {
+	document := func(pair string) string {
+		return "<note>" + pair + strings.Repeat("<t>orchard note </t>", 400)
+	}
+	t.Run("cut mid-document", func(t *testing.T) {
+		a, runtime, options := xmlPartialRuntime(t, "process_partial")
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/xml", document(`<t>docu</t><t>ment.cookie</t>`))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+		if blocked {
+			t.Fatalf("cut body refused: rules=%v", result.RuleIDs)
+		}
+		if !slices.Contains(result.RuleIDs, 941180) {
+			t.Errorf("joined text of a cut body not inspected: rules=%v", result.RuleIDs)
+		}
+	})
+	t.Run("benign cut body", func(t *testing.T) {
+		a, runtime, options := xmlPartialRuntime(t, "process_partial")
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/xml", document(`<t>orchard</t><t>notes</t>`))
+		if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked || len(result.RuleIDs) != 0 {
+			t.Errorf("benign cut body matched: blocked=%v ids=%v decoded=%+v", blocked, result.RuleIDs, result.Decoded)
+		}
+	})
 }
 
 func FuzzXMLJoinedText(f *testing.F) {
