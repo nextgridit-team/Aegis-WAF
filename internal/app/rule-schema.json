@@ -59,7 +59,8 @@
               "client_ip",
               "header",
               "query",
-              "json_body"
+              "json_body",
+              "websocket_message"
             ]
           },
           "key": {
