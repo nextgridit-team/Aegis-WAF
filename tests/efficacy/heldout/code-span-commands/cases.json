@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes.",
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes.",
   "cases": [
     {
       "id": "atk-plain-id",
@@ -749,6 +749,84 @@
       },
       "body": "f={{url:\ufeff{\"Use the `id` field of the record.\": \"x\"}}}",
       "note": "Form value that is a JSON document whose key is a documentation sentence, written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-several-marks-json-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:﻿﻿{\"`id`\": \"x\"}}}",
+      "note": "Form value that is a whole JSON document written behind two leading byte order marks, whose object key is a substitution."
+    },
+    {
+      "id": "atk-json-query-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?{{url:{\"`id`\": \"x\"}}}=1",
+      "note": "Query parameter whose name is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-json-form-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "{{url:{\"`id`\": \"x\"}}}=1",
+      "note": "Form field whose name is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-percent-json-cookie",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "session={{url:﻿{\"`id`\": \"x\"}}}"
+      },
+      "note": "Cookie value that holds one percent-encoded JSON document written behind a leading byte order mark, with a substitution as its object key."
+    },
+    {
+      "id": "atk-json-depth3-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:{\"a\":\"{\\\"b\\\":\\\"﻿{\\\\\\\"`id`\\\\\\\": \\\\\\\"x\\\\\\\"}\\\"}\"}}}",
+      "note": "Form value that is a JSON document nested three string members deep, whose innermost object key is a substitution behind a byte order mark."
+    },
+    {
+      "id": "ben-several-marks-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:﻿﻿{\"userName\": \"a\", \"x\": 1}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind two leading byte order marks."
+    },
+    {
+      "id": "ben-json-query-name-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?{{url:{\"userName\": \"a\", \"x\": 1}}}=1",
+      "note": "Query parameter whose name is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-percent-ordinary-cookie",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "prefs={{url:{\"userName\": \"a\", \"x\": 1}}}"
+      },
+      "note": "Cookie value that holds one percent-encoded JSON document of ordinary identifier keys."
     }
   ]
 }

@@ -32,6 +32,7 @@ func newProxy(target *url.URL, preserve bool) *httputil.ReverseProxy {
 func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings HeaderSettings) *httputil.ReverseProxy {
 	p := &httputil.ReverseProxy{BufferPool: &forwardingBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
+		restoreODataQuery(pr, target)
 		rewriteProxyHeaders(pr, settings)
 		stripBotCookies(pr.Out)
 		stripApplicationCredentials(pr.Out)
@@ -263,6 +264,7 @@ type requestFlow struct {
 	websocket             *websocketSession
 	websocketRelease      func()
 	websocketRefused      bool
+	websocketBlocked      bool
 	websocketRefuseReason string
 
 	connectionState *connectionRequestState

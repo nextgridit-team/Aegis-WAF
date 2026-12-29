@@ -720,7 +720,7 @@ const pageShows = {
   "#applications": { heading: "Applications", content: "portal.example.com" },
   "#cloudflare": { heading: "Cloudflare", content: "Zone → DNS → Read" },
   "#traffic": { heading: "Traffic", content: "Recent evidence" },
-  "#activity": { heading: "Audit & requests", content: "policy.saved" },
+  "#activity": { heading: "Audit & requests", content: "Policy saved" },
   "#policies": { heading: "Policies", content: "External traffic baseline" },
   "#rules": { heading: "Rules", content: "No rules yet" },
   "#address-objects": { heading: "Address objects", content: "Office VPN" },
