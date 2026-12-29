@@ -160,10 +160,12 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
-    const filteredResponse = page.waitForResponse((response) => {
+    const filteredRequest = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
         url.pathname === "/api/access-logs" &&
+        url.searchParams.get("site_id") === "2" &&
+        url.searchParams.get("blocked") === "true" &&
         url.searchParams.get("client_ip") === "198.51.100.0/24"
       );
     });
@@ -174,7 +176,7 @@ const assert = require("node:assert/strict"),
       /site_id=2/,
       "site filter must survive in the URL",
     );
-    await filteredResponse;
+    await filteredRequest;
     await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     assert.ok(
       seenQueries.some((q) => q.includes("site_id=2") && q.includes("blocked=true") && q.includes("client_ip=198.51.100.0%2F24")),
@@ -389,6 +391,14 @@ const assert = require("node:assert/strict"),
       await page.evaluate(() => location.hash),
       "#requests/11",
       "reloading keeps the request address",
+    );
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "solid",
+      "the request heading takes the token focus ring, not the user-agent default",
     );
     await page.goBack();
     await page.waitForFunction(() => location.hash.startsWith("#activity?"));
