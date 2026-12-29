@@ -80,6 +80,7 @@ const policySpec = {
       challenge_failure: 9,
       rate_denial: 3,
       trap_path: 8,
+      robots_ignored: 4,
       canary_trip: 100,
     },
     half_life_s: 3600,

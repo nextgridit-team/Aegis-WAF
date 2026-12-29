@@ -18,7 +18,7 @@ Aegis sits between your visitors and the applications you host, and decides what
 
 **Handle APIs and streams.** Choose Website, API or SSE/streaming per application; API and SSE hosts return JSON denials instead of browser CAPTCHA, and policies can set method controls and connection, duration and idle limits. [Protocol coverage](protocol-coverage.md) · [Streaming profiles](management-api/10-streaming-profiles.md).
 
-**Score client risk.** A policy's `client_risk` setting accumulates a decayed per-client score from managed-rule hits, scanner paths, upstream errors, challenge failures, flood denials, deception trap hits and harvested canary credentials. Observe records the `risk_elevated` signal; Enforce acts on the tier ladder up to a 24-hour block, with permanent blocks never automatic, and agents and the investigation view can list, explain and forgive records. [Client risk scoring](client-risk-scoring.md).
+**Score client risk.** A policy's `client_risk` setting accumulates a decayed per-client score from managed-rule hits, scanner paths, upstream errors, challenge failures, flood denials, deception trap hits, robots.txt-disallowed paths and harvested canary credentials. Observe records the `risk_elevated` signal; Enforce acts on the tier ladder up to a 24-hour block, with permanent blocks never automatic, and agents and the investigation view can list, explain and forgive records. [Client risk scoring](client-risk-scoring.md).
 
 **Manage certificates in the browser.** Request and renew ACME certificates through Cloudflare DNS-01 (including wildcards) or HTTP-01, upload PEM certificates, or request an early renewal without restarting. [Certificates](certificates.md) · [Cloudflare DNS-01](cloudflare.md).
 

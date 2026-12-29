@@ -261,6 +261,11 @@ const assert = require("node:assert/strict"),
         `dialog overflow ${width}`,
       );
     }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await form
+      .getByRole("button", { name: "Continue", exact: true })
+      .click();
+    await form.locator('[data-site-step="protection"]').waitFor();
     await form
       .locator("summary")
       .filter({ hasText: "Advanced settings" })

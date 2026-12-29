@@ -315,22 +315,38 @@ func (f *requestFlow) evaluateMethodPolicy() {
 // evaluateTrapPolicy records a deception trap hit: when the request's method
 // and path match one of the selected policy's trap routes, the flow marks
 // the request trap-answered and appends the trap_path signal the risk
-// scorer reads. The decoy itself is served after the enforcement stages by
-// answerTrap; clients with a WAF bypass never match traps, because the
-// bypass promises no interference.
+// scorer reads. When the policy opts into robots.txt traps and no hand-picked
+// trap matches, a path the site's own robots.txt disallows is answered with
+// the same decoy and records the distinct robots_ignored signal. The decoy
+// itself is served after the enforcement stages by answerTrap; clients with a
+// WAF bypass never match traps, because the bypass promises no interference.
 func (f *requestFlow) evaluateTrapPolicy() {
 	if f.network.BypassWAF || f.temporaryBlocked {
 		return
 	}
 	policy := f.policy
-	if policy == nil || len(policy.traps) == 0 {
+	if policy == nil || (len(policy.traps) == 0 && policy.robots == nil) {
 		return
 	}
 	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {
-		f.trapHit = true
-		f.trapDecoy = decoy
-		f.signals = append(f.signals, "trap_path")
+		f.recordTrapHit(decoy, "trap_path")
+		return
 	}
+	if policy.robots == nil {
+		return
+	}
+	if decoy, _, hit := matchRobotsTraps(policy, f.app.robotsRules(f.rt.site.ID), f.r.Method, f.path); hit {
+		f.recordTrapHit(decoy, "robots_ignored")
+	}
+}
+
+// recordTrapHit marks the flow trap-answered with the policy's decoy and the
+// signal naming which rule matched.
+func (f *requestFlow) recordTrapHit(decoy compiledDecoy, signal string) {
+	f.trapHit = true
+	f.trapDecoy = decoy
+	f.trapSignal = signal
+	f.signals = append(f.signals, signal)
 }
 
 // skipManagedInspection reports whether this flow never inspects managed
