@@ -1112,6 +1112,7 @@ const policyPage = makePoliciesPage({
   refresh,
   notice,
   canManage: () => role !== "read_only",
+  handleError,
 });
 const applicationsUI = makeApplications({
   api,

@@ -10,7 +10,7 @@ import {
   table,
 } from "./ui";
 import type { State, Site, Certificate, RecoveryDependency } from "./types";
-import type { Policy, PolicySummary } from "./policy-page";
+import type { Policy } from "./policy-page";
 import type { Report } from "./dashboard";
 import { defaultProtection } from "./dashboard";
 import { APIError } from "./api-error";
@@ -32,7 +32,8 @@ import {
   protectionTotalsMarkup,
 } from "./protection-status";
 import { recoveryLabel } from "./config-backup";
-import { modeBadge, outcomeBadge } from "./status";
+import { outcomeBadge } from "./status";
+import { policyScopePanel } from "./policy-scope-panel";
 
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -56,12 +57,6 @@ type FieldDeclaration = {
 };
 const link = (href: string, label: string) =>
   `<a class="application-link" href="${href}">${label}${icon("arrow")}</a>`;
-const effective = (parent?: string, child?: string) =>
-  !parent || parent === "off" || !child || child === "off"
-    ? "off"
-    : parent === "observe"
-      ? "observe"
-      : child;
 const selectionCount = (s?: { object_ids: number[]; group_ids: number[] }) =>
   (s?.object_ids?.length || 0) + (s?.group_ids?.length || 0);
 const recoveryDeps = (s: Site): RecoveryDependency[] =>
@@ -102,77 +97,6 @@ function certificateStatus(site: Site, cert?: Certificate): Status {
   };
 }
 
-function components(policy: Policy) {
-  const s = policy.spec,
-    m = s.managed_signatures;
-  const signatures = effective(s.mode, m?.set_id ? m.mode : "off");
-  const community = s.community_mitigations;
-  const communityCount = community?.enabled ? community.rules?.length || 0 : 0;
-  const customCount = (s.groups || []).reduce(
-    (n, g) => n + (g.rules || []).filter((r) => !community || !r.feed).length,
-    0,
-  );
-  const network = s.network_access;
-  const cidrs =
-    (network?.block_cidrs?.length || 0) +
-    selectionCount(network?.block_addresses);
-  const exceptions =
-    (m?.excluded_rule_ids?.length || 0) + (m?.scoped_exclusions?.length || 0);
-  return [
-    {
-      label: "Request signatures",
-      mode: signatures,
-      note: m?.set_id
-        ? `Paranoia ${m.paranoia_level} · threshold ${m.inbound_threshold}${exceptions ? ` · ${exceptions} exceptions` : ""}`
-        : "No signature set selected",
-    },
-    {
-      label: "Response inspection",
-      mode: effective(signatures, m?.response_mode),
-      note: "Subject to response type and inspection limits",
-    },
-    {
-      label: "HTTP flood",
-      mode: s.flood_enabled ? s.mode : "off",
-      note: s.flood_enabled
-        ? `${s.requests_per_second} req/s per client · ${s.burst} burst`
-        : "Rate controls disabled",
-    },
-    {
-      label: "Bot signals",
-      mode: s.bot_enabled ? s.mode : "off",
-      note: s.bot_challenge?.enabled
-        ? "Selective verification configured"
-        : "No browser challenge configured",
-    },
-    {
-      label: "Community mitigations",
-      mode: communityCount ? s.mode : "off",
-      note: `${communityCount} pinned rules`,
-    },
-    {
-      label: "Custom rule groups",
-      mode: customCount ? s.mode : "off",
-      note: `${customCount} rules · group paths and methods apply`,
-    },
-    {
-      label: "CIDR blocking",
-      mode: cidrs ? s.mode : "off",
-      note: `${cidrs} ranges / address selections`,
-    },
-    {
-      label: "Geo blocking",
-      mode: effective(s.mode, network?.geo_mode),
-      note: `${network?.countries?.length || 0} countries selected`,
-    },
-    {
-      label: "Connection limits",
-      mode: s.connection_limits?.enabled ? s.mode : "off",
-      note: "Per application, policy and replica",
-    },
-  ];
-}
-
 export function makeApplications(c: Context) {
   let query = "",
     filter = "all",
@@ -181,16 +105,12 @@ export function makeApplications(c: Context) {
     const state = c.state();
     let policies: Policy[] | null = null;
     let policiesFailure: FailureKind | null = null;
-    const policiesResult = await loadArray("Assigned policy details", () =>
+    const policiesResult = await loadArray("Who gets which policy", () =>
       c.api<Policy[]>("/policies"),
     );
     if (policiesResult.ok) policies = policiesResult.value;
     else policiesFailure = policiesResult.kind;
     if (!view.isConnected) return;
-    const policyFor = (b: PolicySummary) =>
-      policies?.find((p) => p.id === b.id && p.revision === b.revision);
-    const bindings = (s: Site) =>
-      [...(s.policies || [])].sort((a, b) => a.priority - b.priority);
     const certFor = (s: Site) =>
       state.certs.find((cert) => cert.id === s.certificate_id);
     const issues = (s: Site): Issue[] => {
@@ -275,8 +195,7 @@ export function makeApplications(c: Context) {
       }
       if (!view.isConnected) return;
       const tls = certificateStatus(site, certFor(site)),
-        attention = issues(site).filter((i) => i.title !== "Recovery pending"),
-        assigned = bindings(site);
+        attention = issues(site).filter((i) => i.title !== "Recovery pending");
       const local = site.protection || defaultProtection;
       const exemptionCount =
         (local.flood_exempt_cidrs?.length || 0) +
@@ -303,7 +222,7 @@ export function makeApplications(c: Context) {
         ${attention.length ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>` : ""}
         <section class="application-panel application-protection-summary" id="application-protection-summary"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">${esc(site.protection_status?.reason || "Refresh to load protection status.")}</p></div>${protectionFixButtons(site.id, site.protection_status, c.canManage())}</div>${protectionScopeList(site.protection_status)}</section>
         <div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2>${button("edit-site", "Edit routing", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit routing to check connectivity; it does not verify public DNS.</p></section>
-        <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; exemptions</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bot / flood exemptions</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Exempt clients can bypass individual components. CIDR policy selection requires a reliable client identity.</p></section></div>
+        <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; bypass list</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bypass list</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Clients in the bypass list skip HTTP flood or anti-bot checks. CIDR policy selection requires a reliable client identity.</p></section></div>
         <section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
           declarationsFailure
             ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
@@ -320,40 +239,7 @@ export function makeApplications(c: Context) {
                 )
               : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
         }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code, markdown or theme custom CSS. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. A theme custom CSS declaration also names the hosts its remote imports may load. The assigned policy decides whether declarations are honoured.</p></section>
-        <section class="application-panel" id="application-protection" tabindex="-1"><div class="section-heading"><div><h2>Assigned policy details</h2><p class="muted">Effective component modes from saved policies. Smaller priorities match first; assignments sharing a scope stack and compose; Observe caps blocking.</p></div>${link("#policies", "Manage assignments")}</div>
-        ${
-          policies === null
-            ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${policiesFailure ?? "internal"}" role="alert">Protection could not be loaded. ${failureDetail(policiesFailure ?? "internal")} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
-            : assigned.length
-              ? assigned
-                  .map((b) => {
-                    const p = policyFor(b);
-                    if (!p)
-                      return `<div class="simple-empty">${esc(b.name)} changed while loading. Refresh for its current protection.</div>`;
-                    const network = p.spec.network_access;
-                    const allowCount =
-                      (network?.allow_cidrs?.length || 0) +
-                      selectionCount(network?.allow_addresses);
-                    const shared = new Set(p.applications.map((a) => a.site_id))
-                      .size;
-                    const scopeKey = b.source_cidrs.join(",");
-                    const stacked = bindings(site).filter(
-                      (other) => other.source_cidrs.join(",") === scopeKey,
-                    ).length;
-                    return `<article class="application-policy"><div class="section-heading"><div><span class="application-eyebrow">${b.source_cidrs.length ? `Priority ${b.priority} · ${esc(b.source_cidrs.join(", "))}` : "Default · all other clients"}</span><h3>${esc(p.spec.name)} <span class="muted">v${p.revision}</span></h3></div>${button("edit-policy", "Edit policy", "secondary compact", p.id)}</div><div class="application-components">${components(
-                      p,
-                    )
-                      .map(
-                        (part) =>
-                          `<div><span>${part.label}</span>${modeBadge(part.mode)}<small>${esc(part.note)}</small></div>`,
-                      )
-                      .join(
-                        "",
-                      )}</div>${allowCount ? `<p class="application-policy-note">${allowCount} allow ranges / address selections bypass ${network?.allow_scope === "all" ? "all WAF protection" : "Geo checks"} when this policy is active.</p>` : ""}${stacked > 1 ? `<p class="application-policy-note">Stacked: composes with ${stacked - 1} other polic${stacked === 2 ? "y" : "ies"} in this client scope — most protective settings win, exclusions union.</p>` : ""}<p class="application-policy-note">Shared by ${shared} application${shared === 1 ? "" : "s"}. Changes apply to every assignment. Body limits, scoped exceptions and request conditions still apply.</p></article>`;
-                  })
-                  .join("")
-              : `<div class="application-local"><h3>Local application settings</h3><p>HTTP flood ${modeBadge(local.mode)} · Bot signals ${modeBadge(local.bot_mode)}</p><p>Managed signatures require an assigned policy. Standalone custom rules are managed in Rules.</p>${link("#rules", "Review standalone rules")}</div>`
-        }</section>
+        ${policyScopePanel(site, policies, policiesFailure)}
         <section class="application-panel" id="application-traffic" tabindex="-1" aria-busy="true"><div class="loading">Loading this application's traffic…</div></section>
         <div class="application-footer"><span class="muted">Saved configuration · gateway version ${state.gateway.configuration_version}. Replica loading may take additional time.</span>${button("delete-site", "Delete application", "danger compact", site.id)}</div>`;
       view
@@ -426,7 +312,7 @@ export function makeApplications(c: Context) {
       `<div class="application-overview-stats"><div><strong>${state.sites.length}</strong><span>Applications</span></div><div><strong>${state.sites.filter((s) => s.enabled).length}</strong><span>Routing enabled</span></div><div><strong>${attentionCount}</strong><span>Need attention</span></div></div>` +
       `<div class="application-protection-totals"><span class="application-eyebrow">PROTECTION STATUS</span>${protectionTotalsMarkup(state.protection_totals || emptyProtectionTotals())}</div>` +
       (!state.sites.length
-        ? `<section class="application-panel application-start"><span class="application-eyebrow">YOUR FIRST APPLICATION</span><h2>Connect it. Choose protection. Verify traffic.</h2><p>Bring your domain, upstream address and certificate together, then review what your application receives.</p><ol><li><strong>Prepare TLS</strong><p>Request a certificate or upload one you already have.</p>${button("issue", "Request certificate", "secondary")}${button("upload", "Upload PEM", "subtle")}</li><li><strong>Connect your application</strong><p>Set its domains and upstream, test the connection, and choose an initial policy. Review its mode before saving.</p>${button("new-site", "Add application", "primary")}</li><li><strong>Verify and tune</strong><p>Point client DNS at Aegis, send a request and inspect the result here. Observe records matches while allowing traffic.</p></li></ol></section>`
+        ? `<section class="application-panel application-start"><span class="application-eyebrow">YOUR FIRST APPLICATION</span><h2>Connect it. Choose protection. Verify traffic.</h2><p>Bring your domain, upstream address and certificate together, then review what your application receives.</p><ol><li><strong>Prepare TLS</strong><p>Request a certificate or upload one you already have.</p>${button("issue", "Request certificate", "secondary")}${button("upload", "Upload PEM", "subtle")}</li><li><strong>Connect your application</strong><p>Set its domains and upstream, test the connection, and choose an initial policy. Review its mode before saving.</p>${button("new-site", "Add application", "secondary")}</li><li><strong>Verify and tune</strong><p>Point client DNS at Aegis, send a request and inspect the result here. Observe records matches while allowing traffic.</p></li></ol></section>`
         : `<div class="application-list-region"><div class="application-toolbar"><label class="application-search">Find an application<input type="search" id="application-search" placeholder="Search names, domains or upstreams" value="${esc(query)}"></label><label>Show<select id="application-filter" aria-label="Filter applications"><option value="all">All applications</option><option value="attention">Needs attention</option><option value="paused">Routing paused</option></select></label><label>Protection<select id="protection-filter" aria-label="Filter by protection status"><option value="all">All protection states</option>${protectionStates.map((state) => `<option value="${state}">${protectionLabels[state]}</option>`).join("")}</select></label><span id="application-result-count" class="muted" role="status"></span><span id="application-clear-filter"></span></div><div id="application-list"></div></div>`) +
       `<p class="page-note">${icon("shield")}Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.</p>`;
     if (!state.sites.length) return;
