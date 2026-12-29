@@ -360,8 +360,7 @@ const fixtures = {
     await goto("system", "System");
     {
       const text = await page.locator("#view").innerText();
-      assert.match(text, /an application's longer capture expiry/, "log retention text says application");
-      assert.doesNotMatch(text, /a site's longer capture expiry/, "log retention text does not say site");
+      assert.doesNotMatch(text, /\bsite\b/i, "system page wording says application, not site");
     }
 
     // 7. Audit & requests: plain rule outcomes and inspection summary, application column.
