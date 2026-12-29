@@ -75,6 +75,7 @@ import { makeCloudflarePage } from "./cloudflare";
 import { makeAccountPage } from "./account";
 import { makeAgentAccess } from "./agent-access";
 import { makeProposalsPage } from "./proposals";
+import { makeSuggestionsPage } from "./suggestions";
 import {
   headerMarkup,
   bindHeaderEditor,
@@ -604,6 +605,7 @@ async function render() {
   if (page === "ai") await aiPage.render(view);
   if (page === "cloudflare") await cloudflarePage.render(view);
   if (page === "proposals") await proposalsPage.render(view);
+  if (page === "suggestions") await suggestionsPage.render(view);
   if (page === "system") await systemPage.render(view);
   if (page === "account") await accountPage.render(view);
   if (page === "alerts") await alertsPage.render(view);
@@ -742,6 +744,7 @@ async function poll() {
     page === "cloudflare" ||
     page === "system" ||
     page === "alerts" ||
+    page === "suggestions" ||
     page === "requests" ||
     page === "policy-editor"
   )
@@ -1293,6 +1296,15 @@ const aiPage = makeAgentAccess({
   closeEditor,
 });
 const proposalsPage = makeProposalsPage({
+  api,
+  notice,
+  handleError,
+  openEditor,
+  formHandler,
+  closeEditor,
+  canManage: () => role !== "read_only",
+});
+const suggestionsPage = makeSuggestionsPage({
   api,
   notice,
   handleError,
