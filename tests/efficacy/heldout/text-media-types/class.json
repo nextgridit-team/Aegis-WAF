@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#182 CSV/TSV bodies: media-type handling, not pack rules"
+}

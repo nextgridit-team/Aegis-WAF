@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#255 SAML attribute names and values: {{b64:...}} templates"
+}

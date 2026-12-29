@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#518 statements behind a plain number beside prose and list text, {{url:...}} templates, not pack rules"
+}

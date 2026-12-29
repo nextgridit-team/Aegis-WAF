@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#804 sentence check for a time phrase after a semicolon, {{url:...}} templates, not pack rules"
+}

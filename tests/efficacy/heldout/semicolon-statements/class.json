@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#602 complete SQL statements behind a semicolon beside ordinary sentences with one, {{url:...}} templates"
+}
