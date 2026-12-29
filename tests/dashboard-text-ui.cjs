@@ -232,6 +232,22 @@ const suggestionRows = [
       "Add 203.0.113.7, 203.0.113.9 to the blocklist on your firewall or router until 2026-12-22 18:50 UTC. Aegis keeps refusing them meanwhile.",
     details: {
       addresses: ["203.0.113.7", "203.0.113.9"],
+      address_detail: [
+        {
+          address: "203.0.113.7",
+          blocked_requests: 40,
+          first_seen: "2026-12-22T14:50:00Z",
+          last_seen: "2026-12-22T15:03:00Z",
+          activity: "#activity?blocked=true&client_ip=203.0.113.7&site_id=1",
+        },
+        {
+          address: "203.0.113.9",
+          blocked_requests: 20,
+          first_seen: "2026-12-22T14:52:00Z",
+          last_seen: "2026-12-22T15:02:00Z",
+          activity: "#activity?blocked=true&client_ip=203.0.113.9&site_id=1",
+        },
+      ],
       ports: [80, 443],
       suggested_end_time: "2026-12-22T18:50:00Z",
       activity: "#activity?blocked=true&site_id=1",
