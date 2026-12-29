@@ -46,7 +46,7 @@ Some apps have a weak login, or none at all. Aegis can ask people to sign in **b
 
 ![The Application access page: the customer portal requires sign-in through the company's own sign-in service, for two groups. The other apps are public.](docs/screenshots/application-access.png)
 
-The app needs to use HTTPS. For now, the login covers a whole app, and an app with its own login still asks for it. [Set up a login](docs/application-access.md)
+The app needs to use HTTPS. For now, the login covers a whole app. An app keeps its own login too. If that login uses the same sign-in service, people usually don't have to enter their password again. [Set up a login](docs/application-access.md)
 
 ### Your AI agent can help run it
 
