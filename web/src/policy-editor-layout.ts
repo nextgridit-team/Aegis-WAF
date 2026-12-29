@@ -57,7 +57,7 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   const footer = document.createElement("div");
   footer.className = "form-actions";
   footer.innerHTML =
-    '<button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Save policy">Save policy</button>';
+    '<button type="button" class="secondary" data-action="cancel">Cancel</button><span class="policy-save-impact" data-save-applications></span><button type="submit" class="primary" data-label="Save policy">Save policy</button>';
   form.replaceChildren(summary, workspace, footer);
   footer.classList.add("policy-save-bar");
   const draft = document.createElement("small");
@@ -82,10 +82,17 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
       current === "off"
         ? "Settings below are kept for later."
         : `Signatures: ${signature}${current === "observe" && signature === "block" ? " (capped to Observe)" : ""} · flood ${check("flood_enabled") ? "on" : "off"} · anti-bot ${check("bot_enabled") ? "on" : "off"}`;
-    const count = form.querySelectorAll("[data-policy-assignment]").length;
+    const count = new Set(
+      Array.from(
+        form.querySelectorAll<HTMLSelectElement>("[data-assignment-site]"),
+      ).map((select) => select.value),
+    ).size;
+    const applications = `${count} application${count === 1 ? "" : "s"}`;
     summary.querySelector<HTMLElement>(
       "[data-preview-applications]",
-    )!.textContent = `${count} application${count === 1 ? "" : "s"} assigned`;
+    )!.textContent = `${applications} assigned`;
+    footer.querySelector<HTMLElement>("[data-save-applications]")!.textContent =
+      count === 0 ? "Affects 0 applications" : `Shared by ${applications}`;
   };
   form.addEventListener("input", update);
   form.addEventListener("change", update);

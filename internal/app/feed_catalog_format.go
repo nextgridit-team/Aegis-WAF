@@ -576,7 +576,7 @@ func (a *App) fetchReleaseCatalogue(ctx context.Context, rawURL string, base *ur
 	}
 	// Official releases must verify against the pinned release workflow;
 	// custom sources without a signature stay usable but explicitly untrusted.
-	if e := verifyReleaseSignature(raw, m.Signature, rawURL == communityFeedURL); e != nil {
+	if e := verifyReleaseSignature(raw, m.Signature, isOfficialFeedURL(rawURL)); e != nil {
 		return nil, nil, "", e
 	}
 	items, detections, e := parseCataloguePackage(ctx, m, raw)
@@ -628,13 +628,16 @@ func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleMani
 	if e != nil {
 		return m, nil, nil, "", false, e
 	}
-	// The official channel is release-driven: every manifest it serves must
-	// be a signed schema-3, schema-4 or schema-5 release. Accepting an older
-	// schema from the official URL would let an origin compromise skip
-	// signature enforcement (which lives in the package branch below) by
-	// serving schema 2.
-	if rawURL == communityFeedURL && m.SchemaVersion != 3 && m.SchemaVersion != 4 && m.SchemaVersion != 5 {
+	// Both official channels are release-driven: every manifest they serve
+	// must be a signed release, and each channel serves only the descriptor
+	// schema its clients can read. Accepting an older schema from an official
+	// URL would let an origin compromise skip signature enforcement (which
+	// lives in the package branch below) by serving schema 2.
+	if isOfficialFeedURL(rawURL) && m.SchemaVersion != 3 && m.SchemaVersion != 4 && m.SchemaVersion != 5 {
 		return m, nil, nil, "", false, fmt.Errorf("official catalogue must be a signed schema-3, schema-4 or schema-5 release manifest (got schema %d)", m.SchemaVersion)
+	}
+	if isOfficialFeedURL(rawURL) && !officialFeedAllowsSchema(rawURL, m.SchemaVersion) {
+		return m, nil, nil, "", false, fmt.Errorf("official catalogue channel does not serve schema %d", m.SchemaVersion)
 	}
 	if m.SchemaVersion == 3 || m.SchemaVersion == 4 || m.SchemaVersion == 5 {
 		items, detections, pkgTag, e := a.fetchReleaseCatalogue(ctx, rawURL, base, m, tag)

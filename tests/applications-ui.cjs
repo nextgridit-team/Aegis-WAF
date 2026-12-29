@@ -389,9 +389,12 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
         };
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 536870912,
+          estimated_bytes: 314572800,
           distinct: 1,
-          remaining: 7,
+          engines: 1,
+          evictions: 2,
+          recompiles: 1,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -642,6 +645,19 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
       await page.locator("dialog[open]").count(),
       0,
       "the policy editor opens as a routed page, not a dialog",
+    );
+    const capacityCaption = await page
+      .locator("#policy-form [data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
     );
     assert.match(
       await page.locator("#policy-form").innerText(),
