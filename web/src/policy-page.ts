@@ -168,6 +168,7 @@ type C = {
   refresh: () => Promise<void>;
   notice: (m: string, e?: boolean) => void;
   canManage: () => boolean;
+  handleError: (error: unknown) => Promise<void>;
 };
 export type PolicyEditorState = {
   assignmentFocus: boolean;
@@ -345,7 +346,7 @@ export function makePoliciesPage(c: C) {
     if (result.ok) settleRuleSetWatchDrafts(policies);
     if (requestedHistory && requestedHistory !== openedHistory) {
       openedHistory = requestedHistory;
-      void history(requestedHistory);
+      void history(requestedHistory).catch(c.handleError);
     }
     const assignments = c.sites().map((site) => {
       const bindings = policies
