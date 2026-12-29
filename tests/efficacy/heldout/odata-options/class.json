@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#297 OData confirmation: query options beside operators, not pack rules"
+}

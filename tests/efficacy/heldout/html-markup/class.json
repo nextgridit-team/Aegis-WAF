@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#242 markup waiver: HTML-tag markup a strict parser proves inert"
+}

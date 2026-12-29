@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules"
+}
