@@ -198,6 +198,137 @@ func TestClientRiskCountsIPv6PerPrefix(t *testing.T) {
 	}
 }
 
+// TestAdmissionLimitsCountIPv6PerPrefix holds the accept-time per-address
+// connection cap across rotating addresses from one /64.
+func TestAdmissionLimitsCountIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	l := &connectionAdmission{app: &App{}, maxTotal: 100000, maxPerAddress: 2, perAddress: map[netip.Addr]int{}}
+	single := 0
+	for i := 0; i < 10; i++ {
+		if l.admit(netip.MustParseAddr("2001:db8:1:1::1")) {
+			single++
+		}
+	}
+	if single != 2 {
+		t.Fatalf("one address admitted %d of 10 connections, want 2", single)
+	}
+	rotating := 0
+	for i := 0; i < 10; i++ {
+		if l.admit(netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%x", 0x100+i))) {
+			rotating++
+		}
+	}
+	if rotating != 0 {
+		t.Fatalf("rotating addresses from one /64 admitted %d more connections, want 0", rotating)
+	}
+	if !l.admit(netip.MustParseAddr("2001:db8:9:9::1")) {
+		t.Fatal("a visitor in another /64 was refused by the loud sender's cap")
+	}
+	// Releasing a connection frees the shared budget for the next address.
+	l.release(netip.MustParseAddr("2001:db8:1:1::1"))
+	if !l.admit(netip.MustParseAddr("2001:db8:1:1::ffff")) {
+		t.Fatal("release did not free the budget for the next address in the /64")
+	}
+}
+
+// TestWebsocketLimitsCountIPv6PerPrefix holds the per-client WebSocket socket
+// cap across rotating addresses from one /64.
+func TestWebsocketLimitsCountIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var l websocketSocketLimiter
+	key := connectionBucketKey{1, 0}
+	holds := []func(){}
+	for i := 0; i < 2; i++ {
+		release, over := l.acquire(key, netip.MustParseAddr("2001:db8:1:1::1"), 2, "block")
+		if over || release == nil {
+			t.Fatalf("socket %d inside the per-client cap was refused", i+1)
+		}
+		holds = append(holds, release)
+	}
+	for i := 0; i < 4; i++ {
+		release, over := l.acquire(key, netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%x", 0x200+i)), 2, "block")
+		if !over || release != nil {
+			t.Fatal("a rotated address from the same /64 passed the per-client socket cap")
+		}
+	}
+	release, over := l.acquire(key, netip.MustParseAddr("2001:db8:9:9::1"), 2, "block")
+	if over || release == nil {
+		t.Fatal("a visitor in another /64 was refused by the loud sender's cap")
+	}
+	release()
+	for _, hold := range holds {
+		hold()
+	}
+}
+
+// TestTarpitLimitsCountIPv6PerPrefix holds the tarpit per-client cap across
+// rotating addresses from one /64.
+func TestTarpitLimitsCountIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var runtime deceptionRuntime
+	held := []func(){}
+	for i := 0; i < 2; i++ {
+		release := runtime.tarpitBegin(netip.MustParseAddr("2001:db8:1:1::1"), 100, 2)
+		if release == nil {
+			t.Fatalf("tarpit %d inside the per-client cap was refused", i+1)
+		}
+		held = append(held, release)
+	}
+	for i := 0; i < 4; i++ {
+		if release := runtime.tarpitBegin(netip.MustParseAddr(fmt.Sprintf("2001:db8:1:1::%x", 0x300+i)), 100, 2); release != nil {
+			t.Fatal("a rotated address from the same /64 entered a tarpit past the per-client cap")
+		}
+	}
+	other := runtime.tarpitBegin(netip.MustParseAddr("2001:db8:9:9::1"), 100, 2)
+	if other == nil {
+		t.Fatal("a visitor in another /64 was refused the loud sender's tarpit cap")
+	}
+	other()
+	for _, hold := range held {
+		hold()
+	}
+}
+
+// TestDivertWindowCountsIPv6PerPrefix checks the sticky divert window follows
+// the client's next address in the same /64, and only that client.
+func TestDivertWindowCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	var runtime deceptionRuntime
+	now := time.Now()
+	runtime.markDiverted(divertKey{site: 1, policy: 1, client: netip.MustParseAddr("2001:db8:1:1::1")}, time.Minute, now)
+	for _, raw := range []string{"2001:db8:1:1::1", "2001:db8:1:1::2"} {
+		if !runtime.diverted(divertKey{site: 1, policy: 1, client: netip.MustParseAddr(raw)}, now.Add(time.Second)) {
+			t.Fatalf("the divert window did not follow the client's address %s in the same /64", raw)
+		}
+	}
+	if runtime.diverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:1::2")}, now.Add(time.Second)) {
+		t.Fatal("the divert window leaked into another policy")
+	}
+	if runtime.diverted(divertKey{site: 2, policy: 1, client: netip.MustParseAddr("2001:db8:1:1::2")}, now.Add(time.Second)) {
+		t.Fatal("the divert window leaked into another site")
+	}
+	if runtime.diverted(divertKey{site: 1, policy: 1, client: netip.MustParseAddr("2001:db8:9:9::1")}, now.Add(time.Second)) {
+		t.Fatal("the divert window followed a visitor in another /64")
+	}
+}
+
+// TestLearningClientCountsIPv6PerPrefix checks the distinct-client hash used
+// by field learning counts a /64 as one client.
+func TestLearningClientCountsIPv6PerPrefix(t *testing.T) {
+	t.Parallel()
+	a := &App{cfg: Config{Key: []byte("learning-limit-identity-test-key"), KeyID: "test"}}
+	one := a.learningClientKey(1, netip.MustParseAddr("2001:db8:1:1::1"))
+	if two := a.learningClientKey(1, netip.MustParseAddr("2001:db8:1:1::2")); two != one {
+		t.Fatal("addresses in one /64 counted as distinct learning clients")
+	}
+	if other := a.learningClientKey(1, netip.MustParseAddr("2001:db8:9:9::1")); other == one {
+		t.Fatal("a visitor in another /64 shares a learning client key")
+	}
+	if site := a.learningClientKey(2, netip.MustParseAddr("2001:db8:1:1::1")); site == one {
+		t.Fatal("learning client keys leaked across sites")
+	}
+}
+
 // TestSharedFloodCountsIPv6PerPrefix drives the shared backend the same way:
 // two replicas, a rotating /64 stream and a visitor in another /64.
 func TestSharedFloodCountsIPv6PerPrefix(t *testing.T) {
@@ -326,21 +457,6 @@ func TestTarpitCountsIPv6PerPrefix(t *testing.T) {
 	other()
 	for _, release := range held {
 		release()
-	}
-}
-
-// TestDivertWindowCountsIPv6PerPrefix keeps a client's sticky divert window
-// across its next address in the same /64, and only there.
-func TestDivertWindowCountsIPv6PerPrefix(t *testing.T) {
-	t.Parallel()
-	var d deceptionRuntime
-	now := time.Now()
-	d.markDiverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:1::1")}, time.Minute, now)
-	if !d.diverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:1::2")}, now.Add(time.Second)) {
-		t.Fatal("the divert window did not follow the client's next address in the same /64")
-	}
-	if d.diverted(divertKey{site: 1, policy: 2, client: netip.MustParseAddr("2001:db8:1:2::1")}, now.Add(time.Second)) {
-		t.Fatal("the divert window followed a client in another /64")
 	}
 }
 

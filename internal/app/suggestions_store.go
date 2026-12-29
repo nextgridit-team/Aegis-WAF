@@ -48,6 +48,9 @@ type suggestionSiteConfig struct {
 	policy           *suggestionPolicyFacts
 	name             string
 	id               int64
+	// cloudflareConnected marks an application selected into the configured
+	// Cloudflare edge connection (#1045).
+	cloudflareConnected bool
 }
 
 // suggestionFactInput assembles one application's facts from its loaded
@@ -233,16 +236,20 @@ func suggestionAggregateRows(ctx context.Context, tx pgx.Tx, since time.Time) ([
 }
 
 // suggestionPeerRows lists the blocked source addresses at or above the
-// listing threshold, busiest first, bounded to 200 rows. Address eligibility
-// and exclusions are applied per application later.
+// listing threshold, busiest first, bounded to the busiest rows of each
+// application: every application's own rows survive however busy the others
+// are. Address eligibility and exclusions are applied per application later.
 func suggestionPeerRows(ctx context.Context, tx pgx.Tx, since time.Time) (map[int64][]suggestionPeerRow, error) {
-	rows, e := tx.Query(ctx, `SELECT site_id,peer,count(*),min(at),max(at)
+	rows, e := tx.Query(ctx, `SELECT site_id,peer,n,first,last FROM (
+SELECT site_id,peer,count(*) AS n,min(at) AS first,max(at) AS last,
+row_number() OVER (PARTITION BY site_id ORDER BY count(*) DESC,peer) AS site_rank
 FROM access_logs
 WHERE at>$1 AND site_id>0 AND blocked
 GROUP BY site_id,peer
 HAVING count(*)>=$2
-ORDER BY count(*) DESC,site_id,peer
-LIMIT 200`, since, suggestionPeerBlocked)
+) heavy
+WHERE site_rank<=$3
+ORDER BY n DESC,site_id,peer`, since, suggestionPeerBlocked, suggestionPeerRowsPerSite)
 	if e != nil {
 		return nil, e
 	}
@@ -324,7 +331,40 @@ func suggestionSiteConfigs(ctx context.Context, tx pgx.Tx) (map[int64]*suggestio
 	if e = suggestionPolicyConfigs(ctx, tx, catalog, configs); e != nil {
 		return nil, e
 	}
+	if e = markSuggestionCloudflareSelection(ctx, tx, configs); e != nil {
+		return nil, e
+	}
 	return configs, nil
+}
+
+// markSuggestionCloudflareSelection records which applications are selected
+// into the configured Cloudflare edge connection (#1045), so the address
+// suggestion can stop asking for a connection the owner already has. A
+// selection row exists only while its connection exists — deleting the
+// connection cascades to the selection — so joining the two tables is the
+// full test: configured AND selected.
+func markSuggestionCloudflareSelection(ctx context.Context, tx pgx.Tx, configs map[int64]*suggestionSiteConfig) error {
+	rows, e := tx.Query(ctx, `SELECT ca.site_id FROM cloudflare_applications ca
+JOIN cloudflare_connections c ON c.id = ca.connection_id`)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	selected := map[int64]bool{}
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return e
+		}
+		selected[site] = true
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for site, cfg := range configs {
+		cfg.cloudflareConnected = selected[site]
+	}
+	return nil
 }
 
 // suggestionProtectionConfigs loads each application's resolved protection
@@ -484,7 +524,8 @@ type suggestionPolicyEnforcement struct {
 func buildSuggestionSiteFacts(in suggestionFactInput) suggestionSiteFacts {
 	site := suggestionSiteFacts{
 		SiteID: in.cfg.id, SiteName: in.cfg.name, BehindCloudflare: in.cfg.behindCloudflare,
-		Blocked: in.agg.blocked, BlockedPeers: in.agg.blockedPeers,
+		CloudflareConnected: in.cfg.cloudflareConnected,
+		Blocked:             in.agg.blocked, BlockedPeers: in.agg.blockedPeers,
 		ConnectionLimitExceeded: in.agg.connectionLimit, FloodCapacityExceeded: in.agg.floodCapacity,
 		DirectVisits: in.agg.directVisits, Policy: in.cfg.policy, TopBlockKind: in.topBlock,
 		WindowFirst: in.agg.firstAt, WindowLast: in.agg.lastAt,

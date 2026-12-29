@@ -404,6 +404,55 @@ func TestSuggestionStackedPoliciesIntegration(t *testing.T) {
 	}
 }
 
+// One application's suggestion evidence is kept per application: when another
+// application owns the busiest rows of the window, a spray-shaped application
+// still gets its flood-family suggestion and a list-shaped application still
+// gets its address list.
+func TestSuggestionEvidencePerApplicationIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	siteC := mustID(t, f.api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Listed", "hostnames": []string{"listed.test"}, "upstream": "http://127.0.0.1:9", "enabled": true, "redirect_https": false}, 200))
+	// Another application fills the window with more at-threshold addresses
+	// than one evaluation keeps, each busier than the ones below.
+	for n := 1; n <= suggestionPeerRowsPerSite+10; n++ {
+		suggestionBlockRows(t, f.a, f.siteB, fmt.Sprintf("198.51.100.%d", n), 25)
+	}
+	// A spray shape: eight eligible addresses at the listing threshold, enough
+	// blocked requests to be a spray over them, under the distinct-address bar.
+	for n := 1; n <= 8; n++ {
+		suggestionBlockRows(t, f.a, f.siteA, fmt.Sprintf("203.0.113.%d", n), 20)
+	}
+	// A list shape: three eligible addresses that keep being refused.
+	for n := 1; n <= 3; n++ {
+		suggestionBlockRows(t, f.a, siteC, fmt.Sprintf("192.0.2.%d", n+9), 20)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	spray := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(spray) != 1 || spray[0].Type != suggestionTypeTightenLimit {
+		t.Fatalf("spray-shaped application did not get its flood-family suggestion: %+v", spray)
+	}
+	list := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", siteC))
+	if len(list) != 1 || list[0].Type != suggestionTypeBlockAtFirewall {
+		t.Fatalf("list-shaped application did not get its address suggestion: %+v", list)
+	}
+	addresses := suggestionAddressesOf(t, list[0])
+	if len(addresses) != 3 {
+		t.Fatalf("listed addresses = %v, want the three refused ones", addresses)
+	}
+	seen := map[string]bool{}
+	for _, raw := range addresses {
+		seen[raw] = true
+	}
+	for _, want := range []string{"192.0.2.10", "192.0.2.11", "192.0.2.12"} {
+		if !seen[want] {
+			t.Fatalf("address %s missing from %v", want, addresses)
+		}
+	}
+}
+
 // A site whose protection settings trust Cloudflare with the Cloudflare client
 // header records a direct request with the cloudflare_bypass signal and gets
 // the bypass suggestion from it; a request through Cloudflare does not.
@@ -465,5 +514,70 @@ func TestSuggestionCloudflareBehindIntegration(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no cloudflare_bypass suggestion in %+v", rows)
+	}
+}
+
+// A behind-Cloudflare application with no Cloudflare connection gets the
+// turn-on advice; once the connection is configured and the application is
+// selected into it, the same suggestion asks only for the Cloudflare block
+// rule and never for a connection the owner already has; removing the
+// selection restores the turn-on advice (#1045).
+func TestSuggestionCloudflareConnectionStateIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	settings := defaultProtection()
+	settings.TrustedProxies = []string{"173.245.48.0/20"}
+	settings.ClientIPHeader = "cf-connecting-ip"
+	f.api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", f.siteA), settings, 200)
+	if e := f.a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	suggestionBlockRows(t, f.a, f.siteA, "203.0.113.7", 40)
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	rows := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(rows) != 1 || rows[0].Type != suggestionTypeCloudflareConnection {
+		t.Fatalf("suggestions = %+v, want one cloudflare_connection", rows)
+	}
+	if rows[0].Title != "Turn on the Cloudflare connection" {
+		t.Fatalf("without a connection the title is wrong: %q", rows[0].Title)
+	}
+	// The evaluator never reads the token; a placeholder cipher is enough to
+	// record that the connection is configured.
+	if _, e := f.a.db.Exec(ctx, "INSERT INTO cloudflare_connections(id,token_cipher,key_id,account_id,account_name,token_status,verified_at,revision) VALUES(true,$1,'key-1','account-1','Example account','active',now(),1)", []byte{0}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.a.db.Exec(ctx, "INSERT INTO cloudflare_applications(site_id,connection_id,zone_id,zone_name,proxied) VALUES($1,true,'zone-1','example.com',true)", f.siteA); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	connected := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(connected) != 1 || connected[0].ID != rows[0].ID {
+		t.Fatalf("selection did not update the same suggestion: %+v", connected)
+	}
+	if connected[0].Title != "Block these addresses at Cloudflare" {
+		t.Fatalf("connected application title wrong: %q", connected[0].Title)
+	}
+	for _, text := range []string{connected[0].Summary, connected[0].Action} {
+		if strings.Contains(strings.ToLower(text), "turn on") {
+			t.Fatalf("connected application still told to turn on the connection: %q", text)
+		}
+	}
+	if !strings.Contains(connected[0].Summary, "Cloudflare connection") || !strings.Contains(connected[0].Action, "Cloudflare block rule") {
+		t.Fatalf("connected wording missing the connection or the block rule: %q %q", connected[0].Summary, connected[0].Action)
+	}
+	if _, e := f.a.db.Exec(ctx, "DELETE FROM cloudflare_applications WHERE site_id=$1", f.siteA); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	removed := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(removed) != 1 || removed[0].Title != "Turn on the Cloudflare connection" {
+		t.Fatalf("removing the selection did not restore the turn-on advice: %+v", removed)
 	}
 }

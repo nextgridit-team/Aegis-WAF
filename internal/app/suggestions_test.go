@@ -157,8 +157,38 @@ func TestSuggestionCloudflareConnection(t *testing.T) {
 	if len(got) != 1 || got[0].Type != suggestionTypeCloudflareConnection {
 		t.Fatalf("unexpected candidates: %+v", got)
 	}
+	if got[0].Title != "Turn on the Cloudflare connection" {
+		t.Fatalf("unconnected application lost the turn-on advice: %q", got[0].Title)
+	}
 	if !strings.Contains(got[0].Summary, "behind Cloudflare") || !strings.Contains(got[0].Action, "Cloudflare") {
 		t.Fatalf("text does not name Cloudflare: %q %q", got[0].Summary, got[0].Action)
+	}
+}
+
+// An application already selected into the configured Cloudflare edge
+// connection is told to block the addresses at Cloudflare and is never asked
+// to turn on the connection it already has (#1045).
+func TestSuggestionCloudflareConnectionAlreadyConnected(t *testing.T) {
+	t.Parallel()
+	at := suggestionTestTime()
+	got := suggestionCandidates(suggestionEvaluation{At: at, Ports: []int{443}, Sites: []suggestionSiteFacts{{
+		SiteID: 3, SiteName: "Shop", BehindCloudflare: true, CloudflareConnected: true, Blocked: 60, BlockedPeers: 2,
+		Peers:          []suggestionPeerFacts{{Address: "203.0.113.7", Blocked: 30, FirstSeen: at.Add(-10 * time.Minute), LastSeen: at.Add(-time.Minute)}, {Address: "203.0.113.9", Blocked: 30, FirstSeen: at.Add(-10 * time.Minute), LastSeen: at.Add(-time.Minute)}},
+		BlockedExample: suggestionTestExample(),
+	}}})
+	if len(got) != 1 || got[0].Type != suggestionTypeCloudflareConnection {
+		t.Fatalf("unexpected candidates: %+v", got)
+	}
+	if got[0].Title != "Block these addresses at Cloudflare" {
+		t.Fatalf("connected application title wrong: %q", got[0].Title)
+	}
+	for _, text := range []string{got[0].Summary, got[0].Action} {
+		if strings.Contains(strings.ToLower(text), "turn on") {
+			t.Fatalf("connected application still told to turn on the connection: %q", text)
+		}
+	}
+	if !strings.Contains(got[0].Summary, "Cloudflare connection") || !strings.Contains(got[0].Action, "Cloudflare block rule") {
+		t.Fatalf("connected wording missing the connection or the block rule: %q %q", got[0].Summary, got[0].Action)
 	}
 }
 
