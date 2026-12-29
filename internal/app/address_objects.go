@@ -164,6 +164,9 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 	if e != nil {
 		return e
 	}
+	if e := validateCloudflareAddressGroups(ctx, tx, c); e != nil {
+		return e
+	}
 	for _, ids := range c.groups {
 		if len(ids) == 0 || len(ids) > 128 {
 			return refused("groups require 1–128 objects", refusalProblem{Code: codeInvalidValue, Field: "object_ids", Received: len(ids), Limit: rangeLimit(1, 128), Hint: "keep 1–128 address objects in each group"})

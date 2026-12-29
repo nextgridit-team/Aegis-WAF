@@ -47,6 +47,22 @@ export type CloudflareSelected = {
   zone_id?: string;
   zone_name?: string;
 };
+export type CloudflareGroupChoice = {
+  id: number;
+  name: string;
+  description: string;
+  object_count: number;
+};
+export type CloudflareBlocklistPreview = {
+  allowlist_only: boolean;
+  entries: string[];
+  entry_count: number;
+  added: string[];
+  removed: string[];
+  added_count: number;
+  removed_count: number;
+  warning?: string;
+};
 export type CloudflareView = {
   configured: boolean;
   account_id?: string;
@@ -59,6 +75,13 @@ export type CloudflareView = {
   applications: CloudflareSelected[];
   required_permissions: CloudflarePermissionDef[];
   create_token_url: string;
+  block_group_ids?: number[];
+  allow_group_ids?: number[];
+  allowlist_only?: boolean;
+  blocklist_entry_count?: number;
+  blocklist_synced_at?: string | null;
+  blocklist_sync_error?: string;
+  address_groups?: CloudflareGroupChoice[];
 };
 
 type Context = {
@@ -179,12 +202,61 @@ function selectedApplicationsTable(applications: CloudflareSelected[]) {
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="Selected Cloudflare applications"><table><thead><tr><th scope="col">Application</th><th scope="col">Cloudflare</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+function blocklistTable(
+  groups: CloudflareGroupChoice[],
+  blocked: Set<number>,
+  allowed: Set<number>,
+  canManage: boolean,
+) {
+  if (!groups.length) {
+    return `<p class="muted">No address groups yet. <a href="#address-objects">Create address groups</a> before choosing a blocklist.</p>`;
+  }
+  const rows = groups
+    .map((group) => {
+      const box = (name: string, checked: boolean, label: string) =>
+        canManage
+          ? `<label class="check"><input type="checkbox" name="${name}" value="${group.id}" ${checked ? "checked" : ""}><span>${label}</span></label>`
+          : checked
+            ? "Yes"
+            : "No";
+      const description = group.description
+        ? `<small>${esc(group.description)}</small>`
+        : "";
+      return `<tr><td><strong>${esc(group.name)}</strong>${description}<small>${group.object_count} address object${group.object_count === 1 ? "" : "s"}</small></td><td>${box("block_group_id", blocked.has(group.id), "Block")}</td><td>${box("allow_group_id", allowed.has(group.id), "Allow")}</td></tr>`;
+    })
+    .join("");
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Address groups for the Cloudflare blocklist"><table><thead><tr><th scope="col">Address group</th><th scope="col">Blocklist</th><th scope="col">Allowlist</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function entrySummary(entries: string[]) {
+  const shown = entries.slice(0, 40).map(esc).join(", ");
+  const more = entries.length > 40 ? ` and ${entries.length - 40} more` : "";
+  return `${shown}${more}`;
+}
+
+function blocklistPreviewPanel(preview: CloudflareBlocklistPreview | null, previewError: string) {
+  if (previewError) {
+    return `<section class="info-panel"><h3>Preview unavailable</h3><p>${esc(previewError)}</p></section>`;
+  }
+  if (!preview) return "";
+  const warning = preview.warning
+    ? `<p class="muted"><strong>Warning:</strong> ${esc(preview.warning)}</p>`
+    : "";
+  const changes =
+    preview.added_count || preview.removed_count
+      ? `<p>${preview.added_count} entries added, ${preview.removed_count} removed, ${preview.entry_count} in total.</p>${preview.added_count ? `<p class="muted">Added: ${entrySummary(preview.added)}</p>` : ""}${preview.removed_count ? `<p class="muted">Removed: ${entrySummary(preview.removed)}</p>` : ""}`
+      : `<p>No list changes: Cloudflare already matches this selection (${preview.entry_count} entries).</p>`;
+  return `${warning}${changes}`;
+}
+
 export function makeCloudflarePage(c: Context) {
   let root: HTMLElement | null = null;
   let state: CloudflareView | null = null;
   let report: CloudflareReport | null = null;
   let testedToken = "";
   let testError = "";
+  let preview: CloudflareBlocklistPreview | null = null;
+  let previewError = "";
   let serial = 0;
 
   function connectPanel() {
@@ -200,7 +272,7 @@ export function makeCloudflarePage(c: Context) {
         description: "Enforce Aegis blocks at Cloudflare's edge.",
       }) +
       `<section class="dashboard-panel"><h2>Required permissions</h2><p>Create a separate Cloudflare API token with only these permissions:</p>${requiredPermissionsTable(state.required_permissions)}<p><a href="${tokenUrl}" target="_blank" rel="noopener noreferrer">Create a Cloudflare API token ↗</a></p><p class="muted">Use a separate token, not your certificate DNS token: that one only has DNS permissions.</p></section>` +
-      `<section class="dashboard-panel"><h2>Connect the edge token</h2>${connectForm}<p class="muted">This connection is read-only at Cloudflare: Aegis checks the token and reads DNS records, and creates or changes nothing there.</p></section>` +
+      `<section class="dashboard-panel"><h2>Connect the edge token</h2>${connectForm}<p class="muted">Checking the token reads zones, DNS records and permissions only. Aegis creates its Cloudflare list and rule only after you save a blocklist.</p></section>` +
       connectResult()
     );
   }
@@ -240,7 +312,7 @@ export function makeCloudflarePage(c: Context) {
         : "";
     const applicationPanel =
       report && report.ok
-        ? `<section class="dashboard-panel"><h2>Applications taking part</h2><p>Choose which applications Cloudflare should protect for Aegis. Applications that are not proxied by Cloudflare cannot take part because blocks there would have no effect.</p><form id="cloudflare-applications-form">${applicationsTable(report.applications, new Set(state.application_ids), canManage)}${canManage ? `<div class="form-actions"><button type="submit" class="primary" data-label="Save applications">Save applications${icon("arrow")}</button></div>` : ""}</form></section>`
+        ? `<section class="dashboard-panel"><h2>Applications taking part</h2><p>Choose which applications Cloudflare should protect for Aegis. Applications that are not proxied by Cloudflare cannot take part because blocks there would have no effect.</p><form id="cloudflare-applications-form">${applicationsTable(report.applications, new Set(state.application_ids), canManage)}${canManage ? `<div class="form-actions"><button type="submit" class="secondary" data-label="Save applications">Save applications${icon("arrow")}</button></div>` : ""}</form></section>`
         : `<section class="dashboard-panel"><h2>Applications taking part</h2>${selectedApplicationsTable(state.applications)}</section>`;
     const replaceToken = canManage
       ? `<details class="advanced"><summary>Replace API token</summary><form id="cloudflare-token-form"><label class="field">New Cloudflare edge token<input name="api_token" type="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label><small>The replacement token is tested with the saved application selection before it replaces the stored token.</small><div class="form-actions"><button type="submit" class="secondary" data-label="Replace token">Replace token${icon("arrow")}</button></div></form></details>`
@@ -257,8 +329,29 @@ export function makeCloudflarePage(c: Context) {
       (report && !report.ok ? problemsPanel(report) : "") +
       `<section class="dashboard-panel"><h2>Connection</h2><dl class="details"><dt>Account</dt><dd>${esc(account)}</dd><dt>API token</dt><dd>${badge(state.token_status || "unchecked", status)}${state.token_expires_on ? `<small>Expires ${esc(dateTime(state.token_expires_on))}</small>` : ""}</dd><dt>Last verified</dt><dd>${esc(dateTime(state.verified_at))}</dd></dl>${replaceToken}</section>` +
       permissions +
-      applicationPanel
+      applicationPanel +
+      blocklistPanel()
     );
+  }
+
+  function blocklistPanel() {
+    if (!state) return "";
+    const canManage = c.canManage();
+    const syncError = state.blocklist_sync_error || "";
+    const summary = `<dl class="details"><dt>Entries in Cloudflare list</dt><dd>${state.blocklist_entry_count ?? 0}</dd><dt>Last synced</dt><dd>${esc(dateTime(state.blocklist_synced_at))}</dd></dl>`;
+    const errorPanel = syncError
+      ? `<section class="info-panel"><h3>Cloudflare list is not in step</h3><p>${esc(syncError)}</p></section>`
+      : "";
+    const intro =
+      "Choose address groups to block for the chosen applications. Aegis blocks them itself and sends them to Cloudflare. An address on the allowlist wins over a block and is never sent to Cloudflare.";
+    if (!canManage) {
+      return `<section class="dashboard-panel"><h2>Blocklist and allowlist</h2><p>${intro}</p>${summary}${errorPanel}<p class="muted">An operator or administrator can change the blocklist.</p></section>`;
+    }
+    const groups = state.address_groups ?? [];
+    const blocked = new Set(state.block_group_ids ?? []);
+    const allowed = new Set(state.allow_group_ids ?? []);
+    const form = `<form id="cloudflare-blocklist-form">${blocklistTable(groups, blocked, allowed, true)}<label class="check"><input type="checkbox" name="allowlist_only" ${state.allowlist_only ? "checked" : ""}><span>Only these addresses may enter</span></label><small>Blocks every visitor not on the allowlist for the chosen applications. Check the allowlist before enabling this; it can lock out your visitors.</small><div class="form-actions"><button type="button" class="secondary" data-action="cloudflare-blocklist-preview">Preview changes</button><button type="button" class="secondary" data-action="cloudflare-blocklist-sync">Sync now</button><button type="submit" class="primary" data-label="Save blocklist">Save blocklist${icon("arrow")}</button></div></form>`;
+    return `<section class="dashboard-panel"><h2>Blocklist and allowlist</h2><p>${intro}</p>${summary}${errorPanel}${form}${blocklistPreviewPanel(preview, previewError)}</section>`;
   }
 
   function bindConnect() {
@@ -287,9 +380,7 @@ export function makeCloudflarePage(c: Context) {
         testedToken = "";
         report = null;
         await c.refresh();
-        c.notice(
-          "Cloudflare connected. Nothing was created or changed at Cloudflare.",
-        );
+        c.notice("Cloudflare connected. Choose a blocklist to create the Cloudflare list and rule.");
       });
     }
   }
@@ -316,6 +407,28 @@ export function makeCloudflarePage(c: Context) {
       await c.refresh();
       c.notice("Cloudflare API token replaced.");
     });
+    c.formHandler("cloudflare-blocklist-form", async (form) => {
+      await c.api("/cloudflare/blocklist", "PUT", {
+        block_group_ids: form.getAll("block_group_id").map(Number),
+        allow_group_ids: form.getAll("allow_group_id").map(Number),
+        allowlist_only: form.has("allowlist_only"),
+        revision: state?.revision ?? 0,
+      });
+      preview = null;
+      previewError = "";
+      await c.refresh();
+      c.notice("Blocklist saved. Aegis is enforcing it and the Cloudflare list was updated.");
+    });
+  }
+
+  function blocklistFormInput() {
+    const form = document.getElementById("cloudflare-blocklist-form") as HTMLFormElement | null;
+    if (!form) return { block_group_ids: [] as number[], allow_group_ids: [] as number[], allowlist_only: false };
+    return {
+      block_group_ids: [...form.querySelectorAll<HTMLInputElement>('input[name="block_group_id"]:checked')].map((input) => Number(input.value)),
+      allow_group_ids: [...form.querySelectorAll<HTMLInputElement>('input[name="allow_group_id"]:checked')].map((input) => Number(input.value)),
+      allowlist_only: form.querySelector<HTMLInputElement>('input[name="allowlist_only"]')?.checked ?? false,
+    };
   }
 
   function paint() {
@@ -334,6 +447,8 @@ export function makeCloudflarePage(c: Context) {
     report = null;
     testError = "";
     testedToken = "";
+    preview = null;
+    previewError = "";
     if (data.configured && c.canManage()) {
       try {
         report = await c.api<CloudflareReport>(
@@ -351,6 +466,30 @@ export function makeCloudflarePage(c: Context) {
   }
 
   async function handle(action: string | undefined, _id: number) {
+    if (action === "cloudflare-blocklist-preview" && state?.configured) {
+      try {
+        preview = await c.api<CloudflareBlocklistPreview>("/cloudflare/blocklist/preview", "POST", blocklistFormInput());
+        previewError = "";
+      } catch (error) {
+        preview = null;
+        previewError = inlineCopy(error, "Cloudflare blocklist preview failed.");
+      }
+      paint();
+      return true;
+    }
+    if (action === "cloudflare-blocklist-sync" && state?.configured) {
+      try {
+        await c.api("/cloudflare/blocklist/sync", "POST", {});
+        preview = null;
+        previewError = "";
+        await c.refresh();
+        c.notice("Cloudflare list is in step with Aegis.");
+      } catch (error) {
+        await c.refresh();
+        c.notice(inlineCopy(error, "Cloudflare blocklist sync failed."), true);
+      }
+      return true;
+    }
     if (action === "cloudflare-check" && state?.configured) {
       try {
         report = await c.api<CloudflareReport>("/cloudflare/test", "POST", {});
@@ -365,15 +504,13 @@ export function makeCloudflarePage(c: Context) {
       const revision = state.revision;
       c.openEditor(
         "Disconnect Cloudflare",
-        `<p>Disconnect Cloudflare? This removes the stored token and the application selection from Aegis. It does not change anything at Cloudflare.</p><form id="cloudflare-disconnect-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="danger" data-label="Disconnect">Disconnect</button></div></form>`,
+        `<p>Disconnect Cloudflare? This removes the stored token, application selection and blocklist from Aegis and deletes only the IP list and custom rules Aegis created at Cloudflare. If Cloudflare cannot be reached the connection is kept so cleanup can be retried.</p><form id="cloudflare-disconnect-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="danger" data-label="Disconnect">Disconnect</button></div></form>`,
       );
       c.formHandler("cloudflare-disconnect-form", async () => {
         await c.api("/cloudflare", "DELETE", { revision });
         c.closeEditor();
         await c.refresh();
-        c.notice(
-          "Cloudflare disconnected. Nothing was changed at Cloudflare.",
-        );
+        c.notice("Cloudflare disconnected and Aegis's Cloudflare list and rules were removed.");
       });
       return true;
     }

@@ -1,12 +1,12 @@
 # Cloudflare edge connection
 
-Aegis can sit behind Cloudflare and pass its own blocks to Cloudflare's edge, so offending addresses are refused before they reach your internet line. This page covers the connection that has to exist first; Aegis prepares and stores it in this stage.
+Aegis can sit behind Cloudflare and pass its own blocks to Cloudflare's edge, so offending addresses are refused before they reach your internet line. Aegis keeps its own blocklist and allowlist for the chosen applications and mirrors them to Cloudflare.
 
-## What this stage does
+## Connect Cloudflare
 
 Open **Cloudflare** in the dashboard. Aegis verifies a Cloudflare API token, stores it encrypted, records which applications take part and shows whether Cloudflare actually proxies each one. A block sent to Cloudflare for an application that is not proxied has no effect, so those applications are marked and cannot be chosen.
 
-The connection is read-only at Cloudflare: checking the token lists zones, reads DNS records and probes the required permissions. It creates, changes or deletes nothing at Cloudflare. **Disconnect** removes only the stored token and application selection from Aegis; it makes no Cloudflare request. Sending blocks, the shared blocklist and allowlist, automatic attack blocks and the emergency switch are later changes.
+Checking the token lists zones, reads DNS records and probes the required permissions without changing anything at Cloudflare. Saving the connection and choosing applications also changes nothing at Cloudflare until a blocklist is configured.
 
 ## Create a token
 
@@ -32,15 +32,34 @@ After the token passes, the page lists every application with its Cloudflare sta
 
 If an application has several hostnames, the page shows the overall state and warns when only some hostnames are proxied. An application can be enabled or paused; both appear in the list.
 
+## Shared blocklist and allowlist
+
+Choose address groups in **Blocklist and allowlist** on the Cloudflare page. A blocked group is enforced by Aegis for the chosen applications and also sent to Cloudflare as entries in one IP list. An address on the allowlist wins over a block and is never sent to Cloudflare; it does not switch off Cloudflare's own protection for that address.
+
+**Only these addresses may enter** is a separate choice with its own warning: when selected, the allowlist becomes the only set allowed in, and every other address is blocked by Aegis and at Cloudflare. It needs at least one allowlist group and can lock out visitors, so check the allowlist before enabling it.
+
+**Preview changes** shows what will be added to and removed from the Cloudflare list before saving. Saving stores the selection, applies it at Aegis immediately and then updates the Cloudflare copy.
+
+### What Aegis creates at Cloudflare
+
+Aegis creates and owns one IP list (`aegis_blocklist`) in the account and one custom rule per selected zone with the reference `aegis_blocklist`. It never edits or deletes the owner's own lists and rules. If the account already has a filter list that Aegis did not create, the save reports it and changes nothing at Cloudflare.
+
+The free plan has room for one list with 10000 entries and five custom rules. A selection that expands to more than 10000 entries is refused. A large blocked prefix is split around allowlist addresses so no allowlist address remains covered by a sent entry.
+
+Cloudflare is the copy: Aegis holds the truth and repairs the copy when it differs, through **Save blocklist**, **Sync now**, and a periodic background repair that compares entries and rules. Aegis also blocks the selected entries itself, so blocking continues if Cloudflare cannot be reached; a sync failure is shown on the page and retried later.
+
+**Disconnect** removes the stored token, application selection and blocklist settings from Aegis, and removes only the list and custom rules Aegis created at Cloudflare. If that cleanup fails the connection is kept so it can be retried.
+
 ## Token storage and limits
 
-The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry. The stored token and the selected applications belong to this deployment and are not part of the configuration export bundle.
+The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry. The stored token, the selected applications and the blocklist state belong to this deployment and are not part of the configuration export bundle.
 
 - The token must reach exactly one Cloudflare account and at most 500 zones. Scope the token to the account and zones Aegis protects.
-- One connection holds at most 512 selected applications.
-- A check is bounded to 15 seconds; each Cloudflare response is limited to 2 MiB and redirects are refused. Cloudflare rate limits and outages return a clear error instead of saving.
+- One connection holds at most 512 selected applications, 128 blocked address groups, 128 allowlist address groups and 10000 list entries.
+- A per-zone block rule covers at most 128 hostnames.
+- A check is bounded to 15 seconds; a sync is bounded to 45 seconds; each Cloudflare response is limited to 2 MiB and redirects are refused. Cloudflare rate limits and outages return a clear error while Aegis keeps blocking locally.
 - Saving and disconnecting use a revision check; a stale save or disconnect returns 409.
 
 ## Management API and MCP
 
-The same operations are available through the management API and MCP with the usual Configuration scope and audit entries; see [Cloudflare edge connection](management-api/31-cloudflare-edge.md). The test and writes do not require a rule-simulation receipt. Tighten-only agent keys cannot change the connection.
+The same operations are available through the management API and MCP with the usual Configuration scope and audit entries; see [Cloudflare edge connection](management-api/31-cloudflare-edge.md). The test, preview and writes do not require a rule-simulation receipt. Tighten-only agent keys cannot change the connection or the blocklist.

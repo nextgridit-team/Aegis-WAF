@@ -84,6 +84,7 @@ type snapshot struct {
 	rules             map[int64][]compiledRule
 	capture           map[int64]*capturePolicy
 	protection        map[int64]*protectionPolicy
+	edgeBlocks        map[int64]*edgeBlockPolicy
 	geo               *maxminddb.Reader
 }
 type accessEvent struct {
@@ -562,6 +563,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadProtection(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = a.loadCloudflareEdgePolicy(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = loadCanaryCredentials(ctx, tx, next); e != nil {

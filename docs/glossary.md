@@ -725,8 +725,8 @@ A key holding the propose permission runs the same offline simulation as simulat
 
 ## Cloudflare edge connection
 
-Connect a Cloudflare API token so Aegis can later enforce its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted and lets you choose proxied applications.
+Connect a Cloudflare API token so Aegis enforces its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted, lets you choose proxied applications and keeps one blocklist and allowlist for both.
 
-Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Aegis creates nothing at Cloudflare in this step: it reads zones, DNS records and permissions only, and Disconnect removes only the stored token and selection. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
+Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Choose address groups to block or allow; an allowlist address wins over a block and is never sent to Cloudflare, and preview changes before saving. Only these addresses may enter is a separate choice that blocks every other visitor and needs its own warning. Aegis creates and repairs only its own IP list and per-zone custom rule, refuses when the account list is already in use, and keeps blocking locally when Cloudflare cannot be reached. Disconnect removes what Aegis created. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
 
 [Configuration guide](cloudflare-edge.md)

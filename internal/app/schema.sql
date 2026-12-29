@@ -1032,3 +1032,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id
 CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
 INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;
+
+-- Version 70: Cloudflare edge blocklist and allowlist (#907, stage 2). The
+-- connection stores the chosen address groups and whether the allowlist is
+-- the only entry; list_id and the two tables remember only the Cloudflare IP
+-- list and per-zone custom rule Aegis created, so it never edits the owner's
+-- own lists or rules and repairs drift. cloudflare_blocklist_entries mirrors
+-- the entries Aegis last pushed to the Cloudflare list. Numbered 70 because
+-- the attack-stopping suggestions migration (#920) claimed 69 on the default
+-- branch.
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS block_group_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS allow_group_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS allowlist_only boolean NOT NULL DEFAULT false;
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS list_id text NOT NULL DEFAULT '';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS blocklist_synced_at timestamptz;
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS blocklist_error text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS cloudflare_blocklist_entries(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  entry text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, entry)
+);
+CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL,
+  ruleset_id text NOT NULL,
+  rule_id text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, zone_id)
+);
+INSERT INTO schema_version VALUES (70) ON CONFLICT DO NOTHING;
