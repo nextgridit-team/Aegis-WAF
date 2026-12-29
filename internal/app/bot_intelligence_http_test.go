@@ -132,7 +132,11 @@ func TestBotIntelligenceAssetRatioNeedsSiteAssetProfile(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	api := clientRiskAdmin(t, a)
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing.css" {
+			http.NotFound(w, r)
+			return
+		}
 		if _, e := io.WriteString(w, "application"); e != nil {
 			t.Errorf("upstream write failed: %v", e)
 		}
@@ -149,6 +153,19 @@ func TestBotIntelligenceAssetRatioNeedsSiteAssetProfile(t *testing.T) {
 	for _, path := range pages {
 		if _, event := inline.send(t, "GET", path, ""); botSignalPresent(event.signals, "bot_asset_ratio") {
 			t.Fatalf("an all-inline site must not record the ratio signal on %s: %v", path, event.signals)
+		}
+	}
+	// A stylesheet path the upstream answers 404 is not evidence the site
+	// serves static assets: the profile stays unarmed and the pages still
+	// record nothing.
+	missing := botIntelSiteProbe{app: a, client: "198.51.100.12:3000"}
+	if w, event := missing.send(t, "GET", "/missing.css", ""); w.Code != 404 || len(event.signals) != 0 {
+		t.Fatalf("the missing stylesheet must forward its 404 without a signal: %d %v", w.Code, event.signals)
+	}
+	stillInline := botIntelSiteProbe{app: a, client: "198.51.100.13:3000"}
+	for _, path := range pages {
+		if _, event := stillInline.send(t, "GET", path, ""); botSignalPresent(event.signals, "bot_asset_ratio") {
+			t.Fatalf("a 404 asset answer must not arm the profile on %s: %v", path, event.signals)
 		}
 	}
 	// A stylesheet fetched by another client shows the application serves

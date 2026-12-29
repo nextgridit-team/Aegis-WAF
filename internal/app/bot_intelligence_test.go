@@ -132,11 +132,11 @@ func TestBotSessionAssetRatio(t *testing.T) {
 			t.Fatalf("an asset request outside the learning bar must not teach the asset profile: %v", signals)
 		}
 	}
-	// One allowed, unflagged asset request shows the application serves static
-	// assets; a browser session that then reads five pages without fetching
-	// one trips the signal on the fifth read.
+	// One allowed, unflagged asset request the upstream answers successfully
+	// shows the application serves static assets; a browser session that then
+	// reads five pages without fetching one trips the signal on the fifth read.
 	clock.advance(2 * time.Second)
-	botObserve(b, modes, botIntelRequest{key: "site-asset", method: "GET", path: "/static/site.css"})
+	botObserve(b, modes, botIntelRequest{key: "site-asset", method: "GET", path: "/static/site.css", status: 200, upstream: true})
 	for i, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
 		clock.advance(2 * time.Second)
 		signals := botObserve(b, modes, botIntelRequest{key: "client-c", method: "GET", path: path, browser: true})
@@ -150,6 +150,35 @@ func TestBotSessionAssetRatio(t *testing.T) {
 		if signals := botObserve(b, modes, botIntelRequest{key: "client-b", method: "GET", path: path, browser: true}); containsBotSignal(signals, "bot_asset_ratio") {
 			t.Fatalf("request %d with an asset must not trip the ratio (%v)", i+1, signals)
 		}
+	}
+}
+
+func TestBotSessionAssetProfileRequiresUpstreamSuccess(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true}
+	// A missing favicon the application answers 404 is evidence the site
+	// serves no such path, not evidence it serves static assets; neither is
+	// an asset path the gateway answered itself.
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "favicon", method: "GET", path: "/favicon.ico", status: 404, upstream: true})
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "gateway", method: "GET", path: "/static/site.css", status: 200})
+	for _, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
+		clock.advance(2 * time.Second)
+		if signals := botObserve(b, modes, botIntelRequest{key: "client-a", method: "GET", path: path, browser: true}); containsBotSignal(signals, "bot_asset_ratio") {
+			t.Fatalf("an unsuccessful asset request must not arm the profile: %s %v", path, signals)
+		}
+	}
+	// A 2xx upstream answer for an asset path arms the profile.
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "site-asset", method: "GET", path: "/static/site.css", status: 200, upstream: true})
+	var last []string
+	for _, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
+		clock.advance(2 * time.Second)
+		last = botObserve(b, modes, botIntelRequest{key: "client-b", method: "GET", path: path, browser: true})
+	}
+	if !containsBotSignal(last, "bot_asset_ratio") {
+		t.Fatalf("a successfully served asset must arm the profile: %v", last)
 	}
 }
 

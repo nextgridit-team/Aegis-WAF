@@ -70,8 +70,9 @@ type botIntelSite struct {
 	// retention holds below the entry cap as well as at it.
 	sessCleaned time.Time
 	// servesAssets is set once an allowed, unflagged request fetched a static
-	// asset path. A site that serves none (all-inline pages) never sets it,
-	// so a browser reading its pages is not scored for fetching no assets.
+	// asset path the upstream answered successfully. A site that serves none
+	// (all-inline pages) never sets it, so a browser reading its pages is not
+	// scored for fetching no assets.
 	servesAssets bool
 }
 
@@ -108,9 +109,14 @@ func (s *botIntelSite) sweepSessions(now time.Time) {
 
 // learnAssetProfile records that the application serves the static asset
 // path this request asked for, so the asset-to-page ratio can judge later
-// sessions; a mutating request or a non-asset path teaches nothing.
+// sessions; a mutating request, a non-asset path, or an asset request the
+// upstream did not answer successfully (a 404, say, is evidence the site
+// serves no such path) teaches nothing.
 func (s *botIntelSite) learnAssetProfile(req botIntelRequest) {
-	if !botMutationMethod(req.method) && botAssetPath(req.path) {
+	if botMutationMethod(req.method) || !botAssetPath(req.path) {
+		return
+	}
+	if req.upstream && req.status >= 200 && req.status < 300 {
 		s.servesAssets = true
 	}
 }
