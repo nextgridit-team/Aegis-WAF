@@ -29,7 +29,7 @@ func TestXMLArgumentJoinedTextEntityReferences(t *testing.T) {
 			if !blocked || !slices.Contains(result.RuleIDs, 941180) {
 				t.Errorf("joined text not inspected: blocked=%v ids=%v", blocked, result.RuleIDs)
 			}
-			if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			if !resultHasDecoded(result.Decoded) {
 				t.Errorf("decoded evidence missing: %+v", result.Decoded)
 			}
 		})

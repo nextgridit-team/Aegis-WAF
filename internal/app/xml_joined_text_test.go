@@ -98,7 +98,7 @@ func TestXMLArgumentJoinedTextInspection(t *testing.T) {
 			if !blocked || !slices.Contains(result.RuleIDs, 941180) {
 				t.Errorf("joined text not inspected: blocked=%v ids=%v", blocked, result.RuleIDs)
 			}
-			if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+			if !resultHasDecoded(result.Decoded) {
 				t.Errorf("decoded evidence missing: %+v", result.Decoded)
 			}
 		})
@@ -106,10 +106,10 @@ func TestXMLArgumentJoinedTextInspection(t *testing.T) {
 }
 
 // resultHasDecoded reports whether the decoded evidence names an argument
-// carrying the chain.
-func resultHasDecoded(fields []decodedField, chain string) bool {
+// carrying the joined-text chain.
+func resultHasDecoded(fields []decodedField) bool {
 	for _, decoded := range fields {
-		if strings.HasPrefix(decoded.Field, "ARGS:") && slices.Contains(decoded.Chain, chain) {
+		if strings.HasPrefix(decoded.Field, "ARGS:") && slices.Contains(decoded.Chain, xmlJoinedTextChain) {
 			return true
 		}
 	}
@@ -288,7 +288,7 @@ func TestXMLJoinedTextRunDenseCutPair(t *testing.T) {
 			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
 				blocked, status, result.Inspection, result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})
@@ -304,7 +304,7 @@ func TestXMLJoinedTextRunDenseCutPair(t *testing.T) {
 			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
 				blocked, status, result.Inspection, result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})
@@ -331,7 +331,7 @@ func TestXMLJoinedTextRunDenseCutPair(t *testing.T) {
 		if blocked {
 			t.Errorf("observe refused the request: rules=%v", result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})
@@ -391,7 +391,7 @@ func TestXMLJoinedTextEarlyEndPair(t *testing.T) {
 			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
 				blocked, status, result.Inspection, result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})
@@ -407,7 +407,7 @@ func TestXMLJoinedTextEarlyEndPair(t *testing.T) {
 			t.Errorf("request not refused: blocked=%v status=%d inspection=%s rules=%v",
 				blocked, status, result.Inspection, result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})
@@ -434,7 +434,7 @@ func TestXMLJoinedTextEarlyEndPair(t *testing.T) {
 		if blocked {
 			t.Errorf("observe refused the request: rules=%v", result.RuleIDs)
 		}
-		if !resultHasDecoded(result.Decoded, xmlJoinedTextChain) {
+		if !resultHasDecoded(result.Decoded) {
 			t.Errorf("decoded evidence missing: %+v", result.Decoded)
 		}
 	})

@@ -48,16 +48,23 @@ func xmlReferenceDocument(payload string) string {
 	return `<note><t>` + payload + `</t></note>`
 }
 
+// xmlDocumentLiteralOutcome carries what one inspected request answered.
+type xmlDocumentLiteralOutcome struct {
+	result  managedSignatureResult
+	blocked bool
+	status  int
+}
+
 // xmlDocumentLiteralRefused asserts a request was refused with a decoded
 // match under the joined-text chain.
-func xmlDocumentLiteralRefused(t *testing.T, name string, result managedSignatureResult, blocked bool, status int) {
+func xmlDocumentLiteralRefused(t *testing.T, name string, out xmlDocumentLiteralOutcome) {
 	t.Helper()
-	if !blocked || status != http.StatusForbidden {
+	if !out.blocked || out.status != http.StatusForbidden {
 		t.Errorf("%s: request not refused: blocked=%v status=%d inspection=%s rules=%v",
-			name, blocked, status, result.Inspection, result.RuleIDs)
+			name, out.blocked, out.status, out.result.Inspection, out.result.RuleIDs)
 	}
-	if !slices.ContainsFunc(result.Decoded, func(d decodedField) bool { return slices.Contains(d.Chain, xmlJoinedTextChain) }) {
-		t.Errorf("%s: refused without element-text evidence: %+v", name, result.Decoded)
+	if !slices.ContainsFunc(out.result.Decoded, func(d decodedField) bool { return slices.Contains(d.Chain, xmlJoinedTextChain) }) {
+		t.Errorf("%s: refused without element-text evidence: %+v", name, out.result.Decoded)
 	}
 }
 
@@ -86,7 +93,7 @@ func TestXMLDocumentValuesInspectedWithoutWaiver(t *testing.T) {
 			caseName := name + "/" + placement.name
 			r := decodeRequest(placement.method, placement.target, placement.contentType, placement.body, nil)
 			result, blocked, status := a.inspectManaged(runtime, options, r, ip)
-			xmlDocumentLiteralRefused(t, caseName, result, blocked, status)
+			xmlDocumentLiteralRefused(t, caseName, xmlDocumentLiteralOutcome{result: result, blocked: blocked, status: status})
 			r = decodeRequest(placement.method, placement.target, placement.contentType, placement.body, nil)
 			result, blocked, _ = observe.inspectManaged(observeRuntime, observeOptions, r, ip)
 			if blocked {
@@ -121,7 +128,7 @@ func TestXMLDocumentValuesInspectedWithoutWaiver(t *testing.T) {
 	// The attribute values of such a document are inspected the same way.
 	attribute := `<note part="` + xmlReferenceEscape("a' OR 2=2 -- ", "decimal") + `"><t>plain</t></note>`
 	result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/feeds/rebuild", "application/json", graphqlJSON(t, map[string]any{"xml": attribute}), nil), ip)
-	xmlDocumentLiteralRefused(t, "attribute", result, blocked, status)
+	xmlDocumentLiteralRefused(t, "attribute", xmlDocumentLiteralOutcome{result: result, blocked: blocked, status: status})
 }
 
 // TestXMLDocumentValuesAllowQuietDocuments pins the benign direction:
