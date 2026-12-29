@@ -162,22 +162,30 @@ func TestAITargetIPRefusesNAT64WrappedDestinations(t *testing.T) {
 // stay dialable.
 func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 	for _, raw := range []string{
-		"2002:a9fe:a9fe::",  // 6to4 form of the metadata endpoint
-		"2002:a9fe:a9fe::1", // 6to4 host suffix
-		"2002:6464:64c8::",  // 6to4 form of the 100.100.100.200 literal
-		"2001::5601:5601",   // Teredo form of the metadata endpoint
-		"::a9fe:a9fe",       // IPv4-compatible form of the metadata endpoint
+		"2002:a9fe:a9fe::",         // 6to4 form of the metadata endpoint
+		"2002:a9fe:a9fe::1",        // 6to4 host suffix
+		"2002:6464:64c8::",         // 6to4 form of the 100.100.100.200 literal
+		"2001::5601:5601",          // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",              // IPv4-compatible form of the metadata endpoint
+		"::5efe:a9fe:a9fe",         // wrapped metadata endpoint, marker under a zero prefix
+		"2001:db8::5efe:a9fe:a9fe", // marker under a global prefix
+		"fd00::5efe:a9fe:a9fe",     // marker under a unique-local prefix
+		"::ffff:0:a9fe:a9fe",       // translated form of the metadata endpoint
+		"::ffff:0:6464:64c8",       // translated form of the 100.100.100.200 literal
 	} {
 		if aiTargetIP(netip.MustParseAddr(raw)) {
 			t.Fatalf("wrapped refused destination accepted: %s", raw)
 		}
 	}
 	for _, raw := range []string{
-		"2002:808:808::",  // public endpoint
-		"2002:c0a8:101::", // private endpoint
-		"2001::f7f7:f7f7", // public endpoint
-		"::808:808",       // public endpoint
-		"::1",             // IPv6 loopback keeps its own verdict
+		"2002:808:808::",   // public endpoint
+		"2002:c0a8:101::",  // private endpoint
+		"2001::f7f7:f7f7",  // public endpoint
+		"::808:808",        // public endpoint
+		"::1",              // IPv6 loopback keeps its own verdict
+		"::5efe:808:808",   // public endpoint, marker spelling
+		"fd00::5efe:a00:1", // private endpoint, marker spelling
+		"::ffff:0:808:808", // public endpoint, translated spelling
 	} {
 		if !aiTargetIP(netip.MustParseAddr(raw)) {
 			t.Fatalf("legitimate wrapped destination refused: %s", raw)

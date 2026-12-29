@@ -159,17 +159,41 @@ var (
 	v4CompatiblePrefix = netip.MustParsePrefix("::/96")     // IPv4-compatible, RFC 4291
 )
 
+// v4TranslatedPrefix is the deprecated IPv4-translated range, which carries
+// the embedded address in the final 32 bits the way the IPv4-compatible
+// spelling does.
+var v4TranslatedPrefix = netip.MustParsePrefix("::ffff:0:0:0/96")
+
+// markerEmbedded extracts the IPv4 destination a marker-based wrapped
+// spelling carries in its interface identifier: the marker sits at bytes
+// 10-11 behind a zero pair at bytes 8-9, under any prefix, with the embedded
+// address in the final 32 bits. Judging by the embedded address keeps such
+// spellings of legitimate public and private endpoints dialable.
+func markerEmbedded(ip netip.Addr) (netip.Addr, bool) {
+	b := ip.As16()
+	if b[8] != 0 || b[9] != 0 || b[10] != 0x5e || b[11] != 0xfe {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+}
+
 // wrappedEmbedded extracts the IPv4 destination any wrapped IPv6 spelling
 // embeds, judging the wrapped form by that address the way nat64Embedded
 // does for the NAT64 ranges. 6to4 carries the embedded address in bits 16-47
 // and leaves the remaining bits to the sender's host suffix, so every
 // spelling in the range has the same embedded reading. Teredo carries the
 // client's IPv4 address obfuscated — each of the final 32 bits inverted —
-// in its suffix. The deprecated IPv4-compatible spelling carries the address
-// in the final 32 bits; the unspecified and loopback spellings carry their
-// own meanings and keep their own verdicts.
+// in its suffix. The deprecated IPv4-compatible and IPv4-translated
+// spellings carry the address in the final 32 bits; the unspecified and
+// loopback spellings carry their own meanings and keep their own verdicts.
+// The marker-based spelling can sit under any prefix, so it is read before
+// the prefix ranges (after the NAT64 ranges, whose non-canonical forms keep
+// their own verdicts).
 func wrappedEmbedded(ip netip.Addr) (netip.Addr, bool) {
 	if embedded, ok := nat64Embedded(ip); ok {
+		return embedded, true
+	}
+	if embedded, ok := markerEmbedded(ip); ok {
 		return embedded, true
 	}
 	if sixToFourPrefix.Contains(ip) {
@@ -181,6 +205,10 @@ func wrappedEmbedded(ip netip.Addr) (netip.Addr, bool) {
 		return netip.AddrFrom4([4]byte{b[12] ^ 0xff, b[13] ^ 0xff, b[14] ^ 0xff, b[15] ^ 0xff}), true
 	}
 	if v4CompatiblePrefix.Contains(ip) && !ip.IsLoopback() && !ip.IsUnspecified() {
+		b := ip.As16()
+		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+	}
+	if v4TranslatedPrefix.Contains(ip) {
 		b := ip.As16()
 		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
 	}
