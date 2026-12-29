@@ -118,11 +118,14 @@ function bindSiteSteps(form: HTMLFormElement) {
     submit.disabled = index !== steps.length - 1;
   };
   const focusStep = (index: number) => {
-    steps[index]
-      .querySelector<HTMLElement>(
-        'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)',
-      )
-      ?.focus({ preventScroll: true });
+    // A step's first control can sit in a section hidden while a policy is
+    // assigned, so focus the first control the step actually shows.
+    const controls = [
+      ...steps[index].querySelectorAll<HTMLElement>(
+        'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',
+      ),
+    ].filter((control) => control.getClientRects().length > 0);
+    controls[0]?.focus({ preventScroll: true });
   };
   const validate = (index: number) => {
     const controls = [
