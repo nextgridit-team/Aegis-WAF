@@ -175,6 +175,10 @@ func (m *cloudflareMock) corruptList() {
 }
 
 func (m *cloudflareMock) addOwnerRule(zoneID string) {
+	m.addRule(zoneID, "owner_rule", "Owner rule")
+}
+
+func (m *cloudflareMock) addRule(zoneID, ref, description string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	ruleset, ok := m.zoneRules[zoneID]
@@ -182,7 +186,7 @@ func (m *cloudflareMock) addOwnerRule(zoneID string) {
 		ruleset = &mockCloudflareZoneRuleset{ID: m.nextCloudflareID("ruleset")}
 		m.zoneRules[zoneID] = ruleset
 	}
-	ruleset.Rules = append(ruleset.Rules, mockCloudflareRuleState{ID: m.nextCloudflareID("rule"), Ref: "owner_rule", Description: "Owner rule", Expression: "true", Action: "block", Enabled: true})
+	ruleset.Rules = append(ruleset.Rules, mockCloudflareRuleState{ID: m.nextCloudflareID("rule"), Ref: ref, Description: description, Expression: "true", Action: "block", Enabled: true})
 }
 
 func (m *cloudflareMock) corruptRule(zoneID string) {

@@ -419,11 +419,15 @@ func (a *App) deleteCloudflareZoneRuleRow(ctx context.Context, zoneID string) er
 	return e
 }
 
+func cloudflareRuleIsOurs(rule cloudflareZoneRule, stored cloudflareZoneRuleRef) bool {
+	marked := rule.Ref == cloudflareRuleRef && rule.Description == cloudflareRuleDescription
+	return marked || (stored.RuleID != "" && rule.ID == stored.RuleID)
+}
+
 func findOwnedCloudflareRule(rules []cloudflareZoneRule, stored cloudflareZoneRuleRef) *cloudflareZoneRule {
 	for i := range rules {
-		rule := &rules[i]
-		if rule.Ref == cloudflareRuleRef || (stored.RuleID != "" && rule.ID == stored.RuleID) {
-			return rule
+		if cloudflareRuleIsOurs(rules[i], stored) {
+			return &rules[i]
 		}
 	}
 	return nil
@@ -646,8 +650,7 @@ func (a *App) deleteCloudflareZoneRulesIn(ctx context.Context, client cloudflare
 	}
 	if exists {
 		for _, rule := range rules {
-			ours := rule.Ref == cloudflareRuleRef || (stored.RuleID != "" && rule.ID == stored.RuleID)
-			if !ours {
+			if !cloudflareRuleIsOurs(rule, stored) {
 				continue
 			}
 			ref := cloudflareZoneRuleRef{ZoneID: zoneID, RulesetID: rulesetID, RuleID: rule.ID}
