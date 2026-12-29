@@ -1,4 +1,5 @@
-import { badge, esc, heading, dateTime } from "./ui";
+import { badge, esc, heading, dateTime, icon } from "./ui";
+import { agentScopeLabel } from "./plain-labels";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
@@ -95,7 +96,7 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${k.scopes.map((scope) => `<span title="${esc(scope)}">${esc(agentScopeLabel(scope))}</span>`).join(", ")}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =
@@ -105,7 +106,7 @@ export function makeAgentAccess(c: C) {
       ) +
       settingsMarkup +
       keysMarkup +
-      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with the endpoint above and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;
+      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p></div><p class="page-note">${icon("shield")}<span>Drive the management API through scoped MCP operations with a bearer API key. <a href="/help.html#mcp" target="_blank" rel="noopener noreferrer">About MCP agent access</a></span></p>`;
     const form = view.querySelector<HTMLFormElement>("#agent-toggle-form");
     if (form)
       form.onsubmit = async (e) => {
@@ -127,32 +128,17 @@ export function makeAgentAccess(c: C) {
         c.openEditor(
           "Create agent API key",
           `<form id="agent-key-form"><label class="field">Key name<input name="name" required maxlength="120" placeholder="Security review agent"></label><label class="field">Expires in days<input type="number" name="days" value="90" required min="1" max="365"></label><p>Read-only workspace metadata is included.</p>${[
-            ["evidence", "Read retained evidence and replay rules"],
-            ["draft", "Create disabled rule proposals"],
-            [
-              "propose",
-              "Propose any change for a person to approve; cannot apply changes",
-            ],
-            [
-              "configuration",
-              "Manage routing, new identity providers, provider tests, address objects, Geo and traffic settings",
-            ],
-            [
-              "certificates",
-              "Manage certificates, DNS credentials and issuance jobs",
-            ],
-            [
-              "agent_admin",
-              "Inspect/revoke existing agent keys and change agent access",
-            ],
-            [
-              "enforce",
-              "Change live protections, application access and identity providers; revoke application sessions",
-            ],
+            "evidence",
+            "draft",
+            "propose",
+            "configuration",
+            "certificates",
+            "agent_admin",
+            "enforce",
           ]
             .map(
-              ([scope, label]) =>
-                `<label class="check"><input type="checkbox" name="scope" value="${scope}"><span>${label}</span></label>`,
+              (scope) =>
+                `<label class="check"><input type="checkbox" name="scope" value="${scope}"><span>${esc(agentScopeLabel(scope))}</span></label>`,
             )
             .join(
               "",

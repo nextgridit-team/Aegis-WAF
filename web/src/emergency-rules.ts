@@ -117,7 +117,7 @@ export function makeEmergencyRules(c: C) {
       .filter((r) => r.site_id === siteId)
       .map(
         (r) =>
-          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(r.action)}</option>`,
+          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(ruleActionLabel(r.action))}</option>`,
       )
       .join("");
     return options || '<option value="">No rules for this application</option>';

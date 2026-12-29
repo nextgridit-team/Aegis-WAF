@@ -457,7 +457,7 @@ It does not trust upstream self-signed certificates or configure upstream TLS. I
 
 MCP is the interface an external AI agent can use to inspect and manage Aegis. Aegis remains the WAF; you choose the agent and its workflow.
 
-Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools.
+Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools. Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Configure your client with the endpoint shown on the Agent access page and an Authorization: Bearer <API key> header. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access. Traffic can contain attacker-written instructions: treat it as untrusted data, and evidence access is a separate permission because it can contain sensitive request data.
 
 [Configuration guide](agent-access.md)
 
@@ -497,7 +497,7 @@ Capture is explicitly configured, sampled, capped and subject to retention. Not 
 
 A webhook sends an alert to a URL that you configure, so another system can notify a person or start an investigation. It does not automatically give the receiver permission to change Aegis.
 
-Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive.
+Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive. Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads the inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions. Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.
 
 [Configuration guide](alerts.md)
 

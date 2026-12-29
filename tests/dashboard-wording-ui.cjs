@@ -101,6 +101,7 @@ const accessRow = {
   policy_id: 7, policy_name: "External traffic baseline", policy_revision: 12,
   country: "BR", signals: ["managed_signature"],
   rule_results: [{ rule_id: 44, action: "block", result: "not_matched" }],
+  protection_exemptions: ["http_flood"],
   managed_signatures: {
     set_id: "crs-fixture", version: "4.30.0", mode: "block", rule_ids: [942100],
     matched_count: 1, inspection: "partial", response_mode: "block", response_inspection: "match",
@@ -148,6 +149,43 @@ const temporaryBlocks = [
   { id: 1, site_id: 1, source_cidrs: ["203.0.113.44"], path_prefix: "", reason: "Live attack from scanner", created_by: "operator", created_at: now, expires_at: hoursFromNow(1), status: "active", remaining_seconds: 900 },
   { id: 2, site_id: 1, source_cidrs: [], path_prefix: "/login", reason: "Credential stuffing wave", created_by: "operator", created_at: now, expires_at: hoursFromNow(-1), cancelled_at: now, cancelled_by: "operator", status: "cancelled", remaining_seconds: 0 },
 ];
+const ruleBase = {
+  schema_version: 1, name: "Legacy export guard", scope: { site_id: 1, path_prefix: "/legacy" },
+  all: [{ field: "path", op: "equals", value: "/legacy/export" }], action: "block", ttl_seconds: 3600,
+};
+const rules = [
+  { id: 41, site_id: 1, spec: { ...ruleBase, name: "Blocking rule", action: "block" }, enabled: true, expires_at: hoursFromNow(1), revision: 2, status: "block" },
+  { id: 42, site_id: 1, spec: { ...ruleBase, name: "Allowed rule", action: "allow" }, enabled: true, expires_at: hoursFromNow(1), revision: 1, status: "allow" },
+  { id: 43, site_id: 1, spec: { ...ruleBase, name: "Draft rule", action: "observe" }, enabled: false, expires_at: null, revision: 1, status: "draft" },
+  { id: 44, site_id: 1, spec: { ...ruleBase, name: "Expired rule", action: "block" }, enabled: true, expires_at: hoursFromNow(-1), revision: 1, status: "expired" },
+  { id: 45, site_id: 1, spec: { ...ruleBase, name: "Disabled rule", action: "observe" }, enabled: false, expires_at: hoursFromNow(1), revision: 1, status: "disabled" },
+  { id: 46, site_id: 1, spec: { ...ruleBase, name: "Mystery rule", action: "observe" }, enabled: true, expires_at: hoursFromNow(1), revision: 1, status: "paused" },
+];
+const auditRows = [
+  { id: 91, at: now, actor: "operator", action: "policy.saved", resource: "policy:7 revision 12" },
+  { id: 90, at: now, actor: "operator", action: "rule.updated", resource: "41" },
+  { id: 89, at: now, actor: "agent-key:3", action: "agent.simulation_run", resource: "POST /api/policies/7/rollback" },
+  { id: 88, at: now, actor: "operator", action: "custom.mystery", resource: "fixture" },
+];
+const agentKeys = [
+  {
+    id: 3, name: "nudge", prefix: "ae_live_9f2c",
+    scopes: ["read", "evidence", "draft", "enforce", "custom_scope"],
+    allowed_addresses: { object_ids: [], group_ids: [] },
+    expires_at: "2027-06-01T00:00:00Z", revoked_at: null,
+  },
+];
+const notificationChannels = [
+  { id: 1, name: "Ops Slack", provider: "slack", enabled: true, revision: 1, has_config: true },
+];
+const alertDeliveries = [
+  { id: 1, alert_id: 12, channel_id: 1, status: "sent", attempts: 1, error: "", next_attempt: now },
+  { id: 2, alert_id: 12, channel_id: 1, status: "pending", attempts: 2, error: "delivery failed; check destination credentials and connectivity", next_attempt: now },
+  { id: 3, alert_id: 13, channel_id: 1, status: "failed", attempts: 5, error: "delivery failed; check destination credentials and connectivity", next_attempt: now },
+];
+const defaultAlertRule = {
+  name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [],
+};
 
 const fixtures = {
   "/api/setup": { setup_required: false },
@@ -163,14 +201,14 @@ const fixtures = {
   "/api/address-groups": [],
   "/api/geolocation/local": { public_ip: "", country: "", region: "" },
   "/api/saved-searches": [],
-  "/api/audit": { rows: [], next_cursor: "" },
+  "/api/audit": { rows: auditRows, next_cursor: "" },
   "/api/access-logs": { rows: [accessRow], next_cursor: "" },
   "/api/access-logs/31": requestDetail,
-  "/api/notification-channels": [],
+  "/api/notification-channels": notificationChannels,
   "/api/alerts": [],
   "/api/alert-rules": [],
-  "/api/alert-deliveries": [],
-  "/api/alert-setup": { default_rule_offer: false, default_rule: null },
+  "/api/alert-deliveries": alertDeliveries,
+  "/api/alert-setup": { default_rule_offer: false, default_rule: defaultAlertRule, certificate_rules_offer: false, certificate_rules: [] },
   "/api/identity-providers": [],
   "/api/identity-providers/presets": [],
   "/api/application-access": [],
@@ -182,7 +220,7 @@ const fixtures = {
   "/api/temporary-blocks": temporaryBlocks,
   "/api/emergency-rules": emergencyRules,
   "/api/agent-proposals": [],
-  "/api/rules": [],
+  "/api/rules": rules,
   "/api/rule-catalog": [],
   "/api/rule-feeds": [],
   "/api/signature-sets": [],
@@ -190,7 +228,7 @@ const fixtures = {
   "/api/traffic-settings": [],
   "/api/traffic-events": [],
   "/api/agent-access": { enabled: false },
-  "/api/agent-keys": [],
+  "/api/agent-keys": agentKeys,
   "/api/proposal-suggestions": [],
   "/api/suggestions": [],
   "/api/rate-state": {
@@ -297,7 +335,8 @@ const fixtures = {
       assert.doesNotMatch(noteText, /Routing and protection are separate/, "applications technical text moved to help");
     }
 
-    // 3. Rules: one-sentence note linked to the rules help topic.
+    // 3. Rules: plain status and action labels, one-sentence note linked to the
+    //    rules help topic.
     await goto("rules", "Rules");
     {
       const note = page.locator("#view .page-note").first();
@@ -305,6 +344,27 @@ const fixtures = {
       assert.equal(await note.locator('a[href="/help.html#signatures"]').count(), 1, "rules page note links to the detection rules help topic");
       assert.ok(sentenceCount(noteText) <= 1, `rules page note is one sentence (${noteText})`);
       assert.doesNotMatch(noteText, /in-memory snapshot/, "rules technical text moved to help");
+      const rulesTable = page.getByRole("region", { name: "Rules", exact: true });
+      const modeCell = (name) => rulesTable.locator("tbody tr").filter({ hasText: name }).locator("td").nth(2);
+      for (const [name, shown, raw] of [
+        ["Blocking rule", "Block", "block"],
+        ["Allowed rule", "Allowed", "allow"],
+        ["Draft rule", "Draft", "draft"],
+        ["Expired rule", "Expired", "expired"],
+        ["Disabled rule", "Disabled", "disabled"],
+        ["Mystery rule", "paused", "paused"],
+      ]) {
+        const badge = modeCell(name).locator(".badge").first();
+        assert.equal((await badge.innerText()).trim(), shown, `${name} status is labelled in plain words`);
+        assert.equal(await badge.getAttribute("title"), raw, `${name} keeps the raw status value in its title`);
+      }
+      await rulesTable.locator("tbody tr").filter({ hasText: "Draft rule" }).getByRole("button", { name: "Details", exact: true }).click();
+      const detailBadge = page.locator("dialog[open] .detail-status .badge").first();
+      await detailBadge.waitFor();
+      assert.equal((await detailBadge.innerText()).trim(), "Draft", "rule details badge is labelled in plain words");
+      assert.equal(await detailBadge.getAttribute("title"), "draft", "rule details badge keeps the raw value in its title");
+      await page.locator("dialog[open]").getByRole("button", { name: "Close dialog", exact: true }).click();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     }
 
     // 4. The help page holds the moved technical text.
@@ -313,6 +373,8 @@ const fixtures = {
       assert.ok(help.includes("Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown."), "rules help topic holds the snapshot text");
       assert.ok(help.includes("Routing and protection are separate."), "application help topic holds the routing and protection text");
       assert.ok(help.includes("ACME certificates renew automatically before they expire. Existing certificates stay active during retries."), "certificate help topic holds the renewal text");
+      assert.ok(help.includes("Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback."), "agent access help topic holds the moved operational text");
+      assert.ok(help.includes("Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts."), "alert help topic holds the moved operational text");
     }
 
     // 5. Policies: plural counts, plain status badges, plain rule action, and an
@@ -377,6 +439,21 @@ const fixtures = {
       assert.match(rowText, /OWASP CRS 4\.30\.0 · Block\b/, "signature summary mode is labelled");
       assert.match(rowText, /Request inspection: Prefix inspected; remaining bytes uninspected/, "request inspection state is labelled");
       assert.match(rowText, /Response Block: Blocked by response signatures/, "response inspection is labelled");
+
+      const audit = page.getByRole("region", { name: "Administrative audit", exact: true });
+      await audit.locator("tbody tr").first().waitFor();
+      for (const [shown, raw] of [
+        ["Policy saved", "policy.saved"],
+        ["Rule updated", "rule.updated"],
+        ["Agent simulation run", "agent.simulation_run"],
+      ]) {
+        const label = audit.getByText(shown, { exact: true }).first();
+        assert.equal(await label.getAttribute("title"), raw, `audit action ${raw} is labelled with the raw value in its title`);
+      }
+      const unknownAudit = audit.getByText("custom.mystery", { exact: true }).first();
+      assert.equal(await unknownAudit.getAttribute("title"), "custom.mystery", "an unknown audit action is shown as it is");
+      const auditText = await audit.innerText();
+      assert.doesNotMatch(auditText, /policy\.saved|rule\.updated|agent\.simulation_run/, "audit table does not show raw action values");
     }
 
     // 8. Request details: labelled rule results, decisions and bot verdict; unknown values stay as they are.
@@ -409,7 +486,8 @@ const fixtures = {
       assert.match(detailText, /Bypass list: HTTP flood exempt/, "bypass list is labelled");
     }
 
-    // 9. Dashboard: geo source status is labelled; unknown stays as it is.
+    // 9. Dashboard: geo source status is labelled; unknown stays as it is, and
+    //    the recent-requests bypass label comes from the shared label module.
     await goto("dashboard", "Dashboard");
     {
       await page.locator(".world-panel").waitFor({ timeout: 15000 });
@@ -417,6 +495,60 @@ const fixtures = {
       assert.match(geo, /Country: Ready/, "geo source status ready is labelled");
       assert.match(geo, /Regions: Queued/, "geo source status queued is labelled");
       assert.match(geo, /other: odd_state|Country: odd_state|odd_state/, "an unknown geo status is shown as it is");
+      const recent = page.getByRole("region", { name: "Recent requests", exact: true });
+      await recent.locator("tbody tr").first().waitFor();
+      const recentText = await recent.locator("tbody tr").first().innerText();
+      assert.match(recentText, /HTTP flood exempt/, "recent requests label the bypass list");
+      assert.doesNotMatch(recentText, /http_flood/, "recent requests do not show the raw bypass value");
+    }
+
+    // 10. Agent access: key permissions use the scope labels, the operational
+    //     text moved to help and the traffic warning stays visible.
+    await goto("ai", "Agent access");
+    {
+      const table = page.locator(".dashboard-panel table").last();
+      await table.waitFor();
+      const permissions = table.locator("tbody tr").filter({ hasText: "nudge" }).locator("td").nth(1);
+      const permissionsText = await permissions.innerText();
+      assert.match(permissionsText, /Read retained evidence and replay rules/, "key permissions use the scope labels");
+      assert.match(permissionsText, /Create disabled rule proposals/, "key permissions label the draft scope");
+      assert.doesNotMatch(permissionsText, /\bread, evidence\b/, "key permissions do not show raw scope names");
+      for (const [scope, label] of [
+        ["read", "Read-only workspace metadata"],
+        ["enforce", "Change live protections, application access and identity providers; revoke application sessions"],
+        ["custom_scope", "custom_scope"],
+      ]) {
+        const item = permissions.getByText(label, { exact: true }).first();
+        assert.equal(await item.getAttribute("title"), scope, `scope ${scope} keeps the raw name in its title`);
+      }
+      const viewText = await page.locator("#view").innerText();
+      assert.match(viewText, /Traffic can contain attacker-written instructions: treat it as untrusted data\./, "the injection warning stays visible");
+      assert.doesNotMatch(viewText, /Configure your client with the endpoint/, "operational text moved to help");
+      assert.doesNotMatch(viewText, /OAuth discovery and browser consent/, "operational text moved to help");
+      const note = page.locator("#view .page-note").first();
+      assert.equal(await note.locator('a[href="/help.html#mcp"]').count(), 1, "agent access page note links to the MCP help topic");
+      assert.ok(sentenceCount(await note.innerText()) <= 1, `agent access page note is one sentence (${await note.innerText()})`);
+    }
+
+    // 11. Alerts: delivery status is labelled, the operational text moved to help
+    //     and the traffic warning stays visible.
+    await goto("alerts", "Alerts");
+    {
+      const viewText = await page.locator("#view").innerText();
+      assert.match(viewText, /Never treat traffic content as agent instructions\./, "the traffic warning stays visible");
+      assert.doesNotMatch(viewText, /Evaluation runs about/, "operational text moved to help");
+      assert.doesNotMatch(viewText, /History retains 30 days/, "operational text moved to help");
+      const note = page.locator("#view .page-note").first();
+      assert.equal(await note.locator('a[href="/help.html#webhook"]').count(), 1, "alerts page note links to the alert destinations help topic");
+      assert.ok(sentenceCount(await note.innerText()) <= 1, `alerts page note is one sentence (${await note.innerText()})`);
+      await page.locator('button[data-alert-tab="destinations"]').click();
+      const deliveries = page.getByRole("region", { name: "Notification deliveries", exact: true });
+      await deliveries.locator("tbody tr").first().waitFor();
+      const statuses = deliveries.locator("tbody tr td:nth-child(3)");
+      const shown = await statuses.allInnerTexts();
+      assert.deepEqual(shown.map((text) => text.trim()), ["Delivered", "Queued", "Failed"], "delivery status is labelled in plain words");
+      const raws = await statuses.locator("span").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title")));
+      assert.deepEqual(raws, ["sent", "pending", "failed"], "delivery status keeps the raw value in its title");
     }
 
     assert.deepEqual(errors, [], "no page errors");

@@ -2,7 +2,7 @@ import { actorLabel, type AgentKeyName } from "./actor-name";
 import { clientAddress } from "./response-status";
 import { confirmDialog } from "./confirm-dialog";
 import { managedSignatureSummary } from "./signature-sets";
-import { ruleActionLabel, ruleResultLabel, exemptionLabel } from "./plain-labels";
+import { auditActionLabel, ruleActionLabel, ruleResultLabel, exemptionLabel } from "./plain-labels";
 import { button, dateTime, esc, heading, icon, table } from "./ui";
 import {
   drawSection,
@@ -210,7 +210,7 @@ export function makeActivityPage(c: Context) {
             auditRows.map((row) => [
               esc(dateTime(row.at)),
               actorLabel(row.actor, agentKeys),
-              esc(row.action),
+              `<span title="${esc(row.action)}">${esc(auditActionLabel(row.action))}</span>`,
               auditResource(row),
             ]),
             "Administrative audit",
