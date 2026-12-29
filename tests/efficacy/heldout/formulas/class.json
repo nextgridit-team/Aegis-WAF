@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules"
+}

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules"
+}

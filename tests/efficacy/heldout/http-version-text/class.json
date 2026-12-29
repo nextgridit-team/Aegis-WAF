@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules"
+}

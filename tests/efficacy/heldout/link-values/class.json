@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#338 links and attributes: values that 932235 reads as commands, not pack rules"
+}
