@@ -272,8 +272,12 @@ type riskWrite struct {
 // no writes at all. Enforce set means the tier ladder is evaluated on
 // writes[0] after the contributions are added (stage 3).
 type riskOperation struct {
-	site             int64
-	ip               string
+	site int64
+	ip   string
+	// limitKey is the per-client limit identity (an IPv6 client counts per
+	// its /64) the shared backend's work slots key on; ip stays the exact
+	// address the record displays.
+	limitKey         string
 	halfLife         time.Duration
 	thresholds       [4]int
 	weights          [riskSignalCount]int
