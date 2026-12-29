@@ -47,9 +47,10 @@ const exemptionLabel = (value: string) =>
 
 function clientCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
   const note = localLocationNote(event);
+  const detail = `${esc(event.peer)}${note ? ` · ${esc(note)}` : ""}`;
   if (event.client_objects?.length)
-    return `<strong>${event.client_objects.map(esc).join(", ")}</strong><small>${esc(event.peer)}${note ? ` · ${esc(note)}` : ""}</small>`;
-  return esc(event.peer) + (note ? `<small>${esc(note)}</small>` : "");
+    return `<strong>${event.client_objects.map(esc).join(", ")}</strong><small class="cell-detail">${detail}</small>`;
+  return esc(event.peer) + (note ? `<small class="cell-detail">${esc(note)}</small>` : "");
 }
 
 function outcomeCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
@@ -68,7 +69,7 @@ function matchCell(event: RecentRequest, esc: RecentHelpers["esc"]) {
   const rules = event.managed_signatures?.rule_ids?.length || 0;
   const count = matched > 0 ? matched : rules;
   if (count > 0) parts.push(`${count} matched`);
-  return parts.length ? `<small>${esc(parts.join(" · "))}</small>` : "";
+  return parts.length ? `<small class="cell-detail">${esc(parts.join(" · "))}</small>` : "";
 }
 
 export function recentRequestsMarkup(
