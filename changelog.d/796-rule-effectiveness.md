@@ -1,7 +1,0 @@
----
-category: Fixed
-title: Rules page and agents report when an assigned policy replaces a standalone rule
----
-- **Truthful rule effectiveness.** `GET /api/rules` in both forms, MCP `list_rules` and `POST /api/rules/{id}/activate` now report `effective`, `effective_scope`, `effective_source`, `effective_reason` and `effective_policies` for each rule. When an assigned policy covers the application and does not select the rule, the verdict is `effective: false` with `effective_reason: "assigned_policy"` and the policy names, modes and client scopes; scoped assignments report that the rule is unused for only some clients (`effective_scope: "some"`); a rule selected by a policy group or attached as an emergency rule is reported in use.
-- **Rules page warning and guidance.** The Rules list, details dialog and activation confirmation show "Not in use: <application> uses the policy <name> (<mode>)." and name the remedy: add the rule to the policy or attach it as an emergency rule under Policies → Emergency rules. The notice after activation no longer claims blocking is active when the policy replaces the rule. No rule or policy behaviour changed.
-- **Browser coverage.** The browser suite checks an application without a policy, where the rule blocks with 403, and an application with an assigned policy, where the console reports the rule is not in use and traffic still reaches the upstream.

@@ -320,6 +320,11 @@ const assert = require("node:assert/strict"),
     await rollbackNotice
       .getByRole("button", { name: "Return to v4.30.0", exact: true })
       .click();
+    const returnDialog = page.getByRole("dialog", { name: "Return to v4.30.0" });
+    await returnDialog.getByRole("heading", { name: "Return to v4.30.0" }).waitFor();
+    await returnDialog
+      .getByRole("button", { name: "Return to v4.30.0", exact: true })
+      .click();
     await updateNoticeFor(1).waitFor();
     assert.equal(rollbacks.length, 1);
     assert.deepEqual(rollbacks[0], { revision: 2 });
