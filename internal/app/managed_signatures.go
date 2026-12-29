@@ -1003,3 +1003,5 @@ func signatureAPI(a *App, m *http.ServeMux) {
 }
 
 func init() { registerRoutes(signatureAPI) }
+
+func init() { registerSnapshotSection(130, "managed signatures", (*App).loadManagedSignatures) }

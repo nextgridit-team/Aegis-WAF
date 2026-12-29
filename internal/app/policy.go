@@ -764,3 +764,5 @@ func policyHistorySummaries(rows pgx.Rows, limit int) ([]map[string]any, error) 
 	}
 	return summary, nil
 }
+
+func init() { registerSnapshotSection(70, "policy bindings", (*App).loadPolicyBindings) }

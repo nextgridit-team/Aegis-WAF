@@ -462,3 +462,5 @@ func (a *App) startRuleSetWatchRecorder(ctx context.Context) {
 		go a.ruleSetWatchRecorder.run(ctx, a)
 	}
 }
+
+func init() { registerSnapshotSection(110, "rule set watches", (*App).loadRuleSetWatches) }

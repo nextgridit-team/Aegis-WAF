@@ -580,3 +580,5 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 	respond(w, 200, p)
 	return nil
 }
+
+func init() { registerSnapshotSection(50, "protection", (*App).loadProtection) }

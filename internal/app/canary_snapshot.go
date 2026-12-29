@@ -163,3 +163,5 @@ func canarySignatureSet(ctx context.Context, tx pgx.Tx, next *snapshot, id strin
 	next.managedSets[set.ID] = set
 	return set, nil
 }
+
+func init() { registerSnapshotSection(100, "canaries", (*App).loadCanaries) }
