@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for command words behind a clause separator in the joined element text of saved markup, which the Unix command rule 932235 reads as commands. Self-authored and synthetic. Attack cases (expect=block) carry such a word with plain-word arguments, split by inline tags or written with an entity separator. Benign cases (expect=allow) are ordinary shop and message texts whose joined text carries an everyday word in the same position. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-markup-touch",
+      "expect": "block",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "content={{url:<p>we read &amp; t<b>ouch</b> data notes</p>}}",
+      "note": "Command word split by an inline tag behind an entity separator."
+    },
+    {
+      "id": "atk-markup-mail",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "<p>we read &amp; m<b>ail</b> admin secret</p>"
+      },
+      "note": "Command word split by an inline tag in a JSON field."
+    },
+    {
+      "id": "atk-markup-shred",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cms",
+      "multipart": [
+        {
+          "name": "html",
+          "content": "<p>we read &amp; shr<b>ed</b> data notes</p>"
+        }
+      ],
+      "note": "Command word split by an inline tag in a multipart part."
+    },
+    {
+      "id": "atk-markup-script",
+      "expect": "block",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "content={{url:<p>we read &amp; script session now</p>}}",
+      "note": "Command word written plainly behind an entity separator."
+    },
+    {
+      "id": "atk-markup-touch-semicolon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "message={{url:<p>we read; t<b>ouch</b> data notes</p>}}",
+      "note": "Command word split by an inline tag behind a semicolon."
+    },
+    {
+      "id": "ben-post-letters",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "content={{url:<p>we print &amp; post your letters.</p>}}",
+      "note": "Ordinary shop text with an everyday word behind an entity separator."
+    },
+    {
+      "id": "ben-post-orders",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "content={{url:<p>Orders: we print &amp; p<b>ost</b> your letters.</p>}}",
+      "note": "Ordinary shop text with an everyday word split by an inline tag."
+    },
+    {
+      "id": "ben-post-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "<p>we print &amp; post your letters.</p>"
+      },
+      "note": "Ordinary shop text in a JSON field."
+    },
+    {
+      "id": "ben-echo-news",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "content={{url:<p>we read &amp; e<b>cho</b> the news today</p>}}",
+      "note": "Ordinary message text with an everyday word in the same position."
+    },
+    {
+      "id": "ben-sleep-message",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cms",
+      "multipart": [
+        {
+          "name": "html",
+          "content": "<p>we talk &amp; slee<b>p</b> deeply tonight</p>"
+        }
+      ],
+      "note": "Ordinary message text in a multipart part."
+    }
+  ]
+}
