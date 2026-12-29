@@ -389,9 +389,12 @@ const fixtures = {
       const emergency = page.getByRole("region", { name: "Emergency rules", exact: true });
       const activeRule = emergency.locator("tbody tr").filter({ hasText: "Virtual patch" });
       assert.equal((await activeRule.locator(".badge").first().innerText()).trim(), "Active", "emergency rule status badge is labelled");
-      assert.match(await activeRule.innerText(), /#44 · Blocked\b/, "emergency rule action is labelled");
+      const activeRuleDetail = await activeRule.locator("td").nth(1).innerText();
+      assert.match(activeRuleDetail, /#44\b/, "emergency rule shows its rule number");
+      assert.match(activeRuleDetail, /^Blocked$/m, "emergency rule action is labelled on its own line");
       const cancelledRule = emergency.locator("tbody tr").filter({ hasText: "Cancelled patch" });
       assert.equal((await cancelledRule.locator(".badge").first().innerText()).trim(), "Cancelled", "cancelled emergency rule badge is labelled");
+      assert.match(await cancelledRule.locator("td").nth(1).innerText(), /^Observed$/m, "cancelled emergency rule action is labelled on its own line");
 
       const blocks = page.getByRole("region", { name: "Temporary blocks", exact: true });
       const activeBlock = blocks.locator("tbody tr").filter({ hasText: "Live attack from scanner" });
@@ -513,6 +516,10 @@ const fixtures = {
       assert.match(permissionsText, /Read retained evidence and replay rules/, "key permissions use the scope labels");
       assert.match(permissionsText, /Create disabled rule proposals/, "key permissions label the draft scope");
       assert.doesNotMatch(permissionsText, /\bread, evidence\b/, "key permissions do not show raw scope names");
+      const scopeItems = permissions.locator("div");
+      assert.equal(await scopeItems.count(), 5, "each key permission is its own line");
+      const scopeTops = await scopeItems.evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
+      assert.equal(new Set(scopeTops).size, scopeTops.length, "key permissions stack on separate lines");
       for (const [scope, label] of [
         ["read", "Read-only workspace metadata"],
         ["enforce", "Change live protections, application access and identity providers; revoke application sessions"],

@@ -14,6 +14,7 @@ import {
   type RuleEffect,
 } from "./rule-effectiveness";
 import { confirmDialog } from "./confirm-dialog";
+import { icon } from "./ui";
 import { plural, ruleActionLabel, ruleStatusLabel } from "./plain-labels";
 export type RuleSpec = {
   schema_version: number;
@@ -199,7 +200,7 @@ export function makePolicyUI(c: Context) {
       ruleTabs() +
       info +
       rulesBody +
-      `<div class="page-note">Rules match requests by path, method, query, header or client address. <a href="/help.html#signatures" target="_blank" rel="noopener noreferrer">About detection rules</a></div>`
+      `<p class="page-note">${icon("shield")}<span>Rules match requests by path, method, query, header or client address. <a href="/help.html#signatures" target="_blank" rel="noopener noreferrer">About detection rules</a></span></p>`
     );
   }
   async function renderTraffic() {
