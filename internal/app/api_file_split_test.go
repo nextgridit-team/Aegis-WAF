@@ -15,7 +15,7 @@ import (
 // at a time. Legacy functions over the size or complexity limits, or with a
 // pre-existing lint finding, stay in api.go until their own refactor.
 func TestAPISplitKeepsSeams(t *testing.T) {
-	seatFiles := []string{"api_request.go", "api_sites.go", "api_certificates.go"}
+	seamFiles := []string{"api_request.go", "api_sites.go", "api_certificates.go"}
 	seams := map[string]string{
 		"apiError": "api_request.go", "identity": "api_request.go", "endpoint": "api_request.go",
 		"invalid": "api_request.go", "respondOperatorError": "api_request.go",
@@ -27,7 +27,7 @@ func TestAPISplitKeepsSeams(t *testing.T) {
 		"listJobs": "api_certificates.go",
 	}
 	declared := map[string]string{}
-	for _, name := range seatFiles {
+	for _, name := range seamFiles {
 		info, e := os.Stat(name)
 		if e != nil || info.Size() == 0 {
 			t.Errorf("%s must exist and hold its seam", name)
