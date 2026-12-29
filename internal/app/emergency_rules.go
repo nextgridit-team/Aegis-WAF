@@ -764,6 +764,8 @@ func emergencyRuleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/emergency-rules/{id}/cancel", a.wrap(true, a.cancelEmergencyRule))
 }
 
+func init() { registerRoutes(emergencyRuleAPI) }
+
 // cachedEmergencyRuleJSON returns the sealed snapshot cache form of one entry.
 func cachedEmergencyRuleJSON(entry compiledEmergencyRule) cachedEmergencyRule {
 	return cachedEmergencyRule{ID: entry.ID, SiteID: entry.SiteID, RuleID: entry.RuleID, Spec: entry.Rule.Spec, ExpiresAt: entry.ExpiresAt, Permanent: entry.Permanent}

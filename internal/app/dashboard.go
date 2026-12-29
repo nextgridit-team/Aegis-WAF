@@ -410,3 +410,5 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 	}))
 	m.HandleFunc("PUT /api/protection-settings/{id}", a.wrap(true, a.saveProtection))
 }
+
+func init() { registerRoutes(dashboardAPI) }

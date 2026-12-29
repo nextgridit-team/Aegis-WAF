@@ -317,6 +317,8 @@ func applicationDeclarationsAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/application-declarations/{id}", a.wrap(true, a.saveApplicationDeclarations))
 }
 
+func init() { registerRoutes(applicationDeclarationsAPI) }
+
 // loadApplicationDeclarations loads every application's declarations into
 // the snapshot, normalized, so the request path reads them without touching
 // the database.

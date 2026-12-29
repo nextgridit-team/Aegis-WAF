@@ -1,4 +1,5 @@
-import { badge, esc, heading, dateTime, table } from "./ui";
+import { badge, esc, dateTime, icon, table } from "./ui";
+import { pageHeader } from "./page-header";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
@@ -148,10 +149,12 @@ export function makeAgentAccess(c: C) {
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =
-      heading(
-        "Agent access",
-        "Connect your own AI agent through MCP. Your agent chooses its model and workflow; Aegis enforces access and validates changes.",
-      ) +
+      pageHeader({
+        title: "Agent access",
+        description:
+          "Connect your own AI agent through MCP. Your agent chooses its model and workflow; Aegis enforces access and validates changes.",
+        primary: `<button class="primary" id="agent-new-key">${icon("plus")}Create API key</button>`,
+      }) +
       settingsMarkup +
       keysMarkup +
       `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with the endpoint above and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;

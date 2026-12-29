@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules"
+}

@@ -5,11 +5,11 @@ import {
   date,
   dateTime,
   esc,
-  heading,
   icon,
   requestCell,
   table,
 } from "./ui";
+import { pageHeader, viewTabs, type ViewTab } from "./page-header";
 import type { State, Site, Certificate, RecoveryDependency } from "./types";
 import type { Policy } from "./policy-page";
 import type { Report } from "./dashboard";
@@ -58,6 +58,16 @@ type FieldDeclaration = {
 };
 const link = (href: string, label: string) =>
   `<a class="application-link" href="${href}">${label}${icon("arrow")}</a>`;
+const detailViews = [
+  { key: "connection", label: "Connection" },
+  { key: "declarations", label: "Field declarations" },
+  { key: "protection", label: "Protection" },
+  { key: "traffic", label: "Recent traffic" },
+];
+const detailView = () => {
+  const part = location.hash.replace(/^#/, "").split("?")[0].split("/")[2] || "";
+  return detailViews.some((view) => view.key === part) ? part : "connection";
+};
 const selectionCount = (s?: { object_ids: number[]; group_ids: number[] }) =>
   (s?.object_ids?.length || 0) + (s?.group_ids?.length || 0);
 const recoveryDeps = (s: Site): RecoveryDependency[] =>
@@ -195,6 +205,7 @@ export function makeApplications(c: Context) {
         logFailure("Field declarations", error);
       }
       if (!view.isConnected) return;
+      const tab = detailView();
       const tls = certificateStatus(site, certFor(site)),
         attention = issues(site).filter((i) => i.title !== "Recovery pending");
       const local = site.protection || defaultProtection;
@@ -207,107 +218,76 @@ export function makeApplications(c: Context) {
       const recoveryPanel = site.recovery_pending
         ? `<section class="application-attention" aria-label="Recovery pending"><h2>Recovery pending</h2><p class="muted">Restore each item, then enable this application — or waive it to serve without it.</p>${recovery.map((dep) => `<div class="application-issue"><div><h3>${esc(recoveryLabel(dep.kind))}</h3><p>${esc(dep.detail)}</p><p class="muted">${esc(dep.action)}</p></div></div>`).join("")}<div class="application-issue"><div><p class="muted">Waiving is recorded in the audit log with your name and reason.</p></div>${button("waive-recovery", "Waive missing dependencies", "secondary compact", site.id)}</div></section>`
         : "";
+      const tabs: ViewTab[] = detailViews.map((item) => ({
+        href:
+          item.key === "connection"
+            ? `#applications/${site.id}`
+            : `#applications/${site.id}/${item.key}`,
+        label: item.label,
+        current: item.key === tab,
+      }));
+      const statusStrip = `<div class="application-status-strip">${site.recovery_pending ? badge("Recovery pending", "warning") : ""}${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${protectionStatusBadge(site.protection_status)}${badge(tls.label, tls.tone)}${site.upstream_problem ? badge("Upstream problem", "danger") : ""}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>`;
+      const activitySummary = `<div id="application-activity-summary" class="application-activity-summary" role="status">Loading recorded traffic…</div>`;
+      const attentionMarkup = attention.length
+        ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>`
+        : "";
+      const protectionSummary = `<section class="application-panel application-protection-summary" id="application-protection-summary"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">${esc(site.protection_status?.reason || "Refresh to load protection status.")}</p></div>${protectionFixButtons(site.id, site.protection_status, c.canManage())}</div>${protectionScopeList(site.protection_status)}</section>`;
+      const routingPanels = `<div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2></div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit application to check connectivity; it does not verify public DNS.</p></section>
+<section class="application-panel"><div class="section-heading"><h2>Client identity &amp; bypass list</h2></div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bypass list</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Clients in the bypass list skip HTTP flood or anti-bot checks. CIDR policy selection requires a reliable client identity.</p></section></div>`;
+      const declarationsPanel = `<section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
+  declarationsFailure
+    ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
+    : declarations.length
+      ? table(
+          ["Path prefix", "Location", "Field", "Content type"],
+          declarations.map((d) => [
+            `<code>${esc(d.path_prefix)}</code>`,
+            esc(d.location),
+            `<code>${esc(d.field_name)}</code>`,
+            esc(d.content_type),
+          ]),
+          `Field declarations for ${site.name}`,
+        )
+      : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
+}<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code, markdown or theme custom CSS. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. A theme custom CSS declaration also names the hosts its remote imports may load. The assigned policy decides whether declarations are honoured.</p></section>`;
+      const protectionPanels = policyScopePanel(site, policies, policiesFailure);
+      const trafficPanel = `<section class="application-panel" id="application-traffic" tabindex="-1" aria-busy="true"><div class="loading">Loading this application's traffic…</div></section>`;
+      const footer = `<div class="application-footer"><span class="muted">Saved configuration · gateway version ${state.gateway.configuration_version}. Replica loading may take additional time.</span>${button("delete-site", "Delete application", "danger compact", site.id)}</div>`;
+      const pausedNotice =
+        site.recovery_pending || site.enabled
+          ? ""
+          : '<div class="notice">Routing is paused. Saved protection settings are kept, but this application is not accepting routed traffic.</div>';
       view.innerHTML =
         `<div class="application-back">${link("#applications", "All applications")}</div>` +
-        heading(
-          esc(site.name),
-          site.hostnames.map(esc).join(" · "),
-          button("refresh", `${icon("refresh")}Refresh`, "secondary") +
-            button("edit-site", "Edit application", "primary", site.id),
-        ) +
-        `<div class="application-status-strip">${site.recovery_pending ? badge("Recovery pending", "warning") : ""}${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${protectionStatusBadge(site.protection_status)}${badge(tls.label, tls.tone)}${site.upstream_problem ? badge("Upstream problem", "danger") : ""}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>
-        <div id="application-activity-summary" class="application-activity-summary" role="status">Loading recorded traffic…</div>
-        <nav class="application-sections" aria-label="Application sections"><button type="button" class="text-button" data-application-section="application-routing">Connection</button><button type="button" class="text-button" data-application-section="application-declarations">Field declarations</button><button type="button" class="text-button" data-application-section="application-protection">Protection</button><button type="button" class="text-button" data-application-section="application-traffic">Recent traffic</button></nav>
-        ${recoveryPanel}
-        ${site.recovery_pending ? "" : !site.enabled ? '<div class="notice">Routing is paused. The protection settings below are saved but this application is not accepting routed traffic.</div>' : ""}
-        ${attention.length ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>` : ""}
-        <section class="application-panel application-protection-summary" id="application-protection-summary"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">${esc(site.protection_status?.reason || "Refresh to load protection status.")}</p></div>${protectionFixButtons(site.id, site.protection_status, c.canManage())}</div>${protectionScopeList(site.protection_status)}</section>
-        <div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2>${button("edit-site", "Edit routing", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit routing to check connectivity; it does not verify public DNS.</p></section>
-        <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; bypass list</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bypass list</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Clients in the bypass list skip HTTP flood or anti-bot checks. CIDR policy selection requires a reliable client identity.</p></section></div>
-        <section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
-          declarationsFailure
-            ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
-            : declarations.length
-              ? table(
-                  ["Path prefix", "Location", "Field", "Content type"],
-                  declarations.map((d) => [
-                    `<code>${esc(d.path_prefix)}</code>`,
-                    esc(d.location),
-                    `<code>${esc(d.field_name)}</code>`,
-                    esc(d.content_type),
-                  ]),
-                  `Field declarations for ${site.name}`,
-                )
-              : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
-        }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code, markdown or theme custom CSS. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. A theme custom CSS declaration also names the hosts its remote imports may load. The assigned policy decides whether declarations are honoured.</p></section>
-        ${policyScopePanel(site, policies, policiesFailure)}
-        <section class="application-panel" id="application-traffic" tabindex="-1" aria-busy="true"><div class="loading">Loading this application's traffic…</div></section>
-        <div class="application-footer"><span class="muted">Saved configuration · gateway version ${state.gateway.configuration_version}. Replica loading may take additional time.</span>${button("delete-site", "Delete application", "danger compact", site.id)}</div>`;
-      view
-        .querySelectorAll<HTMLButtonElement>("[data-application-section]")
-        .forEach((button) => {
-          button.addEventListener("click", () => {
-            const section = view.querySelector<HTMLElement>(
-              "#" + button.dataset.applicationSection,
-            )!;
-            section.scrollIntoView({ block: "start" });
-            section.focus({ preventScroll: true });
-          });
-        });
-      const activity = view.querySelector<HTMLElement>(
-        "#application-activity-summary",
-      )!;
-      const target = view.querySelector<HTMLElement>("#application-traffic")!;
-      try {
-        const report = await c.api<Report>(
-          `/dashboard?site_id=${id}&minutes=15`,
-        );
-        if (!target.isConnected) return;
-        activity.textContent = `${report.totals.requests.toLocaleString()} requests recorded · ${report.totals.blocked.toLocaleString()} blocked · ${report.totals.flagged.toLocaleString()} flagged · last 15 minutes${report.dropped_logs ? " · counts may be incomplete" : ""}`;
-        target.innerHTML = `<div class="section-heading"><div><h2>Recent traffic</h2><p class="muted">Last 15 minutes · ${esc(dateTime(report.at))}</p></div>${link(`#dashboard?site_id=${id}`, "Open traffic dashboard")}</div>
-          ${report.dropped_logs ? '<div class="notice error">Some access logs were dropped. These counts may be incomplete.</div>' : ""}
-          <div class="application-traffic-totals"><div><strong>${report.totals.requests.toLocaleString()}</strong><span>Requests</span></div><div><strong>${report.totals.blocked.toLocaleString()}</strong><span>Blocked</span></div><div><strong>${report.totals.flagged.toLocaleString()}</strong><span>Flagged</span></div></div>
-          ${
-            report.recent.length
-              ? table(
-                  ["Time", "Client", "Request", "Response", "Outcome"],
-                  report.recent.map((event) => ({
-                    cells: [
-                      esc(dateTime(event.at)),
-                      esc(event.peer),
-                      requestCell(event.method, event.path_class),
-                      `HTTP ${event.status}`,
-                      outcomeBadge(event),
-                    ],
-                    open: { action: "request-details", id: event.id },
-                  })),
-                  "Application recent requests",
-                )
-              : `<div class="simple-empty"><h3>No requests recorded in this window</h3><p>Check client DNS, your listener ports and upstream connectivity, then send a request to this application's domain. An empty window does not establish whether it is reachable.</p>${button("edit-site", "Check routing", "secondary compact", id)}</div>`
-          }`;
-      } catch (error) {
-        if (error instanceof APIError && error.status === 401) throw error;
-        const trafficFailure = classifyFailure(error);
-        logFailure("Recent traffic", error);
-        if (activity.isConnected)
-          activity.textContent =
-            "Recorded traffic is unavailable. Refresh to try again.";
-        if (target.isConnected)
-          target.innerHTML = `<div data-section-state="error" data-failure-kind="${trafficFailure}" role="alert"><h2>Traffic unavailable</h2><p>Request data could not be loaded. ${failureDetail(trafficFailure)} Your saved settings are shown above.</p>${button("refresh", "Retry", "secondary")}</div>`;
-      } finally {
-        target.removeAttribute("aria-busy");
-      }
+        pageHeader({
+          title: esc(site.name),
+          description: site.hostnames.map(esc).join(" · "),
+          refresh: true,
+          primary: button("edit-site", "Edit application", "primary", site.id),
+        }) +
+        statusStrip +
+        viewTabs("Application sections", tabs) +
+        (tab === "connection"
+          ? recoveryPanel + pausedNotice + attentionMarkup + routingPanels
+          : tab === "declarations"
+            ? declarationsPanel
+            : tab === "protection"
+              ? protectionSummary + protectionPanels
+              : activitySummary + trafficPanel) +
+        footer;
+      if (tab === "traffic") await loadApplicationTraffic(view, id, c.api);
       return;
     }
 
     const attentionCount = state.sites.filter((s) => issues(s).length).length;
     view.innerHTML =
-      heading(
-        "Applications",
-        "See what is connected, how it is protected, and what needs your attention.",
-        button("refresh", `${icon("refresh")}Refresh`, "secondary") +
-          button("new-site", `${icon("plus")}Add application`),
-      ) +
+      pageHeader({
+        title: "Applications",
+        description:
+          "See what is connected, how it is protected, and what needs your attention.",
+        refresh: true,
+        primary: button("new-site", `${icon("plus")}Add application`),
+      }) +
       `<div class="application-overview-stats"><div><strong>${state.sites.length}</strong><span>Applications</span></div><div><strong>${state.sites.filter((s) => s.enabled).length}</strong><span>Routing enabled</span></div><div><strong>${attentionCount}</strong><span>Need attention</span></div></div>` +
       `<div class="application-protection-totals"><span class="application-eyebrow">PROTECTION STATUS</span>${protectionTotalsMarkup(state.protection_totals || emptyProtectionTotals())}</div>` +
       (!state.sites.length
@@ -319,14 +299,14 @@ export function makeApplications(c: Context) {
     const select = view.querySelector<HTMLSelectElement>(
       "#application-filter",
     )!;
-    const protectionSelect =
-      view.querySelector<HTMLSelectElement>("#protection-filter")!;
+    const protectionSelect = view.querySelector<HTMLSelectElement>(
+      "#protection-filter",
+    )!;
     const initialProtection = new URLSearchParams(
       location.hash.split("?")[1] || "",
     ).get("protection");
     protectionFilter =
-      initialProtection &&
-      (protectionStates as string[]).includes(initialProtection)
+      initialProtection && (protectionStates as string[]).includes(initialProtection)
         ? initialProtection
         : "all";
     select.value = filter;
@@ -374,7 +354,13 @@ export function makeApplications(c: Context) {
         });
       view.querySelector("#application-list")!.innerHTML = shown.length
         ? table(
-            ["Application", "Routing & TLS", "Protection", "Attention", ""],
+            [
+              "Application",
+              "Routing & TLS",
+              "Protection",
+              "Attention",
+              "",
+            ],
             shown.map((s) => {
               const tls = certificateStatus(s, certFor(s)),
                 attention = issues(s);
@@ -468,4 +454,54 @@ export function makeApplications(c: Context) {
     });
   }
   return { mount, declarationsForm, recoveryForm };
+}
+
+async function loadApplicationTraffic(
+  view: HTMLElement,
+  id: number,
+  api: Context["api"],
+) {
+    const activity = view.querySelector<HTMLElement>(
+      "#application-activity-summary",
+    )!;
+    const target = view.querySelector<HTMLElement>("#application-traffic")!;
+    try {
+      const report = await api<Report>(
+        `/dashboard?site_id=${id}&minutes=15`,
+      );
+      if (!target.isConnected) return;
+      activity.textContent = `${report.totals.requests.toLocaleString()} requests recorded · ${report.totals.blocked.toLocaleString()} blocked · ${report.totals.flagged.toLocaleString()} flagged · last 15 minutes${report.dropped_logs ? " · counts may be incomplete" : ""}`;
+      target.innerHTML = `<div class="section-heading"><div><h2>Recent traffic</h2><p class="muted">Last 15 minutes · ${esc(dateTime(report.at))}</p></div>${link(`#dashboard?site_id=${id}`, "Open traffic dashboard")}</div>
+        ${report.dropped_logs ? '<div class="notice error">Some access logs were dropped. These counts may be incomplete.</div>' : ""}
+        <div class="application-traffic-totals"><div><strong>${report.totals.requests.toLocaleString()}</strong><span>Requests</span></div><div><strong>${report.totals.blocked.toLocaleString()}</strong><span>Blocked</span></div><div><strong>${report.totals.flagged.toLocaleString()}</strong><span>Flagged</span></div></div>
+        ${
+          report.recent.length
+            ? table(
+                ["Time", "Client", "Request", "Response", "Outcome"],
+                report.recent.map((event) => ({
+                  cells: [
+                    esc(dateTime(event.at)),
+                    esc(event.peer),
+                    requestCell(event.method, event.path_class),
+                    `HTTP ${event.status}`,
+                    outcomeBadge(event),
+                  ],
+                  open: { action: "request-details", id: event.id },
+                })),
+                "Application recent requests",
+              )
+            : `<div class="simple-empty"><h3>No requests recorded in this window</h3><p>Check client DNS, your listener ports and upstream connectivity, then send a request to this application's domain. An empty window does not establish whether it is reachable.</p>${button("edit-site", "Check routing", "secondary compact", id)}</div>`
+        }`;
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) throw error;
+      const trafficFailure = classifyFailure(error);
+      logFailure("Recent traffic", error);
+      if (activity.isConnected)
+        activity.textContent =
+          "Recorded traffic is unavailable. Refresh to try again.";
+      if (target.isConnected)
+        target.innerHTML = `<div data-section-state="error" data-failure-kind="${trafficFailure}" role="alert"><h2>Traffic unavailable</h2><p>Request data could not be loaded. ${failureDetail(trafficFailure)} Your saved settings are shown above.</p>${button("refresh", "Retry", "secondary")}</div>`;
+    } finally {
+      target.removeAttribute("aria-busy");
+    }
 }

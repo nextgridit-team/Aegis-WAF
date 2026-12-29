@@ -1,6 +1,7 @@
 import type { ReadOptions } from "./data-store";
 import { confirmDialog } from "./confirm-dialog";
-import { esc, heading, field, check, table, dateTime } from "./ui";
+import { esc, field, check, table, dateTime } from "./ui";
+import { pageHeader, viewTabs, type ViewTab } from "./page-header";
 import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
 type Channel = {
   id: number;
@@ -114,11 +115,20 @@ const kinds: Record<string, string> = {
   suggestion_opened: "New attack-stopping suggestion",
   emergency_rule_expiring: "Emergency rule expiring",
 };
+const views = [
+  { key: "inbox", label: "Inbox" },
+  { key: "rules", label: "Trigger rules" },
+  { key: "destinations", label: "Destinations" },
+];
+const viewFromAddress = () => {
+  const part = location.hash.replace(/^#/, "").split("?")[0].split("/")[1] || "";
+  return views.some((view) => view.key === part) ? part : "inbox";
+};
 export function makeAlertsPage(c: Context) {
-  let serial = 0,
-    tab = "inbox";
+  let serial = 0;
   async function render(view: HTMLElement, options: ReadOptions = {}) {
     const stamp = ++serial;
+    const tab = viewFromAddress();
     const read = <T>(path: string) => c.api<T>(path, "GET", undefined, options);
     const [
       channelsResult,
@@ -213,7 +223,7 @@ export function makeAlertsPage(c: Context) {
       const noDestination = undelivered.length
         ? `<div class="notice warning" role="status" data-alert-no-destination><div><strong>No destination is set</strong><p>${undelivered.length === 1 ? `“${esc(undelivered[0].name)}” has` : `${undelivered.length} enabled rules have`} no destination. Alerts appear in this inbox only and nobody is notified until you select a destination on the rule.</p></div></div>`
         : "";
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Trigger rules</h2><button class="primary" data-alert-new="rule">Add alert rule</button></div>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
+      content = `<section class="dashboard-panel"><h2>Trigger rules</h2>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
         [
           "Name",
           "Trigger",
@@ -256,7 +266,7 @@ export function makeAlertsPage(c: Context) {
       )}</section>`;
     }
     if (tab === "destinations")
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Notification destinations</h2><button class="primary" data-alert-new="channel">Add destination</button></div>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
+      content = `<section class="dashboard-panel"><h2>Notification destinations</h2>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
         ["Name", "Provider", "Status", ""],
         channels.map((ch) => ({
           cells: [
@@ -325,26 +335,28 @@ export function makeAlertsPage(c: Context) {
     const certificateOffer = setup && setup.certificate_rules_offer
       ? `<div class="notice warning" role="status" data-alert-certificate-offer><div><strong>Certificate alert rules are available</strong><p>Add a rule for certificates close to expiry and one for failed renewals. The expiry rule follows each certificate’s renewal schedule. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-certificate-create>Create certificate rules</button><button type="button" class="secondary compact" data-alert-certificate-dismiss>Dismiss</button></div></div></div>`
       : "";
+    const unread = alerts.filter((a) => !a.acknowledged_at).length;
+    const tabs: ViewTab[] = views.map((view) => ({
+      href: view.key === "inbox" ? "#alerts" : `#alerts/${view.key}`,
+      label: view.key === "inbox" ? `${view.label} · ${unread} need review` : view.label,
+      current: view.key === tab,
+    }));
+    const primary =
+      tab === "rules"
+        ? '<button type="button" class="primary" data-alert-new="rule">Add alert rule</button>'
+        : tab === "destinations"
+          ? '<button type="button" class="primary" data-alert-new="channel">Add destination</button>'
+          : "";
     view.innerHTML =
-      heading(
-        "Alerts",
-        "Send actionable notifications to your tools, your team or your own AI agent.",
-      ) +
-      `<div class="tab-bar" role="group" aria-label="Alert views">${[
-        [
-          "inbox",
-          `Inbox · ${alerts.filter((a) => !a.acknowledged_at).length} need review`,
-        ],
-        ["rules", "Trigger rules"],
-        ["destinations", "Destinations"],
-      ]
-        .map(
-          ([key, label]) =>
-            `<button class="${tab === key ? "primary" : "secondary"}" data-alert-tab="${key}" aria-pressed="${tab === key}">${esc(label)}</button>`,
-        )
-        .join(
-          "",
-        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
+      pageHeader({
+        title: "Alerts",
+        description:
+          "Send actionable notifications to your tools, your team or your own AI agent.",
+        primary,
+        refresh: true,
+      }) +
+      viewTabs("Alert views", tabs) +
+      `${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;
@@ -356,15 +368,6 @@ export function makeAlertsPage(c: Context) {
         button.disabled = false;
       }
     };
-    view.querySelectorAll<HTMLButtonElement>("[data-alert-tab]").forEach(
-      (b) =>
-        (b.onclick = run(async () => {
-          tab = b.dataset.alertTab!;
-          await render(view);
-        })),
-    );
-    view.querySelector<HTMLButtonElement>("[data-alert-refresh]")!.onclick =
-      run(() => render(view, { fresh: true }));
     view.querySelectorAll<HTMLButtonElement>("[data-alert-ack]").forEach(
       (b) =>
         (b.onclick = run(async () => {

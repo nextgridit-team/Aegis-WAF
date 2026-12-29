@@ -99,6 +99,8 @@ func suggestionAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/suggestions/{id}/done", a.wrap(true, a.doneSuggestion))
 }
 
+func init() { registerRoutes(suggestionAPI) }
+
 func suggestionStateValid(value string) bool {
 	switch value {
 	case suggestionStateOpen, suggestionStateDone, suggestionStateDismissed, "all":

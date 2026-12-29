@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#217 prose confirmation: percent-encoded prose in multipart/JSON"
+}

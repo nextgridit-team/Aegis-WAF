@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
 import { drawSection, loadArray, sectionFailure } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 type Source = {
@@ -47,7 +48,6 @@ type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   sites: () => { id: number; name: string }[];
   esc: (v: unknown) => string;
-  heading: (title: string, text: string, buttons?: string) => string;
   table: typeof import("./ui").table;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
@@ -133,11 +133,13 @@ export function makeFeedsUI(c: Context) {
         )
       : sectionFailure(result.kind, "Rule sources", "section");
     return (
-      c.heading(
-        "Rules",
-        "Subscribe to simple JSON signatures. Check for updates every 12 hours, or sync whenever you need.",
-        button("add-feed", "Add source"),
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Subscribe to simple JSON signatures. Check for updates every 12 hours, or sync whenever you need.",
+        primary:
+          '<button type="button" class="primary" data-action="add-feed">Add source</button>',
+      }) +
       ruleTabs(true) +
       `<div class="info-panel"><h3>Automatic and pinned protection</h3><p>Sync updates the shared catalogue. Policies following the official feed automatically adopt its new and revised rules; pinned selections need review in Policies. Legacy application feeds import disabled drafts. Disabled and Observe policy settings are preserved. Official releases are signature-verified by Aegis; custom sources are marked untrusted and never inherit official trust.</p></div>` +
       sourcesMarkup +

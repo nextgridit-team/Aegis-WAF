@@ -1,5 +1,6 @@
 import { actorLabel, type AgentKeyName } from "./actor-name";
 import { mountPolicyForm } from "./policy-sections/form";
+import { pageHeader } from "./page-header";
 import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
@@ -160,7 +161,6 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  heading: (t: string, p: string, b?: string) => string;
   table: (h: Column[], r: TableRowInput[], label: string) => string;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void | Promise<void>;
@@ -458,11 +458,13 @@ export function makePoliciesPage(c: C) {
         )
       : sectionFailure(result.kind, "Protection policies", "section");
     return (
-      c.heading(
-        "Policies",
-        "Reusable protection, rule groups and source-based application assignments.",
-        btn("new-policy", "Create policy"),
-      ) +
+      pageHeader({
+        title: "Policies",
+        description:
+          "Reusable protection, rule groups and source-based application assignments.",
+        primary:
+          '<button type="button" class="primary" data-action="new-policy">Create policy</button>',
+      }) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
       clientRiskNotices +
       ruleSetNotices +
@@ -574,10 +576,12 @@ export function makePoliciesPage(c: C) {
       ];
     }
     view.innerHTML =
-      c.heading(
-        p ? "Edit policy" : "Create policy",
-        p ? `${p.spec.name} · version ${p.revision}` : "New protection policy",
-      ) +
+      pageHeader({
+        title: p ? "Edit policy" : "Create policy",
+        description: p
+          ? `${p.spec.name} · version ${p.revision}`
+          : "New protection policy",
+      }) +
       '<div id="route-message" aria-live="polite"></div>' +
       '<form id="policy-form"></form>';
     const form = document.getElementById("policy-form") as HTMLFormElement | null;

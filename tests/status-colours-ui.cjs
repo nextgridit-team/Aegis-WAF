@@ -420,7 +420,7 @@ const assert = require("node:assert/strict"),
     await checkContrast("dashboard", "light");
     await checkContrast("dashboard", "dark");
 
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
     for (const [id, exp] of Object.entries(expected)) {
       const badge = await rowBadge("#application-traffic", id);
@@ -429,6 +429,10 @@ const assert = require("node:assert/strict"),
       assert.equal(badge.color, dashboardBadges[id].color, `application and dashboard colour agree for ${exp.label}`);
       assert.equal(badge.background, dashboardBadges[id].background, `application and dashboard background agree for ${exp.label}`);
     }
+    await checkContrast("applications traffic", "light");
+    await checkContrast("applications traffic", "dark");
+
+    await go("applications/1/protection");
     const appMode = page.locator("#application-protection .status--mode").filter({ hasText: "Block" }).first();
     await appMode.waitFor();
     const appModeInfo = await modeInfo(appMode);
@@ -438,8 +442,12 @@ const assert = require("node:assert/strict"),
     assert.match(appModeInfo.cls, /status--neutral/);
     assert.equal(appModeInfo.icon, 1);
     assert.notEqual(appModeInfo.radius, dashboardBadges[201].radius, "mode chip is not the outcome pill");
-    await checkContrast("applications detail", "light");
-    await checkContrast("applications detail", "dark");
+    await checkContrast("applications protection", "light");
+    await checkContrast("applications protection", "dark");
+
+    await go("applications/1");
+    await checkContrast("applications connection", "light");
+    await checkContrast("applications connection", "dark");
 
     await go("policies");
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
@@ -563,10 +571,16 @@ const assert = require("node:assert/strict"),
     await page.getByRole("region", { name: "Recent requests", exact: true }).waitFor();
     await checkContrast("dashboard", "light");
     await checkContrast("dashboard", "dark");
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
-    await checkContrast("applications detail", "light");
-    await checkContrast("applications detail", "dark");
+    await checkContrast("applications traffic", "light");
+    await checkContrast("applications traffic", "dark");
+    await go("applications/1/protection");
+    await checkContrast("applications protection", "light");
+    await checkContrast("applications protection", "dark");
+    await go("applications/1");
+    await checkContrast("applications connection", "light");
+    await checkContrast("applications connection", "dark");
     await go("policies");
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
     await checkContrast("policies", "light");

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#734 bare percent sign beside = in text/plain: body format handling, not pack rules"
+}

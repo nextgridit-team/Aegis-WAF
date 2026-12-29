@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules"
+}

@@ -84,9 +84,6 @@ export const authority = (a: Account) =>
     : a.directory.includes("acme-v02.api.letsencrypt.org")
       ? "Let’s Encrypt · production"
       : new URL(a.directory).host;
-export const heading = (title: string, text: string, buttons = "") =>
-  `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
-
 export type TableOptions = {
   className?: string;
   // Extra attributes for the scrollable wrapper, such as data-context-help-ignore.
