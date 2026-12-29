@@ -42,7 +42,9 @@ where noted. Checked by the connection- and parser-level attacks in
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 
 Binary WebSocket messages, binary gRPC and unsupported content types are not
-body-inspected; client WebSocket text messages are inspected observe-only
+body-inspected; client WebSocket text messages are inspected in Observe or
+Block, and a Block message is held until its check completes (bounded to 5
+seconds or twice the message-size limit plus 4 KiB of frame bytes)
 ([protocol coverage](protocol-coverage.md)).
 
 ## Request and response inspection

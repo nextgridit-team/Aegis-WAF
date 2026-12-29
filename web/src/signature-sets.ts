@@ -4,6 +4,7 @@ import { ruleTabs } from "./rule-tabs";
 import { pageHeader } from "./page-header";
 import { emptyState } from "./empty-state";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
+import { modeLabel } from "./plain-labels";
 export type SignatureSet = {
   curation?: {
     source_set_id: string;
@@ -271,5 +272,5 @@ export function managedSignatureSummary(
     .slice(0, 8)
     .map((id) => `#${id}`)
     .join(", ");
-  return `<small class="cell-detail">OWASP CRS ${esc(result.version)} · ${esc(result.mode)}</small>${ids ? `<small class="cell-detail">${esc(ids)}${(result.matched_count || 0) > 8 ? " …" : ""}</small>` : ""}${result.inspection && result.inspection !== "complete" ? `<small class="cell-detail">Request inspection: ${esc(result.inspection)}</small>` : ""}${result.response_inspection ? `<small class="cell-detail">Response ${esc(result.response_mode || "inspection")}: ${esc(inspectionLabel(result.response_inspection))}</small>` : ""}`;
+  return `<small class="cell-detail">OWASP CRS ${esc(result.version)} · ${esc(modeLabel(result.mode))}</small>${ids ? `<small class="cell-detail">${esc(ids)}${(result.matched_count || 0) > 8 ? " …" : ""}</small>` : ""}${result.inspection && result.inspection !== "complete" ? `<small class="cell-detail">Request inspection: ${esc(inspectionLabel(result.inspection))}</small>` : ""}${result.response_inspection ? `<small class="cell-detail">Response ${esc(modeLabel(result.response_mode || "inspection"))}: ${esc(inspectionLabel(result.response_inspection))}</small>` : ""}`;
 }

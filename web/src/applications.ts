@@ -299,7 +299,7 @@ export function makeApplications(c: Context) {
               "Applications you connect appear here. Use Add application to prepare TLS, connect a domain and upstream, and verify traffic.",
           })
         : `<div class="application-list-region"><div class="application-toolbar"><label class="application-search">Find an application<input type="search" id="application-search" placeholder="Search names, domains or upstreams" value="${esc(query)}"></label><label>Show<select id="application-filter" aria-label="Filter applications"><option value="all">All applications</option><option value="attention">Needs attention</option><option value="paused">Routing paused</option></select></label><label>Protection<select id="protection-filter" aria-label="Filter by protection status"><option value="all">All protection states</option>${protectionStates.map((state) => `<option value="${state}">${protectionLabels[state]}</option>`).join("")}</select></label><span id="application-result-count" class="muted" role="status"></span><span id="application-clear-filter"></span></div><div id="application-list"></div></div>`) +
-      `<p class="page-note">${icon("shield")}Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.</p>`;
+      `<p class="page-note">${icon("shield")}<span>Each application connects a domain and upstream and shows its protection. <a href="/help.html#proxy-host" target="_blank" rel="noopener noreferrer">About applications</a></span></p>`;
     if (!state.sites.length) return;
     const search = view.querySelector<HTMLInputElement>("#application-search")!;
     const select = view.querySelector<HTMLSelectElement>(

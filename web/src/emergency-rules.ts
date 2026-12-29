@@ -1,6 +1,7 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 import { emptyState } from "./empty-state";
+import { emergencyStatusLabel, ruleActionLabel } from "./plain-labels";
 export type EmergencyRule = {
   id: number;
   site_id: number;
@@ -56,7 +57,7 @@ const remaining = (seconds: number) => {
 export function makeEmergencyRules(c: C) {
   const { api, esc } = c;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   async function renderSection() {
     const result = await loadSection("Emergency rules", () =>
       api<EmergencyRule[]>("/emergency-rules"),
@@ -89,10 +90,10 @@ export function makeEmergencyRules(c: C) {
           : "";
       return [
         `<strong>${esc(siteName(e.site_id))}</strong>`,
-        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id} · ${esc(e.rule_action)}</small>`,
+        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span class="emergency-rule-action" title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
         esc(e.created_by),
         esc(e.reason),
-        `<span class="badge ${statusClass}">${esc(e.status)}</span><small class="domain">${timing}</small>`,
+        `<span class="badge ${statusClass}" title="${esc(e.status)}">${esc(emergencyStatusLabel(e.status))}</span><small class="domain">${timing}</small>`,
         actions,
       ];
     });
@@ -120,7 +121,7 @@ export function makeEmergencyRules(c: C) {
       .filter((r) => r.site_id === siteId)
       .map(
         (r) =>
-          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(r.action)}</option>`,
+          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(ruleActionLabel(r.action))}</option>`,
       )
       .join("");
     return options || '<option value="">No rules for this application</option>';

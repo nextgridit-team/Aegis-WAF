@@ -54,7 +54,8 @@ UPSTREAM_BODY = "rehearsal upstream"
 def run(*args, check=True, stdin=None, env=None):
     result = subprocess.run(args, text=True, capture_output=True, input=stdin, env=env)
     if check and result.returncode:
-        raise RuntimeError(f"Command failed: {' '.join(args)}\n{result.stderr}")
+        output = "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
+        raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(args)}\n{output}".rstrip())
     return result
 
 
@@ -67,7 +68,7 @@ def eventually(fn, seconds=120):
         except (AssertionError, OSError, RuntimeError, urllib.error.URLError, http.client.HTTPException) as error:
             last = error
             time.sleep(0.5)
-    raise AssertionError("timed out waiting for readiness") from last
+    raise AssertionError(f"timed out waiting for readiness: {last}") from last
 
 
 class Rehearsal:
@@ -78,6 +79,7 @@ class Rehearsal:
         self.started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self.temp = Path(tempfile.mkdtemp(prefix="aegis-rehearsal-"))
         self.projects = []
+        self.active = ""
         self.csrf = ""
         self.jar = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
@@ -99,7 +101,43 @@ class Rehearsal:
         return project
 
     def compose(self, project, overlay, *args, check=True):
+        self.active = project
         return run("docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay), *args, check=check)
+
+    def ensure_image(self, reference):
+        """Fetch a missing image by its pinned reference before a step needs it."""
+        if run("docker", "image", "inspect", reference, check=False).returncode == 0:
+            return
+        print(f"pulling {reference}", flush=True)
+        run("docker", "pull", reference)
+
+    def container_logs(self, tail=30):
+        """Last log lines of every container in the step's Compose project."""
+        if not self.active:
+            return []
+        try:
+            names = run("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={self.active}",
+                        "--format", "{{.Names}}", check=False).stdout.split()
+        except (OSError, RuntimeError):
+            return []
+        lines = []
+        for name in names:
+            try:
+                result = run("docker", "logs", "--tail", str(tail), name, check=False)
+            except (OSError, RuntimeError):
+                continue
+            body = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
+            if body:
+                lines.append(f"--- {name}: last {tail} log lines ---")
+                lines.extend(body.splitlines()[-tail:])
+        return lines
+
+    def report_failure(self, error):
+        """Print the failing step's cause and the container log tails."""
+        cause = str(error).strip() or type(error).__name__
+        print(f"FAILED: {cause}", file=sys.stderr, flush=True)
+        for line in self.container_logs():
+            print(line, file=sys.stderr, flush=True)
 
     def container(self, project, overlay, service):
         return self.compose(project, overlay, "ps", "-a", "-q", service).stdout.strip()
@@ -192,6 +230,7 @@ class Rehearsal:
         # pinned by digest before it inspects the image at all.
         if "@sha256:" not in self.args.image:
             raise AssertionError(f"--image is not pinned by digest: {self.args.image}")
+        self.ensure_image(self.args.image)
         info = json.loads(run("docker", "image", "inspect", self.args.image).stdout)[0]
         digest = self.args.image.rsplit("@", 1)[1]
         labels = info["Config"].get("Labels") or {}
@@ -261,9 +300,13 @@ class Rehearsal:
             "-addext", "subjectAltName=DNS:rehearsal.example.com", "-addext", "basicConstraints=critical,CA:FALSE")
         cert_id = self.api(mgmt, "/api/certificates", "POST", {"name": "Rehearsal fixture",
             "chain_pem": cert.read_text(), "private_key_pem": key.read_text()})["id"]
+        # Create the fixture application without an assigned policy (0). A new
+        # application otherwise gets the built-in Observe baseline, and an
+        # assigned policy replaces standalone rule activation.
         site_id = self.api(mgmt, "/api/sites", "POST", {"name": "Rehearsal fixture",
             "hostnames": ["rehearsal.example.com"], "upstream": "http://upstream:8000",
-            "certificate_id": cert_id, "redirect_https": False, "preserve_host": True, "enabled": True})["id"]
+            "certificate_id": cert_id, "redirect_https": False, "preserve_host": True, "enabled": True,
+            "initial_policy_id": 0})["id"]
         def proxied():
             response = self.public(web, "rehearsal.example.com")
             assert response == (200, UPSTREAM_BODY.encode()), f"HTTP {response[0]}"
@@ -398,6 +441,7 @@ class Rehearsal:
 
     def upgrade(self):
         project = self.project("upgrade")
+        self.ensure_image(self.args.previous)
         secrets_dir = self.secrets_dir("install")  # same fixture secrets; fresh volumes
         overlay = self.overlay_for(self.args.previous, secrets_dir)
         self.compose(project, overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db", "upstream", "app")
@@ -610,6 +654,11 @@ def first_line(text):
     return text.splitlines()[0][:300] if text else ""
 
 
+def failure_summary(error):
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    return " - ".join(lines[:2])[:300] if lines else type(error).__name__
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", default=CANDIDATE)
@@ -634,7 +683,8 @@ def main():
         if not args.skip_upgrade:
             rehearsal.upgrade()
     except (AssertionError, RuntimeError, OSError) as error:
-        rehearsal.check("rehearsal completed", False, first_line(str(error)))
+        rehearsal.report_failure(error)
+        rehearsal.check("rehearsal completed", False, failure_summary(error))
         report = rehearsal.finish()
         print(f"FAILED after {len(rehearsal.checks)} checks", flush=True)
         return 1

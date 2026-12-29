@@ -191,7 +191,11 @@ export function statusIcon(name: string): string {
   return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
 }
 
-export function statusBadge(key: StatusKey, extraClass = ""): string {
+export function statusBadge(
+  key: StatusKey,
+  extraClass = "",
+  title = "",
+): string {
   const def = statusTable[key];
   const classes = [
     "badge",
@@ -208,7 +212,8 @@ export function statusBadge(key: StatusKey, extraClass = ""): string {
       : def.kind === "mode"
         ? ` data-mode="${key.slice(5)}"`
         : ` data-status="${key}"`;
-  return `<span class="${classes}"${attr}>${statusIcon(def.icon)}<span>${esc(def.label)}</span></span>`;
+  const titleAttr = title ? ` title="${esc(title)}"` : "";
+  return `<span class="${classes}"${attr}${titleAttr}>${statusIcon(def.icon)}<span>${esc(def.label)}</span></span>`;
 }
 
 export type OutcomeEvent = {
@@ -251,12 +256,14 @@ export function outcomeBadge(event: OutcomeEvent): string {
   return statusBadge(requestOutcome(event));
 }
 
-export function modeBadge(value?: string): string {
+export function modeBadge(value?: string, title = ""): string {
   return statusBadge(
     value === "block"
       ? "mode-block"
       : value === "observe"
         ? "mode-observe"
         : "mode-off",
+    "",
+    title,
   );
 }

@@ -114,11 +114,16 @@ then forwards it through the shared reverse proxy:
   segments — the whole query when every segment is affected — with the
   surviving parameters re-encoded and reordered; refusing them keeps the
   inspected and forwarded query consistent.
+  A query made only of OData options whose values the strict option grammar
+  accepts is the exception: the semicolons that separate nested `$expand`
+  options belong to the option syntax, so such a query is forwarded verbatim
+  instead of refused.
 - **Field views.** Go's `url.ParseQuery` rejects a whole query string or
   urlencoded form that holds a raw `;` separator or a percent sign not followed
   by two hex digits, while a WHATWG/Node parser keeps the offending text as a
   literal value. A query Go cannot parse is refused before forwarding as
-  described above. For an `application/x-www-form-urlencoded` body, managed
+  described above, except for the OData option query described there. For an
+  `application/x-www-form-urlencoded` body, managed
   signature inspection refuses that shape with `400 Bad Request` before
   forwarding in Block mode: the inspected prefix is checked under the policy's
   body limit, where a percent escape the limit cuts in half at the end of the
