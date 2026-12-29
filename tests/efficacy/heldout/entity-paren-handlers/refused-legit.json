@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-on-word-spaced",
+      "reason": "`online = true` in prose matches the event-handler assignment rule 941120 (#421)."
+    },
+    {
+      "id": "ben-handler-custom-fn",
+      "reason": "Encoded button handler calling toggle(menu) keeps the event-handler rules 941100, 941120 and 941160 on the joined element text (#421)."
+    }
+  ]
+}

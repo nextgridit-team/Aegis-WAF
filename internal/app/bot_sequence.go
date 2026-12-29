@@ -4,9 +4,10 @@ import "time"
 
 // Endpoint sequences (bot intelligence stage 2, issue #366). Per application
 // the store learns which endpoint class follows which from allowed, unflagged
-// traffic (the field learning poisoning bar), bounded to 256 classes and
-// 2,048 transitions per application, and expires the learned model after 24
-// hours without traffic. Three signals score a session against it:
+// traffic that produced no stage 2 signal (the field learning poisoning bar),
+// bounded to 256 classes and 2,048 transitions per application, and expires
+// the learned model after 24 hours without traffic. Three signals score a
+// session against it:
 //
 //   - bot_improbable_transition: the request moves from an established
 //     endpoint (at least 20 learned transitions out of it) to a known

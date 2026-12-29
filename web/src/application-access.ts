@@ -5,9 +5,9 @@ import {
   dateTime,
   esc,
   field,
-  heading,
   table,
 } from "./ui";
+import { pageHeader } from "./page-header";
 import { drawSection, loadArray, sectionFailure } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 
@@ -218,7 +218,7 @@ export function makeApplicationAccess(c: Context) {
           "Active sessions",
           sessions,
           () =>
-            `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2>${action("refresh", "Refresh")}</div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
+            `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2></div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
               sessions.length
                 ? table(
                     [
@@ -242,11 +242,13 @@ export function makeApplicationAccess(c: Context) {
         )
       : sectionFailure(sessionsResult.kind, "Active sessions");
     view.innerHTML =
-      heading(
-        "Application access",
-        "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
-        action("new", "Add identity provider", "", "primary"),
-      ) +
+      pageHeader({
+        title: "Application access",
+        description:
+          "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
+        primary: action("new", "Add identity provider", "", "primary"),
+        refresh: true,
+      }) +
       presetsFailure +
       providersPanel +
       assignmentsPanel +
@@ -282,10 +284,6 @@ export function makeApplicationAccess(c: Context) {
     if (kind === "application") {
       const s = applications.find((s) => s.site_id === Number(id));
       if (s) accessForm(s);
-      return;
-    }
-    if (kind === "refresh") {
-      await reload();
       return;
     }
     if (kind === "delete") {

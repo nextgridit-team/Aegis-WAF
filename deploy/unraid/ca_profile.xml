@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>NextGridIT makes self-hosted security tools that you run yourself and that an AI agent can help you look after. Everything is open source. We use our own tools at home first.</Profile>
+  <Icon>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/aegis-waf.png</Icon>
+  <WebPage>https://www.nextgridit.com/</WebPage>
+</CommunityApplications>

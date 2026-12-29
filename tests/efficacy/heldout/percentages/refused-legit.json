@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-vat",
+      "reason": "`VAT 19% (Germany)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-conversion",
+      "reason": "`Conversion 3.5% (mobile)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-usage",
+      "reason": "`Usage 80% (of the plan limit)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-interest",
+      "reason": "`Interest 1.5% (variable)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-load",
+      "reason": "`Load 68% (average)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-french",
+      "reason": "`Réduction 20% (membres)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-growth",
+      "reason": "`Growth 2.4% (today)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-churn",
+      "reason": "`Churn 2% (monthly)` is read as SQL syntax by 942100 (#483)."
+    },
+    {
+      "id": "ben-tax",
+      "reason": "`Tax 19% (included)` is read as SQL syntax by 942100 (#483)."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
-import { badge, esc, heading, dateTime } from "./ui";
+import { badge, esc, icon, dateTime } from "./ui";
+import { pageHeader } from "./page-header";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
@@ -95,14 +96,16 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =
-      heading(
-        "Agent access",
-        "Connect your own AI agent through MCP. Your agent chooses its model and workflow; Aegis enforces access and validates changes.",
-      ) +
+      pageHeader({
+        title: "Agent access",
+        description:
+          "Connect your own AI agent through MCP. Your agent chooses its model and workflow; Aegis enforces access and validates changes.",
+        primary: `<button class="primary" id="agent-new-key">${icon("plus")}Create API key</button>`,
+      }) +
       settingsMarkup +
       keysMarkup +
       `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with the endpoint above and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;

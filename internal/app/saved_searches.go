@@ -136,6 +136,8 @@ func savedSearchAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/saved-searches/{id}", a.wrap(true, a.deleteSavedSearch))
 }
 
+func init() { registerRoutes(savedSearchAPI) }
+
 func (a *App) listSavedSearches(w http.ResponseWriter, r *http.Request, i identity) error {
 	var data []byte
 	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,name,filters,created_at,updated_at FROM saved_searches WHERE owner=$1 ORDER BY name,id) x", savedSearchOwner(i)).Scan(&data); e != nil {

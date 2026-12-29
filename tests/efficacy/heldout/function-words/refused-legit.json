@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-insert",
+      "reason": "`insert (or paste)` in a reply is read as an SQL function call by 942151 (#452)."
+    },
+    {
+      "id": "ben-two",
+      "reason": "`database (PostgreSQL)` and `schema (version two)` in prose are read as SQL function calls by 942140, 942151 and 942190 (#452)."
+    },
+    {
+      "id": "ben-lines",
+      "reason": "`database (new server)` and `user (missing rights)` in list prose are read as SQL function calls by 942140, 942151 and 942190 (#452)."
+    }
+  ]
+}

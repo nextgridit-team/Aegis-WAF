@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>aegis-waf</Name>
+  <Repository>ghcr.io/nextgridit-team/aegis-waf:stable</Repository>
+  <Registry>https://github.com/nextgridit-team/Aegis-WAF/pkgs/container/aegis-waf</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nextgridit-team/Aegis-WAF/issues</Support>
+  <Project>https://github.com/nextgridit-team/Aegis-WAF</Project>
+  <ReadMe>https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/unraid.md</ReadMe>
+  <Overview>Aegis stands in front of your web apps and checks every request before it reaches them. It blocks attacks, limits floods, handles HTTPS certificates and shows you what it stopped and why. Start in watch mode, see what it would block, then turn blocking on for each app. You can run it yourself or let your own AI agent help tune it. Needs a PostgreSQL 18 container. Follow the short guide before you install.</Overview>
+  <Category>Security: Network:Proxy Network:Web</Category>
+  <License>AGPL-3.0</License>
+  <Beta>true</Beta>
+  <Requires>//postgresql18\\ or another PostgreSQL 18 container must be running first, on the same custom Docker network. The guide shows each step.</Requires>
+  <ExtraSearchTerms>waf firewall reverse proxy security modsecurity owasp crs bot ssl</ExtraSearchTerms>
+  <Icon>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/aegis-waf.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/dashboard.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/applications.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/live.png</Screenshot>
+  <WebUI>https://[IP]:[PORT:9090]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/templates/aegis-waf.xml</TemplateURL>
+  <ExtraParams>--user=99:100 --read-only --tmpfs=/tmp:rw,noexec,nosuid,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges:true --restart=unless-stopped --stop-timeout=25 --log-driver=json-file --log-opt max-size=100m --log-opt max-file=5</ExtraParams>
+  <Config Name="Dashboard port" Target="9090" Default="9090" Mode="tcp" Description="Port for the Aegis dashboard. The WebUI button opens it. Keep it inside your home network: do not forward it on your router." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="HTTPS port" Target="8443" Default="18443" Mode="tcp" Description="Visitors to your apps arrive here. Forward port 443 on your router to this port." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="HTTP port" Target="8080" Default="1880" Mode="tcp" Description="Forward port 80 on your router to this port. Aegis sends these visitors on to HTTPS." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/aegis-waf" Mode="rw" Description="Holds your encryption key and first setup code. Back it up together with the database: without the key, saved certificates and passwords cannot be read." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Database host" Target="DATABASE_HOST" Default="aegis-db" Mode="" Description="Name of your PostgreSQL container on the same custom Docker network." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Database password" Target="DATABASE_PASSWORD" Default="" Mode="" Description="The password you chose for the PostgreSQL container. Any characters work." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Database name" Target="DATABASE_NAME" Default="aegis_waf" Mode="" Description="Name of the database." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Database user" Target="DATABASE_USER" Default="aegis_waf" Mode="" Description="User of the database." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Database port" Target="DATABASE_PORT" Default="5432" Mode="" Description="Port inside the PostgreSQL container." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+  <Config Name="Dashboard HTTPS" Target="MANAGEMENT_TLS" Default="auto" Mode="" Description="Leave this on auto. Aegis makes its own certificate until you add a real one. Without HTTPS you cannot stay signed in." Type="Variable" Display="advanced" Required="true" Mask="false"/>
+</Container>

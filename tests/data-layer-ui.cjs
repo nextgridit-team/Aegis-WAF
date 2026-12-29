@@ -417,7 +417,7 @@ const sharedReads = [
       await page.locator("#dashboard-data .metric-card").first().waitFor();
       assert.equal(scoped(), 1, "the scoped dashboard loads once");
       assert.equal(count("GET /api/endpoint-costs?site_id=2&hours=1"), 1);
-      await navigate(page, "#applications/2");
+      await navigate(page, "#applications/2/traffic");
       await page
         .getByRole("heading", { name: "Portal", exact: true })
         .waitFor();

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-plist-public-doctype",
+      "reason": "Property-list DOCTYPE with a public identifier is read by the markup rules 920420 and 941100, and the PUT request by the default method rule 911100."
+    },
+    {
+      "id": "ben-rss-cdata-mentions-entity",
+      "reason": "CDATA article text mentioning `<!ENTITY ... SYSTEM ...>` is read as an entity declaration by 941100 and 941130 (#164)."
+    }
+  ]
+}

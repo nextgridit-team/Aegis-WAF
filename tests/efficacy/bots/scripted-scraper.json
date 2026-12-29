@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "scripted-scraper",
-  "description": "A scripted scraper claiming a browser user agent fetches ten pages at a fixed 120 ms interval and never fetches a static asset: the session behaviour signals score the missing asset requests and the machine-paced cadence.",
+  "description": "A scripted scraper claiming a browser user agent fetches ten pages at a fixed 120 ms interval and never fetches a static asset: the session behaviour signals score the missing asset requests and the machine-paced cadence. The warm-up request loads the site's stylesheet from the harness host, so the application is known to serve static assets before the scraper's session starts.",
   "host": "example.com",
   "client": "helper",
   "policy": {
@@ -11,6 +11,9 @@
     "client_risk": {"mode": "observe"}
   },
   "fp_check": "legit-corpus",
+  "warmup": [
+    {"method": "GET", "path": "/static/site.css"}
+  ],
   "requests": [
     {"method": "GET", "path": "/", "delay_ms": 120},
     {"method": "GET", "path": "/pricing", "delay_ms": 120},
