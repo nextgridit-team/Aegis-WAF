@@ -50,6 +50,11 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 		if err := inspectManagedResponse(response); err != nil {
 			return err
 		}
+		if response.StatusCode == http.StatusSwitchingProtocols {
+			if session := contextValue[*websocketSession](response.Request.Context(), websocketSessionKey{}); session != nil {
+				session.configureCompression(response.Header.Get("Sec-WebSocket-Extensions"))
+			}
+		}
 		settings.applyResponseSecurity(response.Header, forwardingIdentity(response.Request).Proto == "https")
 		return nil
 	}, Transport: &http.Transport{Proxy: forwardingProxySetting(), DialContext: forwardingGuardedDialContext(), ForceAttemptHTTP2: true, MaxIdleConns: 200, MaxIdleConnsPerHost: 20, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, e error) {
@@ -245,6 +250,8 @@ type requestFlow struct {
 	managedResult  managedSignatureResult
 	managedBlocked bool
 	managedStatus  int
+	managedRuntime *managedSignatureRuntime
+	managedOptions managedSignatureOptions
 	methodBlocked  bool
 	methodStatus   int
 	queryBlocked   bool

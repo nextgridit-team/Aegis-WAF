@@ -394,6 +394,7 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) (func(), bool) {
 // Public defers.
 func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) func() {
 	cleanup := managedInspectionCleanup{}
+	f.managedRuntime, f.managedOptions = managed, options
 	if options.ResponseMode != "off" {
 		ctx, cancel := context.WithCancel(r.Context())
 		cleanup.cancel = cancel
