@@ -407,7 +407,7 @@ const { execFileSync } = require("node:child_process");
       const fingerprints=await Promise.all(rotationPorts.map(port=>tlsFingerprint(port,'app.example.test',root)));
       await nav('Certificates').click();
       const managedRow=page.locator('#certificate-list tbody tr').filter({hasText:'Application TLS'});
-      await managedRow.getByRole('button',{name:'Details',exact:true}).click();
+      await rowAction(managedRow,'Details');
       await dialog().getByRole('button',{name:'Renew now',exact:true}).click();
       await message('Renewal queued.').waitFor();
       for(let index=0;index<rotationPorts.length;index++){
