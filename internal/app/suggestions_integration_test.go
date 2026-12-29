@@ -404,6 +404,55 @@ func TestSuggestionStackedPoliciesIntegration(t *testing.T) {
 	}
 }
 
+// One application's suggestion evidence is kept per application: when another
+// application owns the busiest rows of the window, a spray-shaped application
+// still gets its flood-family suggestion and a list-shaped application still
+// gets its address list.
+func TestSuggestionEvidencePerApplicationIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	siteC := mustID(t, f.api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Listed", "hostnames": []string{"listed.test"}, "upstream": "http://127.0.0.1:9", "enabled": true, "redirect_https": false}, 200))
+	// Another application fills the window with more at-threshold addresses
+	// than one evaluation keeps, each busier than the ones below.
+	for n := 1; n <= suggestionPeerRowsPerSite+10; n++ {
+		suggestionBlockRows(t, f.a, f.siteB, fmt.Sprintf("198.51.100.%d", n), 25)
+	}
+	// A spray shape: eight eligible addresses at the listing threshold, enough
+	// blocked requests to be a spray over them, under the distinct-address bar.
+	for n := 1; n <= 8; n++ {
+		suggestionBlockRows(t, f.a, f.siteA, fmt.Sprintf("203.0.113.%d", n), 20)
+	}
+	// A list shape: three eligible addresses that keep being refused.
+	for n := 1; n <= 3; n++ {
+		suggestionBlockRows(t, f.a, siteC, fmt.Sprintf("192.0.2.%d", n+9), 20)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	spray := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(spray) != 1 || spray[0].Type != suggestionTypeTightenLimit {
+		t.Fatalf("spray-shaped application did not get its flood-family suggestion: %+v", spray)
+	}
+	list := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", siteC))
+	if len(list) != 1 || list[0].Type != suggestionTypeBlockAtFirewall {
+		t.Fatalf("list-shaped application did not get its address suggestion: %+v", list)
+	}
+	addresses := suggestionAddressesOf(t, list[0])
+	if len(addresses) != 3 {
+		t.Fatalf("listed addresses = %v, want the three refused ones", addresses)
+	}
+	seen := map[string]bool{}
+	for _, raw := range addresses {
+		seen[raw] = true
+	}
+	for _, want := range []string{"192.0.2.10", "192.0.2.11", "192.0.2.12"} {
+		if !seen[want] {
+			t.Fatalf("address %s missing from %v", want, addresses)
+		}
+	}
+}
+
 // A site whose protection settings trust Cloudflare with the Cloudflare client
 // header records a direct request with the cloudflare_bypass signal and gets
 // the bypass suggestion from it; a request through Cloudflare does not.

@@ -17,9 +17,10 @@ import (
 // addresses as well as volume.
 const (
 	suggestionWindowMinutes   = 15
-	suggestionPeerBlocked     = 20 // blocked requests from one address that list it
-	suggestionListedPeers     = 5  // addresses one suggestion lists at most
-	suggestionSprayPeers      = 20 // distinct blocked addresses that mean a spray
+	suggestionPeerBlocked     = 20  // blocked requests from one address that list it
+	suggestionPeerRowsPerSite = 200 // busiest at-threshold rows one application's evidence keeps
+	suggestionListedPeers     = 5   // addresses one suggestion lists at most
+	suggestionSprayPeers      = 20  // distinct blocked addresses that mean a spray
 	suggestionSprayBlocked    = 100
 	suggestionSprayHeavyPeers = 6 // listed addresses that mean a spray
 	suggestionFloodCapacity   = 5 // flood_capacity_exceeded rows that mean a spray
