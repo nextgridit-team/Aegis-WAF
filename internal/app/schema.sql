@@ -997,3 +997,38 @@ CREATE TABLE IF NOT EXISTS cloudflare_applications(
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;
+
+-- Version 69: suggestions that say when an attack is better stopped outside
+-- Aegis (#920). One row per (type, application, cause): the background
+-- evaluator refreshes a row while its cause is present, closes it when the
+-- cause disappears and never reopens a cause an operator dismissed. first_seen
+-- and last_seen bound the evidence window, opened_at is when the suggestion
+-- last opened (set on insert and on reopen; the alert trigger counts it),
+-- state_at/state_by/state_reason record who decided and why, details holds the copy-ready fields and
+-- evidence the supporting numbers and untrusted request examples. Numbered 69
+-- because the Cloudflare edge connection migration (#907) claimed 68 on the default branch.
+CREATE TABLE IF NOT EXISTS suggestions(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  type text NOT NULL,
+  severity text NOT NULL CHECK(severity IN ('info','warning','critical')),
+  state text NOT NULL DEFAULT 'open' CHECK(state IN ('open','done','dismissed')),
+  cause text NOT NULL,
+  title text NOT NULL,
+  summary text NOT NULL,
+  action text NOT NULL,
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  evidence jsonb NOT NULL DEFAULT '{}'::jsonb,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  state_at timestamptz,
+  state_by text NOT NULL DEFAULT '',
+  state_reason text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
+CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
+INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;

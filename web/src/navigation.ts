@@ -16,7 +16,8 @@ export interface NavGroup {
 // The task groups from the "Information architecture" table in
 // docs/dashboard-redesign.md. Every existing address stays a page inside a
 // group; Proposals sits with Access because it is part of reviewing what an
-// agent may change.
+// agent may change, and Suggestions sits with Alerts because both ask for
+// operator attention.
 export const navGroups: NavGroup[] = [
   {
     id: "overview",
@@ -75,7 +76,10 @@ export const navGroups: NavGroup[] = [
     id: "alerts",
     label: "Alerts",
     icon: "bell",
-    pages: [{ id: "alerts", label: "Alerts", icon: "bell" }],
+    pages: [
+      { id: "alerts", label: "Alerts", icon: "bell" },
+      { id: "suggestions", label: "Suggestions", icon: "globe" },
+    ],
   },
   {
     id: "system",

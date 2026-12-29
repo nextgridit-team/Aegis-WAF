@@ -24,17 +24,14 @@ const auditWindows = [24, 72, 168, 720, 2160, 8760];
 export function logStatusMarkup(s: LogSettings) {
   const at = (v: string | null) =>
     v ? new Date(v).toLocaleString() : "Waiting for first pass";
-  return `<dl class="request-summary">${[
+  const entries: [string, string][] = [
+    ["Storage", `${(s.log_storage_bytes / 1048576).toFixed(1)} MiB`],
     [
-      "Database log tables",
-      `${(s.log_storage_bytes / 1048576).toFixed(1)} MiB`,
-    ],
-    [
-      "Log retention windows",
+      "Retention windows",
       `${s.retention_hours} hours traffic · ${s.audit_retention_hours} hours audits`,
     ],
-    ["Last stdout export check", at(s.last_export_at)],
     ["Last cleanup", at(s.last_cleanup_at)],
+    ["Last export check", at(s.last_export_at)],
     [
       "Unexported backlog",
       s.unexported_access_logs || s.unexported_audit_events
@@ -48,21 +45,31 @@ export function logStatusMarkup(s: LogSettings) {
         : "No stored backlog",
     ],
     [
-      "Records cleaned up",
+      "Cleaned up",
       `${s.access_deleted} traffic · ${s.audit_deleted} audit · ${s.evidence_deleted} samples`,
     ],
-    ["This replica: stdout drops / failures", String(s.dropped_stdout_logs)],
-    ["This replica: records not persisted", String(s.dropped_database_logs)],
-  ]
+    [
+      "Drop counters (this replica)",
+      `${s.dropped_stdout_logs} stdout · ${s.dropped_database_logs} not persisted`,
+    ],
+  ];
+  return `<dl class="status-grid">${entries
     .map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`)
     .join(
       "",
-    )}</dl>${s.export_error ? `<p role="alert" class="error-text">${esc(s.export_error)}</p>` : ""}${s.cleanup_error ? `<p role="alert" class="error-text">${esc(s.cleanup_error)}</p>` : ""}<p class="muted">Drop counters are since this replica started; cleanup totals are shared across replicas. Database table size includes reusable PostgreSQL space; cleanup does not necessarily shrink files on disk. The unexported backlog grows only while the stdout sink is failing; those rows are never deleted before a successful export.</p>`;
+    )}</dl>${s.export_error ? `<p role="alert" class="error-text">${esc(s.export_error)}</p>` : ""}${s.cleanup_error ? `<p role="alert" class="error-text">${esc(s.cleanup_error)}</p>` : ""}<p class="muted">Cleanup totals are shared across replicas; drop counters are since this replica started.</p>`;
 }
 export function logSettingsMarkup(s: LogSettings) {
   const trafficCustom = !windows.includes(s.retention_hours);
   const auditCustom = !auditWindows.includes(s.audit_retention_hours);
-  return `<section class="dashboard-panel"><h2>Logs &amp; retention</h2><p>Every completed public request and committed administrative audit is sent to container stdout as structured JSON. Use your logging driver or SIEM for longer history.</p><form id="log-settings-form"><div class="form-grid"><div class="field-pair"><label class="field">Traffic log retention<select name="retention_preset" aria-label="Traffic log retention">${windows.map((h) => `<option value="${h}" ${s.retention_hours === h ? "selected" : ""}>${h < 24 ? `${h} hours` : h === 24 ? "1 day" : `${h / 24} days`}${h === 24 ? " · default" : ""}</option>`).join("")}<option value="custom" ${!windows.includes(s.retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${trafficCustom ? "" : " hidden"}>Retention hours<input name="retention_hours" type="number" min="1" max="8760" step="1" required value="${s.retention_hours}"${trafficCustom ? "" : " disabled"}></label></div><div class="field-pair"><label class="field">Administrative audit retention<select name="audit_retention_preset" aria-label="Administrative audit retention">${auditWindows.map((h) => `<option value="${h}" ${s.audit_retention_hours === h ? "selected" : ""}>${h < 24 ? `${h} hours` : h === 24 ? "1 day" : `${h / 24} days`}${h === 720 ? " · default" : ""}</option>`).join("")}<option value="custom" ${!auditWindows.includes(s.audit_retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${auditCustom ? "" : " hidden"}>Audit retention hours<input name="audit_retention_hours" type="number" min="1" max="8760" step="1" required value="${s.audit_retention_hours}"${auditCustom ? "" : " disabled"}></label></div></div><div class="form-actions"><button type="submit" class="primary" data-label="Save log retention">Save log retention</button></div></form><p class="muted">New installations keep traffic logs and captured samples for 24 hours by default; existing installations keep their saved value. Traffic retention applies across all applications and replicas to traffic logs and captured samples. Administrative audits keep a separate forensic window that must be at least the traffic window, so audits survive past routine traffic deletion. The traffic window is a ceiling for captured samples: a site's longer capture expiry never extends sample life beyond it. Alerts and configuration revision history have separate lifecycles.</p><p>Saving a shorter window makes older records eligible for automatic deletion. Stored traffic and audit records are exported first; a failing stdout sink holds them indefinitely and grows the unexported backlog shown below. A successful stdout write does not confirm receipt by your SIEM.</p><h3>Logging status</h3><div id="log-retention-status" class="stack" aria-live="polite">${logStatusMarkup(s)}</div><button type="button" class="secondary compact" id="refresh-log-status">Refresh logging status</button><p class="muted">Logging uses bounded background queues to keep forwarding responsive. Saturation or a process crash can lose queued records. Docker rotation and external collector retention are configured separately from this database window.</p></section>`;
+  const windowOptions = (list: number[], current: number, preset: number) =>
+    list
+      .map(
+        (h) =>
+          `<option value="${h}" ${current === h ? "selected" : ""}>${h < 24 ? `${h} hours` : h === 24 ? "1 day" : `${h / 24} days`}${h === preset ? " · default" : ""}</option>`,
+      )
+      .join("");
+  return `<section class="dashboard-panel logs-panel"><div class="section-heading"><h2>Logs &amp; retention</h2><span class="muted">Retention and export status</span></div><form id="log-settings-form"><div class="form-grid log-retention-fields"><div class="field-pair"><label class="field">Traffic log retention<select name="retention_preset" aria-label="Traffic log retention">${windowOptions(windows, s.retention_hours, 24)}<option value="custom" ${!windows.includes(s.retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${trafficCustom ? "" : " hidden"}>Retention hours<input name="retention_hours" type="number" min="1" max="8760" step="1" required value="${s.retention_hours}"${trafficCustom ? "" : " disabled"}></label></div><div class="field-pair"><label class="field">Administrative audit retention<select name="audit_retention_preset" aria-label="Administrative audit retention">${windowOptions(auditWindows, s.audit_retention_hours, 720)}<option value="custom" ${!auditWindows.includes(s.audit_retention_hours) ? "selected" : ""}>Custom</option></select></label><label class="field"${auditCustom ? "" : " hidden"}>Audit retention hours<input name="audit_retention_hours" type="number" min="1" max="8760" step="1" required value="${s.audit_retention_hours}"${auditCustom ? "" : " disabled"}></label></div></div><p class="muted">Requests and audits export to stdout as JSON before cleanup removes older rows. A shorter window deletes older records after export; a failing stdout sink holds them.</p><div class="form-actions"><button type="submit" class="primary" data-label="Save log retention">Save log retention</button></div></form><div class="log-status-head"><h3>Logging status</h3><button type="button" class="secondary compact" id="refresh-log-status">Refresh logging status</button></div><div id="log-retention-status" class="stack" aria-live="polite">${logStatusMarkup(s)}</div></section>`;
 }
 export function bindLogSettings(
   view: HTMLElement,

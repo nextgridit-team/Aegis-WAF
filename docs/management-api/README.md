@@ -50,3 +50,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `29-protection-settings.md` | Application protection settings |
 | `30-refusals.md` | Refusal response shape, stable codes, field/limit detail and multi-problem reports |
 | `31-cloudflare-edge.md` | Cloudflare edge connection: token test, encrypted storage, application selection and proxied status |
+| `31-suggestions.md` | Attack-stopping suggestions: list, dismiss and done decisions, prepared limit changes and content by type |
