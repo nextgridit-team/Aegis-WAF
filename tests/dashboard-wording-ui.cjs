@@ -186,6 +186,15 @@ const alertDeliveries = [
 const defaultAlertRule = {
   name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [],
 };
+const trafficSettings = [
+  {
+    site_id: 1,
+    settings: {
+      enabled: true, capture_path: true, query_keys: ["q"], header_keys: [], json_body_keys: [],
+      sample_every: 1, max_per_minute: 60, retention_hours: 24,
+    },
+  },
+];
 
 const fixtures = {
   "/api/setup": { setup_required: false },
@@ -225,7 +234,7 @@ const fixtures = {
   "/api/rule-feeds": [],
   "/api/signature-sets": [],
   "/api/signature-sets/catalogue": [],
-  "/api/traffic-settings": [],
+  "/api/traffic-settings": trafficSettings,
   "/api/traffic-events": [],
   "/api/agent-access": { enabled: false },
   "/api/agent-keys": agentKeys,
@@ -421,6 +430,11 @@ const fixtures = {
       const text = await page.locator("#view").innerText();
       assert.match(text, /Choose which fields an application may capture\./, "traffic capture text says application");
       assert.doesNotMatch(text, /fields a site may capture/, "traffic capture text does not say site");
+      const capture = page.getByRole("region", { name: "Traffic capture settings", exact: true });
+      await capture.locator("tbody tr").first().waitFor();
+      const captureBadge = capture.locator("tbody tr").first().locator(".badge").first();
+      assert.equal((await captureBadge.innerText()).trim(), "Enabled", "enabled traffic capture is labelled in plain words");
+      assert.equal(await captureBadge.getAttribute("class"), "badge success", "enabled traffic capture keeps its success tone");
     }
     await goto("system", "System");
     {

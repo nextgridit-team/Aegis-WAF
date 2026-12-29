@@ -99,8 +99,8 @@ const checkbox = (name: string, label: string, checked = false) =>
   `<label class="check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}><span>${label}</span></label>`;
 const actions = (label: string) =>
   `<div class="form-actions">${btn("cancel", "Cancel", "secondary")}<button class="primary" type="submit" data-label="${label}">${label}</button></div>`;
-const badge = (value: string) =>
-  `<span class="badge ${value === "enabled" ? "success" : "neutral"}">${esc(value)}</span>`;
+const badge = (value: string, tone = "neutral") =>
+  `<span class="badge ${tone}">${esc(value)}</span>`;
 // A rule's active mode is a policy mode, never a request outcome: Observe and
 // Block use the shared neutral mode chip. Other statuses and action spellings
 // stay plain badges with their plain word; the raw API value is the title.
@@ -227,7 +227,10 @@ export function makePolicyUI(c: Context) {
                       defaults();
                     return [
                       `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                      badge(s.enabled ? "Enabled" : "Disabled"),
+                      badge(
+                        s.enabled ? "Enabled" : "Disabled",
+                        s.enabled ? "success" : "neutral",
+                      ),
                       `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
                       btn(
                         "capture-settings",
