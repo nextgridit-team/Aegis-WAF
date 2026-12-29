@@ -537,7 +537,7 @@ const fixture = (p) => {
     );
 
     // Application request list: method and path, rows open by click.
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
     const appRow = page
       .locator('#application-traffic tr[data-action="request-details"]')
