@@ -66,6 +66,11 @@ func (f *requestFlow) rejectEnforced() bool {
 		f.rt.site.rejectRequest(f.rec, f.r, f.methodStatus, "method_not_allowed")
 		return true
 	}
+	if f.contractBlocked {
+		f.rec.Header().Set("Cache-Control", "no-store")
+		f.rt.site.rejectRequest(f.rec, f.r, http.StatusForbidden, "api_contract_violation")
+		return true
+	}
 	return false
 }
 

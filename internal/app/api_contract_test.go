@@ -254,9 +254,11 @@ func TestAPIContractAgentCatalog(t *testing.T) {
 		found[op.Pattern] = agentScopeFor(op.Pattern)
 	}
 	want := map[string]string{
-		"GET /api/sites/{id}/api-contract":           "read",
-		"GET /api/sites/{id}/api-contract/endpoints": "read",
-		"POST /api/sites/{id}/api-contract":          "configuration",
+		"GET /api/sites/{id}/api-contract":             "read",
+		"GET /api/sites/{id}/api-contract/endpoints":   "read",
+		"GET /api/sites/{id}/api-contract/enforcement": "read",
+		"POST /api/sites/{id}/api-contract":            "configuration",
+		"PUT /api/sites/{id}/api-contract/enforcement": "configuration",
 	}
 	for pattern, scope := range want {
 		if found[pattern] != scope {
