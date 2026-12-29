@@ -1,0 +1,10 @@
+---
+category: Security
+title: Carried JSON documents written behind a byte order mark are inspected
+---
+
+- **Marked documents are inspected.** A request value that is a complete JSON document written behind a leading byte order mark — a query value, a form value, a JSON string value, a multipart field part's content, a header value, a cookie value or a path segment — is read with the mark skipped, the way a text reader reads the value, and its object keys and text values join the main signature pass as arguments (`json_doc.<n>`) like any other carried document, including one nested inside a string member. The strict parse still decides: a value it refuses keeps the raw scoring it already had, and nothing is confirmed and no weight is waived.
+- **Ordinary documents keep passing.** A marked document of ordinary identifier keys adds no argument at all, and a member that is a sentence or a span of ordinary words keeps passing, in every placement.
+- **Documented bounds.** The carrier, member, count and budget bounds of the channel are unchanged. A document carried as a parameter or part name rather than a value, and a cookie value that holds one percent-encoded, are left to the raw scoring of the text they travel in, beside the values a strict parser refuses, and the managed-signatures documentation now records those placements.
+- **Evidence and measurement.** The engine tests cover the marked spellings in every placement in both directions (scored and allowed), each failing on the change's parent commit; the code-span-commands held-out set gained 2 attack cases and 2 benign look-alikes recorded before this change, screened as missed and allowed on the default branch through the whole engine with the bundled detection pack, Block mode, default policy, and every attack is blocked and every benign look-alike allowed with the change.
+- **Upgrade note.** No configuration change is needed; the channel is part of the engine and reads every policy that already inspects carried documents.

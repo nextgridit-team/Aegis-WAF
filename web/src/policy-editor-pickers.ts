@@ -1,7 +1,8 @@
 import { world } from "./world";
+import { fieldGroupFor } from "./field-layout";
 const list = (value: string) => value.split(/[\s,]+/).filter(Boolean);
 function addressChoices(select: HTMLSelectElement) {
-  const original = select.closest("label")!;
+  const original = fieldGroupFor(select);
   const title = select.getAttribute("aria-label") || "Addresses";
   const field = document.createElement("fieldset");
   field.className = "policy-checkbox-picker";
@@ -47,7 +48,7 @@ function addressChoices(select: HTMLSelectElement) {
   field.append(legend, search, rows, status);
   original.before(field);
   original.hidden = true;
-  const help = original.nextElementSibling;
+  const help = original.querySelector<HTMLElement>(".field-hint");
   if (help?.tagName === "SMALL")
     help.textContent =
       "Select any objects or groups. Their saved definitions are reused by this policy.";
@@ -57,7 +58,7 @@ function countryChoices(form: HTMLFormElement) {
   const input = form.elements.namedItem(
     "network_countries",
   ) as HTMLInputElement;
-  const original = input.closest("label")!;
+  const original = fieldGroupFor(input);
   const mode = form.elements.namedItem("network_geo_mode") as HTMLSelectElement;
   // ISO 3166-1 countries and territories, including places absent from map geometry.
   const countryCodes =
@@ -189,7 +190,7 @@ export function mountPolicyPickers(form: HTMLFormElement) {
       const input = group.querySelector<HTMLInputElement>(
         "[data-group-methods]",
       )!;
-      const label = input.closest("label")!;
+      const label = fieldGroupFor(input);
       const field = document.createElement("fieldset");
       field.className = "policy-method-picker";
       const legend = document.createElement("legend");
