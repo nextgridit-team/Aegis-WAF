@@ -1215,7 +1215,8 @@ dialog > #form-message:not(:empty) {
 .field-group > input[type="number"] {
   max-width: 9rem;
 }
-.field-group > .field-hint {
+.field-group > .field-hint,
+.field-group > .field-note {
   max-width: 40rem;
   margin: 0;
   font-weight: 400;

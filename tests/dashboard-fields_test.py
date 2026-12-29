@@ -42,7 +42,7 @@ class FieldComponent(unittest.TestCase):
         for part in (
             'group.className = "field-group"',
             'head.className = "field-head"',
-            'firstHint.classList.add("field-hint")',
+            'hint.classList.add("field-hint")',
             "label.htmlFor = control.id",
             "group.append(control)",
         ):

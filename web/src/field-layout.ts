@@ -99,6 +99,33 @@ function moveFieldAttributes(label: HTMLLabelElement, group: HTMLElement) {
   label.classList.add("field");
 }
 
+function isPlainHint(element: HTMLElement): boolean {
+  if (element.id || element.hidden || element.hasAttribute("role"))
+    return false;
+  return !Array.from(element.attributes).some(
+    (attribute) =>
+      attribute.name.startsWith("data-") || attribute.name.startsWith("aria-"),
+  );
+}
+
+function moveHints(hints: HTMLElement[], group: HTMLElement): void {
+  let primary: HTMLElement | null = null;
+  for (const hint of hints) {
+    if (!isPlainHint(hint)) {
+      hint.classList.add("field-note");
+      continue;
+    }
+    if (!primary) {
+      primary = hint;
+      hint.classList.add("field-hint");
+      continue;
+    }
+    primary.innerHTML = `${primary.innerHTML.trim()} ${hint.innerHTML.trim()}`;
+    hint.remove();
+  }
+  for (const hint of hints) if (hint.isConnected) group.append(hint);
+}
+
 function upgradeLabel(
   label: HTMLLabelElement,
   state: FieldUpgrade,
@@ -128,15 +155,7 @@ function upgradeLabel(
   else state.usedIds.add(control.id);
   label.htmlFor = control.id;
   group.append(control);
-  const [firstHint, ...extraHints] = hints;
-  if (firstHint) {
-    for (const extra of extraHints) {
-      firstHint.innerHTML = `${firstHint.innerHTML.trim()} ${extra.innerHTML.trim()}`;
-      extra.remove();
-    }
-    firstHint.classList.add("field-hint");
-    group.append(firstHint);
-  }
+  moveHints(hints, group);
   return group;
 }
 
