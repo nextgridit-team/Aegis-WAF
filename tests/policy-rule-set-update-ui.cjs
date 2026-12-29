@@ -41,9 +41,12 @@ const assert = require("node:assert/strict"),
     const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
     });
-    page.on("dialog", (dialog) => dialog.accept());
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     const basePolicy = (id, name, setID) => ({
       id,
       revision: 1,
