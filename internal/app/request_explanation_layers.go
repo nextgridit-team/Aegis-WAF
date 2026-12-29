@@ -159,6 +159,11 @@ func syntheticRateBlocked(blocked bool, status int, signal string) bool {
 
 func (b *decisionBuilder) recordRateBlock(reason string, status int) {
 	b.addLayer(explainLayer{Layer: "rate_limit", Outcome: "block", Mode: b.policy.Mode, Reason: reason})
+	field := "client_ip"
+	if reason == "endpoint_rate" {
+		field = "path"
+	}
+	b.addMatched(explainMatch{Field: field})
 	b.addBlock("rate_limit", reason, status)
 	b.protectionBlocked = true
 }
@@ -318,6 +323,8 @@ func botReasonMatches(reasons []string) []explainMatch {
 			out = append(out, explainMatch{Field: "header", Key: "accept"}, explainMatch{Field: "header", Key: "accept-language"})
 		case "sensitive_path_probe":
 			out = append(out, explainMatch{Field: "path"})
+		case "request_frequency":
+			out = append(out, explainMatch{Field: "client_ip"})
 		}
 	}
 	return out
