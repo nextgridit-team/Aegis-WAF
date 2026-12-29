@@ -1,0 +1,8 @@
+---
+category: Added
+title: WebSocket client message inspection (observe-only)
+---
+- **Bounded text message inspection.** Client text WebSocket messages are reassembled across fragments and interleaved control frames, unmasked, validated as UTF-8 and decoded within the configured message-size limit when the upstream accepts `permessage-deflate` (including context takeover and a hard unpacked-size bound). Binary messages are counted only.
+- **Cheap first check and bounded full checks.** Every text message passes a single-pass cheap check; suspicious messages run the policy's managed signatures and custom rules within a per-socket budget of 10 full checks per second and a 256 KiB inspection bound. Matches appear in the access row (`managed_signatures` with rule ids, decoded fields and targets, plus `rule_results` and `websocket_message_would_block`) like any other match, and message content is never recorded. A custom rule can select the `websocket_message` field.
+- **Nothing skipped silently, observe-only in this stage.** The socket summary adds `full_checks`, `unchecked`, `binary_messages` and `matched_messages`, and records budget, inspection-limit, unavailable-engine, unpacked-size and decode/UTF-8 errors as signals and unchecked counts. A message match never closes the socket in this stage; closing on a match arrives later.
+- **Exceptions work for WebSocket paths and JSON fields.** Scoped signature exceptions apply by the handshake path, and parameter-scoped exceptions name a JSON message argument (`json.<field>`) or `websocket_message`. The measured first-check comparison (24 attack and 15 benign synthetic messages: 20 attack messages matched by the full engine, none missed by the cheap check) is published in `docs/body-inspection.md`.
