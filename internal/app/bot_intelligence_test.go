@@ -113,9 +113,33 @@ func TestBotSessionMutationBeforeRead(t *testing.T) {
 func TestBotSessionAssetRatio(t *testing.T) {
 	b, clock := newBotIntelTest()
 	modes := botIntelModes{session: true}
+	// A site that has never served a static asset (all-inline pages) gives a
+	// browser nothing to fetch: reading its pages must not trip the ratio.
+	for _, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
+		clock.advance(2 * time.Second)
+		if signals := botObserve(b, modes, botBrowserGet(path)); len(signals) != 0 {
+			t.Fatalf("an all-inline site must not trip the ratio: %v", signals)
+		}
+	}
+	// An asset request outside the learning bar teaches nothing.
+	blocked := botIntelRequest{site: 1, key: "blocked-asset", method: "GET", path: "/static/site.css", class: normalizePathClass("/static/site.css")}
+	if out := b.observe(botIntelCall{modes: modes, req: blocked, teach: false}); len(out) != 0 {
+		t.Fatalf("an asset request outside the learning bar must not signal: %v", out)
+	}
+	for _, path := range []string{"/one", "/two", "/three", "/four", "/five"} {
+		clock.advance(2 * time.Second)
+		if signals := botObserve(b, modes, botIntelRequest{key: "client-blocked", method: "GET", path: path, browser: true}); len(signals) != 0 {
+			t.Fatalf("an asset request outside the learning bar must not teach the asset profile: %v", signals)
+		}
+	}
+	// One allowed, unflagged asset request the upstream answers successfully
+	// shows the application serves static assets; a browser session that then
+	// reads five pages without fetching one trips the signal on the fifth read.
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "site-asset", method: "GET", path: "/static/site.css", status: 200, upstream: true})
 	for i, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
 		clock.advance(2 * time.Second)
-		signals := botObserve(b, modes, botBrowserGet(path))
+		signals := botObserve(b, modes, botIntelRequest{key: "client-c", method: "GET", path: path, browser: true})
 		if got := containsBotSignal(signals, "bot_asset_ratio"); got != (i == 4) {
 			t.Fatalf("page %d asset ratio signal = %v, want %v (%v)", i+1, got, i == 4, signals)
 		}
@@ -126,6 +150,35 @@ func TestBotSessionAssetRatio(t *testing.T) {
 		if signals := botObserve(b, modes, botIntelRequest{key: "client-b", method: "GET", path: path, browser: true}); containsBotSignal(signals, "bot_asset_ratio") {
 			t.Fatalf("request %d with an asset must not trip the ratio (%v)", i+1, signals)
 		}
+	}
+}
+
+func TestBotSessionAssetProfileRequiresUpstreamSuccess(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true}
+	// A missing favicon the application answers 404 is evidence the site
+	// serves no such path, not evidence it serves static assets; neither is
+	// an asset path the gateway answered itself.
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "favicon", method: "GET", path: "/favicon.ico", status: 404, upstream: true})
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "gateway", method: "GET", path: "/static/site.css", status: 200})
+	for _, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
+		clock.advance(2 * time.Second)
+		if signals := botObserve(b, modes, botIntelRequest{key: "client-a", method: "GET", path: path, browser: true}); containsBotSignal(signals, "bot_asset_ratio") {
+			t.Fatalf("an unsuccessful asset request must not arm the profile: %s %v", path, signals)
+		}
+	}
+	// A 2xx upstream answer for an asset path arms the profile.
+	clock.advance(2 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "site-asset", method: "GET", path: "/static/site.css", status: 200, upstream: true})
+	var last []string
+	for _, path := range []string{"/", "/pricing", "/about", "/docs", "/contact"} {
+		clock.advance(2 * time.Second)
+		last = botObserve(b, modes, botIntelRequest{key: "client-b", method: "GET", path: path, browser: true})
+	}
+	if !containsBotSignal(last, "bot_asset_ratio") {
+		t.Fatalf("a successfully served asset must arm the profile: %v", last)
 	}
 }
 
@@ -344,6 +397,41 @@ func TestBotReputationCountsSignals(t *testing.T) {
 	call := botIntelCall{modes: modes, teach: false, crawler: botCrawlerClaim{claimed: true}, req: botIntelRequest{site: 1, key: "client-a", method: "GET", path: "/", class: "/", browser: true}}
 	if out := b.observe(call); len(out) != 1 || out[0] != "bot_reputation_elevated" {
 		t.Fatalf("6 + 10 crosses the threshold: %v", out)
+	}
+}
+
+func TestBotSequenceFlaggedRequestDoesNotTeach(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true, sequences: true}
+	// Seven requests at a fixed interval stay below the cadence threshold and
+	// teach their transitions; the eighth trips bot_uniform_cadence and must
+	// not teach the transition it makes. The session fetches one asset so the
+	// asset ratio stays out of this check.
+	paths := []string{"/alpha", "/static/app.js", "/bravo", "/charlie", "/delta", "/echo", "/foxtrot", "/golf"}
+	for i, path := range paths {
+		clock.advance(200 * time.Millisecond)
+		signals := botObserve(b, modes, botBrowserGet(path))
+		if i < 7 && len(signals) != 0 {
+			t.Fatalf("request %d must not signal yet: %v", i+1, signals)
+		}
+		if i == 7 && !containsBotSignal(signals, "bot_uniform_cadence") {
+			t.Fatalf("the eighth request must trip the cadence signal: %v", signals)
+		}
+	}
+	trans := b.sites[1].trans
+	if trans[botTransitionKey("/alpha", "/static/app.js")] != 1 {
+		t.Fatalf("an unflagged transition must be taught: %v", trans)
+	}
+	if trans[botTransitionKey("/foxtrot", "/golf")] != 0 {
+		t.Fatalf("the flagged request's transition must not be taught: %v", trans)
+	}
+	// A clean session still teaches after a flagged one.
+	clock.advance(3 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "clean", method: "GET", path: "/home"})
+	clock.advance(3 * time.Second)
+	botObserve(b, modes, botIntelRequest{key: "clean", method: "GET", path: "/search"})
+	if trans[botTransitionKey("/home", "/search")] != 1 {
+		t.Fatalf("an unflagged transition must still be taught: %v", trans)
 	}
 }
 

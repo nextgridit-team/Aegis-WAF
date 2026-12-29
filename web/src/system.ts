@@ -1,4 +1,5 @@
-import { heading, field, check } from "./ui";
+import { esc, field, check } from "./ui";
+import { pageHeader } from "./page-header";
 import type { ReadOptions } from "./data-store";
 import {
   logSettingsMarkup,
@@ -96,7 +97,10 @@ export function makeSystemPage(c: Context) {
       ? drawSection("Rate-limit state", statusResult.value, ratePanel)
       : sectionFailure(statusResult.kind, "Rate-limit state");
     view.innerHTML =
-      heading("System", "Logging, retention and shared gateway settings.") +
+      pageHeader({
+        title: "System",
+        description: "Logging, retention and shared gateway settings.",
+      }) +
       `<div class="system-grid">${logsMarkup}${rateMarkup}<div class="system-stack">${configBackupMarkup()}<section class="dashboard-panel metrics-panel"><div class="section-heading"><h2>Prometheus metrics</h2><span class="muted">Monitoring endpoint</span></div><p><a href="/metrics" target="_blank" rel="noopener">View this replica’s metrics</a> with your dashboard session, or use a source-restricted Read API key over HTTPS.</p><p class="muted">Measurements are replica-local; scrape every replica.</p></section><section class="info-panel"><h3>Deployment stays simple</h3><p>Local mode needs only Aegis and PostgreSQL; the optional Compose overlay adds shared Redis.</p></section></div></div>`;
     if (logsResult.ok && view.querySelector("#log-settings-form"))
       bindLogSettings(view, logsResult.value, c, () => render(view));

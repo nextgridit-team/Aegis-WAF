@@ -275,7 +275,7 @@ func (v *contractValidation) validateConstOnly(field string, value any, schema *
 
 func (v *contractValidation) validateNumber(field string, value any, schema *contractSchema) bool {
 	number, ok := contractNumericValue(value)
-	if !ok {
+	if !ok || contractZeroCollapsing(value, number) {
 		decimal, exact := contractExactNumber(value)
 		if !exact {
 			return true
@@ -664,6 +664,22 @@ func contractNumericValue(value any) (float64, bool) {
 	return 0, false
 }
 
+// contractZeroCollapsing reports whether value is a JSON number whose float64
+// conversion is zero while its exact decimal is not, so the float64 path
+// would judge zero instead of the written value. Callers read the exact
+// decimal instead, the same way values beyond the float64 range are read.
+func contractZeroCollapsing(value any, number float64) bool {
+	if number != 0 {
+		return false
+	}
+	text, ok := value.(json.Number)
+	if !ok {
+		return false
+	}
+	decimal, parsed := contractParseDecimal(text.String())
+	return parsed && decimal.digits != ""
+}
+
 func contractIsInteger(value any) bool {
 	switch v := value.(type) {
 	case json.Number:
@@ -710,12 +726,32 @@ func contractEqual(left, right any) bool {
 func contractScalarEqual(left, right any) bool {
 	if leftNumber, ok := contractNumericValue(left); ok {
 		rightNumber, rightOK := contractNumericValue(right)
-		return rightOK && leftNumber == rightNumber
+		if !rightOK {
+			return false
+		}
+		if contractZeroCollapsing(left, leftNumber) || contractZeroCollapsing(right, rightNumber) {
+			return contractExactNumberEqual(left, right)
+		}
+		return leftNumber == rightNumber
 	}
 	if left == nil {
 		return right == nil
 	}
 	return reflect.DeepEqual(left, right)
+}
+
+// contractExactNumberEqual compares two numbers on their exact decimals, for
+// values the float64 conversion cannot represent.
+func contractExactNumberEqual(left, right any) bool {
+	leftDecimal, ok := contractExactNumber(left)
+	if !ok {
+		return false
+	}
+	rightDecimal, ok := contractExactNumber(right)
+	if !ok {
+		return false
+	}
+	return leftDecimal.compare(rightDecimal) == 0
 }
 
 func contractEqualLists(left, right []any) bool {

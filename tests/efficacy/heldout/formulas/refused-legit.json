@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-json-named",
+      "reason": "Spreadsheet formula `=IF(Total>Limit,\"stop\",\"go\")` in a JSON cell is read as SQL by 942230 (#382)."
+    }
+  ]
+}

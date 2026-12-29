@@ -106,6 +106,10 @@ type managedInspection struct {
 	// body carries the bounded body prefix an earlier pass read, so a
 	// re-inspection inspects the same bytes without reading the body again.
 	body *managedInspectionBody
+	// jsonDocuments feeds the members of JSON documents carried inside the
+	// request's text values as arguments (nested_json_inspection.go); one
+	// feeder serves the whole pass, so its bound covers every carrier.
+	jsonDocuments *jsonDocumentFeeder
 }
 
 // managedInspectionBody is the bounded request body prefix one inspection pass
@@ -340,6 +344,11 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 		return nil, nil, true, http.StatusServiceUnavailable
 	}
 	d.feedRequestHeaders(d.transaction)
+	// Cookie values the engine parsed join the walk once the header feed
+	// has read them (nested_json_inspection.go); over a bound fails closed.
+	if reject, code := d.feedCookieJSONDocuments(d.transaction); reject {
+		return nil, nil, true, code
+	}
 	if reject, code := d.inspectHeaders(d.transaction); reject {
 		return nil, nil, true, code
 	}
@@ -488,7 +497,10 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 			}
 		}
 	}
-	return false, 0
+	// JSON documents carried inside the request's text values are unwrapped
+	// and their members inspected as arguments (nested_json_inspection.go);
+	// over a bound fails closed.
+	return d.feedRequestJSONDocuments(tx)
 }
 
 // feedRequestHeaders copies the request headers and framing into the
@@ -588,6 +600,12 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	// body is written, so the phase-2 rules read them with the body's own
 	// values; over a bound fails closed.
 	if reject, code := d.feedJSONKeyArguments(tx, inspected); reject {
+		return prefix, nil, true, code
+	}
+	// JSON documents carried inside the body's text values are unwrapped and
+	// their members inspected the same way (nested_json_inspection.go); over
+	// a bound fails closed.
+	if reject, code := d.feedBodyJSONDocuments(tx, inspected); reject {
 		return prefix, nil, true, code
 	}
 	interruption, _, e := tx.WriteRequestBody(inspected)

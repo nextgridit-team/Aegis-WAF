@@ -75,7 +75,8 @@ export function parseRoute(hash: string): AppRoute {
     return { page: "policy-editor", policyID: Number(policy[1]), query, raw };
   if (path === "policies/new" || path === "policies/new/edit")
     return { page: "policy-editor", policyID: null, query, raw };
-  const application = /^applications\/(\d+)$/.exec(path);
+  // Addressed view tabs: applications/<id>/<tab> and alerts/<tab> (#468).
+  const application = /^applications\/(\d+)(?:\/[a-z-]+)?$/.exec(path);
   if (application)
     return {
       page: "applications",
@@ -83,6 +84,7 @@ export function parseRoute(hash: string): AppRoute {
       query,
       raw,
     };
+  if (/^alerts\/[a-z]+$/.test(path)) return { page: "alerts", query, raw };
   const page = aliases[path] || (pages.includes(path) ? path : "dashboard");
   return { page, query, raw: raw || "dashboard" };
 }

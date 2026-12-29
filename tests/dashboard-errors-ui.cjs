@@ -372,7 +372,7 @@ const rawException =
     await page.getByRole("heading", { name: "Alerts", exact: true }).waitFor();
     const inboxFailure = sectionError("gateway", "Alert inbox").first();
     await inboxFailure.waitFor();
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).waitFor();
     await page.getByText("Wake your agent, investigate through MCP").waitFor();
     await assertNoRawText("alerts abort");
     faults.delete("/api/alerts");
@@ -381,10 +381,9 @@ const rawException =
     await noSectionError();
 
     faults.set("/api/alert-rules", { mode: "status", status: 500 });
-    await open("#alerts");
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await open("#alerts/rules");
     await sectionError("gateway", "Trigger rules").first().waitFor();
-    await page.getByRole("button", { name: "Destinations", exact: true }).click();
+    await open("#alerts/destinations");
     await page
       .getByRole("heading", { name: "Notification destinations", exact: true })
       .waitFor();
@@ -399,8 +398,7 @@ const rawException =
       status: 403,
       error: "Forbidden",
     });
-    await open("#alerts");
-    await page.getByRole("button", { name: "Destinations", exact: true }).click();
+    await open("#alerts/destinations");
     const destinationFailure = sectionError(
       "data",
       "Notification destinations",
@@ -420,7 +418,7 @@ const rawException =
     await sectionError("internal", "Alert inbox").first().waitFor();
     await assertNoRawText("alerts internal fault");
     assert.equal(await headerText(), "Gateway connected");
-    await page.getByRole("button", { name: "Destinations", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Destinations", exact: true }).waitFor();
     faults.clear();
 
     // 4. System page sections.
@@ -867,7 +865,7 @@ const rawException =
       mode: "status",
       status: 500,
     });
-    await open("#applications/2");
+    await open("#applications/2/declarations");
     await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
     const declarationsFailure = page.locator(
       '#application-declarations [data-section-state="error"]',
@@ -877,7 +875,7 @@ const rawException =
       .getByRole("button", { name: /Retry/ })
       .waitFor();
     await page
-      .getByRole("heading", { name: "Routing & TLS", exact: true })
+      .getByRole("heading", { name: "Field declarations", exact: true })
       .waitFor();
     await assertNoRawText("application declarations 500");
     faults.delete("/api/application-declarations/2");
@@ -886,7 +884,7 @@ const rawException =
     await noSectionError();
 
     faults.set("/api/policies", { mode: "abort" });
-    await open("#applications/2");
+    await open("#applications/2/protection");
     await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
     const assignedFailure = page.locator(
       '#application-protection [data-section-state="error"]',
@@ -894,7 +892,7 @@ const rawException =
     await assignedFailure.waitFor();
     await assignedFailure.getByRole("button", { name: /Retry/ }).waitFor();
     await page
-      .getByRole("heading", { name: "Field declarations", exact: true })
+      .getByRole("heading", { name: "Protection status", exact: true })
       .waitFor();
     await assertNoRawText("application policies abort");
     faults.delete("/api/policies");
@@ -905,16 +903,13 @@ const rawException =
     await noSectionError();
 
     faults.set("/api/dashboard", { mode: "status", status: 500 });
-    await open("#applications/2");
+    await open("#applications/2/traffic");
     await page.getByRole("heading", { name: "Portal", exact: true }).waitFor();
     const appTrafficFailure = page.locator(
       '#application-traffic [data-section-state="error"]',
     );
     await appTrafficFailure.waitFor();
     await appTrafficFailure.getByRole("button", { name: /Retry/ }).waitFor();
-    await page
-      .getByRole("heading", { name: "Protection status", exact: true })
-      .waitFor();
     assert.equal(await headerText(), "Gateway unreachable");
     await assertNoRawText("application traffic 500");
     faults.delete("/api/dashboard");
