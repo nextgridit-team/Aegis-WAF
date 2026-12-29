@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-prose-sleep-return",
+      "reason": "Prose `sleep(8 hours) ... return to work` is read as server-side JavaScript by 942160 (#278)."
+    },
+    {
+      "id": "ben-json-recipe",
+      "reason": "Recipe step `Stir; return to heat; repeat while bubbling` is read as a Unix command by 932235 (#278)."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-address",
+      "reason": "Time phrase `... for a long time; this time ...` is read as commands by 932230, 932235 and 932250 (#804)."
+    }
+  ]
+}

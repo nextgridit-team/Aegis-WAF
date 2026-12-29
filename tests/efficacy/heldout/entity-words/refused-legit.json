@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-nbsp-print",
+      "reason": "`print` behind an `&nbsp;` entity is read as a Windows command by 932370 (#352)."
+    },
+    {
+      "id": "ben-quote",
+      "reason": "`find` behind an `&quot;` entity is read as a Unix command by 932235 (#352)."
+    },
+    {
+      "id": "ben-strong",
+      "reason": "`Print & post:` behind `&amp;` is read as a command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    },
+    {
+      "id": "ben-json-page",
+      "reason": "`service` behind `&amp;` in a JSON page is read as a Unix command by 932235 (#352)."
+    },
+    {
+      "id": "ben-entity-between-words",
+      "reason": "`print &amp; post` between ordinary words is read as a command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    }
+  ]
+}

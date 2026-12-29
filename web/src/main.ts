@@ -10,6 +10,7 @@ import {
   type ProtectionTotals,
 } from "./protection-status";
 import { installContextHelp } from "./context-help";
+import { installFieldLayout } from "./field-layout";
 import { makeLivePage } from "./live-page";
 import {
   makeAddressObjects,
@@ -1367,5 +1368,6 @@ const addressUI = makeAddressObjects({
   refresh,
   notice,
 });
+installFieldLayout(root);
 installContextHelp(root);
 void start();

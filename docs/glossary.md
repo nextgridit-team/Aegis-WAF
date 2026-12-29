@@ -179,7 +179,7 @@ The allowlist extends the built-in form, JSON and XML families; it never removes
 
 This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.
 
-Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket frames, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
+Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected observe-only with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
 
 [Configuration guide](body-inspection.md)
 
@@ -379,7 +379,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and WebSocket messages are not body-inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
+Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked observe-only and response bodies of WebSocket frames are not inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
 
 [Configuration guide](body-inspection.md)
 
@@ -597,9 +597,9 @@ Budgets belong to the application, selected policy and replica, even when reques
 
 ## WebSocket protection
 
-WebSocket protection controls the upgrade handshake and the client's connection limits. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
+WebSocket protection controls the upgrade handshake, the client's connection limits and observe-only text message inspection. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
 
-Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Each controlled socket logs its duration, message and byte counts and close reason without message content. Frame content is not inspected yet.
+Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message with the same bound on unpacked compressed output, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Client text messages are reassembled within the message-size bound, pass a cheap first check, and suspicious messages run the policy's signatures and custom rules within 10 full checks per second per socket; matches appear in the request record without message content and never close the socket in this observe-only stage. Unchecked text messages are counted. Binary messages are limited by size and rate only. Each controlled socket logs its duration, message and byte counts, full-check and unchecked counts and close reason without message content.
 
 [Configuration guide](body-inspection.md)
 

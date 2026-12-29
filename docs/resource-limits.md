@@ -41,8 +41,9 @@ where noted. Checked by the connection- and parser-level attacks in
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 
-WebSocket frames, binary gRPC and unsupported content types are not
-body-inspected ([protocol coverage](protocol-coverage.md)).
+Binary WebSocket messages, binary gRPC and unsupported content types are not
+body-inspected; client WebSocket text messages are inspected observe-only
+([protocol coverage](protocol-coverage.md)).
 
 ## Request and response inspection
 
@@ -103,7 +104,7 @@ is in [body inspection controls](body-inspection.md).
 | Per-client request rate / burst | policy default 20/s, burst 60 (site defaults 1,000/s, burst 2,000); range 1–100,000/s, burst up to 1,000,000 | policy or application protection settings (UI: Bot & flood protection) |
 | Application-wide request rate / burst | 1,000/s, burst 2,000; range 1–1,000,000/s, burst up to 2,000,000 | same |
 | Concurrent upstream requests (connection limits) | disabled by default; when enabled 100 per application / 10 per client (1–10,000, per client no more than the application cap) | policy `connection_limits` |
-| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000) | policy `websocket` (UI: WebSocket protection) |
+| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000); 10 full message checks/s per socket | policy `websocket` (UI: WebSocket protection) |
 | Maximum upstream request duration / idle time | 900 s (1–86,400) / 60 s (1–3,600) | policy `connection_limits` |
 | Trusted proxies, flood exemptions, bot exemptions | 32 / 128 / 128 CIDR entries | application protection settings |
 | Forwarded `X-Forwarded-For` parts parsed | 32 | fixed |

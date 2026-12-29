@@ -32,6 +32,7 @@ func newProxy(target *url.URL, preserve bool) *httputil.ReverseProxy {
 func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings HeaderSettings) *httputil.ReverseProxy {
 	p := &httputil.ReverseProxy{BufferPool: &forwardingBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
+		restoreODataQuery(pr, target)
 		rewriteProxyHeaders(pr, settings)
 		stripBotCookies(pr.Out)
 		stripApplicationCredentials(pr.Out)
@@ -49,6 +50,11 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 		response.Header.Del("X-Request-ID")
 		if err := inspectManagedResponse(response); err != nil {
 			return err
+		}
+		if response.StatusCode == http.StatusSwitchingProtocols {
+			if session := contextValue[*websocketSession](response.Request.Context(), websocketSessionKey{}); session != nil {
+				session.configureCompression(response.Header.Get("Sec-WebSocket-Extensions"))
+			}
 		}
 		settings.applyResponseSecurity(response.Header, forwardingIdentity(response.Request).Proto == "https")
 		return nil
@@ -245,6 +251,8 @@ type requestFlow struct {
 	managedResult  managedSignatureResult
 	managedBlocked bool
 	managedStatus  int
+	managedRuntime *managedSignatureRuntime
+	managedOptions managedSignatureOptions
 	methodBlocked  bool
 	methodStatus   int
 	queryBlocked   bool

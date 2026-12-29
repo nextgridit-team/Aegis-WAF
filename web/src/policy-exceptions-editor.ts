@@ -1,4 +1,5 @@
 import { inlineCopy, logFailure, UserError } from "./failure";
+import { fieldGroupFor } from "./field-layout";
 import {
   clearSignatureBrowser,
   mountSignatureBrowser,
@@ -28,7 +29,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
   const raw = form.elements.namedItem(
     "signature_scoped_exclusions",
   ) as HTMLTextAreaElement;
-  const label = raw.closest("label")!;
+  const label = fieldGroupFor(raw);
   const originalHelp = label.nextElementSibling;
   const root = document.createElement("section");
   root.className = "policy-exceptions-editor";
