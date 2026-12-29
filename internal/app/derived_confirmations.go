@@ -347,6 +347,36 @@ func derivedSentenceSafe(modes waiverModes, id int, value string) bool {
 	return !pattern.MatchString(derivedNeutralClauseWords(neutral, set, pattern))
 }
 
+// derivedClauseAllow are the only ordinary words the derived clause check
+// sets aside behind a clause separator. A word belongs on the list only
+// when a command of that name, called with plain-word arguments, does
+// nothing harmful on common systems: no file created, changed or read,
+// nothing sent, no program started, no change of the session.
+//
+//   - Arch: the util-linux command prints the machine hardware name and
+//     takes no file argument.
+//   - Echo: the shell builtin writes its arguments to standard output and
+//     does nothing else.
+//   - Post: no command of this name exists on a common default
+//     installation; the mail tool of this name ships only with an
+//     optional mail system, so with plain-word arguments nothing runs.
+//   - Sleep: with plain-word arguments the command exits with a usage
+//     error before doing anything.
+const derivedClauseAllow = `Arch|Echo|Post|Sleep`
+
+// derivedClauseAllowSet is derivedClauseAllow as a lookup table, in the
+// folded form the words are read.
+var derivedClauseAllowSet = derivedClauseAllowMap()
+
+// derivedClauseAllowMap builds the lookup table of derivedClauseAllow.
+func derivedClauseAllowMap() map[string]bool {
+	allowed := map[string]bool{}
+	for _, word := range strings.Split(derivedClauseAllow, "|") {
+		allowed[sentenceTimeFolded(word)] = true
+	}
+	return allowed
+}
+
 // derivedNeutralClauseWords replaces the ordinary words of a derived value
 // that stand behind a clause separator and whose clause and rest read as a
 // sentence.
@@ -375,6 +405,9 @@ func derivedNeutralClauseWords(value string, set *sentenceTimeNameSet, pattern *
 // least the minimum sentence length.
 func derivedClauseWordChosen(value string, candidate sentenceWordCandidate, spans []sentenceWordSpan, set *sentenceTimeNameSet, pattern *regexp.Regexp) bool {
 	if candidate.risk || candidate.place != sentenceWordClause || !sentenceClauseContext(value, candidate.sign) {
+		return false
+	}
+	if !derivedClauseAllowSet[sentenceTimeFolded(value[candidate.start:candidate.end])] {
 		return false
 	}
 	rest := sentenceTransformed(value, candidate.end, sentenceLineEnd(value, candidate.end), spans)
