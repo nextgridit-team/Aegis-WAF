@@ -1,3 +1,5 @@
+import { confirmDialog } from "./confirm-dialog";
+
 type Provider = {
   configured: boolean;
   base_url: string;
@@ -130,7 +132,12 @@ export function makeAIPage(c: C) {
       }
     });
     view.querySelector("#ai-remove")?.addEventListener("click", async () => {
-      if (!confirm("Remove this AI provider and its saved key?")) return;
+      const confirmed = await confirmDialog({
+        title: "Remove AI provider",
+        body: `<p>Remove <strong>${esc(current.base_url)}</strong> and its saved key? Traffic review stays off.</p>`,
+        action: "Remove provider",
+      });
+      if (!confirmed) return;
       try {
         await api("/ai/provider", "DELETE", { revision: current.revision });
         await render(view);
