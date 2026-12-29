@@ -48,6 +48,9 @@ type suggestionSiteConfig struct {
 	policy           *suggestionPolicyFacts
 	name             string
 	id               int64
+	// cloudflareConnected marks an application selected into the configured
+	// Cloudflare edge connection (#1045).
+	cloudflareConnected bool
 }
 
 // suggestionFactInput assembles one application's facts from its loaded
@@ -324,7 +327,40 @@ func suggestionSiteConfigs(ctx context.Context, tx pgx.Tx) (map[int64]*suggestio
 	if e = suggestionPolicyConfigs(ctx, tx, catalog, configs); e != nil {
 		return nil, e
 	}
+	if e = markSuggestionCloudflareSelection(ctx, tx, configs); e != nil {
+		return nil, e
+	}
 	return configs, nil
+}
+
+// markSuggestionCloudflareSelection records which applications are selected
+// into the configured Cloudflare edge connection (#1045), so the address
+// suggestion can stop asking for a connection the owner already has. A
+// selection row exists only while its connection exists — deleting the
+// connection cascades to the selection — so joining the two tables is the
+// full test: configured AND selected.
+func markSuggestionCloudflareSelection(ctx context.Context, tx pgx.Tx, configs map[int64]*suggestionSiteConfig) error {
+	rows, e := tx.Query(ctx, `SELECT ca.site_id FROM cloudflare_applications ca
+JOIN cloudflare_connections c ON c.id = ca.connection_id`)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	selected := map[int64]bool{}
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return e
+		}
+		selected[site] = true
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for site, cfg := range configs {
+		cfg.cloudflareConnected = selected[site]
+	}
+	return nil
 }
 
 // suggestionProtectionConfigs loads each application's resolved protection
@@ -484,7 +520,8 @@ type suggestionPolicyEnforcement struct {
 func buildSuggestionSiteFacts(in suggestionFactInput) suggestionSiteFacts {
 	site := suggestionSiteFacts{
 		SiteID: in.cfg.id, SiteName: in.cfg.name, BehindCloudflare: in.cfg.behindCloudflare,
-		Blocked: in.agg.blocked, BlockedPeers: in.agg.blockedPeers,
+		CloudflareConnected: in.cfg.cloudflareConnected,
+		Blocked:             in.agg.blocked, BlockedPeers: in.agg.blockedPeers,
 		ConnectionLimitExceeded: in.agg.connectionLimit, FloodCapacityExceeded: in.agg.floodCapacity,
 		DirectVisits: in.agg.directVisits, Policy: in.cfg.policy, TopBlockKind: in.topBlock,
 		WindowFirst: in.agg.firstAt, WindowLast: in.agg.lastAt,
