@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules"
+}

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#233 SAML confirmation: {{b64:...}} templates"
+}
