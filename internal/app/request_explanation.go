@@ -87,6 +87,10 @@ type requestExplanation struct {
 	Layers            []explainLayer      `json:"layers"`
 	Unknowns          []explainUnknown    `json:"unknowns"`
 	Reasons           []string            `json:"reasons,omitempty"`
+	// SuggestedException is the narrowest scoped exclusion that would allow a
+	// request blocked by managed signatures (#873, item 6), in the exact
+	// scoped_exclusion input shape.
+	SuggestedException *suggestedException `json:"suggested_exception,omitempty"`
 }
 
 // evaluationStateMode selects whether live dynamic state is evaluated from an
@@ -270,6 +274,7 @@ func (b *decisionBuilder) finish() requestExplanation {
 		b.exp.Decision = "allow"
 	}
 	b.copyScore()
+	b.exp.SuggestedException = b.suggestException()
 	return b.exp
 }
 

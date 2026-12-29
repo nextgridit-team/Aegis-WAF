@@ -342,6 +342,7 @@ func simulationTestPayloadSchema() map[string]any {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
+			"name":      map[string]any{"type": "string", "maxLength": maxSimulationTestNameBytes, "description": "Optional label echoed with this test's result"},
 			"host":      map[string]any{"type": "string", "description": "Hostname the synthetic request targets; a host no route covers answers unroutable"},
 			"method":    map[string]any{"type": "string", "description": "Defaults to GET"},
 			"path":      map[string]any{"type": "string", "maxLength": 2048, "description": "Relative request path; defaults to /"},

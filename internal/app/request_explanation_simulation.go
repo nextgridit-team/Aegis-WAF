@@ -63,6 +63,10 @@ func normaliseSimulationPayload(payload *simulationPayload) {
 	}
 }
 
+// maxSimulationTestNameBytes bounds the optional test name echoed in each
+// simulation test result.
+const maxSimulationTestNameBytes = 128
+
 // simulationPayloadProblems lists every problem of one test payload, with
 // prefix naming its position in test_payloads when called from the tool
 // (#873). Callers send the defaults through normaliseSimulationPayload first.
@@ -81,6 +85,9 @@ func simulationPayloadProblems(payload simulationPayload, prefix string) []refus
 // body, path length and header count and size.
 func simulationPayloadBoundProblems(payload simulationPayload, field func(string) string) []refusalProblem {
 	problems := []refusalProblem{}
+	if len(payload.Name) > maxSimulationTestNameBytes {
+		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("name"), Received: len(payload.Name), Limit: maxLimit(maxSimulationTestNameBytes, "bytes"), Hint: "shorten the test name to at most 128 bytes"})
+	}
 	if len(payload.Body) > maxInspectionBytes {
 		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("body"), Received: len(payload.Body), Limit: maxLimit(maxInspectionBytes, "bytes"), Hint: "shorten the synthetic request body"})
 	}
