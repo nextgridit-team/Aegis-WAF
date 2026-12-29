@@ -74,6 +74,28 @@ A configured group base searches additional membership using `{dn}` and/or `{use
 Nested groups are not expanded automatically.
 Only explicitly configured group searches can add them.
 
+Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes` and `identity_headers`.
+`identity_headers` is the optional identity-forwarding block, off by default:
+
+```json
+{
+  "enabled": false,
+  "subject": {"enabled": false, "header": "X-Aegis-Identity-Subject"},
+  "username": {"enabled": false, "header": "X-Aegis-Identity-User"},
+  "email": {"enabled": false, "header": "X-Aegis-Identity-Email"},
+  "groups": {"enabled": false, "header": "X-Aegis-Identity-Groups"}
+}
+```
+
+`enabled` requires `enabled:true` on the access assignment (sign-in) and at least one selected field.
+The fixed names above are the defaults; each field may set one custom header name instead (case-insensitive, at most 128 bytes).
+Custom names cannot be `Host`, `Cookie`, `Authorization`, `Forwarded`, `X-Forwarded-*`, hop-by-hop headers, any other `X-Aegis-Identity-*` name or a header used by the application's `headers` settings.
+Header values are sent only to an allowed signed-in visitor's upstream request and to the WebSocket opening request; a field with no value is omitted.
+All configured and `X-Aegis-Identity-*` headers are stripped from every incoming request first, including mixed-case, repeated, `_`-for-`-` spellings, trailers and signed-out visitors.
+Values are ASCII: `%` and bytes outside U+0020–U+007E are percent-encoded from UTF-8, a comma inside a group name becomes `%2C`, groups are comma-separated, at most 100 groups and 8 KiB per value are forwarded.
+A value or group list over a limit refuses the request with 403 instead of sending fewer groups.
+The values are personal data and are not written to access logs, samples or configuration exports ([evidence privacy](../evidence-privacy.md)).
+
 Access assignment example for application 123 and provider 7:
 
 ```json
@@ -84,7 +106,14 @@ Access assignment example for application 123 and provider 7:
   "public_origin": "https://finance.example.com",
   "allowed_groups": ["Finance.Reader"],
   "allow_any_authenticated": false,
-  "session_minutes": 30
+  "session_minutes": 30,
+  "identity_headers": {
+    "enabled": true,
+    "subject": {"enabled": false},
+    "username": {"enabled": true, "header": "Remote-User"},
+    "email": {"enabled": true, "header": "Remote-Email"},
+    "groups": {"enabled": true, "header": "Remote-Groups"}
+  }
 }
 ```
 
@@ -106,6 +135,8 @@ WAF Off/Observe and network bypass do not bypass login.
 Provider failure never grants access.
 Login routes bypass traffic-body capture; session cookies and spoofed `X-Aegis-Identity-*` headers are removed before forwarding.
 An upstream application's own login remains independent.
+Identity forwarding sends the signed-in subject, user name, email and groups; the application must be reachable only through Aegis, otherwise anyone can send those headers.
+The signed-token header option is not part of this surface.
 Application logout is `/__aegis/auth/logout` and requires a CSRF-protected form submission.
 
 OIDC uses code flow, PKCE, state, nonce and issuer/audience/signature checks.

@@ -42,6 +42,14 @@ type Provider = {
   has_secret: boolean;
   applications?: { id: number; name: string }[];
 };
+type IdentityHeaderField = { enabled: boolean; header?: string };
+type IdentityHeaders = {
+  enabled: boolean;
+  subject?: IdentityHeaderField;
+  username?: IdentityHeaderField;
+  email?: IdentityHeaderField;
+  groups?: IdentityHeaderField;
+};
 type Access = {
   site_id: number;
   name: string;
@@ -54,6 +62,7 @@ type Access = {
     allowed_groups: string[];
     allow_any_authenticated: boolean;
     session_minutes: number;
+    identity_headers?: IdentityHeaders;
   };
 };
 type Session = {
@@ -80,6 +89,13 @@ const lines = (value: string) =>
     .filter(Boolean);
 const textarea = (name: string, label: string, value: string, extra = "") =>
   `<label class="field">${label}<textarea name="${name}" rows="4" ${extra}>${esc(value)}</textarea></label>`;
+const identityField = (
+  key: string,
+  label: string,
+  current: IdentityHeaderField | undefined,
+  fallback: string,
+) =>
+  `<label class="check"><input type="checkbox" name="idh_${key}_enabled" ${current?.enabled ? "checked" : ""}><span>${label}</span></label>${field(`idh_${key}_header`, `${label} header name`, current?.header || fallback, "text", 'maxlength="128"')}`;
 const action = (
   name: string,
   label: string,
@@ -410,9 +426,10 @@ export function makeApplicationAccess(c: Context) {
   }
   function accessForm(application: Access) {
     const s = application.settings;
+    const headers = s.identity_headers || { enabled: false };
     c.openEditor(
       `Access for ${application.name}`,
-      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p>${actions("Save access settings")}</form>`,
+      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p><details class="advanced" id="access-identity" open><summary>Identity headers</summary>${check("identity_headers_enabled", "Forward identity to the application", headers.enabled)}<p class="muted">The application must be reachable only through Aegis, otherwise anyone can send these headers.</p><div id="access-identity-fields" ${headers.enabled ? "" : "hidden"}>${identityField("subject", "Subject", headers.subject, "X-Aegis-Identity-Subject")}${identityField("username", "User name", headers.username, "X-Aegis-Identity-User")}${identityField("email", "Email", headers.email, "X-Aegis-Identity-Email")}${identityField("groups", "Groups", headers.groups, "X-Aegis-Identity-Groups")}<p class="muted">Comma-separated groups and other characters are percent-encoded; at most 100 groups. A value over the limit refuses the request rather than sending fewer groups.</p></div></details>${actions("Save access settings")}</form>`,
     );
     const form = document.getElementById(
       "application-access-form",
@@ -499,8 +516,36 @@ export function makeApplicationAccess(c: Context) {
     providerSelect.addEventListener("change", update);
     origin.addEventListener("input", update);
     audience.addEventListener("change", update);
+    const headersToggle = form.elements.namedItem(
+      "identity_headers_enabled",
+    ) as HTMLInputElement;
+    const headersFields = form.querySelector<HTMLElement>(
+      "#access-identity-fields",
+    )!;
+    headersToggle.addEventListener("change", () => {
+      headersFields.hidden = !headersToggle.checked;
+    });
     update();
     c.formHandler("application-access-form", async (data) => {
+      const identityHeaders = {
+        enabled: data.has("identity_headers_enabled"),
+        subject: {
+          enabled: data.has("idh_subject_enabled"),
+          header: text(data, "idh_subject_header"),
+        },
+        username: {
+          enabled: data.has("idh_username_enabled"),
+          header: text(data, "idh_username_header"),
+        },
+        email: {
+          enabled: data.has("idh_email_enabled"),
+          header: text(data, "idh_email_header"),
+        },
+        groups: {
+          enabled: data.has("idh_groups_enabled"),
+          header: text(data, "idh_groups_header"),
+        },
+      };
       await c.api(`/application-access/${application.site_id}`, "PUT", {
         revision: application.revision,
         enabled: data.has("enabled"),
@@ -512,6 +557,7 @@ export function makeApplicationAccess(c: Context) {
             : lines(text(data, "allowed_groups")),
         allow_any_authenticated: data.get("audience") === "any",
         session_minutes: Number(data.get("session_minutes")),
+        identity_headers: identityHeaders,
       });
       c.closeEditor();
       history.replaceState(null, "", "#application-access");

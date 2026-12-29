@@ -199,12 +199,25 @@ const assert = require("node:assert/strict"),
     await page
       .getByLabel("Allowed groups / roles (one per line)")
       .fill("Finance.Reader\nFinance.Admin");
+    await page.getByLabel("Forward identity to the application").check();
+    await page.getByLabel("User name", { exact: true }).check();
+    await page.getByLabel("User name header name").fill("Remote-User");
+    await page.getByLabel("Subject", { exact: true }).check();
     await page.getByRole("button", { name: "Save access settings" }).click();
     await page.getByText("Sign-in required", { exact: true }).waitFor();
     assert.deepEqual(applications[0].settings.allowed_groups, [
       "Finance.Reader",
       "Finance.Admin",
     ]);
+    assert.equal(applications[0].settings.identity_headers.enabled, true);
+    assert.equal(
+      applications[0].settings.identity_headers.username.header,
+      "Remote-User",
+    );
+    assert.equal(
+      applications[0].settings.identity_headers.subject.enabled,
+      true,
+    );
     await page.locator('[data-access-action="provider"][data-id="1"]').click();
     assert.equal(
       await page.getByLabel("Client secret", { exact: true }).inputValue(),

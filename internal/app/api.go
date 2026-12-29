@@ -774,6 +774,13 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.Headers != nil {
+			access, err := readApplicationAccess(r.Context(), tx, s.ID)
+			if err != nil {
+				return err
+			}
+			if err := validateIdentityHeaderSiteSettings(access.Settings.IdentityHeaders, *s.Headers); err != nil {
+				return err
+			}
 			raw, _ := json.Marshal(s.Headers)
 			if e := storeHeaderSettings(r.Context(), tx, s.ID, raw); e != nil {
 				return e
