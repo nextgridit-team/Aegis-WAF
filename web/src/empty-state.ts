@@ -26,5 +26,5 @@ export function emptyState(options: EmptyStateOptions): string {
   const link = options.link
     ? `<a class="empty-link" href="${esc(options.link.href)}">${esc(options.link.label)}</a>`
     : "";
-  return `<section class="empty-state" data-empty-state data-empty-kind="${kind}"><h2>${esc(title)}</h2><p>${esc(options.description)}</p>${link}</section>`;
+  return `<section class="empty-state" data-empty-state data-empty-kind="${kind}"><h2 class="empty-state-title">${esc(title)}</h2><p>${esc(options.description)}</p>${link}</section>`;
 }

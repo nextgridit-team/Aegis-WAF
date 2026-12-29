@@ -499,21 +499,35 @@ const EMPTY_ROUTES = [
               );
             });
         }
+        const expectedHeadingSize = await page.evaluate(() =>
+          getComputedStyle(document.documentElement)
+            .getPropertyValue("--text-md")
+            .trim(),
+        );
         const states = await page.evaluate(() =>
           [...document.querySelectorAll("[data-empty-state]")]
             .filter((node) => node.getClientRects().length > 0)
-            .map((node) => ({
-              kind: node.getAttribute("data-empty-kind"),
-              title: node.querySelector("h2")?.textContent || "",
-              text: node.innerText,
-              primaryButtons: node.querySelectorAll("button.primary").length,
-            })),
+            .map((node) => {
+              const heading = node.querySelector("h2");
+              return {
+                kind: node.getAttribute("data-empty-kind"),
+                title: heading?.textContent || "",
+                headingSize: heading ? getComputedStyle(heading).fontSize : "",
+                text: node.innerText,
+                primaryButtons: node.querySelectorAll("button.primary").length,
+              };
+            }),
         );
         for (const state of states) {
           assert.equal(
             state.title,
             state.kind === "filtered" ? "No match for these filters" : "Nothing yet",
             `${entry.route} at ${combo.width}: shared empty-state heading`,
+          );
+          assert.equal(
+            state.headingSize,
+            expectedHeadingSize,
+            `${entry.route} at ${combo.width} ${combo.theme}: empty-state heading keeps the shared text size`,
           );
           assert.equal(
             state.primaryButtons,

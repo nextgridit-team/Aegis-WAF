@@ -648,7 +648,9 @@ main {
 .inventory .empty-state {
   margin: var(--space-5);
 }
-.empty-state h2 {
+/* The two-class selector keeps this size inside page panels, whose own h2
+   rule has lower specificity only because it sits later in the stylesheet. */
+.empty-state .empty-state-title {
   font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: -0.2px;
