@@ -381,6 +381,16 @@
         "Content-Type": "application/json"
       },
       "body": "{\"title\": \"Page\", \"content\": \"<p>Delivery &amp; service times:&nbsp;see below.</p><p>Questions? Write to us.</p>\"}"
+    },
+    {
+      "id": "ben-entity-between-words",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/pages/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Page&content={{url:<p>Orders: we print &amp; post your letters.</p>}}"
     }
   ]
 }
