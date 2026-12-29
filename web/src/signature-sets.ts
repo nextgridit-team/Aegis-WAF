@@ -2,6 +2,7 @@ import { openSignatureBuilder } from "./signature-set-builder";
 import { mountSignatureBrowser } from "./signature-browser";
 import { ruleTabs } from "./rule-tabs";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 export type SignatureSet = {
   curation?: {
@@ -95,16 +96,21 @@ export function makeSignatureSetsUI(c: Context) {
           "Available signature sets",
           available,
           () =>
-            c.table(
-              ["Available set", "Version / engine", "Bundle entries", ""],
-              available.map((item) => [
-                `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
-                `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
-                String(item.set.rule_count),
-                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="secondary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
-              ]),
-              "Available signature sets",
-            ),
+            available.length
+              ? c.table(
+                  ["Available set", "Version / engine", "Bundle entries", ""],
+                  available.map((item) => [
+                    `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
+                    `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
+                    String(item.set.rule_count),
+                    `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="secondary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
+                  ]),
+                  "Available signature sets",
+                )
+              : emptyState({
+                  description:
+                    "Signature sets available in this build appear here.",
+                }),
           "section",
         )
       : sectionFailure(
@@ -129,7 +135,10 @@ export function makeSignatureSetsUI(c: Context) {
                     ]),
                     "Loaded signature sets",
                   )
-                : '<p class="muted">No detection rule sets loaded yet.</p>'
+                : emptyState({
+                    description:
+                      "Loaded signature sets appear here. Load a set from Available signature sets to use it in a policy.",
+                  })
             }</section>`,
           "section",
         )

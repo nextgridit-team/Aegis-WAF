@@ -1,9 +1,11 @@
 import type { ReadOptions } from "./data-store";
 import { esc } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import {
   drawSection,
   inlineCopy,
+  loadArray,
   loadSection,
   logFailure,
   sectionFailure,
@@ -76,10 +78,10 @@ export function makeAddressObjects(c: C) {
   }
   async function render() {
     const [objectsResult, groupsResult, locationResult] = await Promise.all([
-      loadSection("Address objects", () =>
+      loadArray("Address objects", () =>
         c.api<AddressObject[]>("/address-objects"),
       ),
-      loadSection("Address groups", () =>
+      loadArray("Address groups", () =>
         c.api<AddressGroup[]>("/address-groups"),
       ),
       loadSection("Local network location", () =>
@@ -108,7 +110,7 @@ export function makeAddressObjects(c: C) {
           "Address objects",
           inventory.objects,
           () =>
-            `<section class="dashboard-panel"><h2>Objects</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Address / subnet</th><th>Description</th><th>Actions</th></tr></thead><tbody>${inventory.objects.map((o) => `<tr><td>${esc(o.name)}</td><td><code>${esc(o.value)}</code>${o.is_local ? "<small>Local network</small>" : ""}</td><td>${esc(o.description)}</td><td><button class="secondary" data-action="address-object-edit" data-id="${o.id}">Edit</button> <button class="danger" data-action="address-object-delete" data-id="${o.id}">Delete</button></td></tr>`).join("") || '<tr><td colspan="4">No address objects yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Objects</h2>${inventory.objects.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Address / subnet</th><th>Description</th><th>Actions</th></tr></thead><tbody>${inventory.objects.map((o) => `<tr><td>${esc(o.name)}</td><td><code>${esc(o.value)}</code>${o.is_local ? "<small>Local network</small>" : ""}</td><td>${esc(o.description)}</td><td><button class="secondary" data-action="address-object-edit" data-id="${o.id}">Edit</button> <button class="danger" data-action="address-object-delete" data-id="${o.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>` : emptyState({ description: "Address objects you create appear here. Use New object to add an IP address or subnet." })}</section>`,
         )
       : sectionFailure(objectsResult.kind, "Address objects");
     const groupsPanel = groupsResult.ok
@@ -116,7 +118,7 @@ export function makeAddressObjects(c: C) {
           "Address groups",
           inventory.groups,
           () =>
-            `<section class="dashboard-panel"><h2>Groups</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Members</th><th>Actions</th></tr></thead><tbody>${inventory.groups.map((g) => `<tr><td>${esc(g.name)}<small>${esc(g.description)}</small></td><td>${g.object_ids.map((id) => esc(inventory.objects.find((o) => o.id === id)?.name || id)).join(", ")}</td><td><button class="secondary" data-action="address-group-edit" data-id="${g.id}">Edit</button> <button class="danger" data-action="address-group-delete" data-id="${g.id}">Delete</button></td></tr>`).join("") || '<tr><td colspan="3">No groups yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Groups</h2>${inventory.groups.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Members</th><th>Actions</th></tr></thead><tbody>${inventory.groups.map((g) => `<tr><td>${esc(g.name)}<small>${esc(g.description)}</small></td><td>${g.object_ids.map((id) => esc(inventory.objects.find((o) => o.id === id)?.name || id)).join(", ")}</td><td><button class="secondary" data-action="address-group-edit" data-id="${g.id}">Edit</button> <button class="danger" data-action="address-group-delete" data-id="${g.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>` : emptyState({ description: "Address groups collect related objects. Use New group to create one." })}</section>`,
         )
       : sectionFailure(groupsResult.kind, "Address groups");
     return (

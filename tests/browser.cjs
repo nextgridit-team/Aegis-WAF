@@ -276,7 +276,9 @@ const { execFileSync } = require("node:child_process");
       .getByRole("heading", { name: "Certificates", exact: true })
       .waitFor();
     await page
-      .getByRole("heading", { name: "Your first certificate starts here" })
+      .getByText("Certificates you request or upload appear here", {
+        exact: false,
+      })
       .waitFor();
     await page
       .getByText("Connect an application", { exact: true })

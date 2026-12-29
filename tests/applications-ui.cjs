@@ -513,7 +513,7 @@ const path = require("node:path");
     assert.equal(await page.locator("#application-list tbody tr").count(), 1);
     await page.getByLabel("Find an application").fill("no match");
     await page
-      .getByRole("heading", { name: "No applications match" })
+      .getByRole("heading", { name: "No match for these filters" })
       .waitFor();
     await page.getByLabel("Find an application").fill("");
     await page
@@ -789,7 +789,7 @@ const path = require("node:path");
     await page.waitForFunction(() => location.hash === "#applications/1/traffic");
     await go("applications/2/traffic");
     await page
-      .getByRole("heading", { name: "No requests recorded in this window" })
+      .getByText("No requests recorded in this window", { exact: false })
       .waitFor();
     await go("applications/4");
     await page.waitForFunction(() =>
@@ -1528,9 +1528,10 @@ const path = require("node:path");
           );
           if (count === 0) {
             await page
-              .getByRole("heading", {
-                name: "Connect it. Choose protection. Verify traffic.",
-              })
+              .getByRole("heading", { name: "Nothing yet", exact: true })
+              .waitFor();
+            await page
+              .getByText("Applications you connect appear here", { exact: false })
               .waitFor();
             assert.equal(await page.locator(".application-list-region").count(), 0);
             assert.ok(
@@ -1739,13 +1740,19 @@ const path = require("node:path");
     await page.goto(url + "#applications");
     await page.reload();
     await page
-      .getByRole("heading", {
-        name: "Connect it. Choose protection. Verify traffic.",
-      })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
+      .waitFor();
+    await page
+      .getByText("Applications you connect appear here", { exact: false })
       .waitFor();
     assert.equal(
+      await page.locator("#view [data-empty-state]").count(),
+      1,
+      "the empty applications page uses the shared empty state",
+    );
+    assert.equal(
       await page
-        .getByRole("button", { name: "Request certificate", exact: true })
+        .getByRole("button", { name: "Add application", exact: true })
         .count(),
       1,
     );

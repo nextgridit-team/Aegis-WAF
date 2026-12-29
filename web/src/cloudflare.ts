@@ -1,5 +1,6 @@
 import { esc, badge, icon } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { inlineCopy } from "./failure";
 
 export type CloudflarePermissionDef = {
@@ -147,7 +148,11 @@ function applicationsTable(
   canManage: boolean,
 ) {
   if (!applications.length) {
-    return `<p class="muted">No applications yet. <a href="#applications">Add an application</a> before choosing which take part.</p>`;
+    return emptyState({
+      description:
+        "Applications appear here once connected. Add an application before choosing which take part.",
+      link: { href: "#applications", label: "Open applications" },
+    });
   }
   const rows = applications
     .map((application) => {
@@ -168,7 +173,10 @@ function applicationsTable(
 
 function selectedApplicationsTable(applications: CloudflareSelected[]) {
   if (!applications.length) {
-    return `<p class="muted">No applications selected yet. Check access to choose which applications take part.</p>`;
+    return emptyState({
+      description:
+        "Selected applications appear here. Check access to choose which applications take part.",
+    });
   }
   const rows = applications
     .map(

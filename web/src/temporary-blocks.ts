@@ -1,5 +1,6 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 export type TemporaryBlock = {
   id: number;
   site_id: number;
@@ -94,7 +95,10 @@ export function makeTemporaryBlocks(c: C) {
                 rows,
                 "Temporary blocks",
               )
-            : '<p class="muted">No temporary blocks. Create one to block a source or path for up to 24 hours.</p>'
+            : emptyState({
+                description:
+                  "Temporary blocks appear here while active or recently ended. Use Create block to block a source or path for up to 24 hours.",
+              })
         }</section>`,
       "section",
     );
