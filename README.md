@@ -35,6 +35,19 @@ Aegis is free, open source and runs on your own machine. You manage it in your b
 
 Want the details? See [all features and how they work](docs/features.md).
 
+### Put a login in front of your apps
+
+Some apps have a weak login, or none at all. Aegis can ask people to sign in **before** they reach the app. You don't have to change the app.
+
+- **Use the accounts you already have**: Authentik, Microsoft Entra ID, Google, or any other service that supports OpenID Connect (OIDC). OpenLDAP and Active Directory work too.
+- **Choose who gets in**, app by app: only certain groups, or everyone who can sign in. With Google, "everyone" can mean any Google account, so limit it there first.
+- **Multi-factor login** comes from your sign-in service, if it uses OIDC.
+- **Stay in control**: see who is signed in, and end a session at any time. If the sign-in service is down, nobody new gets in.
+
+![The Application access page: the customer portal requires sign-in through the company's own sign-in service, for two groups. The other apps are public.](docs/screenshots/application-access.png)
+
+The app needs to use HTTPS. For now, the login covers a whole app. An app keeps its own login too. If that login uses the same sign-in service, people usually don't have to enter their password again. [Set up a login](docs/application-access.md)
+
 ### Your AI agent can help run it
 
 Looking after a firewall takes time. If you use an AI agent, you can let it do the watching. It has to test a change to your protection before that change goes live, you decide what it may do, and everything it changes is recorded. **This is optional**: Aegis works fully without AI, and has none built in.

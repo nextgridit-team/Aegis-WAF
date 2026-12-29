@@ -3,7 +3,7 @@ package app
 import "net/http"
 
 // siteRoutes registers the application and protection-fix routes whose
-// handlers live in api.go and protection_fix.go.
+// handlers live in api_sites.go, api.go, protection_fix.go and site_recovery.go.
 func siteRoutes(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/sites", a.wrap(true, a.listSites))
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
