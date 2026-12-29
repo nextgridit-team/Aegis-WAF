@@ -263,6 +263,7 @@ type requestFlow struct {
 	websocket             *websocketSession
 	websocketRelease      func()
 	websocketRefused      bool
+	websocketBlocked      bool
 	websocketRefuseReason string
 
 	connectionState *connectionRequestState
