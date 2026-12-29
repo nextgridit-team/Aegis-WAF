@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#319 domain confirmation: file names in URL paths, not pack rules"
+}

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#459 words such as confirm or import in front of a remark in parentheses, beside JavaScript calls, {{url:...}} templates, not pack rules"
+}

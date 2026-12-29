@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#300 picture confirmation: data URLs in img src, inert-markup rules"
+}

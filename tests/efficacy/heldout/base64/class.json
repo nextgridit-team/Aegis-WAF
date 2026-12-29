@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#154 decode inspection: {{b64:...}} templates"
+}
