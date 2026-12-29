@@ -130,6 +130,10 @@ Schema 32 removes the per-site assignment uniqueness constraint: policies assign
 
 Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS fingerprinting identity. The column defaults empty and requires no operator action; applications record a value only after Client TLS fingerprinting is enabled per application.
 
+## Deception robots.txt option (cache format 16)
+
+Adding `deception.robots_txt` moves the sealed recovery cache to format 16 so a restored cache keeps the compiled refresh interval; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required, no stored policy changes on upgrade or load (the option is off by default), and a stored `client_risk.weights` object without `robots_ignored` compiles with weight 4 until saved with an explicit value.
+
 ## Policy canaries and canary credentials (schema 42–43)
 
 Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-credential table; both are additive and require no operator action. Sealed recovery caches move to format 9 (format 8 added policy canaries, format 9 the per-binding canary credentials): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries and minted credentials survive the upgrade.

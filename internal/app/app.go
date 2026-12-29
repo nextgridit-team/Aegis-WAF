@@ -175,6 +175,7 @@ type App struct {
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
 	deception                     deceptionRuntime
+	robots                        robotsCache
 	fieldLearning                 *fieldLearningStore
 	learningOnce                  sync.Once
 	botIntelState                 *botIntelligence
@@ -372,6 +373,10 @@ func (a *App) Background(ctx context.Context) {
 	defer func() { cancelRot(); <-rotDone }()
 	a.startCanaryRecorder(ctx)
 	a.startRuleSetWatchRecorder(ctx)
+	robotsDone := make(chan struct{})
+	robotsCtx, cancelRobots := context.WithCancel(ctx)
+	go func() { defer close(robotsDone); a.RunWorker(robotsCtx, "robots-refresh", a.robotsWorker) }()
+	defer func() { cancelRobots(); <-robotsDone }()
 	ticker := time.NewTicker(a.cfg.Refresh)
 	defer ticker.Stop()
 	for {

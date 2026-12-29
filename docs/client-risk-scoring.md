@@ -172,6 +172,7 @@ already record.
 | Upstream 4xx response (400, 401, 403, 404, 405, 410; excluding 429, which the rate signal already carries; WAF-answered requests excluded — their evidence is the rule-hit signal) | 1 | access event status + `responseSource` |
 | Failed bot challenge (a challenge that expired unused or exhausted its five attempts) | 8 | `bot_challenges` outcome, `botDecision.Decision` |
 | Deception trap hit (a matched decoy route from the policy's [deception](policies.md#stacking-and-composition) traps; the answer is a decoy, not a block) | 8 | `evaluateTrapPolicy`, answered before managed inspection |
+| Robots.txt-disallowed path (`robots_ignored`: a request for a path the application's own robots.txt declares `Disallow`, when the policy opts into honoring it; the answer is the same decoy, not a block) | 4 | the robots.txt merge inside `evaluateTrapPolicy`, answered before managed inspection |
 | Rate-limit denial (`client_rate`, `endpoint_rate`, `fingerprint_rate`; the per-application `application_rate` signal does **not** score — it is not client-attributable) | 1 | flood budget decisions in `protectResolved` |
 | Harvested canary-credential trip (a request carrying a canary credential the policy minted as decoy content; the strongest signal — the value exists nowhere but the planted content) | 100 | `canaryMatches` on the compiled binding, `canary_trip:<id>` access-row signals |
 
@@ -180,7 +181,11 @@ signals high, weak spoofable signals low) and the epic's compounding-FP risk:
 the weak per-request signals (scanner paths, 4xx, rate denials) sit at weight
 1 so that ordinary noise — a user clicking a dead link, a misconfigured client
 — cannot reach a tier alone in any realistic window; the strong signals
-(challenge failure, rule hits, deception trap hits) carry the escalation. A
+(challenge failure, rule hits, deception trap hits) carry the escalation. The
+`robots_ignored` default of 4 sits deliberately between the weak 1-point
+signals and a hand-picked trap's 8: ignoring the site's own declaration is
+more deliberate than a generic scanner path, weaker than a planted decoy
+route. A
 blocked SQLi attempt
 contributes like a below-threshold one: the block already handled that
 request; the score records that the client did it.
@@ -330,6 +335,7 @@ holds. The evidence shape (also the `explain` API response):
     "challenge_failures": {"count": 0, "points": 0},
     "rate_denials": {"count": 2, "points": 2},
     "trap_paths": {"count": 0, "points": 0},
+    "robots_ignored": {"count": 0, "points": 0},
     "canary_trips": {"count": 1, "points": 100},
     "session_behaviour": {"count": 0, "points": 0},
     "endpoint_sequences": {"count": 0, "points": 0},
@@ -390,7 +396,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the seven
+`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the eight
 single-request signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
@@ -405,13 +411,15 @@ classes come from the bot intelligence stage 2 signals (#366, see
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
  "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1,
- "trap_path":8,"canary_trip":100},
+ "trap_path":8,"canary_trip":100,"robots_ignored":4},
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```
 
 A policy saved earlier with only the five original weight keys could store
-`trap_path` and `canary_trip` at 0. The Policies page flags such a policy and
+`trap_path` and `canary_trip` at 0. A stored weights object without
+`robots_ignored` defaults that weight to 4 at compile instead of disabling the
+signal, while an explicit 0 stays off. The Policies page flags such a policy and
 offers **Restore defaults** (the normal policy save with 8 and 100) or **Keep
 them off** (a remembered per-policy choice recorded by
 `POST /api/policies/{id}/client-risk-zero-weights/keep-off` without changing
@@ -556,7 +564,8 @@ and small, 4 follow precedent):
 - Session cookie deferred beyond stage 2 (principle 3), fingerprint
   conventions if it ships.
 - Signal set and default weights — weak spoofable signals at 1, challenge
-  failure 8, rule hits 2; per-policy tunability (principles 1 and 4 — the
+  failure 8, rule hits 2, robots.txt-disallowed paths 4 (between weak signals
+  and a hand-picked trap); per-policy tunability (principles 1 and 4 — the
   bot-suspicion table's calibration logic).
 - Lazy exponential decay, 30-minute default half-life, 10-half-life TTL
   (principles 3 and 4 — the token bucket's lazy refill).

@@ -249,8 +249,9 @@ type requestFlow struct {
 	methodStatus   int
 	queryBlocked   bool
 
-	trapHit   bool
-	trapDecoy compiledDecoy
+	trapHit    bool
+	trapDecoy  compiledDecoy
+	trapSignal string
 
 	websocket             *websocketSession
 	websocketRelease      func()

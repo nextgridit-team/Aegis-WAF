@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Deception trap paths (docs/policies.md, Deception): a policy may declare a
@@ -26,6 +27,18 @@ const maxDecoyContent = 4096
 // maxTrapPattern bounds one path pattern.
 const maxTrapPattern = 1024
 
+// maxRobotsDisallow caps the Disallow entries taken from one application's
+// robots.txt, and robots.txt itself is bounded by maxRobotsBytes (robots.go).
+const maxRobotsDisallow = 32
+
+// robots.txt refresh interval bounds, in seconds. The default hourly refresh
+// keeps upstream load small while still noticing a changed file.
+const (
+	defaultRobotsRefreshSeconds = 3600
+	minRobotsRefreshSeconds     = 60
+	maxRobotsRefreshSeconds     = 86400
+)
+
 // Decoy response modes. not_found is the default: a standard 404 page.
 const (
 	decoyModeNotFound = "not_found"
@@ -33,11 +46,12 @@ const (
 	decoyModeContent  = "content"
 )
 
-// trapKeys and deceptionKeys are the JSON keys the two nesting levels accept;
-// rejectUnknownDeceptionKeys reports anything else by name.
+// trapKeys, robotsKeys and deceptionKeys are the JSON keys the nesting levels
+// accept; rejectUnknownDeceptionKeys reports anything else by name.
 var (
 	trapKeys      = map[string]bool{"method": true, "path_pattern": true, "match": true}
-	deceptionKeys = map[string]bool{"traps": true, "decoy_response": true, "decoy_content": true}
+	robotsKeys    = map[string]bool{"enabled": true, "refresh_seconds": true}
+	deceptionKeys = map[string]bool{"traps": true, "decoy_response": true, "decoy_content": true, "robots_txt": true}
 )
 
 // trapRule is one stored deception trap: the method it applies to (empty means
@@ -55,19 +69,37 @@ type trapRuleInput struct {
 	Match       string `json:"match,omitempty"`
 }
 
+// robotsTxtSettings opts a policy into honoring the application's robots.txt:
+// paths the site declares Disallow become deception traps answered with the
+// policy's decoy and record the robots_ignored risk signal. Off by default;
+// an absent block, or one with enabled false, means off.
+type robotsTxtSettings struct {
+	Enabled        bool `json:"enabled"`
+	RefreshSeconds int  `json:"refresh_seconds,omitempty"`
+}
+
 // deceptionSettings is the stored deception option: the trap list plus the
-// decoy every matched trap is answered with.
+// decoy every matched trap is answered with, and the optional robots.txt
+// option.
 type deceptionSettings struct {
-	Traps         []trapRule `json:"traps,omitempty"`
-	DecoyResponse string     `json:"decoy_response,omitempty"`
-	DecoyContent  string     `json:"decoy_content,omitempty"`
+	Traps         []trapRule         `json:"traps,omitempty"`
+	DecoyResponse string             `json:"decoy_response,omitempty"`
+	DecoyContent  string             `json:"decoy_content,omitempty"`
+	RobotsTxt     *robotsTxtSettings `json:"robots_txt,omitempty"`
 }
 
 // deceptionSettingsInput is the request twin of deceptionSettings.
 type deceptionSettingsInput struct {
-	Traps         []trapRuleInput `json:"traps,omitempty"`
-	DecoyResponse string          `json:"decoy_response,omitempty"`
-	DecoyContent  string          `json:"decoy_content,omitempty"`
+	Traps         []trapRuleInput    `json:"traps,omitempty"`
+	DecoyResponse string             `json:"decoy_response,omitempty"`
+	DecoyContent  string             `json:"decoy_content,omitempty"`
+	RobotsTxt     *robotsTxtSettings `json:"robots_txt,omitempty"`
+}
+
+// compiledRobots is the compiled robots.txt option: non-nil when the policy
+// honors the application's robots.txt, carrying the refresh interval.
+type compiledRobots struct {
+	Refresh time.Duration
 }
 
 // compiledTrap is the compiled form of one trap: the pattern in its
@@ -103,7 +135,7 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 		if e := json.Unmarshal(probe.Spec.Deception, &settings); e == nil {
 			for _, key := range sortedKeys(settings) {
 				if !deceptionKeys[key] {
-					return refused(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response and decoy_content", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception." + key, Allowed: []string{"traps", "decoy_response", "decoy_content"}, Hint: "remove the unknown key; allowed keys are traps, decoy_response and decoy_content"})
+					return refused(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response, decoy_content and robots_txt", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception." + key, Allowed: []string{"traps", "decoy_response", "decoy_content", "robots_txt"}, Hint: "remove the unknown key; allowed keys are traps, decoy_response, decoy_content and robots_txt"})
 				}
 			}
 			var traps []map[string]json.RawMessage
@@ -115,6 +147,27 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 						}
 					}
 				}
+			}
+			if e := rejectUnknownRobotsKeys(settings["robots_txt"]); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// rejectUnknownRobotsKeys reports an unknown key in the deception.robots_txt
+// object by name, mirroring the trap-level guard. Malformed JSON is left to
+// the strict decode step.
+func rejectUnknownRobotsKeys(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var settings map[string]json.RawMessage
+	if e := json.Unmarshal(raw, &settings); e == nil {
+		for _, key := range sortedKeys(settings) {
+			if !robotsKeys[key] {
+				return refused(fmt.Sprintf("deception robots_txt has unknown key %q; allowed keys are enabled and refresh_seconds", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception.robots_txt." + key, Allowed: []string{"enabled", "refresh_seconds"}, Hint: "remove the unknown robots_txt key"})
 			}
 		}
 	}
@@ -132,21 +185,45 @@ func sortedKeys(entries map[string]json.RawMessage) []string {
 	return keys
 }
 
+// normalizeRobots validates the optional robots.txt option and materializes
+// its default refresh interval. An absent block or enabled false is off.
+func normalizeRobots(in *robotsTxtSettings) (*robotsTxtSettings, error) {
+	if in == nil || !in.Enabled {
+		return nil, nil
+	}
+	refresh := in.RefreshSeconds
+	if refresh == 0 {
+		refresh = defaultRobotsRefreshSeconds
+	}
+	if refresh < minRobotsRefreshSeconds || refresh > maxRobotsRefreshSeconds {
+		return nil, refused(fmt.Sprintf("deception robots_txt refresh_seconds must be %d-%d", minRobotsRefreshSeconds, maxRobotsRefreshSeconds), refusalProblem{Code: codeOutOfRange, Field: "spec.deception.robots_txt.refresh_seconds", Received: refresh, Limit: rangeLimit(minRobotsRefreshSeconds, maxRobotsRefreshSeconds), Hint: "set refresh_seconds between 60 and 86400"})
+	}
+	return &robotsTxtSettings{Enabled: true, RefreshSeconds: refresh}, nil
+}
+
 // normalizeDeception validates the request form and materializes defaults:
-// match prefix, decoy_response not_found. An absent or fully-empty deception
-// object stays off; any other object must carry at least one trap.
+// match prefix, decoy_response not_found, robots_txt refresh interval. An
+// absent or fully-empty deception object stays off; any other object must
+// carry at least one trap or enable robots_txt.
 func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) {
 	if in == nil {
 		return nil, nil
 	}
-	if len(in.Traps) == 0 && in.DecoyResponse == "" && in.DecoyContent == "" {
+	robots, e := normalizeRobots(in.RobotsTxt)
+	if e != nil {
+		return nil, e
+	}
+	if len(in.Traps) == 0 && robots == nil && in.DecoyResponse == "" && in.DecoyContent == "" {
 		return nil, nil
 	}
-	if len(in.Traps) == 0 {
-		return nil, refused("deception requires at least one trap", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, or omit the deception object"})
+	if len(in.Traps) == 0 && robots == nil {
+		return nil, refused("deception requires at least one trap or robots_txt enabled", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, or omit the deception object"})
 	}
 	if len(in.Traps) > maxTrapRules {
 		return nil, refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(in.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
+	}
+	if robots != nil && len(in.Traps) >= maxTrapRules {
+		return nil, refused(fmt.Sprintf("deception robots_txt needs room under the %d-trap cap; remove hand-picked traps", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.robots_txt", Received: len(in.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove hand-picked traps so robots.txt entries and hand-picked traps fit the 32-trap cap"})
 	}
 	response := in.DecoyResponse
 	if response == "" {
@@ -159,7 +236,7 @@ func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) 
 	if e != nil {
 		return nil, e
 	}
-	return &deceptionSettings{DecoyResponse: response, DecoyContent: in.DecoyContent, Traps: traps}, nil
+	return &deceptionSettings{DecoyResponse: response, DecoyContent: in.DecoyContent, Traps: traps, RobotsTxt: robots}, nil
 }
 
 // normalizeTrapList validates every trap rule and returns the stored list.
@@ -230,32 +307,62 @@ func compileDecoyResponse(response, content string) (compiledDecoy, error) {
 }
 
 // compileDeception validates the stored deception settings and compiles the
-// matched runtime: the trap list and the decoy. The stored form arrives from
-// the database (already normalized) or the sealed disk snapshot cache
-// (untrusted), so every bound is re-checked here.
-func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, error) {
+// matched runtime: the trap list, the decoy and the optional robots.txt
+// option. The stored form arrives from the database (already normalized) or
+// the sealed disk snapshot cache (untrusted), so every bound is re-checked
+// here.
+func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, *compiledRobots, error) {
 	if s == nil {
-		return nil, compiledDecoy{Status: http.StatusNotFound}, nil
+		return nil, compiledDecoy{Status: http.StatusNotFound}, nil, nil
 	}
 	decoy, e := compileDecoyResponse(s.DecoyResponse, s.DecoyContent)
 	if e != nil {
-		return nil, compiledDecoy{}, e
+		return nil, compiledDecoy{}, nil, e
 	}
-	if len(s.Traps) > maxTrapRules {
-		return nil, compiledDecoy{}, refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(s.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
+	robots, e := compileRobots(s.RobotsTxt)
+	if e != nil {
+		return nil, compiledDecoy{}, nil, e
 	}
-	if len(s.Traps) == 0 {
-		return nil, compiledDecoy{}, refused("deception requires at least one trap", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, or omit the deception object"})
+	if e = validateDeceptionTrapCount(len(s.Traps), robots); e != nil {
+		return nil, compiledDecoy{}, nil, e
 	}
 	traps := make([]compiledTrap, 0, len(s.Traps))
 	for _, trap := range s.Traps {
 		method, pattern, match, e := normalizeTrapRule(trap.Method, trap.PathPattern, trap.Match)
 		if e != nil {
-			return nil, compiledDecoy{}, e
+			return nil, compiledDecoy{}, nil, e
 		}
 		traps = append(traps, compiledTrap{Method: method, Pattern: pattern, Exact: match == "exact"})
 	}
-	return traps, decoy, nil
+	return traps, decoy, robots, nil
+}
+
+// compileRobots validates the stored robots.txt option and compiles its
+// refresh interval. Absent or disabled compiles to nil (off).
+func compileRobots(s *robotsTxtSettings) (*compiledRobots, error) {
+	if s == nil || !s.Enabled {
+		return nil, nil
+	}
+	normalized, e := normalizeRobots(s)
+	if e != nil {
+		return nil, e
+	}
+	return &compiledRobots{Refresh: time.Duration(normalized.RefreshSeconds) * time.Second}, nil
+}
+
+// validateDeceptionTrapCount enforces the 32-trap cap and the requirement
+// that a stored deception block carries traps or enables robots.txt.
+func validateDeceptionTrapCount(count int, robots *compiledRobots) error {
+	if count > maxTrapRules {
+		return refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: count, Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
+	}
+	if count == 0 && robots == nil {
+		return refused("deception requires at least one trap or robots_txt enabled", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, or omit the deception object"})
+	}
+	if robots != nil && count >= maxTrapRules {
+		return refused(fmt.Sprintf("deception robots_txt needs room under the %d-trap cap; remove hand-picked traps", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.robots_txt", Received: count, Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove hand-picked traps so robots.txt entries and hand-picked traps fit the 32-trap cap"})
+	}
+	return nil
 }
 
 // matchTrap reports the first trap whose method and pattern match the
@@ -269,16 +376,7 @@ func (p *protectionPolicy) matchTrap(method, path string) (compiledDecoy, bool) 
 	}
 	path = matchPath(path)
 	for _, trap := range p.traps {
-		if trap.Method != "" && trap.Method != method {
-			continue
-		}
-		if trap.Exact {
-			if path == trap.Pattern {
-				return p.decoy, true
-			}
-			continue
-		}
-		if strings.HasPrefix(path, trap.Pattern) {
+		if trapMatches(trap, method, path) {
 			return p.decoy, true
 		}
 	}
@@ -325,10 +423,24 @@ func validateCachedDecoy(decoy compiledDecoy) (compiledDecoy, error) {
 	return decoy, nil
 }
 
-// composeDeception merges the trap lists of every stacked scope member that
-// enables traps, keeping the lead member's decoy. Stacked trap lists share
-// the per-policy cap: the union is one configured surface, not a way past
-// it.
+// validateCachedRobots re-checks the compiled robots.txt option restored from
+// the sealed snapshot cache: a corrupted interval fails the restore instead
+// of reaching traffic. Nil (off) is valid.
+func validateCachedRobots(robots *compiledRobots) (*compiledRobots, error) {
+	if robots == nil {
+		return nil, nil
+	}
+	if robots.Refresh < minRobotsRefreshSeconds*time.Second || robots.Refresh > maxRobotsRefreshSeconds*time.Second {
+		return nil, refused("cached deception robots_txt setting is invalid", refusalProblem{Code: codePrecondition, Field: "spec.deception.robots_txt", Hint: "re-save the policy deception settings"})
+	}
+	return robots, nil
+}
+
+// composeDeception merges the trap lists and robots.txt options of every
+// stacked scope member that enables them, keeping the lead member's decoy.
+// Stacked trap lists share the per-policy cap: the union is one configured
+// surface, not a way past it. Robots.txt is enabled if any member enables it,
+// with the most frequent refresh interval among enabling members.
 func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 	composed := deceptionSettings{}
 	any := false
@@ -340,9 +452,10 @@ func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 		if !any {
 			composed = *settings
 			any = true
-			continue
+		} else {
+			composed.Traps = append(composed.Traps, settings.Traps...)
 		}
-		composed.Traps = append(composed.Traps, settings.Traps...)
+		composed.RobotsTxt = composeRobotsTxt(composed.RobotsTxt, settings.RobotsTxt)
 	}
 	if !any {
 		return nil, nil
@@ -351,4 +464,23 @@ func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 		return nil, refused(fmt.Sprintf("stacked deception traps exceed the %d-trap cap; remove traps from a contributing policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove traps from a contributing policy"})
 	}
 	return &composed, nil
+}
+
+// composeRobotsTxt combines two members' robots.txt options: any enabling
+// member enables it, and the smaller refresh interval wins.
+func composeRobotsTxt(current, next *robotsTxtSettings) *robotsTxtSettings {
+	if next == nil || !next.Enabled {
+		return current
+	}
+	refresh := next.RefreshSeconds
+	if refresh == 0 {
+		refresh = defaultRobotsRefreshSeconds
+	}
+	if current == nil || !current.Enabled {
+		return &robotsTxtSettings{Enabled: true, RefreshSeconds: refresh}
+	}
+	if current.RefreshSeconds > 0 && current.RefreshSeconds < refresh {
+		refresh = current.RefreshSeconds
+	}
+	return &robotsTxtSettings{Enabled: true, RefreshSeconds: refresh}
 }

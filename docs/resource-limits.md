@@ -94,6 +94,7 @@ is in [body inspection controls](body-inspection.md).
 | Endpoint rate overrides per policy | 32 | fixed |
 | Canary credentials per policy | 20 live credentials; 256 candidates, 512-byte value, 256 KiB body, 512 fields, depth 8 | fixed |
 | Deception traps / decoy content | 32 traps, 1,024-byte pattern, 4,096-byte decoy content; 512-byte decoy path | policy deception settings |
+| Deception robots.txt traps | 256 cached sites, 32 Disallow entries per file, 64 KiB file, no redirects, refresh 60–86,400 s (default 3,600); merged rules share the 32-trap cap | policy `deception.robots_txt` |
 | Tarpit concurrency | 64 concurrent, 4 per client, 8,192 diverted clients | policy `deception_actions` |
 
 ## Flood, bot and connection controls

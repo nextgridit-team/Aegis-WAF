@@ -86,6 +86,7 @@ const path = require("node:path");
           challenge_failure: 9,
           rate_denial: 3,
           trap_path: 6,
+          robots_ignored: 4,
           canary_trip: 95,
         },
         half_life_s: 3600,
@@ -524,14 +525,19 @@ const path = require("node:path");
       "saved trap-path weight must be restored",
     );
     assert.equal(
+      await form().locator("[name=client_risk_weight_robots_ignored]").inputValue(),
+      "4",
+      "saved robots-ignored weight must be restored",
+    );
+    assert.equal(
       await form().locator("[name=client_risk_weight_canary_trip]").inputValue(),
       "95",
       "saved canary-trip weight must be restored",
     );
     assert.equal(
       await form().locator("[data-client-risk] input[type=number]").count(),
-      7,
-      "the scorer accumulates seven signals, so seven weight fields are offered",
+      8,
+      "the scorer accumulates eight signals, so eight weight fields are offered",
     );
     for (const name of [
       "client_risk_weight_trap_path",
@@ -551,8 +557,8 @@ const path = require("node:path");
         })
         .locator("p.muted")
         .innerText(),
-      /trap paths and canary-credential trips/,
-      "help text must name all seven signal classes",
+      /robots\.txt-disallowed paths and canary-credential trips/,
+      "help text must name all eight signal classes",
     );
     assert.equal(
       await form().locator("[name=client_risk_threshold_log]").inputValue(),

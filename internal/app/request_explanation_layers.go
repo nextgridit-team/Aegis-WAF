@@ -478,7 +478,7 @@ func (b *decisionBuilder) applyMethodPolicy() {
 }
 
 func (b *decisionBuilder) applyTrapPolicy() {
-	if b.policy == nil || len(b.policy.traps) == 0 {
+	if b.policy == nil || (len(b.policy.traps) == 0 && b.policy.robots == nil) {
 		return
 	}
 	if !b.ev.pathKnown {
@@ -488,9 +488,33 @@ func (b *decisionBuilder) applyTrapPolicy() {
 	}
 	if _, hit := b.policy.matchTrap(b.ev.method, b.ev.path); hit {
 		b.trapHit = true
+		b.trapReason = "trap_path"
 		b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "trap_path"})
 		b.addMatched(explainMatch{Field: "path"})
+		return
 	}
+	b.applyRobotsTrapPolicy()
+}
+
+// applyRobotsTrapPolicy explains a robots.txt-derived trap match when the
+// policy honors the application's robots.txt and the site's cached file is
+// available. The matched Disallow pattern is named in the matched list.
+func (b *decisionBuilder) applyRobotsTrapPolicy() {
+	if b.policy.robots == nil || b.ev.app == nil || b.ev.route == nil {
+		return
+	}
+	_, trap, hit := matchRobotsTraps(b.policy, b.ev.app.robotsTraps(b.ev.route.site.ID), b.ev.method, b.ev.path)
+	if !hit {
+		return
+	}
+	b.trapHit = true
+	b.trapReason = "robots_ignored"
+	b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "robots_ignored"})
+	mode := "prefix"
+	if trap.Exact {
+		mode = "exact"
+	}
+	b.addMatched(explainMatch{Field: "path", Key: trap.Pattern, Op: mode})
 }
 
 func (b *decisionBuilder) applyManaged(ctx context.Context) error {
