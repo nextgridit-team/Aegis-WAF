@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#304 JSON lines as text/plain: body format handling, not pack rules"
+}

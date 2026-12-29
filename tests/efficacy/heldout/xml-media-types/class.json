@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#165 XML media types: media-type handling, not pack rules"
+}

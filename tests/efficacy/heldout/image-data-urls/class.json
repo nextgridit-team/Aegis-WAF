@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#296 image confirmation: images and their look-alikes as data URLs, not pack rules"
+}

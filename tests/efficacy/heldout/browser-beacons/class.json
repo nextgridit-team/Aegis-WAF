@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#286 browser reports and beacons: media-type handling, not pack rules"
+}
