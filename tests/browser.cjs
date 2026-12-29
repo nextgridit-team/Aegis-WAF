@@ -1066,6 +1066,9 @@ const { execFileSync } = require("node:child_process");
     await headerSite()
       .getByRole("button", { name: "Edit", exact: true })
       .click();
+    // The dialog opens on Connection; Continue reaches the Protection step,
+    // where the client identity settings live.
+    await continueSiteForm();
     await dialog().getByText("Client identity, trusted proxies and bypass list", { exact: true }).click();
     assert.equal(
       await dialog()
@@ -1080,6 +1083,10 @@ const { execFileSync } = require("node:child_process");
       "8.8.8.8/32",
     );
 
+    // HTTPS and proxy header settings stay on the Connection step.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog().getByText("HTTPS security", { exact: true }).click();
     await dialog().getByLabel("Enforce HSTS", { exact: true }).check();
     await dialog().getByLabel("HSTS max age (seconds)", { exact: true }).fill("86400");
@@ -1111,6 +1118,11 @@ const { execFileSync } = require("node:child_process");
       .getByRole("alert")
       .filter({ hasText: "unique name" })
       .waitFor();
+    // The failed save stays on the Protection step; go back to the header
+    // editor on the Connection step to remove the duplicate row.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog()
       .locator('[data-header-side="request"] [data-header-row]')
       .last()
