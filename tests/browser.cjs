@@ -352,7 +352,7 @@ const { execFileSync } = require("node:child_process");
         .waitFor();
       await screenshot("certificates-issued-desktop");
       await row
-        .getByRole("button", { name: "Connect site", exact: true })
+        .getByRole("button", { name: "Connect application", exact: true })
         .click();
       await dialog()
         .getByRole("heading", { name: "Connect an application" })
@@ -436,7 +436,7 @@ const { execFileSync } = require("node:child_process");
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
     await manual
-      .getByRole("button", { name: "Connect site", exact: true })
+      .getByRole("button", { name: "Connect application", exact: true })
       .click();
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
     await dialog()
@@ -664,7 +664,7 @@ const { execFileSync } = require("node:child_process");
         .getByRole("region", { name: "Rules", exact: true })
         .locator("tbody tr")
         .filter({ hasText: "Environment file probes" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     assert.equal(
       (await httpsRequest(ports[0], "manual.example.test", null, "/.env"))
         .status,
@@ -750,7 +750,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("button", { name: "Save draft", exact: true })
       .click();
     await dialog().waitFor({ state: "detached" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     for (const port of ports)
       await eventually(async () =>
         assert.equal(
@@ -798,7 +798,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("region", { name: "Rules", exact: true })
       .locator("tbody tr")
       .filter({ hasText: "Imported <img src=x> probe draft" })
-      .getByText("draft", { exact: true })
+      .getByText("Draft", { exact: true })
       .waitFor();
     const importedRow = page
       .getByRole("region", { name: "Rules", exact: true })
@@ -892,7 +892,7 @@ const { execFileSync } = require("node:child_process");
     await nav("Audit & requests").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
-      .getByText(/#\d+ · observe · matched/)
+      .getByText(/#\d+ · Observed · matched/)
       .first()
       .waitFor();
     // Dashboard and browser-managed protection operate on the real test proxy.

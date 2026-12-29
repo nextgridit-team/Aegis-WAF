@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 
+import acme_directory
 import dashboard_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +127,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             response = error
         with response:
             data = json.loads(response.read())
-            assert response.status == expected, f"{path}: HTTP {response.status}, expected {expected}"
+            if response.status != expected:
+                raise AssertionError(acme_directory.api_failure(path, response.status, expected, data))
             return data
 
     def stdout_events(service):
@@ -193,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             public(service)
         assert "key_cipher" not in json.dumps(api("app_alt", "/api/certificates"))
         assert "PRIVATE KEY" not in json.dumps(api("app_alt", "/api/certificates"))
-        terms = api("app", "/api/acme/directory?url=staging")
+        terms = acme_directory.fetch_staging_terms(lambda path: api("app", path))
         assert terms["terms_url"].startswith("https://")
         print("PASS: setup, cross-replica sessions, encrypted certificate upload, cached HTTP/TLS routing on both replicas, private-key readback exclusion, ACME staging directory connectivity with packaged CAs", flush=True)
         def logging_coverage():

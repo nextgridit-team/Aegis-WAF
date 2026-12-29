@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#1137 command words behind a clause separator in joined element text that 932235 reads as commands, not pack rules"
+}

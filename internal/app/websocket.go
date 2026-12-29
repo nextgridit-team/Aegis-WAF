@@ -397,6 +397,7 @@ type websocketSession struct {
 	matchedMessages int
 	compression     bool
 	clientNoContext bool
+	blocked         bool
 	ruleIDs         map[int]bool
 	decoded         []decodedField
 	targets         map[int][]string
@@ -470,6 +471,18 @@ func (s *websocketSession) limitSignal(blockName, observeName string) string {
 		return blockName
 	}
 	return observeName
+}
+
+func (s *websocketSession) markBlocked() {
+	s.mu.Lock()
+	s.blocked = true
+	s.mu.Unlock()
+}
+
+func (s *websocketSession) isBlocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blocked
 }
 
 func (s *websocketSession) addBytesIn(n int) {
@@ -554,6 +567,9 @@ func (f *requestFlow) finishWebsocket() {
 	if f.websocketRelease != nil {
 		f.websocketRelease()
 		f.websocketRelease = nil
+	}
+	if session.isBlocked() {
+		f.websocketBlocked = true
 	}
 	if f.rec.status == http.StatusSwitchingProtocols {
 		if session.snapshot().CloseReason == "" {
