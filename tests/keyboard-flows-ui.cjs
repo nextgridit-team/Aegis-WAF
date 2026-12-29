@@ -152,9 +152,21 @@ async function startAt(page, base, route) {
     await page.keyboard.type("field.example.com");
     await tabTo(page, "Upstream field", (info) => info.name === "upstream");
     await page.keyboard.type("http://192.0.2.20:8000");
-    const policySelect = await tabTo(page, "Initial protection policy", (info) =>
-      info.name === "initial_policy_id",
+    // The form has two steps: Continue validates the Connection step and moves
+    // focus to the first shown control of the Protection step.
+    await activate(page, "Continue", (info) =>
+      info.tag === "BUTTON" && info.text.startsWith("Continue"),
     );
+    await page.locator('[data-site-step="protection"]').waitFor();
+    const policySelect = await focusInfo(page);
+    assert.equal(
+      policySelect?.name,
+      "initial_policy_id",
+      "the protection step starts on the initial policy",
+    );
+    assert.ok(policySelect.visible, "the initial policy selector is visible");
+    assert.ok(policySelect.outline, "the initial policy selector shows a focus ring");
+    assert.equal(policySelect.covered, "", "the initial policy selector is not obscured");
     assert.equal(policySelect.value, "9", "the default initial policy is the Observe baseline");
     await activate(page, "Save application", (info) =>
       info.tag === "BUTTON" && info.text.startsWith("Save application"),
