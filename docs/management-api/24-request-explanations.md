@@ -19,7 +19,11 @@ When an application has an active temporary block that matches the request, the 
 An active emergency rule that matches a blocking entry answers with the `emergency_rule` layer and status 403, and its rule id appears in `rule_ids`.
 Recorded evaluations also return `recorded_request_id`.
 A matched observation below the blocking threshold is reported with its layer outcome and score.
-
+Every blocking layer names its matched request field in `matched` (and top-level `matched`), and a block from managed signatures, a custom rule or an emergency rule names the matched rule id with its own matched field, so the deciding policy, rule and request location are always filled in.
+A rate-limit block names the part its budget was keyed on — `client_ip` for the client budget, `path` for an endpoint override, `host` for the site-wide application budget, `client_fingerprint` for the fingerprint budget — and an outage denial names none.
+When managed signatures block and the matched rules and locations allow it, the answer adds `suggested_exception`: `{rule_ids, path_prefix?, parameters?}` in the exact scoped-exclusion input shape, naming the matched exception-eligible detection rules, the request path and the matched argument names (never values).
+The object can be passed unchanged as `edit_policy`'s `add_scoped_exclusion` `scoped_exclusion`, then simulated as usual; only rule ids in the accepted detection bands and at most 20 rules and 16 parameters are suggested, and a request whose matches cannot be covered that way carries none.
+For a recorded request id, `suggested_exception` is built from the blocking managed result stored in the log row and the retained path and match targets, so it still appears when the full request content is no longer available; it is omitted unless the stored result ran in block mode.
 The call is read-only and has no request-path side effects: nothing is sent to the upstream application, no access row or request sample is stored, no metrics or counters are incremented, and live rate, bot, client-risk and connection state is neither consumed nor changed; those live-state inputs are reported as unknown instead.
 Shared layer evaluators decide the answer, so the same layers, rule ids and matched parts appear here and in live traffic logs.
 Each `simulate_rule_impact` test payload result (simulation assuming an isolated synthetic rate state) returns the same `explanation` object alongside its `outcome` and `rule_ids`.

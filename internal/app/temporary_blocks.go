@@ -252,18 +252,25 @@ func (f *requestFlow) evaluateTemporaryBlock() {
 // matches a simulation metadata evaluation, so offline simulation can prove
 // blocks and allows without touching live policy definitions.
 func temporaryBlockMatchesPath(blocks []compiledTemporaryBlock, ip netip.Addr, get func(string, string) Fact, now time.Time) (bool, bool) {
+	matched, unknown := temporaryBlockHit(blocks, ip, get, now)
+	return matched != nil, unknown
+}
+
+// temporaryBlockHit returns the first active overlay that matches the
+// request, plus whether any other overlay could not be decided from the facts.
+func temporaryBlockHit(blocks []compiledTemporaryBlock, ip netip.Addr, get func(string, string) Fact, now time.Time) (*compiledTemporaryBlock, bool) {
 	path := get("path", "")
 	unknown := false
-	for _, block := range blocks {
-		matched, uncertain := block.matches(ip, path, now)
+	for n := range blocks {
+		matched, uncertain := blocks[n].matches(ip, path, now)
 		if matched {
-			return true, false
+			return &blocks[n], false
 		}
 		if uncertain {
 			unknown = true
 		}
 	}
-	return false, unknown
+	return nil, unknown
 }
 
 // applyTemporaryBlock evaluates the application's temporary block overlay for
@@ -283,9 +290,10 @@ func (b *decisionBuilder) applyTemporaryBlock() bool {
 		}
 		return Fact{State: "missing"}
 	}
-	matched, uncertain := temporaryBlockMatchesPath(blocks, b.ev.clientIP, get, time.Now())
-	if matched {
+	matched, uncertain := temporaryBlockHit(blocks, b.ev.clientIP, get, time.Now())
+	if matched != nil {
 		b.addLayer(explainLayer{Layer: "temporary_block", Outcome: "block", Reason: "temporary_block"})
+		b.addTemporaryBlockMatches(matched)
 		b.addBlock("temporary_block", "temporary_block", http.StatusForbidden)
 		return true
 	}
@@ -294,6 +302,15 @@ func (b *decisionBuilder) applyTemporaryBlock() bool {
 		b.addUnknown("temporary_block", "the request path is not available to decide the block condition")
 	}
 	return false
+}
+
+func (b *decisionBuilder) addTemporaryBlockMatches(block *compiledTemporaryBlock) {
+	if len(block.SourceCIDRs) > 0 || block.PathPrefix == "" {
+		b.addMatched(explainMatch{Field: "client_ip"})
+	}
+	if block.PathPrefix != "" {
+		b.addMatched(explainMatch{Field: "path", Op: "prefix"})
+	}
 }
 
 func temporaryBlockAuditResource(id, site int64) string {
