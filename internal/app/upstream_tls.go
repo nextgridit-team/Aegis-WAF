@@ -167,11 +167,13 @@ var v4TranslatedPrefix = netip.MustParsePrefix("::ffff:0:0:0/96")
 // markerEmbedded extracts the IPv4 destination a marker-based wrapped
 // spelling carries in its interface identifier: the marker sits at bytes
 // 10-11 behind a zero pair at bytes 8-9, under any prefix, with the embedded
-// address in the final 32 bits. Judging by the embedded address keeps such
-// spellings of legitimate public and private endpoints dialable.
+// address in the final 32 bits. The interface identifier's own low bits at
+// byte 8 do not take part in the embedded reading, so they are ignored.
+// Judging by the embedded address keeps such spellings of legitimate public
+// and private endpoints dialable.
 func markerEmbedded(ip netip.Addr) (netip.Addr, bool) {
 	b := ip.As16()
-	if b[8] != 0 || b[9] != 0 || b[10] != 0x5e || b[11] != 0xfe {
+	if b[8]&0xfc != 0 || b[9] != 0 || b[10] != 0x5e || b[11] != 0xfe {
 		return netip.Addr{}, false
 	}
 	return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true

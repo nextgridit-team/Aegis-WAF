@@ -70,6 +70,8 @@ var changesSiteActions = map[string]bool{
 	"field_declaration.accepted":     true,
 	"field_declaration.edited":       true,
 	"field_declaration.rejected":     true,
+
+	"api_contract.enforcement_updated": true,
 }
 
 // changesResourceID reads a resource that is exactly one object id.

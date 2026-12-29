@@ -68,6 +68,26 @@ AEGIS_BENCHMARK_REPORT=/tmp/aegis-result.json python3 tests/container-smoke.py <
 
 The disposable fixture also verifies non-root/read-only deployment, real stdout security schema, database loss/recovery, optional sealed snapshots, native management TLS and graceful shutdown. It stops/removes only its own test stack. Do not run competing benchmarks on the host while measuring.
 
+### API contract validation and enforcement, 2026-12-29
+
+`tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` also measures an application with an imported contract: `gateway_contract_observe` runs the existing Observe-stage validation and `gateway_contract_enforce` switches both enforcement classes to `block` (the fixture first verifies an undeclared path answers 403). Both phases follow `gateway_crs_baseline`, so the bundled CRS baseline is still assigned and PostgreSQL access logging is active; the fixture's `/healthy` request conforms to the imported contract. The run used image `8690e7c34` on the same Ryzen 9 7950X3D host (32 available CPUs), 64,000 successful HTTP/1.1 keep-alive requests per phase at concurrency 16, with zero dropped access logs and zero worker panics.
+
+| Path | p50 ms | p99 ms | Requests/s |
+| --- | ---: | ---: | ---: |
+| Direct upstream | 0.851 | 3.663 | 15,266.9 |
+| Gateway, bundled CRS baseline | 1.862 | 5.605 | 7,804.6 |
+| Gateway, CRS baseline + contract validation (Observe) | 3.733 | 18.718 | 3,332.1 |
+| Gateway, CRS baseline + contract enforcement (Block) | 4.678 | 26.440 | 2,652.5 |
+
+Other CI integration jobs shared the host during this run, so the absolute figures are higher and noisier than the October reference above and only the same-run phases are comparable. Reproduce with:
+
+```sh
+docker build -t aegis-waf:contract-bench .
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-contract-latency.json python3 tests/container-smoke.py aegis-waf:contract-bench
+```
+
+The fixture asserts every measured response is 200 with the fixed upstream body and that the enforcement canary answers 403; it stops and removes only its own Compose stack.
+
 ## Earlier forwarding and engine measurements
 
 Run engine measurements with `go test ./internal/app -run '^$' -bench 'BenchmarkRuleEvaluation|BenchmarkResolvedProtection' -benchmem -count=3`. The engine fixtures use simple nonmatching path conditions and reuse a request, with a virtual clock for protection. They isolate matching/allocation cost rather than reporting proxy latency. The 1000-rule case is synthetic engine scaling; the supported standalone per-application limit is 100.

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-post-letters",
+      "reason": "`post` behind `&amp;` is read as a Unix command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    },
+    {
+      "id": "ben-post-orders",
+      "reason": "`post` split by an inline tag behind `&amp;` is read as a Unix command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    },
+    {
+      "id": "ben-post-json",
+      "reason": "`post` behind `&amp;` in a JSON field is read as a Unix command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    },
+    {
+      "id": "ben-echo-news",
+      "reason": "`echo` split by an inline tag behind `&amp;` is read as a Unix command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    },
+    {
+      "id": "ben-sleep-message",
+      "reason": "`sleep` split by an inline tag behind `&amp;` in a multipart part is read as a Unix command by 932235; the joined element text lacks the sentence confirmation (#1101)."
+    }
+  ]
+}

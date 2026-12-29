@@ -28,7 +28,7 @@ const (
 	contractMaxMediaBytes     = 128
 
 	// contractMaxStoredBytes caps the JSON encoding of an imported
-	// contract. Management request bodies are limited to 2 MiB (api.go),
+	// contract. Management request bodies are limited to 2 MiB (api_request.go),
 	// and a JSON-compatible document marshals to roughly its input size,
 	// so the cap cannot refuse a document the route accepted. It
 	// backstops the stored document against any decode path that lets
