@@ -149,16 +149,30 @@ func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
 	return 0, false
 }
 
+// lockShortNamed reports whether a short LOCK without its mode clause spells
+// a shape a single bare table name cannot form: a comma-separated name list,
+// the ONLY marker, a star marker or a NOWAIT tail. A bare single-name LOCK
+// with no mode word stays a documented limit.
+func lockShortNamed(tokens []stmtToken, i, end int) bool {
+	for j := i; j < end; j++ {
+		if isPunct(tokens[j], ",") || isPunct(tokens[j], "*") || hasWordAt(tokens, j, "only") {
+			return true
+		}
+	}
+	return hasWordAt(tokens, end, "nowait")
+}
+
 func lockShortComplete(tokens []stmtToken, i int) bool {
 	end, ok := lockTableNamesEnd(tokens, i)
 	if !ok {
 		return false
 	}
-	if !hasWordAt(tokens, end, "in") {
-		return false
-	}
-	end, ok = lockTableModeEnd(tokens, end+1)
-	if !ok {
+	if hasWordAt(tokens, end, "in") {
+		end, ok = lockTableModeEnd(tokens, end+1)
+		if !ok {
+			return false
+		}
+	} else if !lockShortNamed(tokens, i, end) {
 		return false
 	}
 	if hasWordAt(tokens, end, "nowait") {
