@@ -6,7 +6,9 @@
    most one short hint. Help triggers never cover a control, number controls
    stay short, text controls stop at 640 px, form actions close their form,
    the policy editor steps are left-aligned, the log-retention hours box
-   appears only for Custom, and a disabled checkbox label keeps 4.5:1.
+   appears only for Custom, and a disabled checkbox label keeps 4.5:1. No
+   route scrolls sideways at 1440 or 390 px, and the policy capacity hint
+   renders from the fields the API always sends.
 
    Run: BROWSER_EXECUTABLE=/opt/brave-bin/brave NODE_PATH=tests/node_modules \
           node tests/dashboard-fields-ui.cjs
@@ -154,7 +156,11 @@ const fixtures = {
     { id: 101, official: true, revision: 1, spec: { name: "Official guard" } },
     { id: 102, official: false, revision: 1, spec: { name: "Custom guard" } },
   ],
-  "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
+  "/api/policy-capacity": {
+    memory_budget: 1073741824, estimated_bytes: 268435456, distinct: 1,
+    engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [],
+    community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 },
+  },
   "/api/policies": [policy],
   "/api/policies/7": policy,
   "/api/policies/7/history": [
@@ -253,6 +259,11 @@ const FIELD_ROUTES = ROUTES.filter((route) => route !== "dashboard");
 
 function auditFields() {
   const problems = [];
+  const overflow =
+    document.documentElement.scrollWidth -
+    document.documentElement.clientWidth;
+  if (overflow > 0)
+    problems.push(`page overflows horizontally by ${overflow} px`);
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return null;
@@ -635,6 +646,14 @@ function contrast({ fg, bg }) {
       .click();
     await page.locator("#policy-form").waitFor({ state: "visible" });
     await page.waitForTimeout(600);
+    const capacityText = await page
+      .locator("#policy-form [data-policy-capacity]")
+      .first()
+      .textContent();
+    assert.ok(
+      capacityText && !/NaN|undefined/.test(capacityText),
+      `capacity hint renders from the API fields: ${capacityText}`,
+    );
     for (const viewport of [
       { width: 1440, height: 1000 },
       { width: 390, height: 844 },
@@ -693,7 +712,7 @@ function contrast({ fg, bg }) {
     for (const error of errors) failures.push("page error: " + error);
     assert.deepEqual(failures, [], "dashboard field layout failures:\n" + failures.join("\n"));
     console.log(
-      "PASS: every page and dialog renders the shared field component; help buttons sit beside captions and never cover controls; number fields stay short and text stops at 640 px; form actions close their form; the log-retention hours box appears only for Custom; policy editor steps align; disabled checkbox labels keep 4.5:1.",
+      "PASS: every page and dialog renders the shared field component; help buttons sit beside captions and never cover controls; number fields stay short and text stops at 640 px; form actions close their form; the log-retention hours box appears only for Custom; policy editor steps align; disabled checkbox labels keep 4.5:1; no route scrolls sideways at 1440 or 390 px; the capacity hint renders from the API fields.",
     );
   } finally {
     await browser?.close();

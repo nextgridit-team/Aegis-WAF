@@ -75,6 +75,7 @@ class FieldComponent(unittest.TestCase):
             '.field-group > input,\n.field-group > select,\n.field-group > textarea',
         )
         self.assertIn("max-width: 40rem", control)
+        self.assertIn("min-width: 0", control)
         number = block(self.css, '.field-group > input[type="number"]')
         self.assertIn("max-width: 9rem", number)
         self.assertIn(

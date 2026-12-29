@@ -1247,6 +1247,7 @@ dialog > #form-message:not(:empty) {
 .field-group > textarea {
   width: 100%;
   max-width: 40rem;
+  min-width: 0;
   margin-top: 0;
 }
 .field-group > input[type="number"] {
