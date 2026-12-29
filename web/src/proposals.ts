@@ -1,4 +1,5 @@
-import { esc, heading, table, badge, dateTime } from "./ui";
+import { esc, table, badge, dateTime } from "./ui";
+import { pageHeader } from "./page-header";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 
 type Change = { field: string; before?: string; after?: string };
@@ -193,10 +194,11 @@ export function makeProposalsPage(c: C) {
   }
 
   function html(proposals: Proposal[], canManage: boolean) {
-    const headingMarkup = heading(
-      "Proposals",
-      "Changes an agent proposed for approval. Nothing applies until a person approves it.",
-    );
+    const headingMarkup = pageHeader({
+      title: "Proposals",
+      description:
+        "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+    });
     if (!proposals.length) {
       return (
         headingMarkup +
@@ -232,10 +234,11 @@ export function makeProposalsPage(c: C) {
           (rows) => html(rows, c.canManage()),
           "section",
         )
-      : heading(
-          "Proposals",
-          "Changes an agent proposed for approval. Nothing applies until a person approves it.",
-        ) + sectionFailure(result.kind, "Proposals", "section");
+      : pageHeader({
+          title: "Proposals",
+          description:
+            "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+        }) + sectionFailure(result.kind, "Proposals", "section");
     if (result.ok) bind(view, proposals);
   }
 

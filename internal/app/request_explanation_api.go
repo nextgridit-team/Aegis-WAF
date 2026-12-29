@@ -21,6 +21,8 @@ func explainAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/request-explanations", a.wrap(true, a.explainRequest))
 }
 
+func init() { registerRoutes(explainAPI) }
+
 func (a *App) explainRequest(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var input explainRequestInput
 	if e := decode(w, r, &input); e != nil {

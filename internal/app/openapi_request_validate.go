@@ -244,7 +244,11 @@ func (cv *contractValidation) validateParameterValues(field string, param contra
 		cv.validateValue(field, value, param.Schema)
 		return
 	}
-	for _, text := range contractScalarRawValues(param, raw) {
+	// Every serialized value is inspected on its own: readers differ on
+	// whether they take the first line, the last or the comma join, so each
+	// value must satisfy the schema by itself. A path parameter is always a
+	// single captured segment.
+	for _, text := range raw {
 		if !cv.validateScalarParameterValue(field, role, text, param.Schema) {
 			return
 		}
@@ -330,17 +334,6 @@ func contractParameterExtendedForm(param contractParamValidator) bool {
 	}
 	itemRole := contractTypeRole(contractSchemaTypes(contractArrayItemSchema(param.Schema)))
 	return itemRole == "object" || itemRole == "array"
-}
-
-// contractScalarRawValues returns every serialized value that may carry a
-// scalar parameter. Repeated query and cookie values are all inspected, since
-// readers differ on whether they take the first or the last; header and path
-// values keep the simple-style comma join.
-func contractScalarRawValues(param contractParamValidator, raw []string) []string {
-	if param.In == "query" || param.In == "cookie" {
-		return raw
-	}
-	return []string{strings.Join(raw, ",")}
 }
 
 func (cv *contractValidation) coerceArrayParameter(field string, param contractParamValidator, raw []string) (any, bool) {
@@ -460,12 +453,15 @@ func contractParseInteger(text string) (any, bool) {
 	return value, true
 }
 
+// contractParseNumber keeps the exact text of a serialized number, so the
+// validator judges values the float64 conversion cannot represent the same
+// way JSON body numbers are judged.
 func contractParseNumber(text string) (any, bool) {
 	value, e := strconv.ParseFloat(text, 64)
 	if e != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, false
 	}
-	return value, true
+	return json.Number(text), true
 }
 
 func contractParseBoolean(text string) (any, bool) {
