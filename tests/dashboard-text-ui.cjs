@@ -1,7 +1,7 @@
 /* Dashboard text and form-control fixture: production bundle, stubbed API.
-   Walks every page in the main navigation and the rule workspace tabs and
-   live map views at 1440 and 390 px in light and dark, and fails when any
-   rendered text is below 12 px, when an input,
+   Walks every page in the main navigation, the rule workspace tabs, the live
+   map views and the routed request-details page at 1440 and 390 px in light
+   and dark, and fails when any rendered text is below 12 px, when an input,
    select or text area is not normal weight at 14 px or more, when a
    placeholder is not lighter than the value beside it or misses 4.5:1, or
    when monospace is used outside addresses, IDs, paths and code, or when a
@@ -547,6 +547,40 @@ const fixtures = {
   "/api/audit": { rows: auditRows, next_cursor: "" },
   "/api/access-logs": { rows: accessRows, next_cursor: "" },
   "/api/suggestions": suggestionRows,
+  /* Routed request-details page (#requests/31): the detail shape the page
+     reads from /api/access-logs/<id>, as documented for the investigation
+     fixture in tests/investigation-ui.cjs. */
+  "/api/access-logs/31": {
+    event: {
+      id: 31,
+      at: now,
+      site_id: 1,
+      method: "POST",
+      status: 403,
+      duration_ms: 6,
+      peer: "203.0.113.44",
+      blocked: true,
+      path: "/search",
+      request_id: "req-31",
+      policy_id: 7,
+      policy_name: "External traffic baseline",
+      policy_revision: 12,
+      country: "BR",
+      region_name: "São Paulo",
+      client_fingerprint: "fp-2a91",
+      client_objects: ["Office VPN"],
+      signals: ["managed_signature"],
+      rule_results: [],
+    },
+    application: { name: "Portal", current_hostnames: ["portal.example.com"] },
+    policy_snapshot: null,
+    custom_rules: [],
+    managed_rules: [],
+    managed_metadata: "available",
+    evidence_state: "not_captured",
+    evidence_expires_at: null,
+    evidence: null,
+  },
   "/api/notification-channels": [],
   "/api/alert-rules": [],
   "/api/alert-setup": {
@@ -589,9 +623,12 @@ const fixtures = {
   "/api/live-traffic/summary": liveSummary,
   "/api/live-traffic": liveFeed,
   "/api/policy-capacity": {
-    limit: 8,
+    memory_budget: 536870912,
+    estimated_bytes: 314572800,
     distinct: 1,
-    remaining: 7,
+    engines: 1,
+    evictions: 2,
+    recompiles: 1,
     community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 },
     configurations: [],
   },
@@ -657,6 +694,7 @@ const pageShows = {
   "#rule-feeds": { heading: "Rules", content: "No rule sources yet" },
   "#signature-sets": { heading: "Rules", content: "OWASP CRS" },
   "#live-map": { heading: "Aegis live", content: "More blocked requests than usual" },
+  "#requests/31": { heading: "Request #31", content: "External traffic baseline · v12" },
 };
 
 /* Audit one subtree of the rendered page. Returns the number of text and
@@ -867,8 +905,9 @@ function auditSubtree(rootSelector) {
     let auditedAuthorityDomains = 0;
     const renderedSizes = new Set();
     /* Nested pages that render inside another page's workspace, so they have
-       no page link of their own in the sidebar. */
-    const extraViews = ["#rule-feeds", "#signature-sets", "#live-map"];
+       no page link of their own in the sidebar, plus the routed request-details
+       page (#requests/<id>), which the sidebar reaches only through a row. */
+    const extraViews = ["#rule-feeds", "#signature-sets", "#live-map", "#requests/31"];
 
     const assertFixturesKnown = (href, where) => {
       assert.deepEqual(
@@ -973,6 +1012,16 @@ function auditSubtree(rootSelector) {
         assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
         assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
         assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
+        /* The capacity caption must render the fixture's real figures: the
+           stale pre-memory-budget shape used to print ~NaN MiB and
+           undefined counters here. */
+        const caption = await page.locator("#view [data-policy-capacity]").innerText();
+        assert.match(
+          caption,
+          /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+          `managed-signature caption renders the capacity report at ${where}`,
+        );
+        assert.doesNotMatch(caption, /NaN|undefined/, `managed-signature caption has no placeholder values at ${where}`);
         await page.locator('#policy-form button[data-action="cancel"]').click();
         await page.waitForFunction(() => location.hash === "#policies" && !document.querySelector("#view #policy-form"));
       }
@@ -1016,7 +1065,7 @@ function auditSubtree(rootSelector) {
         }
       }
     }
-    assert.ok(auditedPages >= 76, `every page was walked in both themes and viewports (${auditedPages})`);
+    assert.ok(auditedPages >= 80, `every page was walked in both themes and viewports (${auditedPages})`);
     assert.ok(auditedControls > 0, "form controls were audited");
     assert.ok(auditedPlaceholders > 0, "placeholders were audited");
     assert.ok(auditedMonospace > 0, "monospace text was present and allowed only in its places");
