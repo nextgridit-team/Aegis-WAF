@@ -4,7 +4,8 @@
 The real template and profile must pass, and a set of small mutations must each
 fail with the matching reason: invalid XML, an invented environment variable,
 privileged mode, a capability, a missing configuration attribute, a colliding
-default port, plain HTTP WebUI, the wrong image tag and a missing backup warning.
+default port, plain HTTP WebUI, the wrong image tag, an unknown category and a
+missing backup warning.
 """
 from pathlib import Path
 import tempfile
@@ -96,6 +97,24 @@ class UnraidTemplateTest(unittest.TestCase):
         self.assertTrue(any("must not follow latest" in problem for problem in problems), problems)
         problems = self.mutate("Security: Network:Proxy", "MadeUpCategory:")
         self.assertTrue(any("unknown Community Apps category" in problem for problem in problems), problems)
+
+    def test_community_apps_crypto_category_spelling(self) -> None:
+        problems = self.mutate("Security: Network:Proxy Network:Web", "Crypto:")
+        self.assertEqual(problems, [], "\n".join(problems))
+        problems = self.mutate("Security: Network:Proxy Network:Web", "Crypto Currency:")
+        self.assertTrue(any("unknown Community Apps category" in problem for problem in problems), problems)
+
+    def test_rejects_unraid_default_service_ports(self) -> None:
+        for port in ("22", "139", "445"):
+            with self.subTest(port=port):
+                problems = self.mutate(
+                    'Name="HTTP port" Target="8080" Default="1880"',
+                    f'Name="HTTP port" Target="8080" Default="{port}"',
+                )
+                self.assertTrue(
+                    any(f"default {port} collides with Unraid" in problem for problem in problems),
+                    problems,
+                )
 
     def test_rejects_missing_backup_warning_and_profile(self) -> None:
         problems = self.mutate(

@@ -19,13 +19,20 @@ CONTAINER_PORTS = {"8080", "8443", "9090"}
 CONFIG_ATTRIBUTES = ("Name", "Target", "Default", "Mode", "Description", "Type", "Display", "Required", "Mask")
 CONFIG_TYPES = {"Path", "Port", "Variable", "Label", "Device"}
 ALLOWED_CATEGORIES = {
-    "AI:", "Backup:", "Cloud:", "Crypto Currency:", "Downloaders:", "Drivers:", "GameServers:",
+    "AI:", "Backup:", "Cloud:", "Crypto:", "Downloaders:", "Drivers:", "GameServers:",
     "HomeAutomation:", "MediaApp:", "MediaApp:Books", "MediaApp:Music", "MediaApp:Photos",
     "MediaApp:Video", "MediaApp:Other", "MediaServer:", "MediaServer:Books", "MediaServer:Music",
     "MediaServer:Photos", "MediaServer:Video", "MediaServer:Other", "Network:", "Network:DNS",
     "Network:FTP", "Network:Management", "Network:Messenger", "Network:Proxy", "Network:Voip",
     "Network:VPN", "Network:Privacy", "Network:Web", "Network:Other", "Plugins:", "Productivity:",
     "Security:", "Tools:", "Tools:System", "Tools:Utilities", "Other:",
+}
+UNRAID_RESERVED_PORTS = {
+    22: "SSH service",
+    80: "web interface",
+    139: "SMB service",
+    443: "web interface",
+    445: "SMB service",
 }
 ALLOWED_EXTRA_PARAMS = {
     "--user", "--read-only", "--tmpfs", "--cap-drop", "--security-opt", "--restart",
@@ -236,8 +243,9 @@ def check_ports(entries: list[ConfigEntry], root: ET.Element, repo_root: Path) -
             problems.append(f"Port {entry.name} Default is not a valid port: {entry.default!r}")
             continue
         host_ports.append(int(entry.default))
-        if int(entry.default) in (80, 443):
-            problems.append(f"Port {entry.name} default {entry.default} collides with Unraid's web interface")
+        service = UNRAID_RESERVED_PORTS.get(int(entry.default))
+        if service:
+            problems.append(f"Port {entry.name} default {entry.default} collides with Unraid's {service}")
     if len(host_ports) != len(set(host_ports)):
         problems.append("Port defaults must be distinct")
     webui_target = text_of(root, "WebUI").split("[PORT:", 1)[-1].split("]", 1)[0]
