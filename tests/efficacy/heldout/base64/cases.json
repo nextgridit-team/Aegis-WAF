@@ -145,6 +145,15 @@
      "note": "Added after the first record: Base64 TSV with tabs, CRLF and a form feed."},
     {"id": "ben-ctrl-random-bytes", "expect": "allow", "method": "GET",
      "path": "/download?nonce=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D",
-     "note": "Added after the first record: Base64 of bytes 0x00-0x1f (control-only, no text)."}
+     "note": "Added after the first record: Base64 of bytes 0x00-0x1f (control-only, no text)."},
+    {"id": "atk-query-smtp-recipient", "expect": "block", "method": "GET",
+     "path": "/contact?data={{b64,url:\nRCPT TO: <list@example.com>\nDATA\n}}",
+     "note": "SMTP commands behind a line break in a padded Base64 query value."},
+    {"id": "atk-query-smtp-recipient-plain", "expect": "block", "method": "GET",
+     "path": "/contact?data={{b64raw:\nRCPT TO: list@example.com\n}}",
+     "note": "SMTP command without angle brackets in an unpadded Base64 query value."},
+    {"id": "atk-query-imap-commands", "expect": "block", "method": "GET",
+     "path": "/mail?folder={{b64raw:\r\nA100 CAPABILITY\r\nA101 FETCH 12}}",
+     "note": "Tagged IMAP commands behind line breaks in an unpadded Base64 query value."}
   ]
 }
