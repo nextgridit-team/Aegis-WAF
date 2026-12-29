@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules"
+}

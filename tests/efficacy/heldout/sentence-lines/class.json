@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#334 sentences: ordinary words that 932235 reads as commands, not pack rules"
+}

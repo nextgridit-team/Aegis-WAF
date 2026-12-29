@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#252 upload-name confirmation: attacks in multipart file names"
+}

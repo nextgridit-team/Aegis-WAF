@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules"
+}
