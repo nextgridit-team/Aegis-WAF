@@ -114,7 +114,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 			if i%2 != 0 {
 				state = second
 			}
-			decisions, _, e := state.Take(context.Background(), []rateLimit{{Key: rateKey{site, "concurrent"}, Rate: 1, Burst: 5}}, time.Now())
+			decisions, _, e := state.Take(context.Background(), "concurrent-client", []rateLimit{{Key: rateKey{site, "concurrent"}, Rate: 1, Burst: 5}}, time.Now())
 			if e != nil {
 				t.Error(e)
 				return
@@ -161,7 +161,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 			t.Fatalf("populate capacity fixture at %d: %v", start, err)
 		}
 	}
-	if _, _, e = second.Take(context.Background(), []rateLimit{{Key: rateKey{site, "capacity-test"}, Rate: 1, Burst: 1}}, time.Now()); e == nil {
+	if _, _, e = second.Take(context.Background(), "capacity-client", []rateLimit{{Key: rateKey{site, "capacity-test"}, Rate: 1, Burst: 1}}, time.Now()); e == nil {
 		t.Fatal("shared bucket capacity was not bounded")
 	}
 	if e = client.Del(context.Background(), registry).Err(); e != nil {
@@ -170,7 +170,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	// Retired snapshots can finish a late-acquired operation without closing an
 	// active client's connection; their pool closes again after release.
 	first.retire()
-	if _, _, e = first.Take(context.Background(), []rateLimit{{Key: rateKey{site, "late"}, Rate: 1, Burst: 1}}, time.Now()); e != nil {
+	if _, _, e = first.Take(context.Background(), "late-client", []rateLimit{{Key: rateKey{site, "late"}, Rate: 1, Burst: 1}}, time.Now()); e != nil {
 		t.Fatal("retired snapshot broke late request", e)
 	}
 	// Missing shared state fails closed instead of returning to local budgets.
