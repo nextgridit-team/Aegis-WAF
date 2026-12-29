@@ -119,12 +119,14 @@ function bindSiteSteps(form: HTMLFormElement) {
   };
   const focusStep = (index: number) => {
     // A step's first control can sit in a section hidden while a policy is
-    // assigned, so focus the first control the step actually shows.
+    // assigned, so focus the first control the step actually shows, and bring
+    // it into view when the previous step scrolled the dialog away from it.
     const controls = [
       ...steps[index].querySelectorAll<HTMLElement>(
         'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',
       ),
     ].filter((control) => control.getClientRects().length > 0);
+    controls[0]?.scrollIntoView({ block: "nearest" });
     controls[0]?.focus({ preventScroll: true });
   };
   const validate = (index: number) => {
