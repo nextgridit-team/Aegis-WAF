@@ -19,9 +19,10 @@ import (
 // pass that reader already feeds: the string literals of the documents its
 // query members carry, and the text values of its variables members. Every
 // object the value holds is read, whatever container it sits in — an array
-// element at any array depth, or a member value of another operations object
-// at any depth of both container kinds — because the application that
-// receives the value decides its own shape, not the specification. The
+// element at any array depth, a member value of another operations object at
+// any depth of both container kinds, or the value a query or variables
+// member itself carries — because the application that receives the value
+// decides its own shape, not the specification. The
 // members are read in the order the JSON writes them, so an object that
 // writes a member name more than once contributes every one of its values.
 // Nothing is confirmed and no weight is waived — the raw argument keeps
@@ -93,27 +94,35 @@ func appendOperationsValue(candidates []decodeCandidate, read map[string]bool, k
 
 // operationsFrame is one open container of the operations walk: whether the
 // container is an object and, for an object, whether the next string it
-// writes is a member name rather than the value of the member it read.
+// writes is a member name rather than the value of the member it read, and
+// the query or variables member whose value it is reading, if any.
 type operationsFrame struct {
 	object     bool
 	expectName bool
+	reading    string
+	readStart  int
 }
 
 // operationsWalk is one token walk over an operations value: the decoder it
-// reads, the containers it is inside of, whether the value's own text has
-// ended, and the query and variables members it has surfaced so far.
+// reads, the value's text the captured members are sliced out of, the
+// containers it is inside of, how many query or variables member values it
+// is inside of, whether the value's own text has ended, and the query and
+// variables members it has surfaced so far.
 type operationsWalk struct {
-	dec      *json.Decoder
-	frames   []operationsFrame
-	complete bool
-	members  []operationsMember
+	dec       *json.Decoder
+	data      []byte
+	frames    []operationsFrame
+	capturing int
+	complete  bool
+	members   []operationsMember
 }
 
 // readOperationsValue reads one operations value with a single token walk
 // over its whole text, surfacing the query and variables members of every
 // object the value holds: the value itself, its array elements at any array
-// depth, and the member values of its objects at any depth of both container
-// kinds — a member value that is an object or an array is descended in the
+// depth, the member values of its objects at any depth of both container
+// kinds, and the objects nested inside the value a query or variables
+// member carries — every container the walk reaches is descended in the
 // same walk, so the reading work stays proportional to the value's size at
 // every nesting depth, inside the JSON decoder's own nesting bound. The
 // members are surfaced in the order the JSON writes them, so an object that
@@ -130,7 +139,7 @@ func readOperationsValue(data []byte) (members []operationsMember, ok bool) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(head))
 	dec.UseNumber() // numbers are read as written, so no number refuses the walk
-	walk := operationsWalk{dec: dec}
+	walk := operationsWalk{dec: dec, data: head}
 	for !walk.complete {
 		token, err := dec.Token()
 		if err != nil {
@@ -183,7 +192,12 @@ func (w *operationsWalk) stepDelimiter(token json.Delim) bool {
 
 // stepString reads one string token of the walk: a string array element, or
 // the value of a member the walk does not read, is passed over; every other
-// string in an object is a member name, whose value the walk reads next.
+// string in an object is a member name. A query member, and a variables
+// member the walk is not already inside the value of, is read: its value is
+// captured raw and descended by the walk's own steps, so the query members
+// of objects nested inside it are surfaced too. Inside the value of a query
+// or variables member a further variables member is not read again — its
+// text values are already read by the pass of the member that encloses it.
 func (w *operationsWalk) stepString(text string) bool {
 	top := &w.frames[len(w.frames)-1]
 	if !top.object {
@@ -194,8 +208,10 @@ func (w *operationsWalk) stepString(text string) bool {
 		return true
 	}
 	top.expectName = false
-	if text == "query" || text == "variables" {
-		return w.readMemberValue(text)
+	if text == "query" || text == "variables" && w.capturing == 0 {
+		top.reading = text
+		top.readStart = int(w.dec.InputOffset())
+		w.capturing++
 	}
 	return true // the member's value is read by the walk's own steps
 }
@@ -207,23 +223,34 @@ func (w *operationsWalk) stepScalar() {
 }
 
 // closeMemberValue notes that the value the innermost object was reading has
-// ended: the object's next string is a member name again.
+// ended: the query or variables member it belongs to is surfaced, and the
+// object's next string is a member name again.
 func (w *operationsWalk) closeMemberValue() {
-	if top := &w.frames[len(w.frames)-1]; top.object {
-		top.expectName = true
+	top := &w.frames[len(w.frames)-1]
+	if !top.object {
+		return
 	}
+	if top.reading != "" {
+		w.finishMemberValue(top)
+	}
+	top.expectName = true
 }
 
-// readMemberValue captures the raw JSON text of one query or variables
-// member's value. ok is false when the value is not one complete JSON value.
-func (w *operationsWalk) readMemberValue(name string) bool {
-	var value json.RawMessage
-	if w.dec.Decode(&value) != nil {
-		return false
+// finishMemberValue surfaces one query or variables member the innermost
+// object finished reading: the member's raw value is sliced out of the
+// value's own text, between the end of its name and the end of its value, so
+// the capture reads nothing a second time. A query member is surfaced when
+// its value is a string, the one shape its document pass reads; a variables
+// member is surfaced for its whole value, whose text values its own pass
+// reads.
+func (w *operationsWalk) finishMemberValue(top *operationsFrame) {
+	w.capturing--
+	end := int(w.dec.InputOffset())
+	value := bytes.TrimLeft(w.data[top.readStart:end], ": 	\r\n")
+	if top.reading == "variables" || len(value) > 0 && value[0] == '"' {
+		w.members = append(w.members, operationsMember{name: top.reading, value: value})
 	}
-	w.members = append(w.members, operationsMember{name: name, value: value})
-	w.frames[len(w.frames)-1].expectName = true
-	return true
+	top.reading = ""
 }
 
 // appendOperationsQuery appends the string literals of the GraphQL document

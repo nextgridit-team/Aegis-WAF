@@ -297,6 +297,84 @@ func TestGraphQLOperationsFieldNestedMemberVariablesInspected(t *testing.T) {
 	}
 }
 
+// TestGraphQLOperationsFieldReadMemberValueNestingInspected drives the
+// operations field with operations objects nested inside the value a query
+// or variables member carries: the literals of every query member those
+// objects hold are inspected, whatever container depth the object sits at,
+// in every placement the field can arrive in.
+func TestGraphQLOperationsFieldReadMemberValueNestingInspected(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	// The quiet payload's escaped raw text trips no rule on its own, so the
+	// refusal can only come from the literal pass.
+	quiet, err := json.Marshal(graphqlLiteralDocument("query", graphqlLiteralEscape("a' OR 2=2 -- ", "braced")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := json.Marshal(`query { station(name: "North Observatory") { id } }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"object inside a query member value":      `{"query": {"query": ` + string(quiet) + `}}`,
+		"object inside a query member of a batch": `{"batch": [{"query": {"query": ` + string(quiet) + `}}]}`,
+		"object inside a variables member value":  `{"variables": {"query": ` + string(quiet) + `}}`,
+		"variables member inside a member value":  `{"ops": {"variables": {"query": ` + string(quiet) + `}}}`,
+		"object deeper in a query member value":   `{"query": {"a": {"query": ` + string(quiet) + `}}}`,
+		"object inside nested variables members":  `{"variables": {"variables": {"query": ` + string(quiet) + `}}}`,
+		"variables inside a query member value":   `{"query": {"variables": {"query": ` + string(quiet) + `}}}`,
+		"repeated query members inside a value":   `{"query": {"query": ` + string(ordinary) + `, "query": ` + string(quiet) + `}}`,
+		"object beside an ordinary member of one": `{"query": {"query": ` + string(quiet) + `, "extensions": {}}}`,
+	} {
+		body := graphqlOperationsBody(
+			[2]string{"operations", value},
+			[2]string{"map", "{}"},
+		)
+		for _, placement := range []struct {
+			name, method, target, contentType, body string
+		}{
+			{"multipart", "POST", "/gql", "multipart/form-data; boundary=b886", body},
+			{"urlencoded form", "POST", "/gql", "application/x-www-form-urlencoded", "operations=" + url.QueryEscape(value) + "&map=%7B%7D"},
+			{"query string", "GET", "/gql?operations=" + url.QueryEscape(value), "", ""},
+		} {
+			result, blocked, status := a.inspectManaged(runtime, options, decodeRequest(placement.method, placement.target, placement.contentType, placement.body, nil), ip)
+			graphqlOperationsRefused(t, name+"/"+placement.name, graphqlOperationsOutcome{result: result, blocked: blocked, status: status})
+		}
+	}
+}
+
+// TestGraphQLOperationsFieldReadMemberValueNestingEvidence drives the same
+// nesting shapes in Observe, where nothing short-circuits: the literal
+// pass's own evidence shows the documents of the nested query members were
+// inspected.
+func TestGraphQLOperationsFieldReadMemberValueNestingEvidence(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	observe, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	quiet, err := json.Marshal(graphqlLiteralDocument("query", graphqlLiteralEscape("a' OR 2=2 -- ", "braced")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"object inside a query member value":     `{"query": {"query": ` + string(quiet) + `}}`,
+		"object inside a variables member value": `{"variables": {"query": ` + string(quiet) + `}}`,
+	} {
+		body := graphqlOperationsBody(
+			[2]string{"operations", value},
+			[2]string{"map", "{}"},
+		)
+		result, blocked, _ := observe.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", body, nil), ip)
+		if blocked {
+			t.Errorf("%s: observe refused a request it should record: %+v", name, result)
+		}
+		if !slices.ContainsFunc(result.Decoded, func(d decodedField) bool { return d.Chain[0] == "graphql_operations" }) {
+			t.Errorf("%s: nested query member left uninspected: %+v", name, result.Decoded)
+		}
+		if !slices.Contains(result.GraphQLFields, "ARGS:operations") {
+			t.Errorf("%s: operations field not named in graphql_fields: %v", name, result.GraphQLFields)
+		}
+	}
+}
+
 // TestGraphQLOperationsFieldRepeatedVariablesInspected drives the text
 // values of variables members an operations object writes more than once,
 // and of variables objects that repeat a member name: in Observe, where
@@ -382,6 +460,16 @@ func TestGraphQLOperationsFieldLiteralInspectionAllowsOrdinaryUploads(t *testing
 		},
 		"object nested in a member value": {
 			graphqlJSON(t, map[string]any{"extensions": map[string]any{"query": `query { station(name: "North Observatory") { id } }`}}),
+			[][2]string{{"map", "{}"}},
+			true,
+		},
+		"document nested in a query member value": {
+			`{"query": {"query": "query { station(name: \"North Observatory\") { id } }"}}`,
+			[][2]string{{"map", "{}"}},
+			true,
+		},
+		"document nested in a variables member value": {
+			`{"query": "query Search($term: String!) { search(term: $term) { id } }", "variables": {"persisted": {"query": "query { station(name: \"North Observatory\") { id } }"}}}`,
 			[][2]string{{"map", "{}"}},
 			true,
 		},
@@ -497,6 +585,38 @@ func TestGraphQLOperationsFieldNestedMembersReadOnce(t *testing.T) {
 	const depth = 9900 // nesting under the JSON decoder's own bound
 	padding := strings.Repeat("a", graphqlMaxBytes-1000)
 	value := strings.Repeat(`{"a":`, depth) + `{"query": "query { f(text: \"` + padding + `\") { g } }"}` + strings.Repeat(`}`, depth)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	read := map[string]bool{}
+	candidates := appendOperationsValue(nil, read, "operations", value)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if len(candidates) != 1 || candidates[0].value != padding {
+		t.Fatalf("padding literal not inspected: %d candidates", len(candidates))
+	}
+	if !read["ARGS:operations"] {
+		t.Fatal("operations field not named as read")
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+		t.Errorf("walk over a %d-byte value allocated %d bytes: the bound is one read of the value's text", len(value), allocated)
+	}
+	if elapsed > 5*time.Second {
+		t.Errorf("walk over a %d-byte value took %s: the bound is one read of the value's text", len(value), elapsed)
+	}
+}
+
+// TestGraphQLOperationsFieldReadMemberValueNestingReadOnce pins the work
+// bound of the walk over the values of query members: the value's text is
+// read once, at every member nesting depth, so an object nested close to the
+// JSON decoder's own nesting bound reads within a bound its size alone
+// explains — a ceiling on the work (allocated bytes) and a deadline far
+// above the one-pass read, with the padding literal still inspected so the
+// walk cannot pass by skipping its work.
+func TestGraphQLOperationsFieldReadMemberValueNestingReadOnce(t *testing.T) {
+	const depth = 9900 // nesting under the JSON decoder's own bound
+	padding := strings.Repeat("a", graphqlMaxBytes-1000)
+	value := strings.Repeat(`{"query":`, depth) + `{"query": "query { f(text: \"` + padding + `\") { g } }"}` + strings.Repeat(`}`, depth)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	start := time.Now()
