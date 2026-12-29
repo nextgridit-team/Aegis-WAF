@@ -1723,6 +1723,7 @@ const { execFileSync } = require("node:child_process");
       const split=row.indexOf("|");const answer=decrypt(row.slice(split+1).replace(/\s/g,""),row.slice(0,split)+":bot-answer:"+claims.i+":"+claims.s).map(d=>d+48).toString();
       await challenge.getByLabel("Enter the six digits",{exact:true}).fill(answer);
       await Promise.all([challenge.waitForURL(captchaURL),challenge.getByRole("button",{name:"Verify and continue",exact:true}).click()]);
+      await challenge.getByText("ACME verified application",{exact:true}).waitFor();
       assert.equal(await challenge.locator("body").innerText(),"ACME verified application");
       assert.ok((await suspect.cookies()).some(c=>c.name==="__Host-aegis_clearance"&&c.httpOnly&&c.secure));
       assert.equal((await challenge.goto(`https://manual.example.test:${process.env.BROWSER_ALT_HTTPS_PORT}/captcha-browser`)).status(),200);

@@ -103,12 +103,18 @@ func cachedDeceptionActionSettings(d *compiledDeceptionActions) *deceptionAction
 }
 
 // divertKey identifies one client's sticky diversion: the site and policy
-// the divert fired under, and the client address, counted on the per-client
-// limit identity so the window follows the client's next address in the
-// same /64.
+// the divert fired under, and the client's per-client limit identity.
 type divertKey struct {
 	site, policy int64
 	client       netip.Addr
+}
+
+// divertIdentity adapts a divert key to the per-client limit identity: the
+// client address counts per its /64, so the window follows the client's next
+// address there. The divert signal and logs keep the exact address.
+func divertIdentity(key divertKey) divertKey {
+	key.client = clientLimitAddr(key.client)
+	return key
 }
 
 // deceptionRuntime carries the deception state the gateway keeps between
@@ -125,7 +131,7 @@ type deceptionRuntime struct {
 // diverted reports whether the client's diversion under this site and policy
 // is still active, dropping expired entries as it goes.
 func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
-	key.client = clientLimitAddr(key.client)
+	key = divertIdentity(key)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {
@@ -147,7 +153,7 @@ func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
 // skips remembering (the divert still answers this request), keeping the
 // table bounded no matter how many clients trip a divert rule.
 func (d *deceptionRuntime) markDiverted(key divertKey, window time.Duration, now time.Time) {
-	key.client = clientLimitAddr(key.client)
+	key = divertIdentity(key)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {

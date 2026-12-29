@@ -329,10 +329,15 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
-    captureRuleSetWatchDrafts();
     const result = await loadArray("Protection policies", () =>
       api<Policy[]>("/policies"),
     );
+    const tempSection = await tempBlocks.renderSection();
+    const emergencySection = await emergencyRules.renderSection();
+    // Capture after every fetch: edits typed while a response was in flight
+    // are still in the DOM here, and no await sits between this capture and
+    // the swap.
+    captureRuleSetWatchDrafts();
     policies = result.ok ? result.value : [];
     if (result.ok) settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
@@ -426,8 +431,8 @@ export function makePoliciesPage(c: C) {
       watchNotices +
       policiesSection +
       `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
-      (await tempBlocks.renderSection()) +
-      (await emergencyRules.renderSection())
+      tempSection +
+      emergencySection
     );
   }
   function exceptionDraftError(p: Policy | undefined, draft: ExceptionDraft) {

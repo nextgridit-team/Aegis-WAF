@@ -219,7 +219,7 @@ No firewall catches everything. Keep your apps up to date and use strong passwor
 
 ## Where the project stands
 
-Aegis is young and under active development. The current versions are **release candidates** for version 1.0: ready to try, but expect changes.
+Aegis is young and under active development. Version 1.0 is **released** — `v1.0.0` is the finished release — but the newest build keeps changing: ready to try, but expect changes.
 
 - **For something you rely on**, [choose `stable` or a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
 - **Before you update**, [make a backup](docs/deployment.md#backups-and-recovery) and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases). Aegis never updates itself.
