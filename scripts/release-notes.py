@@ -113,7 +113,7 @@ Download `community-rules.zip` and `community-rules.zip.bundle` from this releas
 cosign verify-blob --bundle community-rules.zip.bundle --certificate-identity-regexp '{identity}' --certificate-oidc-issuer '{issuer}' community-rules.zip
 ```
 
-The official community rule feed verifies the `signature` object inside `release.json` in-process against the same identity and the pinned Sigstore Fulcio root; custom catalogue URLs are surfaced as untrusted sources.
+The official community rule channel verifies the `signature` object inside its release descriptor (`release-v5.json` for schema 5) in-process against the same identity and the pinned Sigstore Fulcio root; custom catalogue URLs are surfaced as untrusted sources.
 """
 
 

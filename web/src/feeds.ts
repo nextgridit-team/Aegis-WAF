@@ -55,7 +55,12 @@ type Context = {
   notice: (message: string, error?: boolean) => void;
 };
 const community =
+  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json";
+// v1.0 installations read the published schema-3/4 channel; both official
+// addresses are release-signed and verified by the server.
+const communityV1 =
   "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
+const isOfficial = (url: string) => url === community || url === communityV1;
 export function makeFeedsUI(c: Context) {
   const { api, esc } = c;
   let sources: Source[] = [];
@@ -63,10 +68,11 @@ export function makeFeedsUI(c: Context) {
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   const date = (value: string | null) =>
     value ? new Date(value).toLocaleString() : "Not yet";
-  // Only the official release URL is signature-verified by the client;
-  // every other catalogue is surfaced as an explicitly untrusted source.
+  // Only the two official release channels are signature-verified by the
+  // client; every other catalogue is surfaced as an explicitly untrusted
+  // source.
   const trustBadge = (s: Source) =>
-    s.url === community
+    isOfficial(s.url)
       ? `<span class="badge ${s.error || !s.last_success ? "warning" : "success"}">${s.error ? "Official · sync needs attention" : s.last_success ? "Official · signature-verified" : "Official · not yet synced"}</span>`
       : '<span class="badge warning">Custom · untrusted source</span>';
   async function render() {
@@ -169,9 +175,11 @@ export function makeFeedsUI(c: Context) {
         add();
         return true;
       case "community-feed": {
-        const existing = sources.find(
-          (source) => !source.site_id && source.url === community,
-        );
+        const existing =
+          sources.find(
+            (source) => !source.site_id && source.url === community,
+          ) ||
+          sources.find((source) => !source.site_id && isOfficial(source.url));
         if (existing) {
           if (!existing.candidates) {
             await api(`/rule-feeds/${existing.id}/sync`, "POST", {});
