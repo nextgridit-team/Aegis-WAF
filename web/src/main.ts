@@ -768,6 +768,7 @@ async function poll() {
     !username ||
     document.hidden ||
     (document.getElementById("editor") as HTMLDialogElement | null)?.open ||
+    document.querySelector("[data-row-menu][aria-expanded='true']") ||
     page === "applications" ||
     page === "activity" ||
     page === "traffic" ||
