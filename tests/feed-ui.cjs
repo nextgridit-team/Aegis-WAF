@@ -313,7 +313,12 @@ const path = require("node:path");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     page.once("dialog", (d) => d.accept());
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page
+      .locator(".table-wrap tbody tr")
+      .filter({ hasText: "Aegis community mitigations" })
+      .locator("[data-row-menu]")
+      .click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     await page
       .getByRole("heading", { name: "No rule sources yet", exact: true })
       .waitFor();
