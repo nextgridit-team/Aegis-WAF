@@ -113,6 +113,9 @@ func dnsAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/dns/credentials/{id}", a.wrap(true, a.saveDNSCredential))
 	m.HandleFunc("DELETE /api/dns/credentials/{id}", a.wrap(true, a.deleteDNSCredential))
 }
+
+func init() { registerRoutes(dnsAPI) }
+
 func certificateDomains(in []string, challenge string) ([]string, error) {
 	if len(in) < 1 || len(in) > 100 {
 		return nil, errors.New("provide 1–100 hostnames")
