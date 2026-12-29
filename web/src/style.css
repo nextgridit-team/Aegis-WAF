@@ -820,6 +820,9 @@ td small {
 .domain {
   font-size: var(--text-xs);
 }
+.emergency-rule-action {
+  white-space: nowrap;
+}
 .badge {
   display: inline-flex;
   gap: var(--space-2);

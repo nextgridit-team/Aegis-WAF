@@ -437,7 +437,7 @@ async function startAt(page, base, route) {
     const auditText = await page
       .getByRole("region", { name: "Administrative audit", exact: true })
       .innerText();
-    for (const expected of ["nudge (key 3)", "policy.saved", "External traffic baseline · revision 12"])
+    for (const expected of ["nudge (key 3)", "Policy saved", "External traffic baseline · revision 12"])
       assert.ok(auditText.includes(expected), `audit table shows ${expected}`);
     await activate(page, "Policies navigation link", (info) =>
       info.tag === "A" && info.href === "#policies" && info.text === "Policies",

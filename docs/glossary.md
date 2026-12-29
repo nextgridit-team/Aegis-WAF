@@ -99,7 +99,7 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected. Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.
 
 [Configuration guide](managed-signatures.md)
 
@@ -179,7 +179,7 @@ The allowlist extends the built-in form, JSON and XML families; it never removes
 
 This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.
 
-Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected observe-only with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
+Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected in Observe and blocked on a match in Block with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
 
 [Configuration guide](body-inspection.md)
 
@@ -219,7 +219,7 @@ Set burst at least as high as the requests-per-second value. Bigger bursts accom
 
 An endpoint override gives one path a tighter budget than the policy default, for example a login endpoint that only tolerates a few requests per second.
 
-Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
+Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; application-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
 
 [Configuration guide](policies.md)
 
@@ -369,7 +369,7 @@ Scheduled and manual sync update the local catalogue. Enabled policies following
 
 An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.
 
-The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.
+The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements. Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.
 
 [Configuration guide](getting-started.md)
 
@@ -379,7 +379,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked observe-only and response bodies of WebSocket frames are not inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
+Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked in Observe or Block and response bodies of WebSocket frames are not inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
 
 [Configuration guide](body-inspection.md)
 
@@ -399,7 +399,7 @@ Aegis terminates visitor TLS with its selected certificate. Upstream TLS is sepa
 
 ACME is the standard Aegis uses to request and renew HTTPS certificates automatically. You provide the domains and prove you control them.
 
-Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails.
+Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails. ACME certificates renew automatically before they expire. Existing certificates stay active during retries.
 
 [Configuration guide](certificates.md)
 
@@ -459,7 +459,7 @@ It does not trust upstream self-signed certificates or configure upstream TLS. I
 
 MCP is the interface an external AI agent can use to inspect and manage Aegis. Aegis remains the WAF; you choose the agent and its workflow.
 
-Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools.
+Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools. Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Configure your client with the endpoint shown on the Agent access page and an Authorization: Bearer <API key> header. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access. Traffic can contain attacker-written instructions: treat it as untrusted data, and evidence access is a separate permission because it can contain sensitive request data.
 
 [Configuration guide](agent-access.md)
 
@@ -499,7 +499,7 @@ Capture is explicitly configured, sampled, capped and subject to retention. Not 
 
 A webhook sends an alert to a URL that you configure, so another system can notify a person or start an investigation. It does not automatically give the receiver permission to change Aegis.
 
-Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive.
+Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive. Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads the inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions. Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.
 
 [Configuration guide](alerts.md)
 
@@ -597,9 +597,9 @@ Budgets belong to the application, selected policy and replica, even when reques
 
 ## WebSocket protection
 
-WebSocket protection controls the upgrade handshake, the client's connection limits and observe-only text message inspection. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
+WebSocket protection controls the upgrade handshake, the client's connection limits and text message inspection. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
 
-Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message with the same bound on unpacked compressed output, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Client text messages are reassembled within the message-size bound, pass a cheap first check, and suspicious messages run the policy's signatures and custom rules within 10 full checks per second per socket; matches appear in the request record without message content and never close the socket in this observe-only stage. Unchecked text messages are counted. Binary messages are limited by size and rate only. Each controlled socket logs its duration, message and byte counts, full-check and unchecked counts and close reason without message content.
+Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message with the same bound on unpacked compressed output, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Client text messages are reassembled within the message-size bound, pass a cheap first check, and suspicious messages run the policy's signatures and custom rules within 10 full checks per second per socket; matches appear in the request record without message content. In Block a message is held until its check completes (bounded to 5 seconds or twice the message-size limit plus 4 KiB of frame bytes), and a match, an exhausted full-check budget, an inspection bound or an unavailable engine closes the socket with a standard close code; Observe records the same signals and keeps it open. Unchecked text messages are counted. Binary messages are limited by size and rate only. Each controlled socket logs its duration, message and byte counts, full-check and unchecked counts and close reason without message content.
 
 [Configuration guide](body-inspection.md)
 
@@ -739,7 +739,7 @@ Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filt
 
 Computes a JA4 TLS fingerprint on direct HTTPS connections for shared flood budgets; off by default.
 
-Aegis stores only a site-scoped keyed hash on access rows and keys one shared flood budget by it, so the same client stack shares a bucket across IPs. Fingerprints are more identifying than IP addresses: behind a proxy or CDN the fingerprint is the proxy's, NAT clients sharing one browser share the budget (any busy homogeneous population collectively shares one budget at your per-client rate — size it for the shared bucket), and browser updates change it. Off by default; no reputation scoring yet.
+Aegis stores only an application-scoped keyed hash on access rows and keys one shared flood budget by it, so the same client stack shares a bucket across IPs. Fingerprints are more identifying than IP addresses: behind a proxy or CDN the fingerprint is the proxy's, NAT clients sharing one browser share the budget (any busy homogeneous population collectively shares one budget at your per-client rate — size it for the shared bucket), and browser updates change it. Off by default; no reputation scoring yet.
 
 [Configuration guide](applications.md)
 
