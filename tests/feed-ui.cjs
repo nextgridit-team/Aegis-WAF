@@ -266,6 +266,12 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Use Aegis community feed", exact: true })
       .click();
+    // The quick-add prefills the schema-5 channel main builds, not the frozen
+    // schema-3/4 channel v1.0 installations read.
+    assert.equal(
+      await dialog.getByLabel("Feed URL", { exact: true }).inputValue(),
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json",
+    );
     await dialog
       .getByRole("button", { name: "Add source", exact: true })
       .click();
@@ -281,9 +287,72 @@ const path = require("node:path");
     await page
       .getByText("Official · signature-verified", { exact: true })
       .waitFor();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > innerWidth,
+        ),
+        false,
+        `official feed overflow ${width}`,
+      );
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    // With the official source present, the community button opens its review
+    // instead of offering a second subscription.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", {
+        name: "Aegis community mitigations",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page
+      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .waitFor();
+    // The published schema-3/4 channel for v1.0 installations is also an
+    // official, signature-verified source.
+    await page.getByRole("button", { name: "Add source", exact: true }).click();
+    await dialog
+      .getByLabel("Name", { exact: true })
+      .fill("Published v1 channel");
+    await dialog
+      .getByLabel("Feed URL", { exact: true })
+      .fill(
+        "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json",
+      );
+    await dialog
+      .getByRole("button", { name: "Add source", exact: true })
+      .click();
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .getByText("Official · not yet synced", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByText("Custom · untrusted source", { exact: true })
+        .count(),
+      0,
+    );
+    // The community button recognises a subscription at the old official
+    // address as the existing one and opens it.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", { name: "Published v1 channel", exact: true })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: custom rule source form, trust badges, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
+      "PASS: custom rule source form, trust badges on both official channels, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
     );
   } finally {
     await browser.close();
