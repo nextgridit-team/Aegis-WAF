@@ -98,6 +98,9 @@ func simulationPayloadBoundProblems(payload simulationPayload, field func(string
 		if payload.Body != "" {
 			problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: field("body"), Hint: "omit body when testing a WebSocket message; send websocket_message"})
 		}
+		if payload.Response != nil {
+			problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: field("response"), Hint: "omit response when testing a WebSocket message; response-stage inspection does not run for it"})
+		}
 	}
 	if len(payload.Path) > 2048 {
 		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: field("path"), Received: len(payload.Path), Limit: maxLimit(2048, "bytes"), Hint: "shorten the synthetic request path"})
@@ -131,6 +134,7 @@ func simulationPayloadValueProblems(payload simulationPayload, field func(string
 		simulationPayloadIdentityProblem,
 		simulationPayloadExpectedProblem,
 		simulationPayloadWebsocketProblem,
+		simulationPayloadSchemeProblem,
 	} {
 		if problem := check(payload, field); problem != nil {
 			problems = append(problems, *problem)
@@ -144,6 +148,22 @@ func simulationPayloadWebsocketProblem(payload simulationPayload, field func(str
 		return nil
 	}
 	return &refusalProblem{Code: codeInvalidValue, Field: field("method"), Received: payload.Method, Hint: "WebSocket message tests use a GET handshake"}
+}
+
+// simulationPayloadSchemeProblem checks the optional connection scheme a
+// WebSocket handshake test models is http or https, and refuses it on any
+// other payload where no handshake reads it.
+func simulationPayloadSchemeProblem(payload simulationPayload, field func(string) string) *refusalProblem {
+	if payload.Scheme == "" {
+		return nil
+	}
+	if payload.Scheme != "http" && payload.Scheme != "https" {
+		return &refusalProblem{Code: codeInvalidValue, Field: field("scheme"), Received: payload.Scheme, Allowed: []string{"http", "https"}, Hint: "set scheme to http or https"}
+	}
+	if payload.WebsocketMessage == nil {
+		return &refusalProblem{Code: codeInvalidValue, Field: field("scheme"), Received: payload.Scheme, Hint: "omit scheme unless testing a websocket_message"}
+	}
+	return nil
 }
 
 // simulationPayloadPathProblem checks the synthetic request path is relative.

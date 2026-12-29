@@ -26,10 +26,12 @@ func simulateWebsocketMessageExplanation(ctx context.Context, app *App, snapshot
 		return requestExplanation{}, err
 	}
 	defer closeSimulationBody(request)
-	// The synthetic request is built with an https URL; mark it so the
-	// WebSocket same-origin rule compares https origins as the live listener
-	// does.
-	request.TLS = &tls.ConnectionState{ServerName: host}
+	// The payload states the connection scheme: HTTPS unless it names a plain
+	// HTTP listener, so the same-origin rule compares the scheme the live
+	// listener reports.
+	if payload.Scheme != "http" {
+		request.TLS = &tls.ConnectionState{ServerName: host}
+	}
 	facts := newRequestFacts(request)
 	facts.facts[factKey("client_ip", "")] = Fact{State: "present", Values: []string{ip.String()}}
 	ev := requestEvaluation{
@@ -62,7 +64,7 @@ func (b *decisionBuilder) applyWebsocketControl(settings *compiledWebsocket, req
 		b.addLayer(explainLayer{Layer: "websocket_message", Outcome: "allow", Mode: "off", Reason: "not_checked"})
 		return false
 	}
-	if b.applyWebsocketHandshake(settings, request) {
+	if b.applyWebsocketHandshake(settings, request, b.policy.forwardedProto(request)) {
 		return true
 	}
 	b.applyWebsocketMessage(settings, request, ip, *b.ev.websocketMessage)
@@ -70,13 +72,14 @@ func (b *decisionBuilder) applyWebsocketControl(settings *compiledWebsocket, req
 }
 
 // applyWebsocketHandshake mirrors the handshake allow/origin decision for the
-// candidate policy. Live open-socket counts are replica state and are not
-// reconstructed, as the simulation warning says.
-func (b *decisionBuilder) applyWebsocketHandshake(settings *compiledWebsocket, request *http.Request) bool {
+// candidate policy, comparing the origin against the connection scheme the
+// synthetic request models. Live open-socket counts are replica state and are
+// not reconstructed, so this layer reports only the allow/origin decision.
+func (b *decisionBuilder) applyWebsocketHandshake(settings *compiledWebsocket, request *http.Request, scheme string) bool {
 	if !settings.Allow {
 		return b.websocketHandshakeOutcome(settings.Mode, "websocket_refused", "websocket_refused_would_block")
 	}
-	if !websocketOriginAllowed(request, settings.AllowedOrigins, "https") {
+	if !websocketOriginAllowed(request, settings.AllowedOrigins, scheme) {
 		return b.websocketHandshakeOutcome(settings.Mode, "websocket_origin_denied", "websocket_origin_would_block")
 	}
 	b.addLayer(explainLayer{Layer: "websocket", Outcome: "allow", Mode: settings.Mode, Reason: "handshake_allowed"})
@@ -209,27 +212,41 @@ func (b *decisionBuilder) addWebsocketCustomRules(inspector *websocketInspector,
 }
 
 func websocketCustomLayer(results []RuleResult, mode string) (string, string) {
-	blocking, matched, unknown := false, false, false
-	for _, result := range results {
-		if result.Result == "unknown" {
-			unknown = true
-		}
-		if result.Result != "matched" {
-			continue
-		}
-		matched = true
-		if result.Action != "observe" {
-			blocking = true
-		}
-	}
+	outcomes := summarizeWebsocketRuleOutcomes(results)
 	switch {
-	case unknown:
+	case outcomes.unknown:
 		return "unknown", "rule_facts_unknown"
-	case blocking && mode == "block":
+	case outcomes.blocking && mode == "block":
 		return "block", "matched_blocking_rule"
-	case matched:
+	case outcomes.blocking:
+		return "observe", "matched_blocking_rule_recorded"
+	case outcomes.matched:
 		return "observe", "rule_matched_not_blocking"
 	default:
 		return "allow", "no_rule_matched"
 	}
+}
+
+// websocketRuleOutcomes summarizes the custom-rule results of one message
+// check: whether a rule matched, whether a matched rule's action blocks, and
+// whether any rule's facts were unknown.
+type websocketRuleOutcomes struct {
+	blocking, matched, unknown bool
+}
+
+func summarizeWebsocketRuleOutcomes(results []RuleResult) websocketRuleOutcomes {
+	outcomes := websocketRuleOutcomes{}
+	for _, result := range results {
+		if result.Result == "unknown" {
+			outcomes.unknown = true
+		}
+		if result.Result != "matched" {
+			continue
+		}
+		outcomes.matched = true
+		if result.Action != "observe" {
+			outcomes.blocking = true
+		}
+	}
+	return outcomes
 }

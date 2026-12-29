@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -50,5 +51,29 @@ func TestProtectionWebsocketStatusShape(t *testing.T) {
 	}, localProtectionState{})
 	if summary.State != protectionStateProtected || summary.WebSocket.Mode != "observe" || !summary.WebSocket.MessagesChecked {
 		t.Fatalf("protection status summary websocket = %+v", summary)
+	}
+}
+
+func TestProtectionWebsocketStatusErrorScopeReportsOff(t *testing.T) {
+	evaluator := protectionEvaluator{}
+	message := "policy could not be evaluated"
+	scope := evaluator.scope(1, &protectionScopeInput{members: []protectionScopeMember{{err: errors.New(message)}}}, new(int), nil)
+	if !scope.evalError || scope.Reason != message || scope.WebSocket.Mode != "off" || scope.WebSocket.MessagesChecked {
+		t.Fatalf("error scope status = %+v", scope)
+	}
+	raw, err := json.Marshal(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"websocket":{"mode":"off","messages_checked":false}`) {
+		t.Fatalf("error scope JSON websocket = %s", raw)
+	}
+	summary := summarizeWebsocketScopes([]protectionScopeStatus{scope, {WebSocket: protectionWebsocketStatus{Mode: "off"}}})
+	if summary.Mode != "off" || summary.MessagesChecked {
+		t.Fatalf("summary with one error scope = %+v", summary)
+	}
+	summary = summarizeWebsocketScopes([]protectionScopeStatus{{}, {WebSocket: protectionWebsocketStatus{Mode: "block", MessagesChecked: true}}})
+	if summary.Mode != "mixed" || !summary.MessagesChecked {
+		t.Fatalf("summary with unset scope beside block = %+v", summary)
 	}
 }

@@ -334,7 +334,7 @@ func hasDefaultScope(scopes []protectionScopeStatus) bool {
 }
 
 func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, total *int, technologies []string) protectionScopeStatus {
-	status := protectionScopeStatus{Addresses: append([]string{}, input.cidrs...), Policies: scopePolicySummaries(input.members), Level: protectionStateUnprotected}
+	status := protectionScopeStatus{Addresses: append([]string{}, input.cidrs...), Policies: scopePolicySummaries(input.members), Level: protectionStateUnprotected, WebSocket: protectionWebsocketStatus{Mode: "off"}}
 	scope := policyScope{CIDRs: input.cidrs, Technologies: technologies, Members: make([]scopeMember, 0, len(input.members))}
 	for n := range input.members {
 		if input.members[n].err != nil {
@@ -371,11 +371,11 @@ func summarizeWebsocketScopes(scopes []protectionScopeStatus) protectionWebsocke
 	if len(scopes) == 0 {
 		return protectionWebsocketStatus{Mode: "off"}
 	}
-	mode := scopes[0].WebSocket.Mode
+	mode := websocketScopeMode(scopes[0])
 	checked := scopes[0].WebSocket.MessagesChecked
 	mixed := false
 	for _, scope := range scopes[1:] {
-		if scope.WebSocket.Mode != mode {
+		if websocketScopeMode(scope) != mode {
 			mixed = true
 		}
 		checked = checked || scope.WebSocket.MessagesChecked
@@ -384,6 +384,16 @@ func summarizeWebsocketScopes(scopes []protectionScopeStatus) protectionWebsocke
 		return protectionWebsocketStatus{Mode: "mixed", MessagesChecked: checked}
 	}
 	return protectionWebsocketStatus{Mode: mode, MessagesChecked: checked}
+}
+
+// websocketScopeMode reads a scope's WebSocket mode, treating an unset field
+// as off so a scope that failed evaluation counts the same as one with no
+// WebSocket control.
+func websocketScopeMode(scope protectionScopeStatus) string {
+	if scope.WebSocket.Mode == "" {
+		return "off"
+	}
+	return scope.WebSocket.Mode
 }
 
 // validateManagedSet checks that an active managed-signature binding names a
