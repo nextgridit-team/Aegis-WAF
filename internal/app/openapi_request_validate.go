@@ -51,9 +51,8 @@ type contractEndpointObservation struct {
 	Declared bool
 	// PathCanonical is true when the request path is already the canonical
 	// endpoint spelling: dot segments removed and duplicate slashes merged
-	// (see matchPath). Any other spelling can resolve to a different path at
-	// a normalizing upstream, so enforcement that can block treats it as a
-	// fail-closed anomaly.
+	// (see matchPath). Enforcement that can block requires the canonical
+	// spelling and treats any other as a fail-closed anomaly.
 	PathCanonical bool
 	Violations    []contractViolation
 }

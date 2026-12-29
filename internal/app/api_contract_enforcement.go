@@ -488,9 +488,8 @@ func (s contractEnforcementSettings) violationBlocked(method, path, rule string)
 }
 
 // contractPathSpellingViolation returns the fail-closed anomaly for a request
-// path that is not already in canonical endpoint form. A normalizing upstream
-// can route such a spelling to a different endpoint than the validator
-// matched, so enforcement that can block refuses it.
+// path that is not already in canonical endpoint form. Enforcement that can
+// block requires the canonical spelling and refuses any other.
 func contractPathSpellingViolation(observation contractEndpointObservation) (contractViolation, bool) {
 	if observation.PathCanonical {
 		return contractViolation{}, false
@@ -517,8 +516,7 @@ func contractEnforcedObservation(settings contractEnforcementSettings, observati
 
 // contractBlockingViolations returns the violations that enforcement blocks.
 // A non-canonical request path blocks fail-closed whenever enforcement can
-// block, regardless of class switches and endpoint exceptions: a path the
-// validator cannot map to one endpoint identity must not pass unvalidated.
+// block, regardless of class switches and endpoint exceptions.
 func contractBlockingViolations(settings contractEnforcementSettings, observation contractEndpointObservation) []contractViolation {
 	if violation, ambiguous := contractPathSpellingViolation(observation); ambiguous && settings.blocksAnything() {
 		return []contractViolation{violation}

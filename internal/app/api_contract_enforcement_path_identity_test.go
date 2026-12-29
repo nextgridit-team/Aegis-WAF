@@ -10,8 +10,8 @@ import (
 )
 
 // Enforcement request-path identity tests (#593 stage 2): a blocking
-// application only enforces on the endpoint identity a normalizing upstream
-// routes, and an observe-only application keeps its recorded identity.
+// application requires canonical request paths and an observe-only
+// application keeps its recorded identity.
 
 func TestContractRequestPathCanonical(t *testing.T) {
 	t.Parallel()
@@ -108,7 +108,7 @@ func TestAPIContractEnforcementRequestPathIdentity(t *testing.T) {
 	for _, target := range []string{"/./users?role=superuser", "/users/../users?role=superuser", "//users?role=superuser", "/users/."} {
 		w, event = contractProbe(t, a, contractProbeRequest{method: "GET", target: target, headers: uuid})
 		if w.Code != http.StatusForbidden || !event.blocked || !containsSignal(event.signals, "api_contract_blocked") || !contractFindViolation(event.violations, "anomaly", "path") {
-			t.Fatalf("non-canonical %q bypassed endpoint block: %d blocked=%v %s", target, w.Code, event.blocked, contractViolationSummary(event.violations))
+			t.Fatalf("non-canonical %q not blocked at endpoint override: %d blocked=%v %s", target, w.Code, event.blocked, contractViolationSummary(event.violations))
 		}
 		enforcementAssertNoUpstream(t, received)
 	}
