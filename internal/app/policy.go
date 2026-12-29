@@ -30,6 +30,7 @@ type policyGroup struct {
 }
 type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -65,6 +66,7 @@ type policyGroupInput struct {
 }
 type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -181,6 +183,10 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	p.BotIntelligence = s.BotIntelligence
 	compiled, e := compileProtection(p)
 	if e == nil {
+		compiled.websocket, e = compileWebsocket(s.Websocket, s.Mode)
+		if e != nil {
+			return nil, e
+		}
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
 		if e != nil {
 			return nil, e
@@ -224,6 +230,9 @@ func validatePolicySpec(s policySpec) error {
 			return e
 		}
 		if _, e := normalizeCommunityMode(s.Community.Mode); e != nil {
+			return e
+		}
+		if _, e := normalizeCommunitySelection(s.Community.Selection); e != nil {
 			return e
 		}
 		if s.Community.Enabled && len(s.Community.Rules) == 0 {
@@ -370,6 +379,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	websocket, e := normalizeWebsocket(in.Websocket)
+	if e != nil {
+		return policySpec{}, e
+	}
 	risk, e := normalizeClientRisk(in.ClientRisk)
 	if e != nil {
 		return policySpec{}, e
@@ -390,7 +403,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{Websocket: websocket, ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions
@@ -431,12 +444,12 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		return s, e
 	}
 	if s.Community != nil && s.Community.UpdateMode == "follow" {
-		feedID, current, err := officialCommunityRules(ctx, tx)
+		feed, err := loadOfficialFeedState(ctx, tx, s.Community.Selection)
 		if err != nil {
 			return s, err
 		}
-		if feedID != 0 {
-			applyCommunityFeed(&s, feedID, current)
+		if feed.FeedID != 0 {
+			applyCommunityFeed(&s, feed)
 		}
 	}
 	return s, validatePolicySpec(s)
@@ -648,6 +661,9 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e != nil {
 		return result, e
 	}
+	if !prior.hasPrior {
+		applyNewPolicyWebsocketDefaults(&input.Spec)
+	}
 	if e := narrowRefreshRules(input.RefreshRuleIDs, prior.frozen); e != nil {
 		return result, e
 	}
@@ -702,6 +718,7 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 		return prior, e
 	}
 	prior.spec, prior.raw, prior.hasPrior = stored, raw, true
+	inheritSaveWebsocket(&input.Spec, &stored)
 	inheritSaveCommunityDefaults(&input.Spec, &stored)
 	// The stored side always resolves from the policy's own snapshots; the
 	// incoming side may drop entries from its map through refresh input, so
@@ -713,9 +730,33 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 	return prior, nil
 }
 
+// applyNewPolicyWebsocketDefaults starts a newly created policy in Observe
+// with WebSocket control on; existing policies keep today's behavior (#900).
+func applyNewPolicyWebsocketDefaults(spec *policySpecInput) {
+	if spec.Websocket == nil {
+		spec.Websocket = defaultWebsocketSettings()
+	}
+}
+
+// inheritSaveWebsocket keeps an update that omits the WebSocket block from
+// clearing a stored one; send an explicit mode (for example "off") to change
+// or disable it. Existing policies without a block stay without one.
+func inheritSaveWebsocket(input *policySpecInput, prior *policySpec) {
+	if input.Websocket != nil || prior.Websocket == nil {
+		return
+	}
+	v := *prior.Websocket
+	if prior.Websocket.AllowedOrigins != nil {
+		v.AllowedOrigins = append([]string{}, prior.Websocket.AllowedOrigins...)
+	}
+	input.Websocket = &v
+}
+
 // inheritSaveCommunityDefaults keeps a save that omits the community
-// selection's mode, update mode or technology list from clearing the stored
-// values; an explicit empty technology list still clears it.
+// selection's mode, update mode, update set or technology list from clearing
+// the stored values; an explicit empty technology list still clears it. A
+// legacy follower without a stored set keeps its historical all-available
+// behaviour explicitly, so an upgrade never narrows it silently.
 func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community == nil && prior.Community != nil {
 		input.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
@@ -731,6 +772,13 @@ func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	}
 	if input.Community.UpdateMode == "" {
 		input.Community.UpdateMode = prior.Community.UpdateMode
+	}
+	if input.Community.Selection == "" {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
 	}
 	if input.Community.Technologies == nil {
 		input.Community.Technologies = prior.Community.Technologies
@@ -1104,6 +1152,8 @@ func policyAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(policyAPI) }
 
 // historyLimit reads the shared revision-history paging parameter: 1..100,
 // defaulting to 20. Malformed or out-of-range values return 400.

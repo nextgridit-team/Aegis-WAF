@@ -26,8 +26,12 @@ type liveMetrics struct {
 	requests    map[int64]int64
 }
 type liveCounts struct {
-	Connections int64 `json:"connections"`
-	Inflight    int64 `json:"inflight"`
+	Connections               int64 `json:"connections"`
+	Inflight                  int64 `json:"inflight"`
+	ConnectionRefusals        int64 `json:"connection_refusals,omitempty"`
+	ConnectionRefusalsTotal   int64 `json:"connection_refusals_total,omitempty"`
+	ConnectionRefusalsAddress int64 `json:"connection_refusals_per_address,omitempty"`
+	ConnectionRefusalsMemory  int64 `json:"connection_refusals_memory,omitempty"`
 }
 
 func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context {
@@ -87,7 +91,13 @@ func (m *liveMetrics) counts() map[int64]liveCounts {
 func (a *App) publishMetrics(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	data, _ := json.Marshal(a.metrics.counts())
+	counts := a.metrics.counts()
+	a.attachConnectionCounts(counts)
+	data, err := json.Marshal(counts)
+	if err != nil {
+		slog.Warn("encoding replica metrics failed", "error", err)
+		return
+	}
 	system, _ := json.Marshal(a.system.sample())
 	loss := a.loss.snapshot()
 	if _, e := a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery) VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system,emitted_logs=excluded.emitted_logs,dropped_queue_full=excluded.dropped_queue_full,dropped_database_logs=excluded.dropped_database_logs,dropped_crash_recovery=excluded.dropped_crash_recovery", a.replicaID, data, loss.Total, system, a.accessSequence.Load(), loss.QueueFull, loss.DatabaseUnavailable, loss.CrashRecovery); e != nil {
@@ -310,7 +320,7 @@ func loadDashboardCounters(ctx context.Context, tx pgx.Tx, params dashboardParam
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.status),'[]') FROM (SELECT status,count(*) requests` + filter + ` GROUP BY status) x`, &out.statuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC,x.site_id,x.status,x.response_source),'[]') FROM (SELECT grouped.*,s.name site_name,coalesce(s.hostnames,'{}'::text[]) hostnames FROM (SELECT site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END response_source,count(*) requests` + filter + ` GROUP BY site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END) grouped LEFT JOIN sites s ON s.id=grouped.site_id ORDER BY grouped.requests DESC,grouped.site_id,grouped.status,grouped.response_source LIMIT 100) x`, &out.responseStatuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC),'[]') FROM (SELECT signal,count(*) requests FROM (SELECT jsonb_array_elements_text(signals) signal` + filter + `) s GROUP BY signal) x`, &out.signals},
-		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,signals,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
+		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,(` + liveObservedSQL("access_logs") + `) AS observed,signals,rule_results,response_source,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
 	}
 	for index, q := range queries {
 		if e := tx.QueryRow(ctx, q.sql, since, params.site, now).Scan(q.target); e != nil {
@@ -400,3 +410,5 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 	}))
 	m.HandleFunc("PUT /api/protection-settings/{id}", a.wrap(true, a.saveProtection))
 }
+
+func init() { registerRoutes(dashboardAPI) }

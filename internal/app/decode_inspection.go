@@ -79,7 +79,9 @@ func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza
 
 // decodeBase64Text returns the printable text a value decodes to. Values in
 // either Base64 alphabet, padded or not, qualify; a space is read as '+' since
-// unescaped Base64 in a query string loses its plus signs.
+// unescaped Base64 in a query string loses its plus signs. The decoded bytes
+// are read as text: a byte-order mark that names UTF-8 or UTF-16 is
+// transcoded first, the way a text reader reads them.
 func decodeBase64Text(raw string) (string, bool) {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), " ", "+")
 	trimmed := strings.TrimRight(s, "=")
@@ -107,7 +109,11 @@ func decodeBase64Text(raw string) (string, bool) {
 		encoding = base64.RawURLEncoding
 	}
 	out, e := encoding.DecodeString(trimmed)
-	if e != nil || !printableText(out) {
+	if e != nil {
+		return "", false
+	}
+	out = bomText(out)
+	if !printableText(out) {
 		return "", false
 	}
 	return string(out), true
@@ -265,7 +271,7 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 	// The joined element text of XML request values (issues #738, #747,
 	// #755 and #756) is a derived value like a decoded layer: it rides the
 	// same inspection, including the values the decode pass unwrapped.
-	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates)
+	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
 	if xmlLimit {
 		d.result.Inspection = "xml_limit"
 		if d.options.Mode == "block" {
@@ -300,6 +306,11 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		}
 		return false, 0
 	}
+	modes := d.waiverModes(nil)
+	confirmer := newDerivedConfirmer(d.transaction, modes)
+	if confirmer != nil {
+		defer d.mergeDerivedWaivers(confirmer)
+	}
 	for start := 0; start < len(candidates); start += batch {
 		end := min(start+batch, len(candidates))
 		tx, e := d.newDecodeTransaction(engine)
@@ -316,8 +327,10 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		// evaluation's match against the per-transaction threshold above
 		// replaces the deny interruption the per-config engine took here
 		// (plain deny = 403, only under Block -- Observe records the decoded
-		// matches without blocking).
-		matched := matchedInboundThreshold(tx)
+		// matches without blocking). Derived values get the confirmations
+		// their source request value gets, with the derived text checked
+		// for active content too.
+		matched := d.derivedThreshold(tx, confirmer, candidates[start:end])
 		closeDecodeTransaction(tx)
 		if matched && d.options.Mode == "block" {
 			return true, http.StatusForbidden

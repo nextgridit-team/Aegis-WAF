@@ -56,7 +56,7 @@ func agentScopeFor(pattern string) string {
 	if method == "GET" {
 		return "read"
 	}
-	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
+	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || strings.HasPrefix(path, "/api/field-learning/drafts/") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/certificates") || strings.HasPrefix(path, "/api/acme/") || strings.HasPrefix(path, "/api/dns/") {
@@ -93,6 +93,7 @@ func agentOperations() []agentOperation {
 		"DELETE /api/address-objects/{id}",
 		"DELETE /api/agent-keys/{id}",
 		"DELETE /api/ai/provider",
+		"DELETE /api/cloudflare",
 		"DELETE /api/certificates/{id}",
 		"DELETE /api/dns/credentials/{id}",
 		"DELETE /api/policies/{id}",
@@ -108,7 +109,9 @@ func agentOperations() []agentOperation {
 		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/emergency-rules",
+		"GET /api/field-learning/decisions",
 		"GET /api/field-learning/drafts",
+		"GET /api/field-learning/drift",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
 		"GET /api/acme/jobs",
@@ -117,6 +120,7 @@ func agentOperations() []agentOperation {
 		"GET /api/agent-access",
 		"GET /api/agent-keys",
 		"GET /api/ai/provider",
+		"GET /api/cloudflare",
 		"GET /api/audit",
 		"GET /api/certificates",
 		"GET /api/changes",
@@ -146,6 +150,7 @@ func agentOperations() []agentOperation {
 		"GET /api/saved-searches",
 		"GET /api/saved-searches/{id}/apply",
 		"GET /api/temporary-blocks",
+		"GET /api/suggestions",
 		"GET /api/signature-sets",
 		"GET /api/signature-sets/catalogue",
 		"GET /api/signature-sets/{id}/rules",
@@ -161,6 +166,7 @@ func agentOperations() []agentOperation {
 		"POST /api/address-groups",
 		"POST /api/address-objects",
 		"POST /api/ai/provider/test",
+		"POST /api/cloudflare/test",
 		"POST /api/certificates",
 		"POST /api/certificates/{id}/renew",
 		"POST /api/client-risk/{id}/forgive",
@@ -169,6 +175,9 @@ func agentOperations() []agentOperation {
 		"POST /api/emergency-rules/{id}/extend",
 		"POST /api/emergency-rules/{id}/make-permanent",
 		"POST /api/emergency-rules/{id}/cancel",
+		"POST /api/field-learning/drafts/accept",
+		"POST /api/field-learning/drafts/edit",
+		"POST /api/field-learning/drafts/reject",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
 		"POST /api/policies",
@@ -188,12 +197,15 @@ func agentOperations() []agentOperation {
 		"POST /api/sites",
 		"POST /api/temporary-blocks",
 		"POST /api/temporary-blocks/{id}/cancel",
+		"POST /api/suggestions/{id}/dismiss",
+		"POST /api/suggestions/{id}/done",
 		"POST /api/sites/{id}/api-contract",
 		"POST /api/upstreams/test",
 		"PUT /api/address-groups/{id}",
 		"PUT /api/address-objects/{id}",
 		"PUT /api/agent-access",
 		"PUT /api/ai/provider",
+		"PUT /api/cloudflare",
 		"PUT /api/certificates/{id}",
 		"PUT /api/certificates/{id}/renewal",
 		"PUT /api/dns/credentials/{id}",

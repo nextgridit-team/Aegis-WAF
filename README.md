@@ -59,7 +59,28 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 
 ## Getting started
 
-You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
+> [!NOTE]
+> This page describes the newest build, `latest`, which has features that are not in v1.0.0. For the finished release, read [the v1.0.0 page](https://github.com/nextgridit-team/Aegis-WAF/blob/v1.0.0/README.md#quickstart).
+
+You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+```
+
+It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version (with `v1.0.0` on Docker, add `--local-only`). [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+
+It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
+
+The Docker dashboard opens from another computer on the same network, over HTTPS. It is never published on a public address; a computer with only a public address keeps it on localhost and shows how to reach it with a secure tunnel.
+
+> [!WARNING]
+> Never put the dashboard on the public internet. [Set up HTTPS for it](docs/deployment.md#remote-https-management) before opening it from a computer outside your own network.
+
+<details>
+<summary><b>Install manually instead (uses Git and Python)</b></summary>
+
+You also need [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
 
 **1. Download Aegis and create its passwords.**
 
@@ -77,18 +98,13 @@ This makes a folder called `secrets`. Keep a copy somewhere safe: you need it to
 docker compose up -d --wait
 ```
 
-<details>
-<summary>It says a port is already in use</summary>
-
-Another program is using port 80 or 443. You can try Aegis on other ports:
+If it says a port is already in use, another program is using port 80 or 443. You can try Aegis on other ports:
 
 ```sh
 HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d --wait
 ```
 
 To protect real apps, Aegis needs ports 80 and 443. [Change ports](docs/deployment.md#listener-mappings).
-
-</details>
 
 **3. Open the dashboard.** Show your setup code:
 
@@ -101,10 +117,20 @@ Open **http://localhost:9090** on the same computer, enter the code and create y
 > [!WARNING]
 > Never put the dashboard on the public internet. To open it from another computer, [set up HTTPS for it](docs/deployment.md#remote-https-management) first.
 
+</details>
+
 <details>
 <summary><b>Use Kubernetes, OKD or OpenShift instead</b></summary>
 
-Do step 1 above, then follow the part for your cluster. These files are new and experimental.
+Use the same line with the target for your cluster:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --target kubernetes
+```
+
+For OKD or OpenShift, use `--target okd` or `--target openshift`. The script reads the current `kubectl` or `oc` context, checks the cluster's API groups, shows the cluster name, context and namespace, and asks before it changes anything (`--yes` skips the question). It then creates the namespace and keys, installs the files for your version, waits until Aegis is ready and shows the private `port-forward` command for the dashboard. These files are new and experimental. [Cluster installation](docs/getting-started.md#install-into-a-cluster) · [Public address, updates and storage](docs/kubernetes.md).
+
+**Manually, with Git and Python:** first run step 1 of the manual instructions above, then follow the part for your cluster.
 
 **Kubernetes**
 
@@ -136,7 +162,7 @@ Then make the dashboard available on your computer, and leave this running:
 oc port-forward deployment/aegis-waf 9090:9090
 ```
 
-Then continue with step 3. [Public address, updates and storage](docs/kubernetes.md).
+Then continue with step 3 of the manual instructions.
 
 </details>
 
@@ -193,9 +219,9 @@ No firewall catches everything. Keep your apps up to date and use strong passwor
 
 ## Where the project stands
 
-Aegis is young and under active development. The current versions are **release candidates** for version 1.0: ready to try, but expect changes.
+Aegis is young and under active development. Version 1.0 is **released** — `v1.0.0` is the finished release — but the newest build keeps changing: ready to try, but expect changes.
 
-- **For something you rely on**, [choose a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
+- **For something you rely on**, [choose `stable` or a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
 - **Before you update**, [make a backup](docs/deployment.md#backups-and-recovery) and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases). Aegis never updates itself.
 
 [What changed](CHANGELOG.md) · [What is left for 1.0](https://github.com/nextgridit-team/Aegis-WAF/milestone/1)

@@ -370,7 +370,7 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-access/{id}" {
 		return true
 	}
-	if pattern == "PUT /api/application-declarations/{id}" {
+	if pattern == "PUT /api/application-declarations/{id}" || pattern == "POST /api/field-learning/drafts/accept" || pattern == "POST /api/field-learning/drafts/edit" {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {

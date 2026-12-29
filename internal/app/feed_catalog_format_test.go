@@ -19,7 +19,7 @@ import (
 
 func communityFixture(t *testing.T) (ruleManifest, map[string][]byte) {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/release.json")
+	raw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -153,7 +153,7 @@ func TestOfficialCatalogueRejectsSchemaDowngrade(t *testing.T) {
 	}
 	app := &App{feedHTTP: dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		body := rule
-		if strings.HasSuffix(r.URL.Path, "release.json") {
+		if strings.HasSuffix(r.URL.Path, "release-v5.json") {
 			body = raw
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil

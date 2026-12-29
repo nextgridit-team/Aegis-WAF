@@ -108,6 +108,16 @@ func isProse(value string) bool {
 	return !libinjection.IsXSS(value)
 }
 
+// isElementProse reports whether joined element text is plain prose. A DOM
+// reader joins text runs with the line breaks and indentation the document
+// carries, so white space separates words there like a single space does.
+func isElementProse(value string) bool {
+	if len(value) > proseMaxBytes {
+		return false
+	}
+	return isProse(strings.Join(strings.Fields(value), " "))
+}
+
 // isDecodedProse reports whether a value that still carries percent or plus
 // encoding (a multipart part, or a JSON string from a client that encoded the
 // text) is plain prose after exactly one decoding. Query and urlencoded form
@@ -165,7 +175,7 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 		// prose. isProse includes the libinjection checks, so a
 		// transformation that happens to reveal prose-looking text from a
 		// SQLi or XSS payload still counts.
-		return data.Key() == "/*" && isProse(data.Value())
+		return data.Key() == "/*" && isElementProse(data.Value())
 	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return false
@@ -195,7 +205,15 @@ type waiverModes struct {
 	decoded bool
 	// structured: also lists and Boolean searches (#232); only with prose.
 	structured bool
-	graphql    bool
+	// graphql: the grammar-weight waiver of GraphQL confirmation (#166),
+	// on the setting alone.
+	graphql bool
+	// graphqlLiterals: the GraphQL documents are read for the literal pass
+	// whatever the graphql_confirmation setting decided about the waiver,
+	// because a document's escapes are decoded by no other pass; the read
+	// runs whenever the runtime carries the inbound blocking evaluation
+	// the literal pass hangs from.
+	graphqlLiterals bool
 	// body is the request body as inspected, for the operator check (#276).
 	body []byte
 	// files is the rule set in use, for the list of 930120 (#371).
@@ -208,8 +226,14 @@ type waiverModes struct {
 	// xmlDocuments: a request argument that is one complete, well-formed XML
 	// document (issue #664).
 	xmlDocuments bool
-	uploads      bool
-	images       bool
+	// xmlDocumentLiterals: the confirmed XML documents are read for the
+	// literal pass whatever the xml_document_confirmation setting decided
+	// about the waiver, because a document's element text is decoded by
+	// no other pass; the read runs whenever the runtime carries the
+	// inbound blocking evaluation the literal pass hangs from.
+	xmlDocumentLiterals bool
+	uploads             bool
+	images              bool
 	// templates: the ${name} text waiver (#305).
 	templates bool
 	// odata bounds the literals of OData confirmation; 0 is off.
@@ -294,14 +318,14 @@ type waiverContext struct {
 	expressions expressionArguments
 	markup      waiverFamily
 	arguments   markupArguments
-	// xmlDocuments and xmlDocumentKeys: the confirmed XML documents of the
-	// request (issue #664) and the arguments whose weight was waived.
-	xmlDocument     waiverFamily
-	xmlDocuments    map[string]*xmlDocument
-	xmlDocumentKeys map[string]bool
-	operators       operatorVariables
-	uploads         uploadNames
-	quoted          waiverFamily
+	// xmlDocuments: the confirmed XML documents of the request (issue
+	// #664), read for the literal pass whatever the setting decided about
+	// the waiver.
+	xmlDocument  waiverFamily
+	xmlDocuments map[string]*xmlDocument
+	operators    operatorVariables
+	uploads      uploadNames
+	quoted       waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
@@ -493,16 +517,71 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if w.waiveDeclaration(state, id, data, weight) {
-				continue
-			}
-			if !w.statementWaivable(state, id, data) {
-				continue
-			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveXMLDocument(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
-				w.waiveData(state, id, data, weight)
-			}
+			w.waiveMatch(state, id, data, weight)
 		}
+	}
+}
+
+// waiveMatch removes the weight of one matched value under the first family
+// that claims it, reporting whether any family did. A declaration is asked
+// first, so a declared field keeps its content type's waiver whatever the
+// other exceptions would decide; then statementWaivable (#518) decides whether
+// any other exception may leave out the weight of a value that holds a
+// statement behind a number; then the remaining families as before.
+func (w *waiverContext) waiveMatch(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
+	if w.waiveDeclaration(state, id, data, weight) {
+		return true
+	}
+	if !w.statementWaivable(state, id, data) {
+		return false
+	}
+	if w.waiveOtherFamilies(state, id, data, weight) {
+		return true
+	}
+	before := w.removed
+	w.waiveData(state, id, data, weight)
+	return w.removed != before
+}
+
+// waiveOtherFamilies asks the value-level confirmation families in order.
+func (w *waiverContext) waiveOtherFamilies(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
+	if w.waiveDomain(state, id, data, weight) || w.waiveImage(state, id, data, weight) || w.waiveOData(state, id, data, weight) || w.waiveMarkup(state, id, data, weight) || w.waiveXMLDocument(state, id, data, weight) {
+		return true
+	}
+	if w.waiveUploadName(state, id, data, weight) || w.waivePlaceholder(state, id, data, weight) || w.waiveTemplate(state, id, data, weight) {
+		return true
+	}
+	return w.waiveSentence(state, id, data, weight) || w.waiveJavaException(state, id, data, weight)
+}
+
+// newWaiverContext builds the per-decision confirmation state with empty
+// memos and family evidence.
+func newWaiverContext(modes waiverModes) waiverContext {
+	return waiverContext{
+		proseVerdicts:  map[proseVerdict]bool{},
+		modes:          modes,
+		prose:          waiverFamily{seen: map[int]bool{}},
+		graphql:        waiverFamily{seen: map[int]bool{}},
+		richText:       waiverFamily{seen: map[int]bool{}},
+		search:         waiverFamily{seen: map[int]bool{}},
+		structured:     structuredArguments{},
+		percentages:    percentageArguments{},
+		stylesheets:    stylesheetArguments{},
+		expressions:    expressionArguments{},
+		quoted:         waiverFamily{seen: map[int]bool{}},
+		quotedArgs:     placeholderArguments{},
+		sentences:      sentenceArguments{},
+		javaExceptions: javaArguments{},
+		arguments:      markupArguments{},
+		markup:         waiverFamily{seen: map[int]bool{}},
+		xmlDocument:    waiverFamily{seen: map[int]bool{}},
+		image:          waiverFamily{seen: map[int]bool{}},
+		images:         imageArguments{},
+		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules:     waiverFamily{seen: map[int]bool{}},
+		domain:         waiverFamily{seen: map[int]bool{}},
+		template:       waiverFamily{seen: map[int]bool{}},
+		templates:      templateArguments{},
 	}
 }
 
@@ -525,11 +604,18 @@ func inboundAnomalyScore(tx types.Transaction) (int, bool) {
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
-// is set (issue #166; read for every request the policy enables the
-// confirmation on, and returned for the literal pass, which inspects the
-// literals of every document whether or not weight was waived), HTML-tag
+// is set (issue #166; the documents are read for every request the literal
+// pass runs on, whatever the setting decided about the waiver, and
+// returned for that pass, which inspects the literals of every document
+// with or without a waiver), HTML-tag
 // weight on inert markup when markup
-// confirmation is set (issue #231), 920120 weight on ordinary upload file
+// confirmation is set (issue #231), the HTML-shape rules' weight on
+// arguments that are one confirmed XML document when XML document
+// confirmation is set (issue #664; the documents are read for every
+// request the literal pass runs on, whatever the setting decided about
+// the waiver, and returned for that pass, which inspects the element
+// text and attribute values of every document with or without a waiver),
+// 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
 // image data URLs (issue #296), SQL weight on OData query options (issue #297;
 // their strings are returned for the detectors), 920440 weight on paths that end
@@ -545,8 +631,17 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	// threshold was reached and weight waived, so the parse happens exactly
 	// once per request, here.
 	var confirmed map[string]*graphqlDocument
-	if modes.graphql {
+	if modes.graphqlLiterals {
 		outcome.documents, confirmed = graphqlArguments(tx)
+	}
+	// The XML documents are read before the decision's early returns as
+	// well: their element text is inspected on its own (#952), whether or
+	// not the threshold was reached and weight waived, so the parse happens
+	// exactly once per request, here.
+	var confirmedDocuments map[string]*xmlDocument
+	if modes.xmlDocumentLiterals {
+		confirmedDocuments = xmlDocumentArguments(tx)
+		outcome.xmlDocumentValues = xmlDocumentCandidates(confirmedDocuments)
 	}
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
@@ -591,11 +686,11 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		template:       waiverFamily{seen: map[int]bool{}},
 		templates:      templateArguments{},
 	}
-	if modes.graphql {
+	if modes.graphqlLiterals {
 		ctx.documents = confirmed
 	}
-	if modes.xmlDocuments {
-		ctx.xmlDocuments = xmlDocumentArguments(tx)
+	if modes.xmlDocumentLiterals {
+		ctx.xmlDocuments = confirmedDocuments
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
@@ -615,7 +710,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		declarationWaivers: declarationWaiverEvidence(ctx.declarationRules),
 		markupWaived:       ctx.markup.ids,
 		xmlDocumentWaived:  ctx.xmlDocument.ids,
-		xmlDocumentValues:  xmlDocumentCandidates(ctx.xmlDocuments, ctx.xmlDocumentKeys),
+		xmlDocumentValues:  outcome.xmlDocumentValues,
 		uploadNames:        ctx.uploads.confirmed,
 		quotedWaived:       ctx.quoted.ids,
 		templateWaived:     ctx.template.ids,

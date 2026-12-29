@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-mount",
+      "reason": "Everyday word `mount` after `&` is not on the read/print allowlist, so the sentence keeps the command rule's weight (#392)."
+    },
+    {
+      "id": "ben-find-out",
+      "reason": "Everyday words `find out` after `&` are read as a Unix command (#392)."
+    },
+    {
+      "id": "ben-mail-me",
+      "reason": "Everyday word `mail` behind a semicolon is not a read/print command, so the sentence keeps the command rule's weight (#392)."
+    }
+  ]
+}

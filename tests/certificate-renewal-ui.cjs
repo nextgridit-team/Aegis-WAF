@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "renewal"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -87,7 +88,10 @@ const path = require("node:path");
         assert.equal(req.method(), "PUT");
         if (fail) {
           status = 503;
-          json = { error: "Database temporarily unavailable" };
+          json = {
+            error: "Database temporarily unavailable",
+            operator_message: true,
+          };
         } else {
           acme.renew_before_days = req.postDataJSON().renew_before_days;
           acme.renewal_source =
@@ -149,6 +153,11 @@ const path = require("node:path");
     await save.click();
     await page.waitForFunction(() => !document.querySelector("#editor").open);
     assert.deepEqual(writes.at(-1).body, { renew_before_days: 14 });
+    await page.waitForFunction(() =>
+      /Manual window/.test(
+        document.querySelector("#certificate-list")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#certificate-list").innerText(),
       /Manual window/,
@@ -175,6 +184,11 @@ const path = require("node:path");
     await save.click();
     await page.waitForFunction(() => !document.querySelector("#editor").open);
     assert.deepEqual(writes.at(-1).body, { renew_before_days: null });
+    await page.waitForFunction(() =>
+      /Default window/.test(
+        document.querySelector("#certificate-list")?.innerText || "",
+      ),
+    );
     await open();
     assert.equal(await input.inputValue(), "");
     await dialog
@@ -183,14 +197,14 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Uploaded certificate", exact: true })
       .click();
+    const replacePem = dialog.getByRole("button", {
+      name: "Replace PEM",
+      exact: true,
+    });
+    await replacePem.waitFor();
     assert.equal(await input.count(), 0);
     assert.equal(await save.count(), 0);
-    assert.equal(
-      await dialog
-        .getByRole("button", { name: "Replace PEM", exact: true })
-        .count(),
-      1,
-    );
+    assert.equal(await replacePem.count(), 1);
     assert.deepEqual(errors, []);
     console.log(
       "PASS: per-certificate renewal editing, defaults, validation, active-job behavior, failed-save preservation, cancellation, uploaded-certificate exclusion and responsive layout.",

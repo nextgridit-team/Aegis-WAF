@@ -602,6 +602,8 @@ func ruleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/traffic-events", a.wrap(true, a.listTrafficEvents))
 }
 
+func init() { registerRoutes(ruleAPI) }
+
 // validateRuleEvidence checks that the evidence ids a rule edit names are
 // retained traffic evidence of the rule's application.
 func validateRuleEvidence(ctx context.Context, tx pgx.Tx, spec RuleSpec) error {

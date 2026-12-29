@@ -21,6 +21,8 @@ func canaryAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/policies/{id}/canary-credentials/{cid}", a.wrap(true, a.revokeCanaryCredential))
 }
 
+func init() { registerRoutes(canaryAPI) }
+
 // canaryView is the list row: what the credential is for and when it was
 // minted, never the value or its hash.
 type canaryView struct {

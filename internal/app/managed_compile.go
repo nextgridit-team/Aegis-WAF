@@ -193,14 +193,15 @@ func markManagedReportable(reportable map[int]bool, rule types.RuleMetadata) {
 // compileLiteralEngines compiles the decode engine that inspects decoded
 // values and the literal engine behind the confirmations: GraphQL string
 // literals, confirmed upload names (issue #252) and OData query literals
-// (issue #297). Rule exclusions are per-transaction removals now, so
-// neither engine compiles an exclusion slice.
+// (issue #297). The GraphQL literals are inspected whatever the
+// graphql_confirmation setting decided about the waiver, so the engine
+// compiles whenever the set carries the inbound blocking evaluation the
+// literal pass hangs from; the upload-name, OData and XML-document
+// channels run under that same evaluation, so their switches are subsumed
+// by it. Rule exclusions are per-transaction removals now, so neither
+// engine compiles an exclusion slice.
 func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, e error) {
-	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
-	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
-	xmlDocumentConfirm := options.XMLDocumentConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm && !xmlDocumentConfirm {
+	if options.DecodeInspection != "on" && !known[proseBlockingRule] {
 		return nil, nil, nil
 	}
 	literalWAF, e = compileDecodeWAF(base, "")

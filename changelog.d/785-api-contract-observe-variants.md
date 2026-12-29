@@ -1,0 +1,6 @@
+---
+category: Fixed
+title: Observe-stage API contract validation closes four request-shape variants
+---
+- **Repeated scalar values, duplicate form keys and exact `multipleOf` checks are now judged as stricter readers see them.** Every repeated value of a scalar cookie or query parameter is validated instead of only the first, so a later value that breaks the declared pattern, type or bound records its violation. A repeated `application/x-www-form-urlencoded` key that does not name a declared array property is rejected as `invalid_form` with detail `duplicate key` instead of being decoded with the first value; repeated keys for a declared array property still encode its items. `multipleOf` is evaluated on the exact decimal value for numbers beyond the float64 range, including a saturated exponent and a fractional value, instead of being skipped when the schema declares no `type`; the bounds and format checks on that path keep their existing order.
+- **Verified on this change's commit.** The new regression cases in `internal/app/openapi_observe_variants_test.go` fail before the change and pass with it, and the existing contract validation, efficacy fixture and evasion tests still record no violation on conforming legitimate requests.

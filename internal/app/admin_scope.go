@@ -75,6 +75,8 @@ var adminObjectSiteRoutes = map[string]string{
 	"GET /api/policies/{id}/rule-set-update":                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rule-set/switch":                   "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rule-set/rollback":                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/policies/{id}/rule-set-watch":                     "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"PUT /api/policies/{id}/rule-set-watch":                     "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/client-risk-zero-weights/keep-off": "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"DELETE /api/policies/{id}":                                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/policies/{id}/history":                            "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
@@ -86,6 +88,8 @@ var adminObjectSiteRoutes = map[string]string{
 	"DELETE /api/rule-feeds/{id}":                               "SELECT site_id FROM rule_feeds WHERE id=$1",
 	"GET /api/access-logs/{id}":                                 "SELECT site_id FROM access_logs WHERE id=$1",
 	"POST /api/temporary-blocks/{id}/cancel":                    "SELECT site_id FROM temporary_blocks WHERE id=$1",
+	"POST /api/suggestions/{id}/dismiss":                        "SELECT site_id FROM suggestions WHERE id=$1",
+	"POST /api/suggestions/{id}/done":                           "SELECT site_id FROM suggestions WHERE id=$1",
 	"POST /api/emergency-rules/{id}/extend":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
 	"POST /api/emergency-rules/{id}/make-permanent":             "SELECT site_id FROM emergency_rules WHERE id=$1",
 	"POST /api/emergency-rules/{id}/cancel":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
@@ -100,8 +104,11 @@ var adminObjectSiteRoutes = map[string]string{
 // assignments in the object map above instead.
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
-	"POST /api/temporary-blocks": true,
-	"POST /api/emergency-rules":  true,
+	"POST /api/temporary-blocks":             true,
+	"POST /api/emergency-rules":              true,
+	"POST /api/field-learning/drafts/accept": true,
+	"POST /api/field-learning/drafts/edit":   true,
+	"POST /api/field-learning/drafts/reject": true,
 }
 
 // adminQuerySiteRoutes filter a per-application collection by site_id; with
@@ -111,6 +118,7 @@ var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
 	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
 	"GET /api/temporary-blocks": true, "GET /api/emergency-rules": true,
+	"GET /api/field-learning": true, "GET /api/field-learning/drafts": true, "GET /api/field-learning/decisions": true, "GET /api/field-learning/drift": true,
 }
 
 // adminScopedReadRoutes are reads that apply the caller's application scope
@@ -119,6 +127,7 @@ var adminQuerySiteRoutes = map[string]bool{
 var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
+	"GET /api/suggestions":          true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
@@ -351,6 +360,24 @@ func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
 		return []int64{input.SiteID}, true
 	case "POST /api/emergency-rules":
 		var input emergencyRuleInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/accept":
+		var input fieldLearningAcceptInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/edit":
+		var input fieldLearningEditInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/reject":
+		var input fieldLearningRejectInput
 		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
 			return nil, false
 		}

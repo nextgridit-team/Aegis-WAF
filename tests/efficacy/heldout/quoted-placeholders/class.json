@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules"
+}

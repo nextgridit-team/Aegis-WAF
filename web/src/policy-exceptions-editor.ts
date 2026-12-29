@@ -1,3 +1,4 @@
+import { inlineCopy, logFailure, UserError } from "./failure";
 import {
   clearSignatureBrowser,
   mountSignatureBrowser,
@@ -45,9 +46,8 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
   const rows = root.querySelector<HTMLElement>("[data-exception-rows]")!;
   const status = root.querySelector<HTMLElement>("[data-exception-status]")!;
   const add = root.querySelector<HTMLButtonElement>("[data-add-exception]")!;
-  const addGraphQL = root.querySelector<HTMLButtonElement>(
-    "[data-add-graphql]",
-  )!;
+  const addGraphQL =
+    root.querySelector<HTMLButtonElement>("[data-add-graphql]")!;
   type Row = { value: Exception; node: HTMLFieldSetElement };
   let state: Row[] = [];
   const serialize = () => {
@@ -74,7 +74,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
     const node = document.createElement("fieldset");
     node.className = "policy-exception-row";
     node.innerHTML =
-      '<legend>Scoped exception</legend><div class="policy-exception-grid"><label class="field">Signature rule IDs<input data-exception-ids required placeholder="942100"></label><label class="field">Request path prefix<input data-exception-path maxlength="1024" placeholder="/search"></label><label class="field">Request parameters<input data-exception-parameters placeholder="q, search"></label><label class="field">Client IP ranges<textarea data-exception-clients rows="2" placeholder="192.168.10.0/24"></textarea></label></div><small data-exception-description></small><div class="row-actions"><button type="button" class="secondary compact" data-exception-pick>Choose rules</button><button type="button" class="subtle compact" data-exception-remove>Remove exception</button></div><div data-exception-browser hidden></div>';
+      '<legend>Scoped exception</legend><div class="policy-exception-grid"><label class="field">Signature rule IDs<input data-exception-ids required placeholder="942100"></label><label class="field">Request path prefix<input data-exception-path maxlength="1024" placeholder="/search"></label><label class="field">Request parameters<input data-exception-parameters placeholder="q, search"></label><label class="field">Client IP ranges<textarea data-exception-clients class="mono" rows="2" placeholder="192.168.10.0/24"></textarea></label></div><small data-exception-description></small><div class="row-actions"><button type="button" class="secondary compact" data-exception-pick>Choose rules</button><button type="button" class="subtle compact" data-exception-remove>Remove exception</button></div><div data-exception-browser hidden></div>';
     const ids = node.querySelector<HTMLInputElement>("[data-exception-ids]")!,
       path = node.querySelector<HTMLInputElement>("[data-exception-path]")!,
       parameters = node.querySelector<HTMLInputElement>(
@@ -200,10 +200,11 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
             },
           });
         } catch (error) {
-          status.textContent =
-            error instanceof Error
-              ? error.message
-              : "Could not load signature rules.";
+          logFailure("Exception rule browser", error);
+          status.textContent = inlineCopy(
+            error,
+            "Could not load signature rules.",
+          );
         } finally {
           button.disabled = false;
         }
@@ -234,13 +235,13 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
             ),
         )
       )
-        throw new Error(
+        throw new UserError(
           "Use an array of up to 32 exceptions with rule_ids and typed path/parameter/client scopes.",
         );
       for (const [index, value] of values.entries()) {
         for (const key of Object.keys(value)) {
           if (!allowedExceptionKeys.has(key))
-            throw new Error(
+            throw new UserError(
               `Exception ${index + 1} has unknown key "${key}". Allowed keys: rule_ids, path_prefix, parameters, client_cidrs.`,
             );
         }
@@ -256,7 +257,9 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
       updateCount();
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Invalid exception JSON.";
+        error instanceof UserError
+          ? error.message
+          : "Invalid exception JSON.";
       raw.setCustomValidity(message);
       status.textContent = message;
       add.disabled = true;
@@ -284,9 +287,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
     serialize();
     status.textContent =
       "GraphQL exception added: rules 942190 and 932235 skip the query argument on /graphql. Adjust the path prefix to your endpoint; variables stay inspected.";
-    row.node
-      .querySelector<HTMLInputElement>("[data-exception-path]")!
-      .focus();
+    row.node.querySelector<HTMLInputElement>("[data-exception-path]")!.focus();
   });
   raw.addEventListener("input", render);
   (

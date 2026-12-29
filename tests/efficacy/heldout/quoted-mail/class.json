@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates"
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-json-markdown",
+      "reason": "Decoded Markdown code span `make build` and the localhost URL are still read as a shell command and script (#154)."
+    }
+  ]
+}

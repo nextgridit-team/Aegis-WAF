@@ -114,11 +114,12 @@ func managedConnectionKey(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// managedClientKey identifies the client address the policy resolved. An
-// unresolved identity falls back to the connection so it is still bounded.
+// managedClientKey identifies the client address the policy resolved, counted
+// per the per-client limit identity. An unresolved identity falls back to the
+// connection so it is still bounded.
 func managedClientKey(ip netip.Addr, r *http.Request) string {
 	if ip.IsValid() {
-		return ip.Unmap().String()
+		return clientLimitKey(ip)
 	}
 	return managedConnectionKey(r)
 }

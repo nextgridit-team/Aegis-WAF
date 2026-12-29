@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-forwarded-first",
+      "reason": "Forwarded message header block is read as injected mail headers by 600020 (#355)."
+    },
+    {
+      "id": "ben-no-blank",
+      "reason": "Quoted From/Sent/To header lines after a reply are read as injected mail headers by 600020 (#355)."
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "local-flow"} */
 /* Live page UX fixture.
  *
  * Serves the production dashboard bundle against synthetic management API
@@ -574,7 +575,43 @@ function hasFilterParams(params) {
 
 function feedFrom(params) {
   let events = baseEvents();
-  if (addEvents) {
+  if (scenario === "outcomes") {
+    const outcomeRow = (id, extra) => ({
+      id,
+      at: NOW,
+      site_id: 1,
+      site_name: "Cloud",
+      method: "GET",
+      status: 200,
+      blocked: false,
+      peer: "203.0.113.20",
+      country: "NL",
+      region_code: "NH",
+      region_name: "North Holland",
+      path_class: "/",
+      kind: "",
+      kind_name: "",
+      rule_ids: [],
+      result: "allowed",
+      observed: false,
+      client_objects: [],
+      response_source: "upstream",
+      source_network: "internet",
+      map_point: { latitude: 52.1, longitude: 5.1 },
+      ...extra,
+    });
+    events = [
+      outcomeRow(6001, {}),
+      outcomeRow(6002, { signals: ["automation_user_agent"] }),
+      outcomeRow(6003, { observed: true, result: "observed", signals: ["method_would_block"] }),
+      outcomeRow(6004, { blocked: true, result: "blocked", status: 403, response_source: "waf", signals: ["sql_injection_blocked"] }),
+      outcomeRow(6005, { status: 502 }),
+      outcomeRow(6006, { status: 503, response_source: "gateway_error" }),
+      outcomeRow(6007, { blocked: true, status: 403, result: "blocked", response_source: "waf", bot_decision: "challenge", signals: ["bot_challenge_required"] }),
+      outcomeRow(6008, { status: 303, bot_decision: "passed" }),
+      outcomeRow(6009, { observed: true, result: "observed", rule_results: [{ rule_id: 942100, action: "observe", result: "matched" }] }),
+    ];
+  } else if (addEvents) {
     events = [
       {
         ...events[0],
@@ -868,7 +905,7 @@ function feedFrom(params) {
     for (const code of ["us", "nl", "de", "fr"])
       assert.ok(mapTone[code]?.has && mapTone[code]?.shade, `${code} is shaded`);
     assert.match(await page.locator("#live-map-summary").textContent(), /5 countries/);
-    assert.match(mapTone.us.host, /accent/, "mostly allowed country is green");
+    assert.match(mapTone.us.host, /success/, "mostly allowed country is green");
     assert.match(mapTone.nl.host, /danger/, "mostly blocked country is red");
     assert.notEqual(mapTone.nl.fill, mapTone.plain, "shaded country differs from unshaded land");
     // Where-from rows rank by the number each row shows; the named network row stays last.
@@ -1381,6 +1418,47 @@ function feedFrom(params) {
     );
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
+    // The Live request log uses the shared status component and the same
+    // request outcome as every other list, from the fields the server sends.
+    scenario = "outcomes";
+    await goto("#live-map", true);
+    await page.waitForFunction(() => document.querySelectorAll("#live-tbody tr.live-e").length === 9);
+    const logOutcomes = await page.evaluate(() => {
+      const out = {};
+      for (const row of document.querySelectorAll("#live-tbody tr.live-e")) {
+        const badge = row.querySelector(".live-res");
+        if (!badge) continue;
+        out[Number(row.dataset.id)] = {
+          key: badge.getAttribute("data-status"),
+          text: (badge.textContent || "").trim(),
+          cls: badge.getAttribute("class") || "",
+          icons: badge.querySelectorAll("svg").length,
+        };
+      }
+      return out;
+    });
+    const wantOutcomes = {
+      6001: ["allowed", "Allowed", "status--success"],
+      6002: ["flagged", "Flagged · allowed", "status--warning"],
+      6003: ["watched", "Watched only", "status--warning"],
+      6004: ["blocked", "Blocked", "status--danger"],
+      6005: ["upstream-error", "Upstream error", "status--danger"],
+      6006: ["gateway-error", "Gateway error", "status--danger"],
+      6007: ["verification-required", "Verification required", "status--info"],
+      6008: ["verification-passed", "Verification passed", "status--info"],
+      6009: ["watched", "Watched only", "status--warning"],
+    };
+    for (const [id, [key, text, tone]] of Object.entries(wantOutcomes)) {
+      const got = logOutcomes[id];
+      assert.ok(got, `live log row ${id} missing`);
+      assert.equal(got.key, key, `live log row ${id} status`);
+      assert.equal(got.text, text, `live log row ${id} text`);
+      assert.match(got.cls, /status--outcome/, `live log row ${id} uses the shared status component`);
+      assert.match(got.cls, new RegExp(tone), `live log row ${id} tone`);
+      assert.equal(got.icons, 1, `live log row ${id} icon`);
+    }
+    scenario = "attack";
+
     // Show more grows the log one step at a time
     await goto("#live-map", true);
     assert.equal(await page.locator("#live-tbody tr").count(), 50);
@@ -1409,7 +1487,7 @@ function feedFrom(params) {
           const node = document.querySelector('.live-c[data-c="NL"]');
           return node ? node.style.getPropertyValue("--h") : "";
         });
-        assert.match(quietShade, /accent/, "a mostly allowed country is shaded green in the quiet scenario");
+        assert.match(quietShade, /success/, "a mostly allowed country is shaded green in the quiet scenario");
       }
       if (name === "disabled-app") {
         const archived = page.locator("#live-app-6");

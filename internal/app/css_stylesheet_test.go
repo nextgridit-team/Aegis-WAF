@@ -188,6 +188,49 @@ func TestStylesheetImportOrigins(t *testing.T) {
 	}
 }
 
+// TestStylesheetLoadOrigins holds the load-target rule beyond @import: every
+// url() token in the stylesheet, and every string inside an image function,
+// names a relative URL or a host the declaration lists, or the weight stays.
+func TestStylesheetLoadOrigins(t *testing.T) {
+	t.Parallel()
+	for name, value := range map[string]string{
+		"background remote":        "@import url('https://fonts.example.com/css');\n.x { background: url(//example.net/pull.png); }",
+		"background quoted remote": "@import url('https://fonts.example.com/css');\n.x { background: url('https://example.net/pull.png'); }",
+		"background http":          "@import url('https://fonts.example.com/css');\n.x { background: url(http://example.net/pull.png); }",
+		"font face remote":         "@import url('https://fonts.example.com/css');\n@font-face { font-family: 'X'; src: url(https://example.net/f.woff2); }",
+		"cursor remote":            "@import url('https://fonts.example.com/css');\nbody { cursor: url(//example.net/c.png), auto; }",
+		"list style remote":        "@import url('https://fonts.example.com/css');\nul { list-style-image: url('//example.net/b.png'); }",
+		"border image remote":      "@import url('https://fonts.example.com/css');\n.x { border-image: url(//example.net/b.png) 30 fill; }",
+		"content remote":           "@import url('https://fonts.example.com/css');\n.x::after { content: url(//example.net/c.png); }",
+		"filter remote":            "@import url('https://fonts.example.com/css');\n.x { filter: url(//example.net/f.svg#f); }",
+		"image set string remote":  "@import url('https://fonts.example.com/css');\n.x { background: image-set('//example.net/a.png' 1x); }",
+		"image set member remote":  "@import url('https://fonts.example.com/css');\n.x { background: image-set(url(a.png) 1x, '//example.net/b.png' 2x); }",
+		"webkit image set remote":  "@import url('https://fonts.example.com/css');\n.x { background: -webkit-image-set(url(//example.net/a.png) 1x); }",
+		"image function remote":    "@import url('https://fonts.example.com/css');\n.x { background: image('//example.net/a.png'); }",
+		"empty url token":          "@import url('https://fonts.example.com/css');\n.x { background: url(); }",
+		"bare scheme":              "@import url('https://fonts.example.com/css');\n.x { background: url(https:); }",
+		"nested import shape":      "@import url('https://fonts.example.com/css');\n@supports (background: url(//example.net/a.png)) { .x { background: inherit; } }",
+	} {
+		if isStylesheet(value, cssFontHosts) {
+			t.Errorf("%s: confirmed an undeclared load: %q", name, value)
+		}
+	}
+	for name, value := range map[string]string{
+		"background relative":        "@import url('https://fonts.example.com/css');\n.x { background: url(/img/hero.jpg) no-repeat center; }",
+		"background declared host":   "@import url('https://fonts.example.com/css');\n.x { background: url('https://fonts.example.com/hero.jpg'); }",
+		"font face declared host":    "@import url('https://fonts.example.com/css');\n@font-face { font-family: 'X'; src: url(//fonts.example.com/f.woff2); }",
+		"image set relative strings": "@import url('https://fonts.example.com/css');\n.x { background: image-set('/img/a.png' 1x, url(/img/a-hi.png) 2x); }",
+		"image set declared host":    "@import url('https://fonts.example.com/css');\n.x { background: image-set(url(https://fonts.example.com/a.png) 1x); }",
+		"filter fragment":            "@import url('https://fonts.example.com/css');\n.x { filter: url(#f); }",
+		"word ending in url":         "@import url('https://fonts.example.com/css');\n.x { myurl(//example.net/a.png); }",
+		"string beside image word":   "@import url('https://fonts.example.com/css');\n.x { content: 'image-set(//example.net/a.png)'; }",
+	} {
+		if !isStylesheet(value, cssFontHosts) {
+			t.Errorf("%s: refused a declared or relative load: %q", name, value)
+		}
+	}
+}
+
 func TestStylesheetsPassWithEvidence(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := proseRuntime(t, "block", nil)
@@ -217,6 +260,9 @@ func TestStylesheetsPassWithEvidence(t *testing.T) {
 		"relative undeclared": func() *http.Request {
 			return proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape(cssRelativeSheet))
 		},
+		"image set relative": func() *http.Request {
+			return proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { background: image-set('/img/a.png' 1x, url(/img/a-hi.png) 2x); }"))
+		},
 	}
 	for name, request := range requests {
 		if result, blocked := markupInspect(off, offRuntime, offOptions, request()); !blocked || !slices.Contains(result.RuleIDs, cssImportRule) || slices.Contains(result.ProseWaived, cssImportRule) {
@@ -241,12 +287,15 @@ func TestStylesheetsPassWithEvidence(t *testing.T) {
 		}
 	}
 	for name, request := range map[string]*http.Request{
-		"second value":    proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape(cssThemeSheet)+"&css="+url.QueryEscape("@import url('javascript:alert(1)');")),
-		"attack form":     proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { width: expression(alert(1)); }")),
-		"other origin":    proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://example.net/pull.css');\nbody { color: #222; }")),
-		"plain remote":    proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url(//example.net/pull.css);")),
-		"at in path":      proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://***@example.net/x@fonts.example.com/y');\nbody { color: #222; }")),
-		"unrelated field": proseRequest("POST", "/admin/theme/custom-css", "style="+url.QueryEscape("@import url('https://fonts.example.com/css');\nbody { color: #222; }")),
+		"second value":      proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape(cssThemeSheet)+"&css="+url.QueryEscape("@import url('javascript:alert(1)');")),
+		"attack form":       proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { width: expression(alert(1)); }")),
+		"other origin":      proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://example.net/pull.css');\nbody { color: #222; }")),
+		"plain remote":      proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url(//example.net/pull.css);")),
+		"at in path":        proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://***@example.net/x@fonts.example.com/y');\nbody { color: #222; }")),
+		"unrelated field":   proseRequest("POST", "/admin/theme/custom-css", "style="+url.QueryEscape("@import url('https://fonts.example.com/css');\nbody { color: #222; }")),
+		"background remote": proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { background: url(//example.net/pull.png); }")),
+		"font face remote":  proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n@font-face { font-family: 'X'; src: url(https://example.net/f.woff2); }")),
+		"image set remote":  proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { background: image-set('//example.net/a.png' 1x); }")),
 	} {
 		result, blocked, _ := a.declared(t, runtime, options, declarations, request)
 		if !blocked || slices.Contains(result.ProseWaived, cssImportRule) {

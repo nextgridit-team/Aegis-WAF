@@ -34,6 +34,8 @@ flowchart LR
    evidence behind each finding, then promotes the issue to `status:ready`, closes it, or marks
    it `needs-owner`. New features, changes to defaults, new dependencies and parity features with
    other WAFs always need an owner decision.
+   A feature request must also fit [what Aegis is](../CONTRIBUTING.md#scope). When
+   it does not, say why in a comment and mark it `needs-owner`; only the owner declines a feature.
 3. **Claim.** The person picking the work comments "Work started" with a short plan; the issue gets
    `status:in-progress` while it is being worked on. One issue at a time per change.
 4. **Pull request.** Branch from `main` and open a **draft** pull request early. The body says
@@ -75,18 +77,35 @@ and `skills/**`, which ship inside the product and always get the full checks. A
 both its old and its new path; code files inside `docs/`, symbolic links, executable files and
 anything else count as code. Any mixed change, an unreadable file list or a failed decision runs
 every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule.
-Every check but the image build runs once per pull request commit and once per merge-queue entry;
-the image build runs once per merge-queue entry, and a pull request reports it as skipped. A
-documentation-only merge to `main` does not rebuild `latest` unless the published image was built
-before the last code change. Release tags, the nightly build and manual runs always run in full.
+Every check but the image build and the complete browser suite runs once per pull request commit and
+once per merge-queue entry; the image build runs once per merge-queue entry, and a pull request
+reports it as skipped. A documentation-only merge to `main` does not rebuild `latest` unless the
+published image was built before the last code change. Release tags, the nightly build and manual runs
+always run in full.
+
+## Complete browser suite before merge
+
+The complete browser suite (`tests/acme-browser.py`) runs once, in the merge queue, on the merged
+result. A change runs it when it touches any file under `web/`, or `tests/browser.cjs`, or
+`tests/acme-browser.py`; `scripts/browser-scope.py` holds the rule and the merge-queue workflow runs
+its copy from the base commit. Other changes and pull requests report the `Complete browser suite`
+job as skipped, which GitHub counts as passed. A failed or cancelled run does not pass, and an
+unreadable file list or classification failure runs the suite instead of skipping it. The nightly
+browser workflow stays scheduled and on demand.
+
+The check is wired but is not a required check yet: the owner adds `Complete browser suite` to the
+merge queue's required checks after this change lands. The workflow must land first, because a
+required check that never reports blocks the queue; until the ruleset lists it, a failed or
+cancelled run does not block a merge.
 
 ## Tests the merge queue already passed
 
 The merge queue tests the commit that lands on the default branch, so a push to `main` does not
 run the `PostgreSQL integration and race checks` and `Complete matrix tests without race` suites
 again when a run of the **PR integration** workflow started by `merge_group` passed that exact
-commit. The `Complete matrix tests without race` check runs the matrix tests in side-by-side parts
-and passes only when every part passed; a part that failed, was skipped or was cancelled fails it.
+commit. The `PostgreSQL integration and race checks` and `Complete matrix tests without race`
+checks each run their tests in side-by-side parts and pass only when every part passed; a part
+that failed, was skipped or was cancelled fails the check.
 Each suite is decided on its own: a job that is skipped, cancelled, missing or unfinished
 is not passed, and an answer that cannot be read or is unclear runs the suite in the build again.
 Releases, the nightly build and manual runs always run every check. The run summary names the

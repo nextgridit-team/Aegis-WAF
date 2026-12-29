@@ -27,9 +27,12 @@ type fieldLearningThresholds struct {
 }
 
 // fieldDeclarationDraft is one proposed declaration with its confidence and
-// evidence. Confidence is the share of the window's samples whose shape
-// matches the drafted one (0 to 1), the same value as Evidence.Share.
+// evidence. ID is the stable review identifier of the proposed declaration
+// that accept, edit and reject name. Confidence is the share of the window's
+// samples whose shape matches the drafted one (0 to 1), the same value as
+// Evidence.Share.
 type fieldDeclarationDraft struct {
+	ID          string             `json:"id"`
 	Declaration fieldDeclaration   `json:"declaration"`
 	Confidence  float64            `json:"confidence"`
 	Evidence    fieldDraftEvidence `json:"evidence"`
@@ -62,13 +65,17 @@ type fieldLearningDrafts struct {
 // counts, so the same evidence always drafts the same dominant shape.
 var fieldLearningShapeOrder = []string{"numeric", "identifier", "prose", "markup", "search", "mixed"}
 
-// fieldLearningRoutes serves the field-learning reads: the observed shapes
-// and the draft declarations derived from them. Both are administrator-session
-// reads; nothing here applies a draft.
+// fieldLearningRoutes serves the field-learning surface: the observed shapes,
+// the draft declarations derived from them and the stage-3 review routes that
+// accept, edit or reject a draft.
 func fieldLearningRoutes(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/field-learning/drafts", a.wrap(true, a.listFieldLearningDrafts))
+	fieldLearningDriftRoutes(a, m)
+	fieldLearningReviewRoutes(a, m)
 }
+
+func init() { registerRoutes(fieldLearningRoutes) }
 
 // listFieldLearningDrafts serves GET /api/field-learning/drafts?site_id=. The
 // thresholds are the resolved field_learning option's, so the listing shows
@@ -83,7 +90,11 @@ func (a *App) listFieldLearningDrafts(w http.ResponseWriter, r *http.Request, _ 
 	thresholds := fieldLearningThresholdsFor(settings)
 	drafts := []fieldDeclarationDraft{}
 	if settings != nil && settings.Mode == "observe" {
-		drafts = a.learning().drafts(site, thresholds)
+		var e error
+		drafts, e = a.pendingFieldLearningDrafts(r.Context(), site, a.learning().drafts(site, thresholds))
+		if e != nil {
+			return e
+		}
 	}
 	respond(w, 200, fieldLearningDrafts{SiteID: site, Thresholds: thresholds, Drafts: drafts})
 	return nil
@@ -160,16 +171,23 @@ func draftID(declaration fieldDeclaration) string {
 // declaration: more window samples first, then a larger matching count, then
 // more distinct clients, then the lexicographically first endpoint.
 func betterDraft(candidate, prior fieldDeclarationDraft) bool {
-	if candidate.Evidence.Samples != prior.Evidence.Samples {
-		return candidate.Evidence.Samples > prior.Evidence.Samples
+	return betterEvidence(candidate.Evidence, prior.Evidence)
+}
+
+// betterEvidence orders two observations of the same field so the strongest
+// one is kept: more window samples first, then a larger matching count, then
+// more distinct clients, then the lexicographically first endpoint.
+func betterEvidence(candidate, prior fieldDraftEvidence) bool {
+	if candidate.Samples != prior.Samples {
+		return candidate.Samples > prior.Samples
 	}
-	if candidate.Evidence.Matching != prior.Evidence.Matching {
-		return candidate.Evidence.Matching > prior.Evidence.Matching
+	if candidate.Matching != prior.Matching {
+		return candidate.Matching > prior.Matching
 	}
-	if candidate.Evidence.Clients != prior.Evidence.Clients {
-		return candidate.Evidence.Clients > prior.Evidence.Clients
+	if candidate.Clients != prior.Clients {
+		return candidate.Clients > prior.Clients
 	}
-	return candidate.Evidence.Endpoint < prior.Evidence.Endpoint
+	return candidate.Endpoint < prior.Endpoint
 }
 
 // sortedDrafts returns the drafts in declaration order, so the listing is
@@ -205,6 +223,7 @@ func draftForField(endpoint *learningEndpointSummary, key string, summary learni
 	}
 	share := roundDraftShare(matching, samples)
 	return fieldDeclarationDraft{
+		ID:          draftIdentifier(declaration),
 		Declaration: declaration,
 		Confidence:  share,
 		Evidence: fieldDraftEvidence{
@@ -298,6 +317,24 @@ func draftWarning(shape string, shapes map[string]int, contentType string) strin
 // can never name a field, location, path prefix or content type a save would
 // refuse: an unrepresentable name produces no draft.
 func draftDeclaration(key, path, contentType string) (fieldDeclaration, bool) {
+	identity, ok := observedFieldIdentity(key, path)
+	if !ok {
+		return fieldDeclaration{}, false
+	}
+	identity.ContentType = contentType
+	normalized, e := normalizeFieldDeclaration(identity)
+	if e != nil {
+		return fieldDeclaration{}, false
+	}
+	return normalized, true
+}
+
+// observedFieldIdentity resolves an observed field key (`source:name`) at an
+// endpoint's path class into the declaration identity — path prefix, location
+// and field name — it would carry, without a content type. A source outside
+// query and body, or a name a declaration save would refuse, names no
+// identity.
+func observedFieldIdentity(key, path string) (fieldDeclaration, bool) {
 	source, name, ok := strings.Cut(key, ":")
 	if !ok || source == "" || name == "" {
 		return fieldDeclaration{}, false
@@ -313,12 +350,11 @@ func draftDeclaration(key, path, contentType string) (fieldDeclaration, bool) {
 	default:
 		return fieldDeclaration{}, false
 	}
-	proposed := fieldDeclaration{PathPrefix: draftPathPrefix(path), Location: location, FieldName: name, ContentType: contentType}
-	normalized, e := normalizeFieldDeclaration(proposed)
-	if e != nil {
+	identity := fieldDeclaration{PathPrefix: draftPathPrefix(path), Location: location, FieldName: name}
+	if !exceptionParameter.MatchString(identity.FieldName) {
 		return fieldDeclaration{}, false
 	}
-	return normalized, true
+	return identity, true
 }
 
 // draftPathPrefix turns an endpoint's normalized path class into the static

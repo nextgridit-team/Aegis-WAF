@@ -3,7 +3,7 @@
 
 The release workflow signs the packaged rule archive with `cosign sign-blob
 --bundle`, then runs this script to embed the resulting certificate,
-signature and log-integrated time into rules/community/release.json as the
+signature and log-integrated time into the channel's release descriptor as the
 `signature` object. The Aegis feed client verifies that object against its
 pinned Fulcio trust anchors and the release workflow identity. The script
 parses the Sigstore bundle v0.3 that cosign v3 writes (media type
@@ -50,14 +50,14 @@ def build_parser() -> FullHelpArgumentParser:
         epilog=(
             "Examples:\n"
             "  %(prog)s --bundle community-rules.zip.bundle \\\n"
-            "    --release rules/community/release.json --output signed-release.json\n"
+            "    --release rules/community/release-v5.json --output signed-release.json\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--bundle", required=True,
                         help="Path to the cosign sign-blob --bundle JSON for the rule archive")
     parser.add_argument("--release", required=True,
-                        help="Path to the unsigned release.json descriptor")
+                        help="Path to the unsigned channel release descriptor")
     parser.add_argument("--output", required=True,
                         help="Path to write the signed descriptor (same JSON layout)")
     return parser
@@ -142,22 +142,56 @@ def load_bundle(path: Path) -> Result:
     return bundle_fields(document)
 
 
+def valid_selection(selection: object) -> bool:
+    """Check that a schema-5 descriptor carries a bounded curated selection."""
+    if not isinstance(selection, dict):
+        return False
+    recommended = selection.get("recommended")
+    rationale = selection.get("rationale")
+    return (isinstance(recommended, list) and 1 <= len(recommended) <= 100
+            and all(isinstance(item, str) and item for item in recommended)
+            and len(set(recommended)) == len(recommended)
+            and isinstance(rationale, str) and bool(rationale.strip()) and len(rationale) <= 2000)
+
+
+def has_detections_count(document: dict, minimum: int, maximum: int | None = None) -> bool:
+    """Check package.detections.file_count lies in the inclusive bounds."""
+    package = document.get("package")
+    detections = package.get("detections") if isinstance(package, dict) else None
+    if not isinstance(detections, dict) or not isinstance(detections.get("file_count"), int):
+        return False
+    count = detections["file_count"]
+    return count >= minimum and (maximum is None or count <= maximum)
+
+
+def descriptor_problem(document: dict) -> str | None:
+    """Return why a release descriptor is unsupported, or None."""
+    schema = document.get("schema_version")
+    if schema not in (3, 4, 5) or not isinstance(document.get("package"), dict):
+        return "release descriptor must be a schema 3, schema 4 or schema 5 package release"
+    if schema == 4 and not has_detections_count(document, 1):
+        return "schema 4 release descriptor must carry a package.detections file count"
+    if schema == 5:
+        if "detections" in document["package"] and not has_detections_count(document, 1, 32):
+            return "schema 5 release descriptor has an invalid package.detections file count"
+        if not valid_selection(document.get("selection")):
+            return "schema 5 release descriptor must carry a bounded selection with recommended rule IDs and a rationale"
+    if "signature" in document:
+        return "release descriptor already carries a signature"
+    return None
+
+
 def load_release(path: Path) -> Result:
-    """Load the unsigned descriptor and check it is a schema 3/4 release."""
+    """Load the unsigned descriptor and check it is a schema 3/4/5 release."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return Result(False, None, f"cannot read release {path}: {exc}")
     if not isinstance(document, dict):
         return Result(False, None, "release descriptor must be a JSON object")
-    if document.get("schema_version") not in (3, 4) or not isinstance(document.get("package"), dict):
-        return Result(False, None, "release descriptor must be a schema 3 or schema 4 package release")
-    if document.get("schema_version") == 4:
-        detections = (document.get("package") or {}).get("detections")
-        if not isinstance(detections, dict) or not isinstance(detections.get("file_count"), int) or detections["file_count"] < 1:
-            return Result(False, None, "schema 4 release descriptor must carry a package.detections file count")
-    if "signature" in document:
-        return Result(False, None, "release descriptor already carries a signature")
+    problem = descriptor_problem(document)
+    if problem:
+        return Result(False, None, problem)
     return Result(True, document, None)
 
 

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "dashboard-banner"} */
 /* Dashboard management-plaintext banner fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/dashboard-banner-ui.cjs */
 const { chromium } = require("playwright");

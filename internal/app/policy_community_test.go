@@ -30,8 +30,12 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 	a.db.QueryRow(ctx, "SELECT spec FROM policies WHERE id=(SELECT policy_id FROM built_in_policies WHERE key='baseline-protection')").Scan(&base)
 	var baseline policySpec
 	json.Unmarshal(base, &baseline)
-	if baseline.Community == nil || !baseline.Community.Enabled || len(baseline.Community.Rules) != len(ids) {
-		t.Fatal("baseline does not enable all shipped mitigations")
+	var recommendedCount int
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND (jsonb_exists(f.selection->'recommended',c.entry_id) OR NOT coalesce(f.selection ? 'recommended',false))").Scan(&recommendedCount); e != nil {
+		t.Fatal(e)
+	}
+	if baseline.Community == nil || !baseline.Community.Enabled || baseline.Community.Selection != "recommended" || len(baseline.Community.Rules) != recommendedCount {
+		t.Fatal("baseline does not enable the recommended shipped mitigations", baseline.Community, recommendedCount)
 	}
 	var nodeID int64
 	a.db.QueryRow(ctx, "SELECT id FROM rule_catalog WHERE entry_id='node-brotli-request-guard'").Scan(&nodeID)

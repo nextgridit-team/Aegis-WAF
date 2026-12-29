@@ -90,6 +90,8 @@ func adminAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/administrators/{id}/scope", a.wrap(true, a.changeAdministratorScope))
 }
 
+func init() { registerRoutes(adminAPI) }
+
 func totpAAD(id int64, pending bool) string {
 	if pending {
 		return fmt.Sprintf("administrator-totp-pending:%d", id)

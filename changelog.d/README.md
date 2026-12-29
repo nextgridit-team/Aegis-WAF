@@ -40,7 +40,7 @@ title: Inert HTML in editor saves no longer counts as XSS
 ```sh
 python3 scripts/changelog.py check     # validate every fragment
 python3 scripts/changelog.py preview    # render the would-be Unreleased section
-python3 scripts/changelog.py assemble v0.1.1   # release time; moves fragments into CHANGELOG.md
+python3 scripts/changelog.py assemble v0.1.1   # release time; adds the dated section below Unreleased
 ```
 
 ## Ordering

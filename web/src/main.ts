@@ -22,6 +22,7 @@ import {
   type AddressInventory,
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
+import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
 import type {
   Site,
@@ -44,11 +45,25 @@ import {
   actions,
   names,
   authority,
-  heading,
   table,
 } from "./ui";
-import { APIError } from "./api-error";
+import { pageHeader } from "./page-header";
+import { createDataStore, type ReadOptions } from "./data-store";
+import { APIError, GatewayUnavailableError } from "./api-error";
+import {
+  classifyFailure,
+  gatewayFallbackMarkup,
+  isSessionEnded,
+  loadingMarkup,
+  logFailure,
+  noticeText,
+  pageFailureMarkup,
+  signInDetail,
+  signInTitle,
+  UserError,
+} from "./failure";
 import { makeCertificateForms } from "./certificate-forms";
+import { confirmDialog } from "./confirm-dialog";
 import {
   makePoliciesPage,
   policySummary,
@@ -56,9 +71,11 @@ import {
 } from "./policy-page";
 import { makeAlertsPage } from "./alerts";
 import { makeSystemPage } from "./system";
+import { makeCloudflarePage } from "./cloudflare";
 import { makeAccountPage } from "./account";
 import { makeAgentAccess } from "./agent-access";
 import { makeProposalsPage } from "./proposals";
+import { makeSuggestionsPage } from "./suggestions";
 import {
   headerMarkup,
   bindHeaderEditor,
@@ -73,6 +90,13 @@ import {
   type Protection,
 } from "./dashboard";
 import { themeControl, toggleTheme } from "./theme";
+import {
+  closeSidebarMenu,
+  groupTabsMarkup,
+  locationMarkup,
+  sidebarMarkup,
+  toggleSidebarMenu,
+} from "./navigation";
 import { makePolicyUI } from "./policies";
 export {};
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -96,10 +120,15 @@ let csrf = "",
   username = "",
   role = "",
   page = "dashboard",
+  route: AppRoute = parseRoute(location.hash),
   epoch = 0,
   polling = false,
   lastSignature = "",
-  returnFocus: HTMLElement | null = null;
+  returnFocus: HTMLElement | null = null,
+  lastRoutedKey = "",
+  navTimer = 0,
+  lastClick: { el: HTMLElement; at: number } | null = null,
+  refreshWaiters: (() => void)[] = [];
 const newestJob = (id: number) =>
   state.jobs.find((j) => j.certificate_id === id);
 const roleNames: Record<string, string> = {
@@ -107,48 +136,100 @@ const roleNames: Record<string, string> = {
   operator: "Operator",
   read_only: "Read-only",
 };
-async function api<T>(
+let reachable: boolean | null = null;
+let stateLoaded = false;
+let gatewayDown = false;
+const dataStore = createDataStore();
+// Identity and setup state is never shared between views or kept past its
+// answer: a cached /me would hide a session that ended on the server.
+const uncachedReadPaths = new Set(["/setup", "/login/sso", "/me"]);
+function noteReachability(ok: boolean) {
+  reachable = ok;
+  updateConnection();
+}
+async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch("/api" + path, {
-    method,
-    credentials: "same-origin",
-    signal: AbortSignal.timeout(
-      (path === "/acme/accounts" || path === "/geolocation/update") &&
-        method === "POST"
-        ? 90000
-        : path.startsWith("/rule-feeds/") && path.endsWith("/sync")
-          ? 45000
-          : 20000,
-    ),
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "aegis-waf",
-      "X-CSRF-Token": csrf,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await response.json();
+  let response: Response;
+  try {
+    response = await fetch("/api" + path, {
+      method,
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(
+        (path === "/acme/accounts" || path === "/geolocation/update") &&
+          method === "POST"
+          ? 90000
+          : path.startsWith("/rule-feeds/") && path.endsWith("/sync")
+            ? 45000
+            : 20000,
+      ),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "aegis-waf",
+        "X-CSRF-Token": csrf,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    noteReachability(false);
+    throw new GatewayUnavailableError(error);
+  }
+  noteReachability(response.status < 500);
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (error) {
+    if (!response.ok)
+      throw new APIError(
+        "The request could not be completed.",
+        response.status,
+      );
+    noteReachability(false);
+    throw new GatewayUnavailableError(error);
+  }
+  const payload = (data ?? {}) as {
+    error?: string;
+    operator_message?: boolean;
+  };
   if (!response.ok)
     throw new APIError(
-      data.error || "The request could not be completed.",
+      payload.error || "The request could not be completed.",
       response.status,
+      payload.operator_message === true && Boolean(payload.error),
     );
   return data as T;
 }
-async function fetchState(): Promise<State> {
+async function api<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  options: ReadOptions = {},
+): Promise<T> {
+  if (method !== "GET") {
+    try {
+      return await request<T>(path, method, body);
+    } finally {
+      // A mutation may change anything the views have read.
+      dataStore.clear();
+    }
+  }
+  if (uncachedReadPaths.has(path)) return request<T>(path);
+  return dataStore.read(path, () => request<T>(path), options);
+}
+async function fetchState(options: ReadOptions = {}): Promise<State> {
+  const read = <T>(path: string) => api<T>(path, "GET", undefined, options);
   const [siteResponse, certs, accounts, jobs, gateway, dns] = await Promise.all(
     [
-      api<Site[] | { applications: Site[]; protection_totals: ProtectionTotals }>(
-        "/sites?include_totals=1",
-      ),
-      api<Certificate[]>("/certificates"),
-      api<Account[]>("/acme/accounts"),
-      api<Job[]>("/acme/jobs"),
-      api<Gateway>("/status"),
-      api<DNSCredential[]>("/dns/credentials"),
+      read<
+        Site[] | { applications: Site[]; protection_totals: ProtectionTotals }
+      >("/sites?include_totals=1"),
+      read<Certificate[]>("/certificates"),
+      read<Account[]>("/acme/accounts"),
+      read<Job[]>("/acme/jobs"),
+      read<Gateway>("/status"),
+      read<DNSCredential[]>("/dns/credentials"),
     ],
   );
   let sites: Site[];
@@ -164,12 +245,18 @@ async function fetchState(): Promise<State> {
       siteResponse.protection_totals ||
       countProtectionTotals(sites.map((site) => site.protection_status));
   }
-  addressInventory = await addressUI.load();
+  try {
+    addressInventory = await addressUI.load(options);
+  } catch (error) {
+    if (error instanceof APIError && error.status === 401) throw error;
+    logFailure("Address inventory", error);
+  }
   return { sites, protection_totals, certs, accounts, jobs, gateway, dns };
 }
 function notice(message: string, error: boolean | "warning" = false) {
   const area =
     document.querySelector<HTMLDivElement>("#editor[open] #form-message") ||
+    document.querySelector<HTMLDivElement>("#view #route-message") ||
     document.querySelector<HTMLDivElement>("#message");
   if (area) {
     const isError = error === true;
@@ -179,20 +266,192 @@ function notice(message: string, error: boolean | "warning" = false) {
     area.innerHTML = `<div class="notice ${cls}" role="${isError ? "alert" : "status"}">${mark}<span>${esc(message)}</span></div>`;
   }
 }
+function historyState(): Record<string, unknown> {
+  return history.state && typeof history.state === "object"
+    ? (history.state as Record<string, unknown>)
+    : {};
+}
+function focusSelector(el: HTMLElement | null): string | null {
+  if (!el || !el.isConnected) return null;
+  if (el.dataset.requestRule)
+    return `[data-request-rule="${CSS.escape(el.dataset.requestRule)}"]`;
+  if (el.hasAttribute("data-request-policy")) return "[data-request-policy]";
+  if (el.dataset.action) {
+    let selector = `[data-action="${CSS.escape(el.dataset.action)}"]`;
+    if (el.dataset.id) selector += `[data-id="${CSS.escape(el.dataset.id)}"]`;
+    if (el.dataset.version)
+      selector += `[data-version="${CSS.escape(el.dataset.version)}"]`;
+    return selector;
+  }
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  return null;
+}
+function restoreFocus(selector: string) {
+  let attempts = 0;
+  const attempt = () => {
+    let candidates: HTMLElement[] = [];
+    try {
+      candidates = Array.from(document.querySelectorAll<HTMLElement>(selector));
+    } catch {
+      return;
+    }
+    const target = candidates.find(
+      (el) => el.isConnected && el.getClientRects().length > 0,
+    );
+    if (target) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    attempts++;
+    if (attempts < 20 && document.activeElement === document.body)
+      window.setTimeout(attempt, 100);
+  };
+  attempt();
+}
+// replaceView installs new view markup without dropping focus from a control
+// that survives the repaint (same action and id). A background poll repaint
+// can land after route focus restoration; removing the focused element moves
+// focus to the body, and the return-focus state is already consumed by then.
+function replaceView(view: HTMLElement, html: string) {
+  const active = document.activeElement;
+  const selector =
+    active instanceof HTMLElement && view.contains(active)
+      ? focusSelector(active)
+      : null;
+  view.innerHTML = html;
+  if (!selector) return;
+  let target: HTMLElement | undefined;
+  try {
+    target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
+      (el) => el.getClientRects().length > 0,
+    );
+  } catch {
+    return;
+  }
+  target?.focus({ preventScroll: true });
+}
+function waitForRefresh(): Promise<void> {
+  return new Promise((resolve) => refreshWaiters.push(resolve));
+}
+function boundedRefreshWait(): Promise<void> {
+  return Promise.race([
+    waitForRefresh(),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+  ]);
+}
+function onLocationChange() {
+  if (!username) return;
+  clearTimeout(navTimer);
+  navTimer = window.setTimeout(() => {
+    if (username) void refresh();
+  }, 0);
+}
+function navigate(hash: string, state?: unknown) {
+  const target = hash.startsWith("#") ? hash : `#${hash}`;
+  if (location.hash === target) {
+    void refresh();
+    return;
+  }
+  const clicked =
+    lastClick && Date.now() - lastClick.at < 1500 ? lastClick.el : null;
+  const trigger =
+    clicked && clicked.isConnected
+      ? clicked
+      : (document.activeElement as HTMLElement | null);
+  const selector = focusSelector(trigger);
+  if (selector)
+    history.replaceState({ ...historyState(), aegisReturnFocus: selector }, "");
+  const extra =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  history.pushState(
+    { ...extra, aegisFrom: location.hash || "#dashboard" },
+    "",
+    target,
+  );
+  void refresh();
+}
+function replaceRoute(hash: string, state?: unknown) {
+  const target = hash.startsWith("#") ? hash : `#${hash}`;
+  const extra =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  history.replaceState(extra, "", target);
+  void refresh();
+}
+async function leaveRouted(fallback: string): Promise<void> {
+  if (route.page !== "policy-editor" && route.page !== "requests") return;
+  const state = historyState();
+  const current = location.hash;
+  if (typeof state.aegisFrom === "string" && state.aegisFrom) {
+    const done = boundedRefreshWait();
+    history.back();
+    await done;
+    if (
+      location.hash === current &&
+      (route.page === "policy-editor" || route.page === "requests")
+    ) {
+      const next = boundedRefreshWait();
+      replaceRoute(fallback);
+      await next;
+    }
+    return;
+  }
+  const done = boundedRefreshWait();
+  replaceRoute(fallback);
+  await done;
+}
+function back(fallback = "activity") {
+  void leaveRouted(fallback);
+}
+function applyRouteFocus() {
+  const state = historyState();
+  const selector = state.aegisReturnFocus;
+  if (typeof selector === "string") {
+    const next = { ...state };
+    delete next.aegisReturnFocus;
+    history.replaceState(next, "");
+    restoreFocus(selector);
+    lastRoutedKey = route.raw;
+    return;
+  }
+  if (route.page === "requests" || route.page === "policy-editor") {
+    if (lastRoutedKey !== route.raw) {
+      const view = document.getElementById("view");
+      const active = document.activeElement;
+      if (
+        view &&
+        (!active || active === document.body || !view.contains(active))
+      ) {
+        const heading = view.querySelector<HTMLElement>("h1");
+        if (heading) {
+          if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+          heading.focus();
+        }
+      }
+    }
+  }
+  lastRoutedKey = route.raw;
+}
 async function handleError(error: unknown) {
   if (error instanceof APIError && error.status === 401) {
     username = "";
     csrf = "";
+    stateLoaded = false;
+    dataStore.clear();
     epoch++;
     await start();
     notice("Your session ended. Sign in to continue.", true);
-  } else
-    notice(
-      error instanceof Error
-        ? error.message
-        : "Something went wrong. Please try again.",
-      true,
-    );
+    return;
+  }
+  if (error instanceof UserError || error instanceof APIError) {
+    notice(noticeText(error), true);
+    return;
+  }
+  logFailure("Dashboard action", error);
+  notice(noticeText(error), true);
 }
 function formHandler(id: string, submit: (data: FormData) => Promise<void>) {
   const form = document.getElementById(id) as HTMLFormElement;
@@ -219,59 +478,9 @@ function formHandler(id: string, submit: (data: FormData) => Promise<void>) {
     }
   });
 }
-function currentPage() {
-  const aliases: Record<string, string> = {
-    overview: "dashboard",
-    sites: "applications",
-    "proxy-hosts": "applications",
-    acme: "authorities",
-  };
-  const raw = location.hash.slice(1).split("?")[0] || "dashboard";
-  if (/^applications\/\d+$/.test(raw)) return "applications";
-  return (
-    aliases[raw] ||
-    ([
-      "alerts",
-      "system",
-      "address-objects",
-      "policies",
-      "ai",
-      "proposals",
-      "rule-feeds",
-      "signature-sets",
-      "live-map",
-      "dashboard",
-      "certificates",
-      "applications",
-      "application-access",
-      "authorities",
-      "activity",
-      "rules",
-      "traffic",
-      "account",
-    ].includes(raw)
-      ? raw
-      : "dashboard")
-  );
-}
 function shell() {
-  const nav = [
-    ["dashboard", "dashboard", "Dashboard"],
-    ["applications", "layers", "Applications"],
-    ["application-access", "lock", "Application access"],
-    ["certificates", "certificate", "Certificates"],
-    ["address-objects", "pin", "Address objects"],
-    ["rules", "list", "Rules"],
-    ["policies", "book", "Policies"],
-    ["ai", "agent", "Agent access"],
-    ["proposals", "check", "Proposals"],
-    ["traffic", "activity", "Traffic"],
-    ["activity", "history", "Activity"],
-    ["alerts", "bell", "Alerts"],
-    ["system", "settings", "System"],
-    ["account", "user", "Account"],
-  ];
-  root.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">${nav.map(([id, i, label]) => `<a href="#${id}" ${page === id || (id === "rules" && (page === "rule-feeds" || page === "signature-sets")) ? 'aria-current="page"' : ""}>${icon(i)}<span>${label}</span>${id === "certificates" && state.certs.length ? `<span class="nav-count" aria-hidden="true">${state.certs.length}</span>` : ""}</a>`).join("")}<div class="nav-divider"></div><a href="#authorities" ${page === "authorities" ? 'aria-current="page"' : ""}>${icon("building")}<span>Certificate authorities</span></a></nav><div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><div class="workspace"><header class="topbar"><span>Workspace <span class="breadcrumb">/</span> <strong>${{ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", proposals: "Proposals", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" }[page]}</strong></span><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div><div id="view"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span><span>Certificate management & reverse proxy</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-head"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><button type="button" class="icon-button drawer-close" data-action="close-menu" aria-label="Close menu" title="Close menu">${icon("close")}</button></div>${sidebarMarkup(page, state.certs.length)}<div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><button type="button" class="sidebar-scrim" data-action="close-menu" aria-hidden="true" tabindex="-1"></button><div class="workspace"><header class="topbar"><div class="topbar-lead"><button type="button" class="icon-button menu-button" data-action="toggle-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" title="Open menu">${icon("menu")}</button>${locationMarkup(page)}</div><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection${connectionLabel() !== "Gateway connected" ? " degraded" : ""}"><span></span>${connectionLabel()}</div></div></header><main id="content"><div id="message" aria-live="polite"></div>${groupTabsMarkup(page)}<div id="view" class="page-stack"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  closeSidebarMenu();
   document.getElementById("editor")!.addEventListener("close", () => {
     if (returnFocus?.isConnected) returnFocus.focus();
   });
@@ -339,7 +548,40 @@ async function render() {
   const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
-  document.title = `${({ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", proposals: "Proposals", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" } as Record<string, string>)[page]} · Aegis WAF`;
+  view.classList.toggle("policy-editor-view", page === "policy-editor");
+  view.classList.toggle("request-view", page === "requests");
+  document.title = `${routeTitle(route)} · Aegis WAF`;
+  if (page === "requests") {
+    const stamp = epoch;
+    try {
+      await requestDetails(view, route.requestID!);
+    } catch (error) {
+      if (stamp !== epoch) return;
+      if (error instanceof APIError && error.status === 401) throw error;
+      view.innerHTML = pageHeader({
+        title: "Request unavailable",
+        description: "This request could not be loaded.",
+        secondary: ['<a class="text-button" href="#activity">Back to activity</a>'],
+      });
+      await handleError(error);
+    }
+  }
+  if (page === "policy-editor") {
+    const stamp = epoch;
+    view.innerHTML = '<div class="loading">Loading policy editor…</div>';
+    try {
+      await policyPage.renderEditor(view, route.policyID ?? undefined, history.state);
+    } catch (error) {
+      if (stamp !== epoch) return;
+      if (error instanceof APIError && error.status === 401) throw error;
+      view.innerHTML = pageHeader({
+        title: "Policy unavailable",
+        description: "This policy could not be loaded.",
+        secondary: ['<a class="text-button" href="#policies">Back to policies</a>'],
+      });
+      await handleError(error);
+    }
+  }
   if (page === "dashboard")
     await dashboardUI.mount(
       view,
@@ -348,58 +590,60 @@ async function render() {
         undefined,
       state.gateway.management_plaintext_non_loopback,
       role !== "read_only",
+      state.certs,
     );
   if (page === "applications") {
-    const match = location.hash.match(/^#applications\/(\d+)$/);
-    await applicationsUI.mount(view, match ? Number(match[1]) : undefined);
+    await applicationsUI.mount(view, route.applicationID);
   }
   if (page === "policies") {
     const stamp = epoch;
     const html = await policyPage.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page !== "live-map") livePageUI.stop();
   if (page === "live-map") await livePageUI.mount(view);
   if (page === "application-access") await applicationAccessPage.render(view);
   if (page === "ai") await aiPage.render(view);
+  if (page === "cloudflare") await cloudflarePage.render(view);
   if (page === "proposals") await proposalsPage.render(view);
+  if (page === "suggestions") await suggestionsPage.render(view);
   if (page === "system") await systemPage.render(view);
   if (page === "account") await accountPage.render(view);
   if (page === "alerts") await alertsPage.render(view);
   if (page === "address-objects") {
     const stamp = epoch;
     const html = await addressUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "signature-sets") {
     const stamp = epoch;
     const html = await signatureSetsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "rule-feeds") {
     const stamp = epoch;
     const html = await feedsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "certificates")
     view.innerHTML =
-      heading(
-        "Certificates",
-        "Secure your domains. Let ACME take care of renewal.",
-        button("upload", `${icon("upload")}Upload PEM`, "secondary") +
-          button("issue", `${icon("plus")}Request certificate`),
-      ) +
+      pageHeader({
+        title: "Certificates",
+        description: "Secure your domains. Let ACME take care of renewal.",
+        secondary: [button("upload", `${icon("upload")}Upload PEM`, "secondary")],
+        primary: button("issue", `${icon("plus")}Request certificate`),
+      }) +
       onboarding() +
       `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}ACME certificates renew automatically before they expire. Existing certificates stay active during retries.</div>`;
   if (page === "authorities")
     view.innerHTML =
-      heading(
-        "Certificate authorities",
-        "Accounts used to request and renew your ACME certificates.",
-        button("new-account", `${icon("plus")}Add authority`),
-      ) +
+      pageHeader({
+        title: "Certificate authorities",
+        description: "Accounts used to request and renew your ACME certificates.",
+        primary: button("new-account", `${icon("plus")}Add authority`),
+      }) +
       (!state.accounts.length
-        ? `<section class="empty-state"><div class="empty-icon">${icon("key")}</div><h2>Choose your certificate authority</h2><p>Connect to Let’s Encrypt or a custom ACME server.<br class="desktop-only"> You’ll review its terms before creating an account.</p>${button("new-account", "Set up ACME")}</section>`
+        ? `<section class="empty-state"><div class="empty-icon">${icon("key")}</div><h2>Choose your certificate authority</h2><p>Connect to Let’s Encrypt or a custom ACME server.<br class="desktop-only"> You’ll review its terms before creating an account.</p>${button("new-account", "Set up ACME", "secondary")}</section>`
         : `<div class="authority-list">${state.accounts.map((a) => `<article class="authority-card"><span class="resource-icon">${icon("key")}</span><div><h2>${esc(authority(a))}</h2><p>${esc(a.email)}</p><span class="domain muted">${esc(a.directory)}</span><small>Terms accepted ${esc(date(a.tos_accepted_at))}</small></div>${badge(a.directory.includes("staging") ? "Test certificates" : "Registered", a.directory.includes("staging") ? "warning" : "success")}</article>`).join("")}</div>`) +
       `<div class="info-panel"><h3>Start with staging</h3><p>Use Let’s Encrypt staging to check DNS and HTTP-01 reachability. Switch to production for certificates trusted by browsers.</p></div><section class="section"><div class="section-heading"><div><h2>DNS providers</h2><p>Cloudflare DNS-01 verifies domains without inbound port 80.</p></div>${button("new-dns", "Connect Cloudflare", "secondary")}</div>${
         state.dns.length
@@ -423,35 +667,68 @@ async function render() {
         ? await policyUI.renderRules()
         : await policyUI.renderTraffic();
     if (stamp !== epoch) return;
-    view.innerHTML = html;
+    replaceView(view, html);
   }
   updateConnection();
 }
-function updateConnection(degraded = false) {
+function connectionLabel() {
+  if (gatewayDown || reachable === false) return "Gateway unreachable";
+  if (reachable === null) return "Connecting…";
+  if (!stateLoaded) return "Gateway connected";
+  return state.gateway.database_available
+    ? "Gateway connected"
+    : "Database unavailable";
+}
+function updateConnection() {
   const el = document.getElementById("connection");
   if (!el) return;
-  el.classList.toggle(
-    "degraded",
-    degraded || !state.gateway.database_available,
-  );
-  el.innerHTML = `<span></span>${degraded ? "Connection interrupted" : state.gateway.database_available ? "Gateway connected" : "Database unavailable"}`;
+  const label = connectionLabel();
+  el.classList.toggle("degraded", label !== "Gateway connected");
+  el.innerHTML = `<span></span>${label}`;
 }
 async function refresh() {
-  page = currentPage();
+  route = parseRoute(location.hash);
+  page = route.page;
   const stamp = ++epoch;
   shell();
+  const view = document.getElementById("view");
+  if (view) view.innerHTML = loadingMarkup(routeLabel(route), 4);
   try {
-    const next = await fetchState();
+    // After an outage the retry must reach the gateway, not a cached answer.
+    const next = await fetchState({
+      fresh: gatewayDown || reachable === false,
+    });
     if (stamp !== epoch || !username) return;
     state = next;
+    stateLoaded = true;
+    gatewayDown = false;
     lastSignature = JSON.stringify(next);
     await render();
+    if (stamp !== epoch) return;
+    applyRouteFocus();
   } catch (error) {
     if (stamp !== epoch) return;
-    const view = document.getElementById("view");
-    if (view)
-      view.innerHTML = `<div class="empty-state"><h2>Workspace unavailable</h2><p>Check the gateway’s database connection and try again.</p>${button("refresh", "Try again", "secondary")}</div>`;
-    await handleError(error);
+    if (isSessionEnded(error)) {
+      await handleError(error);
+      return;
+    }
+    const kind = classifyFailure(error);
+    logFailure(`Page "${page}"`, error);
+    const target = document.getElementById("view");
+    if (kind === "gateway") {
+      reachable = false;
+      gatewayDown = true;
+      if (target) target.innerHTML = gatewayFallbackMarkup();
+    } else if (target) {
+      target.innerHTML = pageFailureMarkup(kind);
+    }
+    updateConnection();
+  } finally {
+    if (stamp === epoch) {
+      const waiters = refreshWaiters;
+      refreshWaiters = [];
+      waiters.forEach((resolve) => resolve());
+    }
   }
 }
 async function poll() {
@@ -465,19 +742,23 @@ async function poll() {
     page === "traffic" ||
     page === "live-map" ||
     page === "ai" ||
+    page === "cloudflare" ||
     page === "system" ||
-    page === "alerts"
+    page === "alerts" ||
+    page === "suggestions" ||
+    page === "requests" ||
+    page === "policy-editor"
   )
     return;
   polling = true;
   const stamp = epoch;
   try {
     if (page === "dashboard") {
-      await dashboardUI.update();
+      await dashboardUI.update({ fresh: true });
       updateConnection();
       return;
     }
-    const next = await fetchState();
+    const next = await fetchState({ fresh: true });
     if (
       stamp !== epoch ||
       !username ||
@@ -485,9 +766,12 @@ async function poll() {
     )
       return;
     state = next;
+    const wasDown = gatewayDown;
+    gatewayDown = false;
     updateConnection();
     const signature = JSON.stringify(next);
     if (
+      wasDown ||
       signature !== lastSignature ||
       page === "rules" ||
       page === "rule-feeds" ||
@@ -508,9 +792,14 @@ async function poll() {
     }
   } catch (error) {
     if (stamp !== epoch) return;
-    if (error instanceof APIError && error.status === 401)
+    if (error instanceof APIError && error.status === 401) {
       await handleError(error);
-    else updateConnection(true);
+      return;
+    }
+    const kind = classifyFailure(error);
+    if (kind === "gateway") reachable = false;
+    else logFailure("Background refresh", error);
+    updateConnection();
   } finally {
     polling = false;
   }
@@ -522,13 +811,22 @@ function openEditor(title: string, html: string, step = 0) {
   if (!dialog.open) dialog.showModal();
   dialog.querySelector<HTMLElement>("input,select,textarea")?.focus();
 }
-function closeEditor() {
-  (document.getElementById("editor") as HTMLDialogElement | null)?.close();
+async function closeEditor() {
+  const dialog = document.getElementById("editor") as HTMLDialogElement | null;
+  if (dialog?.open) {
+    dialog.close();
+    return;
+  }
+  if (route.page === "policy-editor") {
+    await leaveRouted("policies");
+    return;
+  }
+  if (route.page === "requests") await leaveRouted("activity");
 }
 function siteProtectionMarkup(p: Protection, policies: PolicySummary[] = []) {
   const mode = (name: string, label: string, value: string) =>
     `<label class="field" for="site-${name}">${label}</label><select id="site-${name}" name="${name}">${["off", "observe", "block"].map((m) => `<option value="${m}" ${m === value ? "selected" : ""}>${m === "off" ? "Off" : m === "observe" ? "Observe · log and allow" : "Block · reject matching requests"}</option>`).join("")}</select>`;
-  return `<div class="form-divider"></div><h3>Application protection</h3>${policySummary(policies, esc)}<div ${policies.length ? "hidden" : ""}><p class="muted">Choose protection for this application. Observe helps you check impact before blocking.</p>${mode("flood_mode", "HTTP flood protection", p.mode)}<div id="site-flood-rates" ${p.mode === "off" ? "hidden" : ""}>${field("client_rate", "Requests / second per client", String(p.requests_per_second), "number", 'required min="1" max="100000"')}${field("client_burst", "Client burst allowance", String(p.burst), "number", 'required min="1" max="1000000"')}${field("application_rate", "Requests / second per application", String(p.site_requests_per_second), "number", 'required min="1" max="1000000"')}${field("application_burst", "Application burst allowance", String(p.site_burst), "number", 'required min="1" max="2000000"')}<small>Rate budgets follow System rate-state settings: Local is per replica; Redis/Dragonfly is shared. Burst must be at least the configured requests per second.</small></div>${mode("bot_mode", "Anti-bot protection", p.bot_mode)}<small>Observe first and tune for your application; legitimate tools can look automated.</small>${botChallengeMarkup(p.bot_challenge)}</div><details class="advanced"><summary>Client identity, trusted proxies and exemptions</summary><div ${policies.length ? "hidden" : ""}>${check("empty_user_agent", "Flag requests without a User-Agent header", p.block_empty_user_agent)}</div>${protectionOptions(p, addressInventory)}</details>`;
+  return `<div class="form-divider"></div><h3>Application protection</h3>${policySummary(policies, esc)}<div ${policies.length ? "hidden" : ""}><p class="muted">Choose protection for this application. Observe helps you check impact before blocking.</p>${mode("flood_mode", "HTTP flood protection", p.mode)}<div id="site-flood-rates" ${p.mode === "off" ? "hidden" : ""}>${field("client_rate", "Requests / second per client", String(p.requests_per_second), "number", 'required min="1" max="100000"')}${field("client_burst", "Client burst allowance", String(p.burst), "number", 'required min="1" max="1000000"')}${field("application_rate", "Requests / second per application", String(p.site_requests_per_second), "number", 'required min="1" max="1000000"')}${field("application_burst", "Application burst allowance", String(p.site_burst), "number", 'required min="1" max="2000000"')}<small>Rate budgets follow System rate-state settings: Local is per replica; Redis/Dragonfly is shared. Burst must be at least the configured requests per second.</small></div>${mode("bot_mode", "Anti-bot protection", p.bot_mode)}<small>Observe first and tune for your application; legitimate tools can look automated.</small>${botChallengeMarkup(p.bot_challenge)}</div><details class="advanced"><summary>Client identity, trusted proxies and bypass list</summary><div ${policies.length ? "hidden" : ""}>${check("empty_user_agent", "Flag requests without a User-Agent header", p.block_empty_user_agent)}</div>${protectionOptions(p, addressInventory)}</details>`;
 }
 async function siteForm(site?: Site, certificate?: Certificate) {
   const initialPolicies = site
@@ -550,7 +848,7 @@ async function siteForm(site?: Site, certificate?: Certificate) {
     : certificate;
   openEditor(
     site ? "Edit application" : "Connect an application",
-    `<p class="form-intro">Choose the domain visitors will use and the address where your application runs.</p><form id="site-form">${site?.recovery_pending ? '<div class="notice">Recovery pending: restore the missing items or waive them in the application recovery checklist before enabling routing.</div>' : ""}${field("name", "Name", site?.name || c?.name || "", "text", 'required maxlength="120" placeholder="My application"')}${field("hostnames", "Domains", site?.hostnames.join(", ") || c?.domains.filter((h) => !h.includes("*")).join(", ") || "", "text", 'required placeholder="app.example.com"')}<small>Separate multiple domains with commas.</small>${field("upstream", "Upstream URL", site?.upstream || "", "url", 'required placeholder="http://192.168.1.20:3000"')}${upstreamCheckMarkup(site?.upstream_tls)}<label class="field" for="site-traffic-profile">Endpoint type</label><select id="site-traffic-profile" name="traffic_profile"><option value="web" ${!site?.traffic_profile || site.traffic_profile === "web" ? "selected" : ""}>Website · browser protection and optional CAPTCHA</option><option value="api" ${site?.traffic_profile === "api" ? "selected" : ""}>API · JSON denials, no browser CAPTCHA</option><option value="streaming" ${site?.traffic_profile === "streaming" ? "selected" : ""}>SSE / streaming API · immediate chunk forwarding</option></select><small>Policies control signatures and body limits for every type. Website supports selective CAPTCHA. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and WebSocket messages are not body-inspected.</small><p class="muted">Streaming inspection windows and connection limits are configured in the assigned policy.${site && site.stream_window_bytes !== 8192 ? ` Legacy host window: ${(site.stream_window_bytes || 8192) / 1024} KiB, used only when the policy has no override.` : ""}</p><div class="form-divider"></div><label class="field" for="site-certificate">TLS certificate</label><select id="site-certificate" name="certificate_id"><option value="">HTTP only · no certificate</option>${state.certs
+    `<p class="form-intro">Choose the domain visitors will use and the address where your application runs.</p><form id="site-form">${site?.recovery_pending ? '<div class="notice">Recovery pending: restore the missing items or waive them in the application recovery checklist before enabling routing.</div>' : ""}${field("name", "Name", site?.name || c?.name || "", "text", 'required maxlength="120" placeholder="My application"')}${field("hostnames", "Domains", site?.hostnames.join(", ") || c?.domains.filter((h) => !h.includes("*")).join(", ") || "", "text", 'required placeholder="app.example.com"')}<small>Separate multiple domains with commas.</small>${field("upstream", "Upstream URL", site?.upstream || "", "url", 'required placeholder="http://192.168.1.20:3000"')}${upstreamCheckMarkup(site?.upstream_tls)}<label class="field" for="site-traffic-profile">Endpoint type</label><select id="site-traffic-profile" name="traffic_profile"><option value="web" ${!site?.traffic_profile || site.traffic_profile === "web" ? "selected" : ""}>Website · browser protection and optional CAPTCHA</option><option value="api" ${site?.traffic_profile === "api" ? "selected" : ""}>API · JSON denials, no browser CAPTCHA</option><option value="streaming" ${site?.traffic_profile === "streaming" ? "selected" : ""}>SSE / streaming API · immediate chunk forwarding</option></select><small>Website adds browser challenges; API and SSE return JSON denials; WebSocket and gRPC bodies are not inspected. <a href="/help.html#endpoint-type" target="_blank" rel="noopener noreferrer">Details</a></small><p class="muted">Streaming inspection windows and connection limits are configured in the assigned policy.${site && site.stream_window_bytes !== 8192 ? ` Legacy host window: ${(site.stream_window_bytes || 8192) / 1024} KiB, used only when the policy has no override.` : ""}</p><div class="form-divider"></div><label class="field" for="site-certificate">TLS certificate</label><select id="site-certificate" name="certificate_id"><option value="">HTTP only · no certificate</option>${state.certs
       .filter((v) => v.validity === "valid" || v.id === site?.certificate_id)
       .map(
         (v) =>
@@ -696,7 +994,16 @@ async function protectionFix(
   );
   formHandler("protection-fix-form", apply);
 }
+root.addEventListener(
+  "click",
+  (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("button,a");
+    if (el) lastClick = { el, at: Date.now() };
+  },
+  true,
+);
 root.addEventListener("click", async (e) => {
+  if ((e.target as HTMLElement).closest("a")) closeSidebarMenu();
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
     "button[data-action]",
   );
@@ -705,6 +1012,7 @@ root.addEventListener("click", async (e) => {
     id = Number(b.dataset.id);
   try {
     if (await addressUI.handle(action, id)) return;
+    if (await cloudflarePage.handle(action, id)) return;
     if (await policyPage.handle(action, id, b)) return;
     if (await signatureSetsUI.handle(action, b.dataset.id || "")) return;
     if (await feedsUI.handle(action, id)) return;
@@ -714,7 +1022,7 @@ root.addEventListener("click", async (e) => {
         location.hash = "live-map";
         break;
       case "request-details":
-        await requestDetails(id);
+        navigate(`requests/${id}`);
         break;
       case "protection":
         await dashboardUI.protectionForm();
@@ -728,21 +1036,35 @@ root.addEventListener("click", async (e) => {
       case "toggle-theme":
         toggleTheme();
         break;
+      case "toggle-menu":
+        toggleSidebarMenu();
+        break;
+      case "close-menu":
+        closeSidebarMenu();
+        break;
       case "new-dns":
         dnsCredentialForm();
         break;
       case "edit-dns":
         dnsCredentialForm(state.dns.find((d) => d.id === id));
         break;
-      case "delete-dns":
-        if (confirm("Delete this Cloudflare credential?")) {
+      case "delete-dns": {
+        const credential = state.dns.find((d) => d.id === id);
+        if (!credential) break;
+        const confirmed = await confirmDialog({
+          title: "Delete Cloudflare credential",
+          body: `<p>Delete <strong>${esc(credential.name)}</strong>? Certificates that renew through it need another DNS provider.</p>`,
+          action: "Delete credential",
+        });
+        if (confirmed) {
           await api(`/dns/credentials/${id}`, "DELETE");
           await refresh();
           notice("Cloudflare credential deleted.");
         }
         break;
+      }
       case "cancel":
-        closeEditor();
+        void closeEditor();
         break;
       case "logout":
         await api("/logout", "POST", {});
@@ -752,6 +1074,8 @@ root.addEventListener("click", async (e) => {
         await start();
         break;
       case "refresh":
+        // An explicit Refresh or Retry asks the gateway again, not the store.
+        dataStore.clear();
         await refresh();
         break;
       case "issue":
@@ -826,14 +1150,23 @@ root.addEventListener("click", async (e) => {
         notice("Retry queued. Progress will update automatically.");
         break;
       case "delete-site":
-      case "delete-cert":
-        if (
-          confirm(
-            action === "delete-site"
-              ? "Delete this application and stop routing its traffic?"
-              : "Delete this certificate? Attached certificates must be disconnected first.",
-          )
-        ) {
+      case "delete-cert": {
+        const site = state.sites.find((s) => s.id === id);
+        const cert = state.certs.find((c) => c.id === id);
+        const confirmed = await confirmDialog(
+          action === "delete-site"
+            ? {
+                title: "Delete application",
+                body: `<p>Delete <strong>${esc(site?.name || `application #${id}`)}</strong> and stop routing its traffic?</p>`,
+                action: "Delete application",
+              }
+            : {
+                title: "Delete certificate",
+                body: `<p>Delete <strong>${esc(cert?.name || `certificate #${id}`)}</strong>? Attached certificates must be disconnected first.</p>`,
+                action: "Delete certificate",
+              },
+        );
+        if (confirmed) {
           await api(
             `/${action === "delete-site" ? "sites" : "certificates"}/${id}`,
             "DELETE",
@@ -847,6 +1180,7 @@ root.addEventListener("click", async (e) => {
           );
         }
         break;
+      }
       case "reconnect":
         await start();
         break;
@@ -884,14 +1218,15 @@ const policyPage = makePoliciesPage({
   api,
   sites: () => state.sites,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,
+  navigate,
   formHandler,
   refresh,
   notice,
   canManage: () => role !== "read_only",
+  handleError,
 });
 const applicationsUI = makeApplications({
   api,
@@ -908,8 +1243,8 @@ const requestDetails = makeRequestDetails({
   api,
   esc,
   table,
-  openEditor,
   openPolicy: policyPage.openCurrentPolicy,
+  back,
   handleError,
 });
 const alertsPage = makeAlertsPage({
@@ -934,6 +1269,16 @@ const applicationAccessPage = makeApplicationAccess({
   closeEditor,
 });
 const systemPage = makeSystemPage({ api, formHandler, notice, handleError });
+const cloudflarePage = makeCloudflarePage({
+  api,
+  formHandler,
+  notice,
+  handleError,
+  openEditor,
+  closeEditor,
+  refresh,
+  canManage: () => role !== "read_only",
+});
 const accountPage = makeAccountPage({
   api,
   formHandler,
@@ -958,12 +1303,20 @@ const proposalsPage = makeProposalsPage({
   closeEditor,
   canManage: () => role !== "read_only",
 });
+const suggestionsPage = makeSuggestionsPage({
+  api,
+  notice,
+  handleError,
+  openEditor,
+  formHandler,
+  closeEditor,
+  canManage: () => role !== "read_only",
+});
 const signatureSetsUI = makeSignatureSetsUI({
   closeEditor,
   formHandler,
   api,
   esc,
-  heading,
   table,
   refresh,
   notice,
@@ -974,7 +1327,6 @@ const feedsUI = makeFeedsUI({
   api,
   sites: () => state.sites,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,
@@ -985,7 +1337,6 @@ const feedsUI = makeFeedsUI({
 const dashboardUI = makeDashboardUI({
   api,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,
@@ -993,8 +1344,10 @@ const dashboardUI = makeDashboardUI({
   notice,
   handleError,
 });
-window.addEventListener("hashchange", () => {
-  if (username) void refresh();
+window.addEventListener("hashchange", onLocationChange);
+window.addEventListener("popstate", onLocationChange);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSidebarMenu();
 });
 setInterval(() => void poll(), 4000);
 document.addEventListener("visibilitychange", () => {
@@ -1027,7 +1380,7 @@ async function start() {
     document.title = setup.setup_required
       ? "Set up your gateway · Aegis WAF"
       : "Sign in · Aegis WAF";
-    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Certificate management & reverse proxy</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small><small>A new installation starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals); without a destination, alerts only appear in the inbox and nobody is notified.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
+    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Application gateway</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small><small>A new installation starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals); without a destination, alerts only appear in the inbox and nobody is notified.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
     formHandler("auth-form", async (f) => {
       if (setup.setup_required) {
         f.set("secret", String(f.get("secret") || "").trim());
@@ -1055,14 +1408,17 @@ async function start() {
     document
       .getElementById("recover-access")
       ?.addEventListener("click", renderRecover);
-    document
-      .getElementById("sso-signin")
-      ?.addEventListener("click", () => {
-        window.location.assign("/api/login/sso/redirect");
-      });
+    document.getElementById("sso-signin")?.addEventListener("click", () => {
+      window.location.assign("/api/login/sso/redirect");
+    });
   } catch (error) {
-    root.innerHTML = `<main id="content" class="auth-loading"><h1>Gateway unavailable</h1><div id="message"></div><p>Check the database connection, then try again.</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
-    notice(error instanceof Error ? error.message : "Connection failed.", true);
+    const kind = classifyFailure(error);
+    if (kind === "gateway") {
+      reachable = false;
+      gatewayDown = true;
+    } else logFailure("Sign-in", error);
+    root.innerHTML = `<main id="content" class="auth-loading"><h1>${signInTitle(kind)}</h1><div id="message" aria-live="polite"></div><p>${signInDetail(kind)}</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
+    if (kind === "data") notice(noticeText(error), true);
   }
 }
 // The second factor step of administrator sign-in: the password was accepted

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "traffic-page"} */
 /* Traffic-page fixture: production bundle, stubbed API.
    The Traffic page must not show the Rules workspace tabs, and sidebar,
    breadcrumb, heading and page title must all say "Traffic". The three
@@ -64,12 +65,12 @@ const path = require("node:path");
       await route.fulfill({ json });
     });
     const base = `http://127.0.0.1:${server.address().port}`;
-    const nav = (label) =>
-      page
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: label, exact: true });
+    const mainNav = () =>
+      page.getByRole("navigation", { name: "Main navigation" });
+    const nav = (label) => mainNav().getByRole("link", { name: label, exact: true });
     const rulesTabs = () =>
       page.getByRole("navigation", { name: "Rule workspace" });
+    const groupTabs = () => page.locator("nav.group-tabs");
 
     // Traffic page: named "Traffic" everywhere and free of Rules tabs.
     await page.goto(base + "/#traffic");
@@ -80,9 +81,16 @@ const path = require("node:path");
       "the Traffic page must not show the Rules workspace tabs",
     );
     assert.equal(
-      await nav("Traffic").getAttribute("aria-current"),
+      await nav("Investigate").getAttribute("aria-current"),
       "page",
-      "sidebar marks Traffic as the current page",
+      "sidebar marks the Investigate group as current on Traffic",
+    );
+    assert.equal(
+      await groupTabs()
+        .getByRole("link", { name: "Traffic", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "the Investigate tab strip marks Traffic as the current page",
     );
     assert.equal(
       (await page.locator(".topbar .breadcrumb + strong").textContent())?.trim(),
@@ -114,7 +122,11 @@ const path = require("node:path");
       ["rule-feeds", "Rule feeds", "Add source"],
       ["signature-sets", "Signature sets", "Create curated set"],
     ]) {
-      await nav("Rules").click();
+      await nav("Policies").click();
+      await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+      await groupTabs()
+        .getByRole("link", { name: "Rules", exact: true })
+        .click();
       await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
       if (hash !== "rules") {
         await rulesTabs()
@@ -135,14 +147,14 @@ const path = require("node:path");
       );
       // Traffic stays reachable from the sidebar while a Rules page is open.
       assert.equal(
-        await nav("Traffic").getAttribute("href"),
+        await nav("Investigate").getAttribute("href"),
         "#traffic",
-        "sidebar Traffic link points at the Traffic page on Rules pages",
+        "sidebar Investigate link points at the Traffic page on Rules pages",
       );
       assert.equal(
-        await nav("Traffic").isVisible(),
+        await nav("Investigate").isVisible(),
         true,
-        "sidebar Traffic link is visible on Rules pages",
+        "sidebar Investigate link is visible on Rules pages",
       );
     }
     assert.deepEqual(errors, []);
