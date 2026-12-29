@@ -163,24 +163,45 @@ export function makeAlertsPage(c: Context) {
         ? sites.find((s) => s.id === id)?.name ||
           (sitesResult.ok ? `Removed application #${id}` : `Application #${id}`)
         : "All applications";
-    const buttons = (kind: string, id: number) =>
-      `<button class="secondary compact" data-alert-edit="${kind}" data-id="${id}">Edit</button> <button class="danger compact" data-alert-delete="${kind}" data-id="${id}">Delete</button>`;
     let content = "";
     if (tab === "inbox")
       content = `<section class="dashboard-panel"><h2>Alert inbox</h2><p>Alerts summarize recorded traffic or certificate state. Acknowledgement records investigation; it does not change protection.</p>${table(
-        ["Alert", "Application", "Count", "Time", "Status", "Actions"],
-        alerts.map((a) => [
-          `${esc(a.title)}<small>#${a.id} · ${esc(kinds[a.kind] || a.kind)}</small>`,
-          esc(siteName(a.site_id)),
-          esc(a.count),
-          esc(dateTime(a.at)),
-          a.cleared_at
-            ? `Cleared<small>${esc(dateTime(a.cleared_at))}</small>`
-            : a.acknowledged_at
-              ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
-              : "Needs review",
-          `<button class="secondary compact" data-alert-details="${a.id}">Details</button> ${a.acknowledged_at ? "" : `<button class="secondary compact" data-alert-ack="${a.id}">Acknowledge</button>`}`,
-        ]),
+        [
+          "Alert",
+          "Application",
+          { label: "Count", align: "right" },
+          "Time",
+          "Status",
+          "",
+        ],
+        alerts.map((a) => ({
+          cells: [
+            `${esc(a.title)}<small>#${a.id} · ${esc(kinds[a.kind] || a.kind)}</small>`,
+            esc(siteName(a.site_id)),
+            esc(a.count),
+            esc(dateTime(a.at)),
+            a.cleared_at
+              ? `Cleared<small>${esc(dateTime(a.cleared_at))}</small>`
+              : a.acknowledged_at
+                ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
+                : "Needs review",
+          ],
+          actions: [
+            {
+              label: "Details",
+              attrs: { "data-alert-details": String(a.id) },
+              visible: true,
+            },
+            ...(a.acknowledged_at
+              ? []
+              : [
+                  {
+                    label: "Acknowledge",
+                    attrs: { "data-alert-ack": String(a.id) },
+                  },
+                ]),
+          ],
+        })),
         "Alerts",
       )}</section>`;
     if (tab === "rules") {
@@ -197,38 +218,74 @@ export function makeAlertsPage(c: Context) {
           "Application",
           "Threshold",
           "Destinations",
-          "Actions",
+          "",
         ],
-        rules.map((r) => [
-          `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
-          esc(kinds[r.kind]),
-          esc(siteName(r.site_id)),
-          `${r.kind === "certificate_expiry" && r.follows_renewal ? "Renewal schedule" : `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}`}<small>${r.cooldown_minutes} min cooldown</small>`,
-          r.channel_ids
-            .map((id) =>
-              esc(
-                channels.find((c) => c.id === id)?.name ||
-                  "Removed destination",
-              ),
-            )
-            .join(", ") || "No destination — nobody is notified",
-          buttons("rule", r.id),
-        ]),
+        rules.map((r) => ({
+          cells: [
+            `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
+            esc(kinds[r.kind]),
+            esc(siteName(r.site_id)),
+            `${r.kind === "certificate_expiry" && r.follows_renewal ? "Renewal schedule" : `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}`}<small>${r.cooldown_minutes} min cooldown</small>`,
+            r.channel_ids
+              .map((id) =>
+                esc(
+                  channels.find((c) => c.id === id)?.name ||
+                    "Removed destination",
+                ),
+              )
+              .join(", ") || "No destination — nobody is notified",
+          ],
+          actions: [
+            {
+              label: "Edit",
+              attrs: { "data-alert-edit": "rule" },
+              id: r.id,
+              visible: true,
+            },
+            {
+              label: "Delete",
+              attrs: { "data-alert-delete": "rule" },
+              id: r.id,
+              danger: true,
+              confirm: `Delete the alert rule “${r.name}”?`,
+            },
+          ],
+        })),
         "Alert rules",
       )}</section>`;
     }
     if (tab === "destinations")
       content = `<section class="dashboard-panel"><div class="section-heading"><h2>Notification destinations</h2><button class="primary" data-alert-new="channel">Add destination</button></div>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
-        ["Name", "Provider", "Status", "Actions"],
-        channels.map((ch) => [
-          esc(ch.name),
-          esc(providers[ch.provider]),
-          ch.enabled ? "Enabled" : "Disabled",
-          `${buttons("channel", ch.id)} <button class="secondary compact" data-alert-test="${ch.id}">Send test</button>`,
-        ]),
+        ["Name", "Provider", "Status", ""],
+        channels.map((ch) => ({
+          cells: [
+            esc(ch.name),
+            esc(providers[ch.provider]),
+            ch.enabled ? "Enabled" : "Disabled",
+          ],
+          actions: [
+            {
+              label: "Edit",
+              attrs: { "data-alert-edit": "channel" },
+              id: ch.id,
+              visible: true,
+            },
+            {
+              label: "Send test",
+              attrs: { "data-alert-test": String(ch.id) },
+            },
+            {
+              label: "Delete",
+              attrs: { "data-alert-delete": "channel" },
+              id: ch.id,
+              danger: true,
+              confirm: `Delete the destination “${ch.name}”?`,
+            },
+          ],
+        })),
         "Notification destinations",
       )}</section><section class="dashboard-panel"><h2>Delivery history</h2><p>Retries use backoff, up to five attempts. Delivery is at least once; receivers should deduplicate by alert ID. Disabled destinations pause pending deliveries.</p>${table(
-        ["Alert", "Destination", "Status", "Attempts", "Details"],
+        ["Alert", "Destination", "Status", { label: "Attempts", align: "right" }, "Details"],
         deliveries.map((d) => [
           `#${d.alert_id}`,
           esc(

@@ -1,4 +1,4 @@
-import { esc, heading, dateTime } from "./ui";
+import { esc, heading, dateTime, table } from "./ui";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
@@ -65,7 +65,57 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p><a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a> Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy.</p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th></tr></thead><tbody>${rows.map((k) => `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${k.revoked_at ? "Revoked" : new Date(k.expires_at) <= new Date() ? "Expired" : `<button class="danger" data-agent-revoke="${k.id}">Revoke</button>`}</td></tr>`).join("") || '<tr><td colspan="5">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p><a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a> Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy.</p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button>${
+              rows.length === 0
+                ? '<div class="simple-empty">No agent keys yet.</div>'
+                : table(
+                    [
+                      "Name",
+                      "Permissions",
+                      "Allowed addresses",
+                      "Expires",
+                      "Status",
+                      "",
+                    ],
+                    rows.map((k) => ({
+                      cells: [
+                        `${esc(k.name)}<small>${esc(k.prefix)}…</small>`,
+                        esc(k.scopes.join(", ")),
+                        [
+                          ...(k.allowed_addresses.object_ids || []).map((id) =>
+                            esc(
+                              objects.find((o) => o.id === id)?.name ||
+                                objectUnavailable,
+                            ),
+                          ),
+                          ...(k.allowed_addresses.group_ids || []).map((id) =>
+                            esc(
+                              groups.find((g) => g.id === id)?.name ||
+                                groupUnavailable,
+                            ),
+                          ),
+                        ].join(", "),
+                        esc(dateTime(k.expires_at)),
+                        k.revoked_at
+                          ? "Revoked"
+                          : new Date(k.expires_at) <= new Date()
+                            ? "Expired"
+                            : "Active",
+                      ],
+                      actions:
+                        !k.revoked_at && new Date(k.expires_at) > new Date()
+                          ? [
+                              {
+                                label: "Revoke",
+                                attrs: { "data-agent-revoke": String(k.id) },
+                                danger: true,
+                              },
+                            ]
+                          : [],
+                    })),
+                    "Agent API keys",
+                  )
+            }</section>`,
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =

@@ -1,4 +1,4 @@
-import { esc, heading, badge, icon } from "./ui";
+import { esc, heading, badge, icon, table } from "./ui";
 import { inlineCopy } from "./failure";
 
 export type CloudflarePermissionDef = {
@@ -109,28 +109,29 @@ const applicationTones = (status: string) =>
   };
 
 function permissionsTable(permissions: CloudflarePermission[]) {
-  const rows = permissions
-    .map((permission) => {
+  return table(
+    ["Permission", "Why Aegis needs it", "Status"],
+    permissions.map((permission) => {
       const state = permissionTones(permission.status);
       return [
         `<strong>${esc(permission.name)}</strong>`,
         esc(permission.purpose),
         `${badge(state.label, state.tone)}${permission.detail ? `<small>${esc(permission.detail)}</small>` : ""}`,
       ];
-    })
-    .map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Required Cloudflare permissions"><table><thead><tr><th scope="col">Permission</th><th scope="col">Why Aegis needs it</th><th scope="col">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }),
+    "Required Cloudflare permissions",
+  );
 }
 
 function requiredPermissionsTable(permissions: CloudflarePermissionDef[]) {
-  const rows = permissions
-    .map(
-      (permission) =>
-        `<tr><td><strong>${esc(permission.name)}</strong></td><td>${esc(permission.purpose)}</td></tr>`,
-    )
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Required Cloudflare permissions"><table><thead><tr><th scope="col">Permission</th><th scope="col">Why Aegis needs it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return table(
+    ["Permission", "Why Aegis needs it"],
+    permissions.map((permission) => [
+      `<strong>${esc(permission.name)}</strong>`,
+      esc(permission.purpose),
+    ]),
+    "Required Cloudflare permissions",
+  );
 }
 
 function problemsPanel(report: CloudflareReport) {
@@ -148,8 +149,9 @@ function applicationsTable(
   if (!applications.length) {
     return `<p class="muted">No applications yet. <a href="#applications">Add an application</a> before choosing which take part.</p>`;
   }
-  const rows = applications
-    .map((application) => {
+  return table(
+    ["Application", "Cloudflare", "Take part"],
+    applications.map((application) => {
       const state = applicationTones(application.status);
       const partly =
         application.proxied &&
@@ -159,23 +161,28 @@ function applicationsTable(
         canManage && application.proxied
           ? `<label class="check"><input type="checkbox" name="application_id" value="${application.site_id}" ${selected.has(application.site_id) ? "checked" : ""}><span>Include</span></label>`
           : `<span class="muted">Not available</span>`;
-      return `<tr><td><strong>${esc(application.name)}</strong><small class="domain">${hosts}</small></td><td>${badge(state.label, state.tone)}${partly ? '<small>Some hostnames are not proxied by Cloudflare.</small>' : ""}${application.status !== "proxied" ? '<small>Blocks at Cloudflare would have no effect on it.</small>' : ""}</td><td>${box}</td></tr>`;
-    })
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Cloudflare applications"><table><thead><tr><th scope="col">Application</th><th scope="col">Cloudflare</th><th scope="col">Take part</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      return [
+        `<strong>${esc(application.name)}</strong><small class="domain">${hosts}</small>`,
+        `${badge(state.label, state.tone)}${partly ? '<small>Some hostnames are not proxied by Cloudflare.</small>' : ""}${application.status !== "proxied" ? '<small>Blocks at Cloudflare would have no effect on it.</small>' : ""}`,
+        box,
+      ];
+    }),
+    "Cloudflare applications",
+  );
 }
 
 function selectedApplicationsTable(applications: CloudflareSelected[]) {
   if (!applications.length) {
     return `<p class="muted">No applications selected yet. Check access to choose which applications take part.</p>`;
   }
-  const rows = applications
-    .map(
-      (application) =>
-        `<tr><td><strong>${esc(application.name)}</strong><small class="domain">${application.hostnames.map(esc).join(", ")}</small></td><td>${badge(application.proxied ? "Proxied by Cloudflare" : "Not proxied", application.proxied ? "success" : "warning")}${application.zone_name ? `<small class="domain">${esc(application.zone_name)}</small>` : ""}</td></tr>`,
-    )
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Selected Cloudflare applications"><table><thead><tr><th scope="col">Application</th><th scope="col">Cloudflare</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return table(
+    ["Application", "Cloudflare"],
+    applications.map((application) => [
+      `<strong>${esc(application.name)}</strong><small class="domain">${application.hostnames.map(esc).join(", ")}</small>`,
+      `${badge(application.proxied ? "Proxied by Cloudflare" : "Not proxied", application.proxied ? "success" : "warning")}${application.zone_name ? `<small class="domain">${esc(application.zone_name)}</small>` : ""}`,
+    ]),
+    "Selected Cloudflare applications",
+  );
 }
 
 export function makeCloudflarePage(c: Context) {

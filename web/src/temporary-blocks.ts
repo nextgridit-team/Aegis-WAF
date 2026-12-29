@@ -20,7 +20,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
@@ -64,16 +64,26 @@ export function makeTemporaryBlocks(c: C) {
       const ends = active
         ? `${remaining(b.remaining_seconds)} remaining<small class="domain">Ends ${esc(new Date(b.expires_at).toLocaleString())}</small>`
         : `${esc(new Date(b.expires_at).toLocaleString())}<small class="domain">${esc(b.cancelled_at ? `Cancelled ${new Date(b.cancelled_at).toLocaleString()}` : "Expired")}</small>`;
-      return [
-        `<strong>${esc(siteName(b.site_id))}</strong>`,
-        conditionText(b, esc),
-        esc(b.created_by),
-        esc(b.reason),
-        `<span class="badge ${active ? "danger" : "neutral"}">${esc(b.status)}</span><small class="domain">${ends}</small>`,
-        active && c.canManage()
-          ? `<button type="button" class="danger compact" data-action="cancel-temporary-block" data-id="${b.id}">Cancel</button>`
-          : "",
-      ];
+      return {
+        cells: [
+          `<strong>${esc(siteName(b.site_id))}</strong>`,
+          conditionText(b, esc),
+          esc(b.created_by),
+          esc(b.reason),
+          `<span class="badge ${active ? "danger" : "neutral"}">${esc(b.status)}</span><small class="domain">${ends}</small>`,
+        ],
+        actions:
+          active && c.canManage()
+            ? [
+                {
+                  label: "Cancel",
+                  action: "cancel-temporary-block",
+                  id: b.id,
+                  danger: true,
+                },
+              ]
+            : [],
+      };
     });
     return drawSection(
       "Temporary blocks",

@@ -34,7 +34,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
@@ -81,18 +81,44 @@ export function makeEmergencyRules(c: C) {
         timing = `<small class="domain">Expired ${esc(new Date(e.expires_at || "").toLocaleString())}</small>`;
       }
       const statusClass = live ? "danger" : "neutral";
-      const actions =
-        live && c.canManage()
-          ? `<div class="row-actions">${active ? `<button type="button" class="secondary compact" data-action="extend-emergency-rule" data-id="${e.id}">Extend</button>` : ""}${active ? `<button type="button" class="secondary compact" data-action="permanent-emergency-rule" data-id="${e.id}">Make permanent</button>` : ""}<button type="button" class="danger compact" data-action="cancel-emergency-rule" data-id="${e.id}">Cancel</button></div>`
-          : "";
-      return [
-        `<strong>${esc(siteName(e.site_id))}</strong>`,
-        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id} · ${esc(e.rule_action)}</small>`,
-        esc(e.created_by),
-        esc(e.reason),
-        `<span class="badge ${statusClass}">${esc(e.status)}</span><small class="domain">${timing}</small>`,
+      const actions: {
+        label: string;
+        action: string;
+        id: number;
+        visible?: boolean;
+        danger?: boolean;
+      }[] = [];
+      if (live && c.canManage()) {
+        if (active)
+          actions.push({
+            label: "Extend",
+            action: "extend-emergency-rule",
+            id: e.id,
+            visible: true,
+          });
+        if (active)
+          actions.push({
+            label: "Make permanent",
+            action: "permanent-emergency-rule",
+            id: e.id,
+          });
+        actions.push({
+          label: "Cancel",
+          action: "cancel-emergency-rule",
+          id: e.id,
+          danger: true,
+        });
+      }
+      return {
+        cells: [
+          `<strong>${esc(siteName(e.site_id))}</strong>`,
+          `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id} · ${esc(e.rule_action)}</small>`,
+          esc(e.created_by),
+          esc(e.reason),
+          `<span class="badge ${statusClass}">${esc(e.status)}</span><small class="domain">${timing}</small>`,
+        ],
         actions,
-      ];
+      };
     });
     return drawSection(
       "Emergency rules",

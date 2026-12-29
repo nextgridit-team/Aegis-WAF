@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { table } from "./ui";
 import { modeBadge } from "./status";
 import {
   drawSection,
@@ -103,8 +104,6 @@ const ruleStatusBadge = (value: string) =>
   value === "block" || value === "observe"
     ? modeBadge(value)
     : `<span class="badge neutral">${esc(value)}</span>`;
-const table = (columns: string[], rows: string[][], label: string) =>
-  `<div class="table-wrap" tabindex="0" role="region" aria-label="${label}"><table><thead><tr>${columns.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 const heading = (title: string, text: string, buttons: string) =>
   `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
 const empty = (title: string, text: string) =>
@@ -166,15 +165,33 @@ export function makePolicyUI(c: Context) {
             rules.length
               ? table(
                   ["Rule", "Application", "Mode", "Expires", ""],
-                  rules.map((r) => [
-                    `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
-                    `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
-                    ruleStatusBadge(r.status) + ruleEffectLine(r),
-                    r.expires_at
-                      ? esc(new Date(r.expires_at).toLocaleString())
-                      : "Not activated",
-                    `<div class="row-actions">${btn("view-rule", "Details", "secondary compact", r.id)}${r.enabled && r.status !== "expired" ? btn("disable-rule", "Disable", "danger compact", r.id) : btn("observe-rule", "Observe", "secondary compact", r.id)}${btn("test-rule", "Test", "subtle compact", r.id)}</div>`,
-                  ]),
+                  rules.map((r) => ({
+                    cells: [
+                      `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
+                      `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
+                      ruleStatusBadge(r.status) + ruleEffectLine(r),
+                      r.expires_at
+                        ? esc(new Date(r.expires_at).toLocaleString())
+                        : "Not activated",
+                    ],
+                    actions: [
+                      r.enabled && r.status !== "expired"
+                        ? {
+                            label: "Disable",
+                            action: "disable-rule",
+                            id: r.id,
+                            visible: true,
+                          }
+                        : {
+                            label: "Observe",
+                            action: "observe-rule",
+                            id: r.id,
+                            visible: true,
+                          },
+                      { label: "Details", action: "view-rule", id: r.id },
+                      { label: "Test", action: "test-rule", id: r.id },
+                    ],
+                  })),
                   "Rules",
                 )
               : empty(
@@ -219,17 +236,21 @@ export function makePolicyUI(c: Context) {
                     const s =
                       settings.find((v) => v.site_id === site.id)?.settings ||
                       defaults();
-                    return [
-                      `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                      badge(s.enabled ? "enabled" : "disabled"),
-                      `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
-                      btn(
-                        "capture-settings",
-                        "Configure",
-                        "secondary compact",
-                        site.id,
-                      ),
-                    ];
+                    return {
+                      cells: [
+                        `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
+                        badge(s.enabled ? "enabled" : "disabled"),
+                        `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Configure",
+                          action: "capture-settings",
+                          id: site.id,
+                          visible: true,
+                        },
+                      ],
+                    };
                   }),
                   "Traffic capture settings",
                 )
@@ -253,17 +274,21 @@ export function makePolicyUI(c: Context) {
               events.length
                 ? table(
                     ["Time", "Application / path", "Inspection", ""],
-                    events.map((e) => [
-                      esc(new Date(e.at).toLocaleString()),
-                      `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
-                      `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
-                      btn(
-                        "view-evidence",
-                        "Inspect",
-                        "secondary compact",
-                        e.id,
-                      ),
-                    ]),
+                      events.map((e) => ({
+                      cells: [
+                        esc(new Date(e.at).toLocaleString()),
+                        `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
+                        `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Inspect",
+                          action: "view-evidence",
+                          id: e.id,
+                          visible: true,
+                        },
+                      ],
+                    })),
                     "Traffic evidence",
                   )
                 : empty(

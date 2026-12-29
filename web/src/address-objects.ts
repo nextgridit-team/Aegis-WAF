@@ -1,5 +1,5 @@
 import type { ReadOptions } from "./data-store";
-import { esc } from "./ui";
+import { esc, table } from "./ui";
 import {
   drawSection,
   inlineCopy,
@@ -107,7 +107,35 @@ export function makeAddressObjects(c: C) {
           "Address objects",
           inventory.objects,
           () =>
-            `<section class="dashboard-panel"><h2>Objects</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Address / subnet</th><th>Description</th><th>Actions</th></tr></thead><tbody>${inventory.objects.map((o) => `<tr><td>${esc(o.name)}</td><td><code>${esc(o.value)}</code>${o.is_local ? "<small>Local network</small>" : ""}</td><td>${esc(o.description)}</td><td><button class="secondary" data-action="address-object-edit" data-id="${o.id}">Edit</button> <button class="danger" data-action="address-object-delete" data-id="${o.id}">Delete</button></td></tr>`).join("") || '<tr><td colspan="4">No address objects yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Objects</h2>${
+              inventory.objects.length === 0
+                ? '<div class="simple-empty">No address objects yet.</div>'
+                : table(
+                    ["Name", "Address / subnet", "Description", ""],
+                    inventory.objects.map((o) => ({
+                      cells: [
+                        esc(o.name),
+                        `<code>${esc(o.value)}</code>${o.is_local ? "<small>Local network</small>" : ""}`,
+                        esc(o.description),
+                      ],
+                      actions: [
+                        {
+                          label: "Edit",
+                          action: "address-object-edit",
+                          id: o.id,
+                          visible: true,
+                        },
+                        {
+                          label: "Delete",
+                          action: "address-object-delete",
+                          id: o.id,
+                          danger: true,
+                        },
+                      ],
+                    })),
+                    "Address objects",
+                  )
+            }</section>`,
         )
       : sectionFailure(objectsResult.kind, "Address objects");
     const groupsPanel = groupsResult.ok
@@ -115,7 +143,41 @@ export function makeAddressObjects(c: C) {
           "Address groups",
           inventory.groups,
           () =>
-            `<section class="dashboard-panel"><h2>Groups</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Members</th><th>Actions</th></tr></thead><tbody>${inventory.groups.map((g) => `<tr><td>${esc(g.name)}<small>${esc(g.description)}</small></td><td>${g.object_ids.map((id) => esc(inventory.objects.find((o) => o.id === id)?.name || id)).join(", ")}</td><td><button class="secondary" data-action="address-group-edit" data-id="${g.id}">Edit</button> <button class="danger" data-action="address-group-delete" data-id="${g.id}">Delete</button></td></tr>`).join("") || '<tr><td colspan="3">No groups yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Groups</h2>${
+              inventory.groups.length === 0
+                ? '<div class="simple-empty">No groups yet.</div>'
+                : table(
+                    ["Name", "Members", ""],
+                    inventory.groups.map((g) => ({
+                      cells: [
+                        `${esc(g.name)}<small>${esc(g.description)}</small>`,
+                        g.object_ids
+                          .map((id) =>
+                            esc(
+                              inventory.objects.find((o) => o.id === id)
+                                ?.name || id,
+                            ),
+                          )
+                          .join(", "),
+                      ],
+                      actions: [
+                        {
+                          label: "Edit",
+                          action: "address-group-edit",
+                          id: g.id,
+                          visible: true,
+                        },
+                        {
+                          label: "Delete",
+                          action: "address-group-delete",
+                          id: g.id,
+                          danger: true,
+                        },
+                      ],
+                    })),
+                    "Address groups",
+                  )
+            }</section>`,
         )
       : sectionFailure(groupsResult.kind, "Address groups");
     return (

@@ -547,7 +547,8 @@ const path = require("node:path");
       animations: "disabled",
     });
     await page
-      .getByRole("button", { name: "View details", exact: true })
+      .locator('#application-traffic tr[data-action="request-details"]')
+      .first()
       .click();
     await page.waitForFunction(() => location.hash === "#requests/51");
     await page
@@ -676,7 +677,8 @@ const path = require("node:path");
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
     await page
-      .getByRole("button", { name: "View details", exact: true })
+      .locator('#application-traffic tr[data-action="request-details"]')
+      .first()
       .click();
     await page.waitForFunction(() => location.hash === "#requests/51");
     await page

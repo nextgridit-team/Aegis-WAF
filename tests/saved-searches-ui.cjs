@@ -153,7 +153,15 @@ const assert = require("node:assert/strict"),
       "2026-11-17T11:00",
       "applied search must restore the time filter in local time",
     );
-    // Rename through the inline form.
+    // Rename through the row menu and the inline form.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs" })
+      .locator("[data-row-menu]")
+      .click();
+    await page
+      .locator('[data-activity-action="saved-search-rename"]')
+      .waitFor({ state: "visible" });
     await page.locator('[data-activity-action="saved-search-rename"]').click();
     await page.locator("#saved-search-rename input[name=name]").fill("Blocked POSTs renamed");
     await page.locator("#saved-search-rename button[type=submit]").click();
@@ -161,7 +169,12 @@ const assert = require("node:assert/strict"),
     assert.equal(puts.length, 1, "one rename call");
     assert.match(puts[0].path, /\/api\/saved-searches\/\d+$/, "rename targets the saved search id");
     assert.equal(puts[0].body.name, "Blocked POSTs renamed");
-    // Delete removes the row.
+    // Delete removes the row after confirmation.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs renamed" })
+      .locator("[data-row-menu]")
+      .click();
     await page.locator('[data-activity-action="saved-search-delete"]').click();
     await page.getByText("No saved searches yet").waitFor();
     assert.equal(deletes.length, 1, "one delete call");

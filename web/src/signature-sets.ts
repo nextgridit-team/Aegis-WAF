@@ -60,7 +60,7 @@ type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   esc: (value: unknown) => string;
   heading: (title: string, text: string, buttons?: string) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   refresh: () => Promise<void>;
   notice: (message: string, error?: boolean) => void;
   openEditor: (title: string, html: string) => void;
@@ -96,13 +96,43 @@ export function makeSignatureSetsUI(c: Context) {
           available,
           () =>
             c.table(
-              ["Available set", "Version / engine", "Bundle entries", ""],
-              available.map((item) => [
-                `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
-                `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>`,
-                String(item.set.rule_count),
-                `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(item.set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(item.set.id)}">${item.loaded ? "Apply to policy" : "Load & apply to policy"}</button>${item.loaded ? '<span class="badge success">Loaded</span>' : `<button class="primary compact" data-action="load-signature-set" data-id="${c.esc(item.set.id)}">Load signature set</button>`}</div>`,
-              ]),
+              [
+                "Available set",
+                "Version / engine",
+                { label: "Bundle entries", align: "right" },
+                "",
+              ],
+              available.map((item) => ({
+                cells: [
+                  `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
+                  `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>${item.loaded ? '<small><span class="badge success">Loaded</span></small>' : ""}`,
+                  String(item.set.rule_count),
+                ],
+                actions: [
+                  {
+                    label: item.loaded
+                      ? "Apply to policy"
+                      : "Load & apply to policy",
+                    action: "apply-signature-set",
+                    id: item.set.id,
+                    visible: true,
+                  },
+                  {
+                    label: "View signatures",
+                    action: "view-signature-set",
+                    id: item.set.id,
+                  },
+                  ...(item.loaded
+                    ? []
+                    : [
+                        {
+                          label: "Load signature set",
+                          action: "load-signature-set",
+                          id: item.set.id,
+                        },
+                      ]),
+                ],
+              })),
               "Available signature sets",
             ),
           "section",
@@ -121,12 +151,35 @@ export function makeSignatureSetsUI(c: Context) {
               loaded.length
                 ? c.table(
                     ["Set", "Version", "Checksum", ""],
-                    loaded.map((set) => [
-                      `<strong>${c.esc(set.name)}</strong>${set.curation ? `${available.some((item) => item.set.id !== set.curation!.source_set_id) ? '<small class="badge warning">Bundled source differs · review upstream</small>' : ""}<small>${set.curation.selected_rule_ids.length} selected detection rules · support retained</small><details><summary>Source provenance</summary><small>${c.esc(set.curation.source_set_id)} · ${c.esc(set.curation.source_version)}</small><code>${c.esc(set.curation.source_digest)}</code></details>` : ""}`,
-                      c.esc(set.version),
-                      `<code>${c.esc(set.digest.slice(0, 12))}</code>`,
-                      `<div class="row-actions"><button type="button" class="secondary compact" data-action="view-signature-set" data-id="${c.esc(set.id)}">View signatures</button><button type="button" class="secondary compact" data-action="apply-signature-set" data-id="${c.esc(set.id)}">Apply to policy</button>${set.curation ? `<button type="button" class="secondary compact" data-action="review-curated-set" data-id="${c.esc(set.id)}">Review upstream</button>` : ""}</div>`,
-                    ]),
+                    loaded.map((set) => ({
+                      cells: [
+                        `<strong>${c.esc(set.name)}</strong>${set.curation ? `${available.some((item) => item.set.id !== set.curation!.source_set_id) ? '<small class="badge warning">Bundled source differs · review upstream</small>' : ""}<small>${set.curation.selected_rule_ids.length} selected detection rules · support retained</small><details><summary>Source provenance</summary><small>${c.esc(set.curation.source_set_id)} · ${c.esc(set.curation.source_version)}</small><code>${c.esc(set.curation.source_digest)}</code></details>` : ""}`,
+                        c.esc(set.version),
+                        `<code>${c.esc(set.digest.slice(0, 12))}</code>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Apply to policy",
+                          action: "apply-signature-set",
+                          id: set.id,
+                          visible: true,
+                        },
+                        {
+                          label: "View signatures",
+                          action: "view-signature-set",
+                          id: set.id,
+                        },
+                        ...(set.curation
+                          ? [
+                              {
+                                label: "Review upstream",
+                                action: "review-curated-set",
+                                id: set.id,
+                              },
+                            ]
+                          : []),
+                      ],
+                    })),
                     "Loaded signature sets",
                   )
                 : '<p class="muted">No managed signature sets loaded yet.</p>'

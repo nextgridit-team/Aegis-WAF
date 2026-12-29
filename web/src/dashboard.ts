@@ -42,6 +42,7 @@ import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
 import { outcomeBadge } from "./status";
+import { requestCell, type Column, type TableRowInput } from "./ui";
 import {
   countProtectionTotals,
   protectionFixButtons,
@@ -115,6 +116,7 @@ export type Report = {
     at: string;
     site_id: number;
     method: string;
+    path_class?: string;
     status: number;
     peer: string;
     client_objects?: string[];
@@ -158,7 +160,7 @@ type Deps = {
   ) => Promise<T>;
   esc: (v: unknown) => string;
   heading: (title: string, text: string, buttons?: string) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: (headers: Column[], rows: TableRowInput[], label: string) => string;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
@@ -220,10 +222,10 @@ function costPanel(
       ? table(
           [
             "Endpoint",
-            "Requests",
-            "Blocked",
-            "Total p50 / p95",
-            "WAF-added p50 / p95",
+            { label: "Requests", align: "right" },
+            { label: "Blocked", align: "right" },
+            { label: "Total p50 / p95", align: "right" },
+            { label: "WAF-added p50 / p95", align: "right" },
             "Top rules",
           ],
           costs.endpoints.map((e) => [
@@ -408,7 +410,12 @@ export function makeDashboardUI(d: Deps) {
           ? `${format(n / 1073741824)} GiB`
           : `${format(n / 1048576)} MiB`;
       const resources = `<section class="dashboard-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All gateway replicas · independent of traffic filters</span></div><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${table(
-        ["Replica", "CPU", "RAM", "Memory limit"],
+        [
+          "Replica",
+          { label: "CPU", align: "right" },
+          { label: "RAM", align: "right" },
+          { label: "Memory limit", align: "right" },
+        ],
         systems.map((s) => [
           esc(s.id),
           typeof s.cpu_percent !== "number"
@@ -544,28 +551,38 @@ export function makeDashboardUI(d: Deps) {
    <section class="dashboard-panel"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest 20 in this scope</span></div>${
      r.recent.length
        ? table(
-           ["Time", "Application", "Client", "Status", "Outcome", ""],
-           r.recent.map((event) => [
-             esc(new Date(event.at).toLocaleTimeString()),
-             esc(
-               sites.find((s) => s.id === event.site_id)?.name ||
-                 `Application ${event.site_id}`,
-             ),
-             clientAddress(event.peer, event.client_objects) +
-               (localLocationNote(event)
-                 ? `<small>${esc(localLocationNote(event))}</small>`
-                 : "") +
-               (event.policy_name
-                 ? `<small>${esc(event.policy_name)} · v${event.policy_revision}</small>`
-                 : "") +
-               managedSignatureSummary(event.managed_signatures, esc),
-             String(event.status),
-             outcomeBadge(event) +
-               (event.protection_exemptions?.length
-                 ? `<small>${event.protection_exemptions.map((v) => esc(v === "http_flood" ? "HTTP flood exempt" : v === "anti_bot" ? "Anti-bot exempt" : v)).join(" · ")}</small>`
-                 : ""),
-             `<button type="button" class="secondary compact" data-action="request-details" data-id="${event.id}">View details</button>`,
-           ]),
+           [
+             "Time",
+             "Application",
+             "Request",
+             "Client",
+             { label: "Status", align: "right" },
+             "Outcome",
+           ],
+           r.recent.map((event) => ({
+             cells: [
+               esc(new Date(event.at).toLocaleTimeString()),
+               esc(
+                 sites.find((s) => s.id === event.site_id)?.name ||
+                   `Application ${event.site_id}`,
+               ),
+               requestCell(event.method, event.path_class),
+               clientAddress(event.peer, event.client_objects) +
+                 (localLocationNote(event)
+                   ? `<small>${esc(localLocationNote(event))}</small>`
+                   : "") +
+                 (event.policy_name
+                   ? `<small>${esc(event.policy_name)} · v${event.policy_revision}</small>`
+                   : "") +
+                 managedSignatureSummary(event.managed_signatures, esc),
+               String(event.status),
+               outcomeBadge(event) +
+                 (event.protection_exemptions?.length
+                   ? `<small>${event.protection_exemptions.map((v) => esc(v === "http_flood" ? "HTTP flood exempt" : v === "anti_bot" ? "Anti-bot exempt" : v)).join(" · ")}</small>`
+                   : ""),
+             ],
+             open: { action: "request-details", id: event.id },
+           })),
            "Recent requests",
          )
        : '<p class="muted">Requests will appear here as traffic arrives.</p>'

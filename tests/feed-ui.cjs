@@ -223,7 +223,10 @@ const path = require("node:path");
     capped = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page.getByText("1 of 2000 rules stored", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const sourceRow = () =>
+      page.locator(".table-wrap tbody tr").filter({ hasText: "Aegis starter rules" });
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Review", exact: true }).click();
     await dialog.getByText(spec.name, { exact: true }).waitFor();
     assert.equal(await dialog.locator("img").count(), 0);
     await dialog.getByText("View rule JSON", { exact: true }).click();
@@ -255,7 +258,8 @@ const path = require("node:path");
       );
     }
     page.once("dialog", (d) => d.accept());
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     await page
       .getByRole("heading", { name: "No rule sources yet", exact: true })
       .waitFor();

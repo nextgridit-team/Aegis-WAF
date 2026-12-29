@@ -315,45 +315,55 @@ const path = require("node:path");
         await d.locator(":scope > summary").click();
     };
     await page.goto(`http://127.0.0.1:${server.address().port}/#policies`);
-    // Emergency rules row actions: every button stays on the row's action line
-    // with a visible gap, so no two click targets touch or stack.
+    // Emergency rules row actions: one quiet visible action, the rest in the
+    // row menu with comfortable click targets.
     await page.locator('[aria-label="Emergency rules"] tbody tr').first().waitFor();
     const emergencyActions = await page.evaluate(() => {
       const wrap = document.querySelector('[aria-label="Emergency rules"]');
       if (!wrap) return null;
       return [...wrap.querySelectorAll("tbody tr")].map((row) => ({
-        actions: [...row.querySelectorAll("td:last-child button")].map((b) => {
-          const r = b.getBoundingClientRect();
-          return {
-            text: b.textContent.trim(),
-            left: r.left,
-            right: r.right,
-            top: r.top,
-          };
-        }),
+        visible: [...row.querySelectorAll("td:last-child .row-action")].map(
+          (b) => b.textContent.trim(),
+        ),
+        menu: [...row.querySelectorAll(".row-menu .row-menu-item")].map((b) =>
+          b.textContent.trim(),
+        ),
+        hasToggle: !!row.querySelector("[data-row-menu]"),
       }));
     });
     assert.ok(emergencyActions, "emergency rules table renders");
-    const activeRow = emergencyActions.find((row) => row.actions.length === 3);
-    assert.ok(activeRow, "active emergency rule renders extend, permanent and cancel");
-    assert.deepEqual(
-      activeRow.actions.map((a) => a.text),
-      ["Extend", "Make permanent", "Cancel"],
+    const activeRow = emergencyActions.find((row) =>
+      row.menu.includes("Make permanent"),
     );
-    for (const row of emergencyActions) {
-      for (let i = 1; i < row.actions.length; i++) {
-        const before = row.actions[i - 1],
-          after = row.actions[i];
-        assert.ok(
-          Math.abs(after.top - before.top) <= 1,
-          `emergency rule actions share one line: ${before.text} vs ${after.text}`,
-        );
-        assert.ok(
-          after.left >= before.right + 4,
-          `emergency rule actions keep a gap: ${before.text} vs ${after.text}`,
-        );
-      }
+    assert.ok(activeRow, "active emergency rule offers extend, permanent and cancel");
+    assert.deepEqual(activeRow.visible, ["Extend"], "one visible row action");
+    assert.deepEqual(activeRow.menu, ["Make permanent", "Cancel"]);
+    assert.equal(activeRow.hasToggle, true, "remaining actions sit in a menu");
+    const emergencyRow = page
+      .locator('[aria-label="Emergency rules"] tbody tr')
+      .filter({ hasText: "Virtual patch for CVE-2023-42793" });
+    await emergencyRow.locator("[data-row-menu]").click();
+    const menuBoxes = await emergencyRow.evaluate((row) =>
+      [...row.querySelectorAll(".row-menu .row-menu-item")]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        })
+        .map((b) => {
+          const r = b.getBoundingClientRect();
+          return { text: b.textContent.trim(), top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
+        }),
+    );
+    assert.deepEqual(menuBoxes.map((b) => b.text), ["Make permanent", "Cancel"]);
+    for (const box of menuBoxes) {
+      assert.ok(box.height >= 24, `${box.text} menu item is at least 24px`);
+      assert.ok(box.left >= 0 && box.right <= 1440, `${box.text} stays in the viewport`);
     }
+    assert.ok(
+      menuBoxes[1].top >= menuBoxes[0].bottom + 1,
+      "menu items do not overlap",
+    );
+    await page.keyboard.press("Escape");
     await open();
     // Policy editing is a routed page, deep-linkable and reload-stable, with
     // focus moved into the view instead of a modal.

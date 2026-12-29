@@ -1,6 +1,6 @@
 import { clientAddress } from "./response-status";
 import { managedSignatureSummary } from "./signature-sets";
-import { button, dateTime, esc, heading, icon, table } from "./ui";
+import { button, dateTime, esc, heading, icon, requestCell, table } from "./ui";
 import {
   drawSection,
   loadSection,
@@ -208,37 +208,33 @@ export function makeActivityPage(c: Context) {
               "Request",
               "Rule outcomes",
               "Risk",
-              "Duration",
-              "",
+              { label: "Duration", align: "right" },
             ],
-            accessRows.map((row) => [
-              esc(dateTime(row.at)),
-              `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
-              `${esc(row.method)} · ${row.status}`,
-              [
-                ...(row.rule_results || []).map(
-                  (result) =>
-                    `#${result.rule_id} · ${esc(result.action)} · ${esc(result.result)}`,
-                ),
-                ...(row.protection_exemptions || []).map((value) =>
-                  esc(
-                    value === "http_flood"
-                      ? "HTTP flood exempt"
-                      : value === "anti_bot"
-                        ? "Anti-bot exempt"
-                        : value,
+            accessRows.map((row) => ({
+              cells: [
+                esc(dateTime(row.at)),
+                `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
+                `${requestCell(row.method, row.path_class)} · ${row.status}`,
+                [
+                  ...(row.rule_results || []).map(
+                    (result) =>
+                      `#${result.rule_id} · ${esc(result.action)} · ${esc(result.result)}`,
                   ),
-                ),
-              ].join("<br>") || "—",
-              riskColumn(row),
-              `${row.duration_ms} ms`,
-              button(
-                "request-details",
-                "View details",
-                "secondary compact",
-                row.id,
-              ),
-            ]),
+                  ...(row.protection_exemptions || []).map((value) =>
+                    esc(
+                      value === "http_flood"
+                        ? "HTTP flood exempt"
+                        : value === "anti_bot"
+                          ? "Anti-bot exempt"
+                          : value,
+                    ),
+                  ),
+                ].join("<br>") || "—",
+                riskColumn(row),
+                `${row.duration_ms} ms`,
+              ],
+              open: { action: "request-details", id: row.id },
+            })),
             "Application requests",
           )
         : '<div class="simple-empty">No requests match these filters.</div>'
@@ -281,17 +277,44 @@ export function makeActivityPage(c: Context) {
     if (searchesFailure)
       return sectionFailure(searchesFailure, "Saved searches", "section");
     const rows = savedSearches.map((search) => {
-      if (renamingId === search.id)
-        return [
-          `<form id="saved-search-rename" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" value="${esc(search.name)}" aria-label="Saved search name" required></label><div class="filter-actions"><button type="submit" class="secondary">Save name</button><button type="button" class="secondary" data-activity-action="saved-search-rename-cancel">Cancel</button></div></form>`,
-          "",
-          "",
-        ];
-      return [
-        esc(search.name),
-        esc(filterSummary(search.filters)) || "All requests",
-        `<button type="button" class="secondary compact" data-activity-action="saved-search-apply" data-id="${search.id}">Apply</button>${c.canManage() ? `<button type="button" class="secondary compact" data-activity-action="saved-search-rename" data-id="${search.id}">Rename</button><button type="button" class="secondary compact" data-activity-action="saved-search-delete" data-id="${search.id}">Delete</button>` : ""}`,
+      const actions = [
+        {
+          label: "Apply",
+          attrs: { "data-activity-action": "saved-search-apply" },
+          id: search.id,
+          visible: true,
+        },
+        ...(c.canManage()
+          ? [
+              {
+                label: "Rename",
+                attrs: { "data-activity-action": "saved-search-rename" },
+                id: search.id,
+              },
+              {
+                label: "Delete",
+                attrs: { "data-activity-action": "saved-search-delete" },
+                id: search.id,
+                danger: true,
+              },
+            ]
+          : []),
       ];
+      if (renamingId === search.id)
+        return {
+          cells: [
+            `<form id="saved-search-rename" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" value="${esc(search.name)}" aria-label="Saved search name" required></label><div class="filter-actions"><button type="submit" class="secondary">Save name</button><button type="button" class="secondary" data-activity-action="saved-search-rename-cancel">Cancel</button></div></form>`,
+            "",
+          ],
+          actions: [],
+        };
+      return {
+        cells: [
+          esc(search.name),
+          esc(filterSummary(search.filters)) || "All requests",
+        ],
+        actions,
+      };
     });
     return `<section class="section"><div class="section-heading"><h2>Saved searches</h2><span class="muted">Private to your account · applies the request filters</span></div>${c.canManage() ? `<form id="saved-search-form" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" placeholder="Blocked requests on checkout" required></label><div class="filter-actions"><button type="submit" class="secondary">Save current request filters</button></div></form>` : ""}${savedSearches.length ? table(["Name", "Filters", ""], rows, "Saved searches") : '<div class="simple-empty">No saved searches yet. Set request filters and save them under a name.</div>'}</section>`;
   }
