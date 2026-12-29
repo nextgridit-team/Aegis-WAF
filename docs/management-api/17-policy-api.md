@@ -120,7 +120,7 @@ Import an independently verified CA when possible; pinning the shown server cert
   A spec read from `GET /api/policies`, `GET /api/policies/{id}`, MCP `get_policy` or MCP `list_policies` with `{"detail":"full"}` round-trips unchanged — each group's expanded `rules` array is accepted verbatim, `rule_ids` are derived from its `rule_id` entries, and the other entry content is read-only echo; see [workspace rule catalogues](../rule-feeds.md).
   Every save replaces the stored assignment set, bumps the revision by one, records the saved spec as a new history row, re-checks assignment composition (409) and audits `policy.saved`.
   POST creates a custom policy without a policy-count cap, and configuration import does not enforce one either.
-  The response is `{id}`; the stored revision is returned by the listing and history reads.
+  The response is `{id, revision, applications, protection_status, rollback_revision}`: `id` and the stored `revision`, the `applications` assignments stored, one `protection_status` entry (`{site_id, name, protection_status}`) per covered application reflecting the saved revision, and `rollback_revision` naming the prior revision `POST /api/policies/{id}/rollback` can return to (`null` on create or when there is no prior revision).
   Both routes require the MCP `enforce` scope, and MCP calls need the usual exact-candidate simulation receipt.
 - `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`.
@@ -133,8 +133,8 @@ Import an independently verified CA when possible; pinning the shown server cert
 
 ## Small named policy edits
 
-`POST /api/policies/{id}/edits` changes one named field of a stored policy without sending the whole policy back.
-The body is `{revision, edit}`: `revision` is the stored revision the edit is based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and `edit` names only the change:
+`POST /api/policies/{id}/edits` changes one or more named fields of a stored policy without sending the whole policy back.
+The body is `{revision, edit}` for one change or `{revision, edits}` for a list of 1–20 changes applied in order: send one form, never both. `revision` is the stored revision the edits are based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and each edit names only its change. A list is applied together in one transaction under one revision and one simulation receipt; if any edit is refused, none is stored and a field in the list is named by its position such as `edits[1].value`:
 
 - `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs in any order and spelling, ignoring its expiry).
 - `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.

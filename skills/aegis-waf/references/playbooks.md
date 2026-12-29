@@ -50,7 +50,7 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 
 3. Path and client predicates combine; parameter targets exempt only those arguments for those IDs.
 4. For custom rules, replay suspicious and benign retained samples first; missing facts yield unknown. For CRS settings use approved isolated tests; fact replay cannot reconstruct a full CRS transaction.
-5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and current revision; for one scoped exclusion, mode, threshold, paranoia level, body limit and action, flood limits, detection pack or group rule use `edit_policy` with `{revision, edit}` instead of the full save (`set_enforcement_mode` sets the policy and managed-signature modes together). Verify readback, observe later traffic and retain rollback information.
+5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and current revision; for one scoped exclusion, mode, threshold, paranoia level, body limit and action, flood limits, detection pack or group rule use `edit_policy` with `{revision, edit}`, or `{revision, edits}` for 1–20 changes applied together under one revision and receipt, instead of the full save (`set_enforcement_mode` sets the policy and managed-signature modes together). Verify readback, observe later traffic and retain rollback information.
 
 ## Propose a custom rule from evidence
 
