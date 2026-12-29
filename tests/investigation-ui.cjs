@@ -94,7 +94,48 @@ const assert = require("node:assert/strict"),
         ];
       if (p === "/api/policies")
         json = [
-          { id: 7, revision: 2, spec: { name: "External policy", mode: "block" }, applications: [] },
+          {
+            id: 7,
+            revision: 2,
+            spec: {
+              name: "External policy",
+              description: "",
+              mode: "block",
+              flood_enabled: false,
+              bot_enabled: false,
+              block_empty_user_agent: false,
+              requests_per_second: 20,
+              burst: 60,
+              site_requests_per_second: 1000,
+              site_burst: 2000,
+              groups: [],
+              managed_signatures: {
+                set_id: "crs-fixture",
+                mode: "block",
+                paranoia_level: 1,
+                inbound_threshold: 5,
+                body_limit_bytes: 1048576,
+                body_limit_action: "reject",
+                response_mode: "block",
+                response_body_limit_bytes: 262144,
+                response_body_limit_action: "reject",
+                outbound_threshold: 4,
+                excluded_rule_ids: [],
+                scoped_exclusions: [],
+              },
+              network_access: {
+                block_cidrs: [],
+                allow_cidrs: [],
+                allow_scope: "all",
+                geo_mode: "off",
+                geo_strategy: "block_selected",
+                countries: [],
+                unknown_country: "allow",
+              },
+              community_mitigations: { enabled: false, rules: [] },
+            },
+            applications: [],
+          },
         ];
       if (p === "/api/policies/7/history")
         json = [
@@ -475,6 +516,13 @@ const assert = require("node:assert/strict"),
     await historyDialog.getByRole("button", { name: "Close dialog", exact: true }).click();
     await page.waitForFunction(() => location.hash === "#policies");
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    const policyList = page.getByRole("region", { name: "Protection policies" });
+    await policyList.getByText("External policy").waitFor();
+    assert.equal(
+      await page.locator('[data-section-state="error"]').count(),
+      0,
+      "the Policies page renders its protection policies section",
+    );
     assert.deepEqual(errors, []);
     console.log("investigation activity filters and routed request details: PASS");
   } finally {
