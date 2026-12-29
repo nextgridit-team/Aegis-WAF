@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 )
@@ -13,14 +12,11 @@ import (
 // weight, its counter and its points, with no points leaked into the other
 // slots by the widened counter and point field layout.
 func TestCanaryTripSharedRiskEvidence(t *testing.T) {
-	address := os.Getenv("TEST_REDIS_ADDRESS")
-	if address == "" {
-		t.Skip("set TEST_REDIS_ADDRESS for real Redis/Dragonfly tests")
-	}
+	settings := sharedTestSettings(t)
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	namespace := fmt.Sprintf("canary-risk-%d", time.Now().UnixNano())
-	shared, e := a.compileRateState(storedRateState{Settings: rateStateSettings{Backend: "redis", Address: address, TimeoutMS: 250}, Namespace: namespace, Revision: 1})
+	shared, e := a.compileRateState(sharedTestStored(t, cfg, settings, namespace))
 	if e != nil {
 		t.Fatal(e)
 	}

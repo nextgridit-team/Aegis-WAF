@@ -169,7 +169,7 @@ const groups = [
     label: "Investigate",
     pages: [
       ["traffic", "Traffic"],
-      ["activity", "Activity"],
+      ["activity", "Audit & requests"],
     ],
   },
   {
@@ -402,7 +402,7 @@ const groupCurrentValue = (group, id) =>
       ["#ai", "Agent access"],
       ["#proposals", "Proposals"],
       ["#traffic", "Traffic"],
-      ["#activity", "Activity"],
+      ["#activity", "Audit & requests"],
       ["#alerts", "Alerts"],
       ["#system", "System"],
       ["#account", "Account"],

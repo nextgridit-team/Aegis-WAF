@@ -52,7 +52,7 @@ const labels: Record<string, string> = {
   applications: "Applications",
   "application-access": "Application access",
   authorities: "Certificate authorities",
-  activity: "Activity",
+  activity: "Audit & requests",
   rules: "Rules",
   traffic: "Traffic",
   account: "Account",

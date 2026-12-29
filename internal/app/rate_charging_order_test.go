@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -242,8 +243,8 @@ func TestChargeOrderBotSingleLimitUnchanged(t *testing.T) {
 func TestChargeOrderSharedBackend(t *testing.T) {
 	settings := sharedTestSettings(t)
 	policy := chargeOrderPolicy(t, "block", endpointRateRule{PathPattern: "/login", Match: "prefix", RequestsPerSecond: 10, Burst: 30, Scope: "site-wide"})
-	a := &App{}
-	shared, e := a.compileRateState(storedRateState{Settings: settings, Namespace: "charge-order-" + token(), Revision: 1})
+	a := &App{cfg: Config{Key: bytes.Repeat([]byte{1}, 32), KeyID: "test"}}
+	shared, e := a.compileRateState(sharedTestStored(t, a.cfg, settings, "charge-order-"+token()))
 	if e != nil {
 		t.Fatal(e)
 	}
