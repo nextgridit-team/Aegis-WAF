@@ -14,6 +14,7 @@ import {
   ruleEffectSentence,
   type RuleEffect,
 } from "./rule-effectiveness";
+import { confirmDialog } from "./confirm-dialog";
 export type RuleSpec = {
   schema_version: number;
   name: string;
@@ -590,12 +591,12 @@ export function makePolicyUI(c: Context) {
             effect && ruleEffectNeedsWarning(effect)
               ? ` ${ruleEffectSentence(effect, siteName(rule!.site_id))} ${ruleEffectRemedyFor(effect)}`
               : "";
-          if (
-            !confirm(
-              `Activate HTTP 403 blocking for “${rule!.spec.name}” for ${rule!.spec.ttl_seconds} seconds?${warning}`,
-            )
-          )
-            return true;
+          const confirmed = await confirmDialog({
+            title: "Enforce blocking",
+            body: `<p>Activate HTTP 403 blocking for <strong>${esc(rule!.spec.name)}</strong> for ${rule!.spec.ttl_seconds} seconds?${esc(warning)}</p>`,
+            action: "Enforce blocking",
+          });
+          if (!confirmed) return true;
         }
         const result = await c.api<RuleEffect & { message?: string }>(
           `/rules/${id}/activate`,
@@ -631,13 +632,19 @@ export function makePolicyUI(c: Context) {
             : "Previous rule state restored without extending its expiry.",
         );
         break;
-      case "delete-rule":
-        if (!confirm("Delete this rule and its revision history?")) return true;
+      case "delete-rule": {
+        const confirmed = await confirmDialog({
+          title: "Delete rule",
+          body: `<p>Delete <strong>${esc(rule!.spec.name)}</strong> and its revision history?</p>`,
+          action: "Delete rule",
+        });
+        if (!confirmed) return true;
         await c.api(`/rules/${id}`, "DELETE");
         c.closeEditor();
         await c.refresh();
         c.notice("Rule deleted.");
         break;
+      }
     }
     return true;
   }

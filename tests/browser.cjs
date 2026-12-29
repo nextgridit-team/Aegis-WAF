@@ -32,20 +32,20 @@ const { execFileSync } = require("node:child_process");
   const dialogs = [];
   const unexpectedDialogs = [];
   page.on("dialog", (d) => {
-    const text = d.message();
-    if (
-      d.type() === "confirm" &&
-      (/^Activate HTTP 403 blocking for /.test(text) ||
-        /^This policy starts managed-signature configuration \d+/.test(text) ||
-        /^Remove this source\? /.test(text))
-    ) {
-      dialogs.push(text);
-      d.accept();
-    } else {
-      unexpectedDialogs.push(`${d.type()}: ${text}`);
-      d.dismiss();
-    }
+    unexpectedDialogs.push(`${d.type()}: ${d.message()}`);
+    d.dismiss();
   });
+  // confirmDialog answers one in-system question: it records the dialog text
+  // for the checks at the end and clicks the button that names the action.
+  const answerConfirm = async (title, action) => {
+    const modal = page.getByRole("dialog", { name: title });
+    await modal.getByRole("heading", { name: title }).waitFor();
+    const text = await modal.innerText();
+    dialogs.push(text);
+    await modal.getByRole("button", { name: action, exact: true }).click();
+    await modal.waitFor({ state: "detached" });
+    return text;
+  };
   const screenshot = async (name) =>
     page.screenshot({
       path: path.join(out, name + ".png"),
@@ -54,6 +54,24 @@ const { execFileSync } = require("node:child_process");
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
   const policyEditor = () => page.locator("#policy-form");
+  // Saving a policy may ask about a new or over-budget managed-signature
+  // configuration in an in-system dialog; answer it and let the save finish.
+  const savePolicy = async () => {
+    await policyEditor()
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const modal = page.locator("dialog.confirm-dialog[open]");
+    const outcome = await Promise.race([
+      modal.waitFor({ state: "visible" }).then(() => "dialog"),
+      policyEditor().waitFor({ state: "detached" }).then(() => "saved"),
+    ]);
+    if (outcome === "saved") return;
+    dialogs.push(await modal.innerText());
+    await modal
+      .getByRole("button", { name: "Save anyway", exact: true })
+      .click();
+    await modal.waitFor({ state: "detached" });
+  };
   const requestDetails = () => page.locator("#view");
   const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
   const openPhoneMenu = async () => {
@@ -680,6 +698,7 @@ const { execFileSync } = require("node:child_process");
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
+    await answerConfirm("Enforce blocking", "Enforce blocking");
     await dialog().waitFor({ state: "detached" });
     for (const port of ports)
       await eventually(async () =>
@@ -857,6 +876,7 @@ const { execFileSync } = require("node:child_process");
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
+    await answerConfirm("Enforce blocking", "Enforce blocking");
     await dialog().waitFor({ state: "detached" });
     await message(
       "Not in use: the application uses the policy Baseline protection (Observe), which replaces standalone rule activation",
@@ -1207,6 +1227,7 @@ const { execFileSync } = require("node:child_process");
       "a failed feed sync must end at once and name the page error",
     );
     await unavailableRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await answerConfirm("Remove rule source", "Remove source");
     await unavailableRow.waitFor({ state: "detached" });
     await addFeedSource(
       "Aegis starter rules",
@@ -1306,7 +1327,7 @@ const { execFileSync } = require("node:child_process");
     await policyEditor().getByRole("group",{name:"Group signatures",exact:true}).getByRole("checkbox").first().check();
     await policyEditor().getByRole("button",{name:"Add application",exact:true}).click();
     await policyEditor().getByLabel("Assignment application",{exact:true}).selectOption({label:"Manual TLS"});
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     await nav("Policies").click();
     await page.getByRole("heading",{name:"Policies",exact:true}).waitFor();
@@ -1341,7 +1362,7 @@ const { execFileSync } = require("node:child_process");
     await policyEditor().getByLabel("Exclude rule 942100",{exact:true}).uncheck();
     assert.equal(await policyEditor().getByLabel("Excluded CRS rule IDs",{exact:true}).inputValue(),"");
     await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,managedAttack,managedHeaders)).status,403));
@@ -1367,7 +1388,7 @@ const { execFileSync } = require("node:child_process");
     await screenshot("rule-catalogue");
     assert.equal(await policyEditor().getByLabel("Assignment application",{exact:true}).locator("option:checked").textContent(),"Manual TLS");
     assert.equal(await policyEditor().getByLabel("Group name",{exact:true}).inputValue(),"Imported signatures");
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/",{...managedHeaders,"Content-Encoding":"br"})).status,403));
@@ -1375,7 +1396,7 @@ const { execFileSync } = require("node:child_process");
     }
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
     await policyEditor().getByLabel("Enable community mitigations",{exact:true}).uncheck();
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/",{...managedHeaders,"Content-Encoding":"br"})).status,200));
@@ -1384,7 +1405,7 @@ const { execFileSync } = require("node:child_process");
     await policyEditor().getByLabel("Enable community mitigations",{exact:true}).check();
     assert.equal(await policyEditor().locator("[data-community-rule]:checked").count(),1);
     await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     await nav("Rule feeds").click();
     await page.getByRole("button", {name:"Use Aegis community feed",exact:true}).click();
@@ -1677,7 +1698,7 @@ const { execFileSync } = require("node:child_process");
       await policyEditor().locator('select[name="signature_mode"]').selectOption("off",{force:true});
       await policyEditor().getByText("Selective bot verification",{exact:true}).click();
       await policyEditor().getByLabel("Challenge suspected bots with self-hosted CAPTCHA",{exact:true}).check();
-      await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+      await savePolicy();
       await policyEditor().waitFor({state:"detached"});
       await page.waitForTimeout(2500);
       const captchaURL=`https://manual.example.test:${process.env.BROWSER_HTTPS_PORT}/captcha-browser`;
@@ -1702,6 +1723,7 @@ const { execFileSync } = require("node:child_process");
       const split=row.indexOf("|");const answer=decrypt(row.slice(split+1).replace(/\s/g,""),row.slice(0,split)+":bot-answer:"+claims.i+":"+claims.s).map(d=>d+48).toString();
       await challenge.getByLabel("Enter the six digits",{exact:true}).fill(answer);
       await Promise.all([challenge.waitForURL(captchaURL),challenge.getByRole("button",{name:"Verify and continue",exact:true}).click()]);
+      await challenge.getByText("ACME verified application",{exact:true}).waitFor();
       assert.equal(await challenge.locator("body").innerText(),"ACME verified application");
       assert.ok((await suspect.cookies()).some(c=>c.name==="__Host-aegis_clearance"&&c.httpOnly&&c.secure));
       assert.equal((await challenge.goto(`https://manual.example.test:${process.env.BROWSER_ALT_HTTPS_PORT}/captcha-browser`)).status(),200);
@@ -1774,7 +1796,7 @@ const { execFileSync } = require("node:child_process");
     await policyEditor().getByLabel("CRS inbound anomaly threshold",{exact:true}).fill("7");
     assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"Custom");
     await screenshot("policy-sensitivity-custom");
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     await nav("Policies").click();
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
@@ -1787,7 +1809,7 @@ const { execFileSync } = require("node:child_process");
     await sensitivity.focus();await sensitivity.press("Home");await sensitivity.press("ArrowRight");
     await screenshot("policy-sensitivity-standard");
     await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await policyEditor().getByRole("button",{name:"Save policy",exact:true}).click();
+    await savePolicy();
     await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,managedAttack,managedHeaders)).status,403));
@@ -1817,13 +1839,13 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("heading", { name: "Welcome back" }).waitFor();
     assert.ok(
-      dialogs.some((text) => /^Activate HTTP 403 blocking for /.test(text)),
+      dialogs.some((text) => /Activate HTTP 403 blocking for /.test(text)),
       "expected the rule activation confirmation",
     );
     assert.ok(
       dialogs.some(
         (text) =>
-          /^Activate HTTP 403 blocking for /.test(text) &&
+          /Activate HTTP 403 blocking for /.test(text) &&
           text.includes(
             "Not in use: Policy-bound app uses the policy Baseline protection (Observe).",
           ),
@@ -1832,7 +1854,7 @@ const { execFileSync } = require("node:child_process");
     );
     assert.ok(
       dialogs.some((text) =>
-        /^This policy starts managed-signature configuration \d+/.test(text),
+        /This policy starts managed-signature configuration \d+/.test(text),
       ),
       "expected the managed-signature capacity confirmation",
     );

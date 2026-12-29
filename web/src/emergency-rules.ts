@@ -1,4 +1,5 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 export type EmergencyRule = {
   id: number;
   site_id: number;
@@ -198,19 +199,24 @@ export function makeEmergencyRules(c: C) {
         return true;
       }
       if (action === "permanent-emergency-rule") {
-        if (
-          !confirm(
-            `Make emergency rule #${id} permanent? It will keep applying until cancelled.`,
-          )
-        )
-          return true;
+        const confirmed = await confirmDialog({
+          title: "Make emergency rule permanent",
+          body: `<p>Keep <strong>${esc(entry.rule_name || `Rule #${entry.rule_id}`)}</strong> on <strong>${esc(siteName(entry.site_id))}</strong> until you cancel it?</p>`,
+          action: "Make permanent",
+          tone: "primary",
+        });
+        if (!confirmed) return true;
         await api(`/emergency-rules/${id}/make-permanent`, "POST", {});
         await c.refresh();
         c.notice("Emergency rule made permanent.");
         return true;
       }
-      if (!confirm(`Cancel emergency rule #${id}? Its protection stops now.`))
-        return true;
+      const confirmed = await confirmDialog({
+        title: "Cancel emergency rule",
+        body: `<p>Stop <strong>${esc(entry.rule_name || `Rule #${entry.rule_id}`)}</strong> on <strong>${esc(siteName(entry.site_id))}</strong> now? Its protection ends immediately.</p>`,
+        action: "Stop protection",
+      });
+      if (!confirmed) return true;
       await api(`/emergency-rules/${id}/cancel`, "POST", {});
       await c.refresh();
       c.notice("Emergency rule cancelled.");

@@ -87,6 +87,20 @@ func manifestSelectionJSON(manifest ruleManifest) ([]byte, error) {
 	return json.Marshal(manifest.Selection)
 }
 
+// manifestDigest hashes the descriptor fields that identify a release, leaving
+// out the release signature: the signature is verified against the package
+// bytes, and signing an already built descriptor keeps the release identity of
+// the unsigned copy bundled in the image and stored by existing installations.
+func manifestDigest(manifest ruleManifest) (string, error) {
+	manifest.Signature = nil
+	raw, e := json.Marshal(manifest)
+	if e != nil {
+		return "", e
+	}
+	hash := sha256.Sum256(raw)
+	return hex.EncodeToString(hash[:]), nil
+}
+
 // checkManifestRevision reads the feed's committed manifest state and returns
 // the new manifest digest with the previously committed one, rejecting
 // rollbacks and same-revision conflicts.
@@ -96,16 +110,13 @@ func checkManifestRevision(ctx context.Context, tx pgx.Tx, commit catalogueCommi
 	if e = tx.QueryRow(ctx, "SELECT manifest_revision,manifest_digest FROM rule_feeds WHERE id=$1", commit.ID).Scan(&previous, &oldDigest); e != nil {
 		return state, e
 	}
-	raw, e := json.Marshal(commit.Manifest)
-	if e != nil {
+	if state.Digest, e = manifestDigest(commit.Manifest); e != nil {
 		return state, e
 	}
-	hash := sha256.Sum256(raw)
 	if state.Selection, e = manifestSelectionJSON(commit.Manifest); e != nil {
 		return state, e
 	}
 	state.Revision = commit.Manifest.Revision
-	state.Digest = hex.EncodeToString(hash[:])
 	state.OldDigest = oldDigest
 	if commit.Manifest.Revision < previous || (commit.Manifest.Revision == previous && oldDigest != "" && oldDigest != state.Digest) {
 		return state, invalid("manifest revision rollback or conflicting contents; publisher must increment revision")

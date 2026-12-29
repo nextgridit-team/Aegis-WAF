@@ -1,6 +1,6 @@
 import { mountPolicyForm } from "./policy-sections/form";
 import { pageHeader } from "./page-header";
-import { chooseDialog } from "./confirm-dialog";
+import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
 import { makeTemporaryBlocks } from "./temporary-blocks";
@@ -329,10 +329,15 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
-    captureRuleSetWatchDrafts();
     const result = await loadArray("Protection policies", () =>
       api<Policy[]>("/policies"),
     );
+    const tempSection = await tempBlocks.renderSection();
+    const emergencySection = await emergencyRules.renderSection();
+    // Capture after every fetch: edits typed while a response was in flight
+    // are still in the DOM here, and no await sits between this capture and
+    // the swap.
+    captureRuleSetWatchDrafts();
     policies = result.ok ? result.value : [];
     if (result.ok) settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
@@ -428,8 +433,8 @@ export function makePoliciesPage(c: C) {
       watchNotices +
       policiesSection +
       `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
-      (await tempBlocks.renderSection()) +
-      (await emergencyRules.renderSection())
+      tempSection +
+      emergencySection
     );
   }
   function exceptionDraftError(p: Policy | undefined, draft: ExceptionDraft) {
@@ -622,19 +627,18 @@ export function makePoliciesPage(c: C) {
           const nearest = check.nearest_policy
             ? ` The nearest reusable configuration is policy "${check.nearest_policy}", differing only by ${check.differing_fields.join(", ")}.`
             : "";
-          if (check.blocked) {
-            if (
-              !confirm(
-                `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.${nearest} Save anyway?`,
-              )
-            )
-              return;
-          } else if (
-            !confirm(
-              `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.${nearest} Save anyway?`,
-            )
-          )
-            return;
+          const summary = check.blocked
+            ? `This policy starts managed-signature configuration ${check.distinct_after}; the active engine set would use roughly ${Math.round(check.estimated_bytes / 1048576)} MiB against this replica's ${Math.round(check.memory_budget / 1048576)} MiB engine budget. Engines evict and recompile under memory pressure, so inspection keeps working, but a persistently over-budget set costs recompiles. Raise MANAGED_ENGINE_MEMORY or consolidate configurations.`
+            : `This policy starts managed-signature configuration ${check.distinct + 1}, roughly ${Math.round(check.candidate_bytes / 1048576)} MiB per replica.`;
+          const confirmed = await confirmDialog({
+            title: check.blocked
+              ? "Save over the engine memory budget"
+              : "Save a new signature configuration",
+            body: `<p>${esc(summary)}${nearest ? ` ${esc(nearest.trim())}` : ""}</p>`,
+            action: "Save anyway",
+            tone: "primary",
+          });
+          if (!confirmed) return;
         }
       }
       await api(`/policies${p ? `/${p.id}` : ""}`, p ? "PUT" : "POST", {
@@ -860,18 +864,20 @@ export function makePoliciesPage(c: C) {
         }
         return true;
       }
-      case "delete-policy":
-        if (
-          p &&
-          confirm(
-            "Delete this policy and its assignments? Applications without policies return to local protection settings.",
-          )
-        ) {
+      case "delete-policy": {
+        if (!p) return true;
+        const confirmed = await confirmDialog({
+          title: "Delete policy",
+          body: `<p>Delete <strong>${esc(p.spec.name)}</strong>? Applications without a policy return to local protection settings.</p>`,
+          action: "Delete policy",
+        });
+        if (confirmed) {
           await api(`/policies/${id}`, "DELETE", { revision: p.revision });
           await c.refresh();
           c.notice("Policy removed.");
         }
         return true;
+      }
       default:
         return false;
     }

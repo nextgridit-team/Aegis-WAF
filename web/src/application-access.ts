@@ -9,6 +9,7 @@ import {
 } from "./ui";
 import { pageHeader } from "./page-header";
 import { drawSection, loadArray, sectionFailure } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 
 type ProviderSettings = {
   name: string;
@@ -91,6 +92,7 @@ export function makeApplicationAccess(c: Context) {
   let providers: Provider[] = [],
     applications: Access[] = [],
     presets: ProviderSettings[] = [],
+    sessions: Session[] = [],
     currentView: HTMLElement,
     serial = 0;
   async function render(view: HTMLElement) {
@@ -120,7 +122,7 @@ export function makeApplicationAccess(c: Context) {
     providers = providersResult.ok ? providersResult.value : [];
     applications = applicationsResult.ok ? applicationsResult.value : [];
     presets = presetsResult.ok ? presetsResult.value : [];
-    const sessions = sessionsResult.ok ? sessionsResult.value : [];
+    sessions = sessionsResult.ok ? sessionsResult.value : [];
     const siteName = (id: number) =>
       applications.find((s) => s.site_id === id)?.name || `Application #${id}`;
     const providerName = (id: number) =>
@@ -284,18 +286,33 @@ export function makeApplicationAccess(c: Context) {
       if (s) accessForm(s);
       return;
     }
-    if (
-      kind === "delete" &&
-      !confirm(
-        "Delete this identity provider? Remove its application assignments first.",
-      )
-    )
-      return;
-    if (
-      (kind === "revoke" || kind === "revoke-site") &&
-      !confirm("Require the affected users to sign in again?")
-    )
-      return;
+    if (kind === "delete") {
+      const provider = providers.find((p) => p.id === Number(id));
+      if (!provider) return;
+      const confirmed = await confirmDialog({
+        title: "Delete identity provider",
+        body: `<p>Delete <strong>${esc(provider.settings.name)}</strong>? Remove its application assignments first.</p>`,
+        action: "Delete provider",
+      });
+      if (!confirmed) return;
+    }
+    if (kind === "revoke" || kind === "revoke-site") {
+      const session = sessions.find((s) => s.id === id);
+      const siteID = kind === "revoke-site" ? Number(id) : session?.site_id;
+      const application =
+        applications.find((s) => s.site_id === siteID)?.name ||
+        (siteID === undefined ? "this application" : `Application #${siteID}`);
+      const who =
+        kind === "revoke"
+          ? `Sign <strong>${esc(session?.identity.username || session?.identity.subject || "this user")}</strong> out of <strong>${esc(application)}</strong>?`
+          : `Sign out everyone signed in to <strong>${esc(application)}</strong>?`;
+      const confirmed = await confirmDialog({
+        title: kind === "revoke" ? "Revoke session" : "Revoke sessions",
+        body: `<p>${who} They must sign in again.</p>`,
+        action: kind === "revoke" ? "Revoke session" : "Revoke sessions",
+      });
+      if (!confirmed) return;
+    }
     button.disabled = true;
     try {
       if (kind === "test") {
