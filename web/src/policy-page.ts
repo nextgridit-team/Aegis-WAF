@@ -1,3 +1,4 @@
+import { actorLabel, type AgentKeyName } from "./actor-name";
 import { mountPolicyForm } from "./policy-sections/form";
 import { pageHeader } from "./page-header";
 import { chooseDialog, confirmDialog } from "./confirm-dialog";
@@ -167,6 +168,7 @@ type C = {
   refresh: () => Promise<void>;
   notice: (m: string, e?: boolean) => void;
   canManage: () => boolean;
+  handleError: (error: unknown) => Promise<void>;
 };
 export type PolicyEditorState = {
   assignmentFocus: boolean;
@@ -295,8 +297,8 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
     const inactive =
       w.comparison === "inactive"
         ? w.comparison_reason === "pending_revision_inspects_nothing"
-          ? " The comparison is inactive: the newer set inspects no managed signatures."
-          : " The comparison is inactive: the current policy inspects no managed signatures."
+          ? " The comparison is inactive: the newer set inspects no detection rules."
+          : " The comparison is inactive: the current policy inspects no detection rules."
         : "";
     const dropped =
       latest.dropped > 0
@@ -324,11 +326,18 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
+  // The policy id whose history the current #policies?history=<id> address asked
+  // for; cleared when the dialog closes so the same link can be followed again.
+  let openedHistory = 0;
   const tempBlocks = makeTemporaryBlocks(c);
   const emergencyRules = makeEmergencyRules(c);
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
+    const requestedHistory = Number(
+      new URLSearchParams(location.hash.split("?")[1]).get("history"),
+    );
+    if (!requestedHistory) openedHistory = 0;
     const result = await loadArray("Protection policies", () =>
       api<Policy[]>("/policies"),
     );
@@ -340,6 +349,10 @@ export function makePoliciesPage(c: C) {
     captureRuleSetWatchDrafts();
     policies = result.ok ? result.value : [];
     if (result.ok) settleRuleSetWatchDrafts(policies);
+    if (requestedHistory && requestedHistory !== openedHistory) {
+      openedHistory = requestedHistory;
+      void history(requestedHistory).catch(c.handleError);
+    }
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -432,7 +445,7 @@ export function makePoliciesPage(c: C) {
       rollbackNotices +
       watchNotices +
       policiesSection +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
+      `<section class="section"><h2>Who gets which policy</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and the bypass list remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
       tempSection +
       emergencySection
     );
@@ -659,24 +672,37 @@ export function makePoliciesPage(c: C) {
   async function history(id: number) {
     const p = policies.find((p) => p.id === id);
     if (!p) return;
-    const versions = await api<
-      { revision: number; spec: Spec; at: string; actor: string }[]
-    >(`/policies/${id}/history`);
+    const [versions, keysResult] = await Promise.all([
+      api<{ revision: number; spec: Spec; at: string; actor: string }[]>(
+        `/policies/${id}/history`,
+      ),
+      loadArray<AgentKeyName>("Agent API keys", () =>
+        api<AgentKeyName[]>("/agent-keys"),
+      ),
+    ]);
+    const keys = keysResult.ok ? keysResult.value : [];
     c.openEditor(
       `${p.spec.name} · history`,
-      c.table(
-        ["Version", "Mode", "Saved", ""],
-        versions.map((v) => [
-          String(v.revision),
-          modeBadge(v.spec.mode),
-          esc(new Date(v.at).toLocaleString()),
-          v.revision === p.revision
-            ? "Current"
-            : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`,
-        ]),
-        "Policy versions",
-      ) +
+      `<div class="table-wrap" tabindex="0" role="region" aria-label="Policy versions"><table class="policy-history-table"><thead><tr><th scope="col">Version</th><th scope="col">Saved</th><th scope="col">Changed by</th><th scope="col"></th></tr></thead><tbody>${versions
+        .map(
+          (v) =>
+            `<tr><td><strong>${esc(v.revision)}</strong> ${modeBadge(v.spec.mode)}</td><td>${esc(new Date(v.at).toLocaleString())}</td><td>${actorLabel(v.actor, keys)}</td><td>${
+              v.revision === p.revision
+                ? "Current"
+                : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`
+            }</td></tr>`,
+        )
+        .join("")}</tbody></table></div>` +
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
+    );
+    document.getElementById("editor")?.addEventListener(
+      "close",
+      () => {
+        openedHistory = 0;
+        if (location.hash.includes("history="))
+          window.history.replaceState(null, "", "#policies");
+      },
+      { once: true },
     );
   }
   async function reviewRuleSetSwitch(id: number) {

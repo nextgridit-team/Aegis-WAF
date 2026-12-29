@@ -507,7 +507,7 @@ const rawException =
 
     faults.set("/api/audit", { mode: "abort" });
     await open("#activity");
-    await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Audit & requests", exact: true }).waitFor();
     const auditFailure = sectionError("gateway", "Administrative audit").first();
     await auditFailure.waitFor();
     await page
@@ -750,7 +750,7 @@ const rawException =
     const policiesFailure = sectionError("data", "Protection policies").first();
     await policiesFailure.waitFor();
     await page
-      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .getByRole("heading", { name: "Who gets which policy", exact: true })
       .waitFor();
     await page
       .getByRole("heading", { name: "Emergency rules", exact: true })
@@ -772,7 +772,7 @@ const rawException =
     ).first();
     await tempBlocksFailure.waitFor();
     await page
-      .getByRole("heading", { name: "Application policy routing", exact: true })
+      .getByRole("heading", { name: "Who gets which policy", exact: true })
       .waitFor();
     await page
       .getByRole("heading", { name: "Emergency rules", exact: true })
@@ -799,6 +799,44 @@ const rawException =
       .getByRole("heading", { name: "No policies yet", exact: true })
       .waitFor();
     await assertNoRawText("emergency rules 500");
+    faults.clear();
+
+    // A history fetch from an audit link that fails reaches the shared error
+    // notice instead of an unhandled rejection, and opens no empty dialog.
+    faults.set("/api/policies", {
+      mode: "shape",
+      body: [
+        {
+          id: 7,
+          revision: 2,
+          spec: {
+            name: "External policy",
+            description: "",
+            mode: "block",
+            groups: [],
+            community_mitigations: { enabled: false, rules: [] },
+          },
+          applications: [],
+        },
+      ],
+    });
+    faults.set("/api/policies/7/history", { mode: "status", status: 500 });
+    await open("#policies?history=7");
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    await page.getByRole("region", { name: "Protection policies" }).waitFor();
+    await page
+      .locator("#message .notice.error")
+      .getByText(
+        "The gateway could not be reached. Check that it is running and try again.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "a failed history load must not open an empty history dialog",
+    );
+    await assertNoRawText("policy history 500");
     faults.clear();
 
     // 13. Proposals page section.

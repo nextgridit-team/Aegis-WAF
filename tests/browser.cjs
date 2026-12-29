@@ -99,7 +99,7 @@ const { execFileSync } = require("node:child_process");
         .getByRole("link", { name: primaryGroups[label], exact: true })
         .click();
     const tabGroups = {
-      Activity: "Investigate",
+      "Audit & requests": "Investigate",
       Rules: "Policies",
       "Agent access": "Access",
       "Certificate authorities": "Certificates",
@@ -889,7 +889,7 @@ const { execFileSync } = require("node:child_process");
       );
       assert.equal(boundResponse.status(), 200);
     });
-    await nav("Activity").click();
+    await nav("Audit & requests").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
       .getByText(/#\d+ · observe · matched/)
@@ -1057,7 +1057,7 @@ const { execFileSync } = require("node:child_process");
     await headerSite()
       .getByRole("button", { name: "Edit", exact: true })
       .click();
-    await dialog().getByText("Client identity, trusted proxies and exemptions", { exact: true }).click();
+    await dialog().getByText("Client identity, trusted proxies and bypass list", { exact: true }).click();
     assert.equal(
       await dialog()
         .getByLabel("Client IP header", { exact: true })
@@ -1434,7 +1434,7 @@ const { execFileSync } = require("node:child_process");
     }
     await requestDetails().getByRole("button",{name:"Back",exact:true}).click();
     await page.waitForFunction(()=>location.hash.startsWith("#dashboard"));
-    await nav("Activity").click();
+    await nav("Audit & requests").click();
     const logged=(await (await page.request.get(base+"/api/access-logs")).json()).rows;
     // The documented request outcomes, in the precedence the shared classifier
     // applies: bot verification, block decision, server error, would-block
@@ -1559,7 +1559,7 @@ const { execFileSync } = require("node:child_process");
         "Dashboard",
         "Certificates",
         "Applications",
-        "Activity",
+        "Audit & requests",
         "Certificate authorities",
         "Rules",
         "Rule feeds",

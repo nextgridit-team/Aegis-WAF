@@ -162,7 +162,7 @@ export function makeApplicationAccess(c: Context) {
                     ]),
                     "Identity providers",
                   )
-                : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider")}</div>`
+                : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider", "", "secondary")}</div>`
             }</section>`,
         )
       : sectionFailure(providersResult.kind, "Identity providers");

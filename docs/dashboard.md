@@ -22,7 +22,7 @@ Geolocation is an approximate country estimate, not a precise visitor location. 
 
 ## HTTP flood protection
 
-Set **Application protection** while creating/editing an application, or open the dashboard’s **Protection settings**, select the application, and choose Off, Observe or Block. Routing and protection submitted together are validated and saved in one database transaction. Default is Off. Observe flags exceeded limits but allows requests; Block rejects exceeded limits with HTTP 429 and `Retry-After: 1`. Independent token buckets enforce a per-client rate/burst and an aggregate application rate/burst. Local-mode limits are **per replica**: additional replicas increase aggregate capacity. Optional **System → Rate-limit state** Redis/Dragonfly counters share budgets across replicas. No per-request PostgreSQL lookup is required. Bounded in-memory budgets continue during database outages, expire idle client buckets after at least five minutes and their full refill interval, and reset on process restart. At the 100,000-budget capacity, first-time clients are **admitted unmetered** and tagged with the `flood_capacity_exceeded` access-log signal rather than denied; existing clients keep their budgets. Enforcement uses the same Observe/Block choice.
+Set **Application protection** while creating/editing an application, or open the dashboard’s **Protection settings**, select the application, and choose Off, Observe or Block. Routing and protection submitted together are validated and saved in one database transaction. Default is Off. Observe flags exceeded limits but allows requests; Block rejects exceeded limits with HTTP 429 and `Retry-After: 1`. Independent token buckets enforce a per-client rate/burst and an aggregate application rate/burst. A client on IPv6 is counted per its /64 prefix, the unit one connection can choose addresses from; IPv4 clients are counted per address. Local-mode limits are **per replica**: additional replicas increase aggregate capacity. Optional **System → Rate-limit state** Redis/Dragonfly counters share budgets across replicas. No per-request PostgreSQL lookup is required. Bounded in-memory budgets continue during database outages, expire idle client buckets after at least five minutes and their full refill interval, and reset on process restart. At the 100,000-budget capacity, first-time clients are **admitted unmetered** and tagged with the `flood_capacity_exceeded` access-log signal rather than denied; existing clients keep their budgets. Enforcement uses the same Observe/Block choice.
 
 These controls protect HTTP application throughput; they do not provide network-layer volumetric DDoS protection. Existing server header/read/idle timeouts still apply. ACME challenge requests bypass application protection.
 
@@ -40,9 +40,9 @@ By default the transport peer is the client. List explicit trusted proxy CIDRs p
 
 The resolved IP is used consistently for rate limits, rule `client_ip`, metadata logs, captured client identity and country lookup. Using Cloudflare for DNS certificate verification does not by itself mean application traffic is proxied through Cloudflare. Keep trusted proxies empty for direct connections.
 
-## Component exemptions
+## Bypass list
 
-The application create/edit form and dashboard protection editor provide separate HTTP flood and Anti-bot exemption IP/CIDR lists. A flood exemption bypasses both client and application budgets and does not consume them; bot detection and declarative rules remain active. Bot exemptions leave flood protection and rules active. Every request remains counted/logged, with explicit exemption metadata and dashboard/Activity labels. Lists start empty and must be configured explicitly. See [header and CIDR controls](headers-and-cidrs.md).
+The application create/edit form and dashboard protection editor provide the bypass list: separate HTTP flood and Anti-bot exemption IP/CIDR lists. A flood exemption bypasses both client and application budgets and does not consume them; bot detection and declarative rules remain active. Bot exemptions leave flood protection and rules active. Every request remains counted/logged, with explicit exemption metadata and dashboard and Audit & requests labels. Lists start empty and must be configured explicitly. See [header and CIDR controls](headers-and-cidrs.md).
 
 ## API
 
@@ -65,7 +65,7 @@ Response status now groups the selected traffic by application, response source 
 
 New request logs record `response_source`: `upstream`, `waf`, `redirect`, or `gateway_error`. An upstream 403/502 remains an upstream response; gateway-generated errors are identified separately. Older records without provenance show Not recorded unless a recorded block explicitly establishes a WAF response. Sources also appear in individual request details. Request lists use the shared [status meanings](design.md#status-meanings): an allowed request whose upstream returned 5xx is marked Upstream error rather than Allowed, and one let in although a policy in Observe would have blocked it is marked Watched only.
 
-Client displays in Dashboard, Activity, regional requests and request details use the most specific currently matching IP object (individual address before a wider CIDR), with up to eight equally specific object names. The original IP remains visible. Names are resolved on management reads, so renames appear without rewriting logs or adding any query to forwarding. A matching object is a display label, not an allowlist or trust decision.
+Client displays in Dashboard, Audit & requests, regional requests and request details use the most specific currently matching IP object (individual address before a wider CIDR), with up to eight equally specific object names. The original IP remains visible. Names are resolved on management reads, so renames appear without rewriting logs or adding any query to forwarding. A matching object is a display label, not an allowlist or trust decision.
 
 ## Live page
 
@@ -94,7 +94,7 @@ The captures above show the same page in **Simple**, in **Analyst** and on a pho
 
 ### Hide LAN traffic
 
-**Hide LAN traffic on maps** on Dashboard filters the dashboard map, origin list and regional drill-down with the same LAN classification as the Live page: a private, loopback or link-local resolved client address after configured trusted proxies, or a network marked Local network. Overview totals, connection counters and the main recent-requests table still include all traffic. On the Live page, select **Your network** or any country to filter everything; Aegis and configured routes remain visible. Activity and stored logs retain every recorded request; protections are unchanged.
+**Hide LAN traffic on maps** on Dashboard filters the dashboard map, origin list and regional drill-down with the same LAN classification as the Live page: a private, loopback or link-local resolved client address after configured trusted proxies, or a network marked Local network. Overview totals, connection counters and the main recent-requests table still include all traffic. On the Live page, select **Your network** or any country to filter everything; Aegis and configured routes remain visible. Audit & requests and stored logs retain every recorded request; protections are unchanged.
 
 The filter uses the recorded client address and Local network classification, not text guessed in the browser. Records made before enabling Local network are not retrospectively reclassified. The default shows all traffic.
 

@@ -106,9 +106,12 @@ const fixtures = {
   "/api/endpoint-costs": { site_id: 2, hours: 1, endpoints: [] },
   "/api/policies": [],
   "/api/policy-capacity": {
-    limit: 8,
+    memory_budget: 536870912,
+    estimated_bytes: 0,
     distinct: 0,
-    remaining: 8,
+    engines: 0,
+    evictions: 0,
+    recompiles: 0,
     community_rules: {
       limit: 2000,
       stored: 0,
@@ -248,18 +251,18 @@ const sharedReads = [
 
       await navigate(page, "#activity");
       await page
-        .getByRole("heading", { name: "Activity", exact: true })
+        .getByRole("heading", { name: "Audit & requests", exact: true })
         .waitFor();
       for (const endpoint of sharedReads)
         assert.equal(
           count("GET " + endpoint),
           1,
-          `${endpoint} is reused when navigating to Activity`,
+          `${endpoint} is reused when navigating to Audit & requests`,
         );
       assert.equal(
         count("GET /api/audit"),
         1,
-        "Activity reads its own audit list",
+        "Audit & requests reads its own audit list",
       );
       assert.equal(count("GET /api/access-logs"), 1);
       assert.equal(count("GET /api/saved-searches"), 1);
@@ -383,7 +386,7 @@ const sharedReads = [
       const { page, count, errors } = await openPage(browser, base);
       await page.goto(base + "/#activity");
       await page
-        .getByRole("heading", { name: "Activity", exact: true })
+        .getByRole("heading", { name: "Audit & requests", exact: true })
         .waitFor();
       assert.equal(count("GET /api/sites?include_totals=1"), 1);
       await page.clock.fastForward(WINDOW_MS + 1000);

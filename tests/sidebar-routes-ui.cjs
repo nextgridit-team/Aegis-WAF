@@ -169,7 +169,7 @@ const groups = [
     label: "Investigate",
     pages: [
       ["traffic", "Traffic"],
-      ["activity", "Activity"],
+      ["activity", "Audit & requests"],
     ],
   },
   {
@@ -195,7 +195,13 @@ const groups = [
       ["authorities", "Certificate authorities"],
     ],
   },
-  { label: "Alerts", pages: [["alerts", "Alerts"]] },
+  {
+    label: "Alerts",
+    pages: [
+      ["alerts", "Alerts"],
+      ["suggestions", "Suggestions"],
+    ],
+  },
   { label: "System", pages: [["system", "System"]] },
   { label: "Account", pages: [["account", "Account"]] },
 ];
@@ -402,8 +408,9 @@ const groupCurrentValue = (group, id) =>
       ["#ai", "Agent access"],
       ["#proposals", "Proposals"],
       ["#traffic", "Traffic"],
-      ["#activity", "Activity"],
+      ["#activity", "Audit & requests"],
       ["#alerts", "Alerts"],
+      ["#suggestions", "Suggestions"],
       ["#system", "System"],
       ["#account", "Account"],
     ];
