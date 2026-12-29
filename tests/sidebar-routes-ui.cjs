@@ -95,9 +95,12 @@ const fixtures = {
   "/api/rules": [],
   "/api/rule-catalog": [],
   "/api/policy-capacity": {
-    limit: 8,
+    memory_budget: 536870912,
+    estimated_bytes: 0,
     distinct: 0,
-    remaining: 8,
+    engines: 0,
+    evictions: 0,
+    recompiles: 0,
     community_rules: {
       limit: 2000,
       stored: 0,

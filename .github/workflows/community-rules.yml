@@ -45,7 +45,7 @@ jobs:
           mode=full
           if [ "$event" = pull_request ] || [ "$event" = merge_group ]; then
             base="$(git rev-parse --verify --end-of-options "${BASE_REF}^{commit}")" || exit 1
-            if git diff --name-only "$base" HEAD -- rules/community/release.json rules/community/community-rules.zip | grep -q .; then
+            if git diff --name-only "$base" HEAD -- rules/community/release.json rules/community/community-rules.zip rules/community/release-v5.json rules/community/community-rules-v5.zip | grep -q .; then
               mode=full
             else
               mode=sources
