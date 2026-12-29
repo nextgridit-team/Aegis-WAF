@@ -68,6 +68,101 @@ const cloudflareReport = {
   problems: [],
   create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
 };
+let cloudflareTestReport = cloudflareReport;
+const emptyRequestDetail = {
+  event: {
+    id: 1,
+    at: now,
+    site_id: 1,
+    method: "GET",
+    status: 403,
+    duration_ms: 5,
+    peer: "198.51.100.7",
+    blocked: true,
+    request_id: "empty-1",
+    country: "US",
+    signals: [],
+    policy_id: 0,
+    rule_results: [],
+  },
+  application: {
+    name: "Empty fixture application",
+    current_hostnames: ["empty.example.com"],
+  },
+  policy_snapshot: null,
+  custom_rules: [],
+  managed_rules: [],
+  managed_metadata: "available",
+  managed_pack_metadata: "available",
+  evidence_state: "captured",
+  evidence_expires_at: "2026-12-29T15:04:00Z",
+  evidence: { facts: {}, content_type: "text/html", body_length: 0 },
+};
+const emptyRule = {
+  id: 44,
+  site_id: 1,
+  enabled: false,
+  expires_at: null,
+  revision: 1,
+  status: "draft",
+  spec: {
+    schema_version: 1,
+    name: "Empty replay rule",
+    scope: { site_id: 1 },
+    all: [{ field: "path", op: "equals", value: "/private" }],
+    action: "observe",
+    ttl_seconds: 3600,
+  },
+};
+const decidedProposal = {
+  id: 6,
+  key_id: 3,
+  key_name: "Review agent",
+  status: "rejected",
+  method: "POST",
+  path: "/api/rules/44/disable",
+  operation: "POST /api/rules/{id}/disable",
+  reason: "Early attempt before the campaign ended",
+  diff: [],
+  simulation: null,
+  config_version: 10,
+  created_at: "2026-12-25T09:00:00Z",
+  expires_at: "2026-12-26T09:00:00Z",
+  decided_at: "2026-12-25T10:00:00Z",
+  decided_by: "operator",
+  can_approve: false,
+  can_reject: false,
+};
+const feedSources = [
+  {
+    id: 1,
+    name: "Application source",
+    url: "https://feeds.example.com/app.json",
+    site_id: 1,
+    last_attempt: null,
+    last_success: null,
+    next_sync: now,
+    error: "",
+    candidates: 1,
+    pending: 0,
+    rule_count: 1,
+    rule_limit: 2000,
+  },
+  {
+    id: 2,
+    name: "Workspace catalogue",
+    url: "https://feeds.example.com/catalogue.json",
+    site_id: 0,
+    last_attempt: now,
+    last_success: now,
+    next_sync: now,
+    error: "",
+    candidates: 1,
+    pending: 0,
+    rule_count: 1,
+    rule_limit: 2000,
+  },
+];
 const oneSite = {
   id: 1,
   name: "Empty fixture application",
@@ -216,6 +311,14 @@ const EMPTY_ROUTES = [
       "Administrators for this workspace appear here.",
     ],
   },
+  {
+    route: "requests/1",
+    descriptions: [
+      "Custom rule results appear here when recorded rules match this request.",
+      "Detection rule matches appear here when signatures inspect this request. An earlier decision may have skipped inspection.",
+      "Retained request fields appear here when capture recorded values for this request.",
+    ],
+  },
   // Not a list page, but the walk opens every page without data.
   { route: "system", descriptions: [] },
 ];
@@ -248,7 +351,11 @@ const EMPTY_ROUTES = [
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
-    let sites = [];
+    let sites = [],
+      rules = [],
+      proposalFixtures = [],
+      ruleFeeds = [],
+      role = "owner";
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("**/api/**", async (route) => {
       const p = new URL(route.request().url()).pathname;
@@ -256,7 +363,7 @@ const EMPTY_ROUTES = [
       if (p === "/api/setup") json = { setup_required: false };
       if (p === "/api/login/sso") json = { enabled: false };
       if (p === "/api/me")
-        json = { username: "operator", role: "owner", csrf: "fixture", mfa_enabled: false };
+        json = { username: "operator", role, csrf: "fixture", mfa_enabled: false };
       if (p === "/api/status")
         json = {
           database_available: true,
@@ -270,6 +377,10 @@ const EMPTY_ROUTES = [
         json = { public_ip: "", country: "", region: "" };
       if (p === "/api/audit" || p === "/api/access-logs")
         json = { rows: [], next_cursor: "" };
+      if (p === "/api/access-logs/1") json = emptyRequestDetail;
+      if (p === "/api/rules") json = rules;
+      if (p === "/api/rule-feeds") json = ruleFeeds;
+      if (p === "/api/agent-proposals") json = proposalFixtures;
       if (p === "/api/alert-setup")
         json = {
           default_rule_offer: false,
@@ -340,7 +451,7 @@ const EMPTY_ROUTES = [
         };
       if (p === "/api/dashboard") json = emptyDashboard;
       if (p === "/api/cloudflare") json = cloudflareView;
-      if (p === "/api/cloudflare/test") json = cloudflareReport;
+      if (p === "/api/cloudflare/test") json = cloudflareTestReport;
       await route.fulfill({ json });
     });
 
@@ -489,9 +600,126 @@ const EMPTY_ROUTES = [
       .waitFor();
     sites = [];
 
+    const assertSharedEmpty = async (scope, description, label) => {
+      const state = scope
+        .locator("[data-empty-state]")
+        .filter({ hasText: description });
+      await state.waitFor({ timeout: 15000 });
+      assert.equal(
+        await state
+          .getByRole("heading", { name: "Nothing yet", exact: true })
+          .count(),
+        1,
+        `${label}: shared empty state heading`,
+      );
+      assert.equal(
+        await state.locator("button.primary").count(),
+        0,
+        `${label}: an empty state never repeats the main button`,
+      );
+      return state;
+    };
+
+    // Surfaces the empty-data page walk cannot reach without extra driving.
+    await open("dashboard", 1440, "light");
+    await page.locator("[data-replica-resources] summary").click();
+    await assertSharedEmpty(
+      page.locator("#view"),
+      "Replica resource usage appears here once replicas report.",
+      "dashboard per-replica resources",
+    );
+
+    cloudflareTestReport = { ...cloudflareReport, ok: false };
+    role = "read_only";
+    await open("cloudflare", 1440, "light");
+    await assertSharedEmpty(
+      page.locator("#view"),
+      "Selected applications appear here. Check access to choose which applications take part.",
+      "cloudflare selected applications",
+    );
+    role = "owner";
+    cloudflareTestReport = cloudflareReport;
+
+    sites = [oneSite];
+    await open("applications/1/protection", 1440, "light");
+    const protection = page.locator("#application-protection-summary");
+    await protection.waitFor();
+    await assertSharedEmpty(
+      protection,
+      "Client scopes appear here once the gateway computes this application's protection status.",
+      "application client scopes",
+    );
+    sites = [];
+
+    rules = [emptyRule];
+    await open("rules", 1440, "light");
+    await page.locator('button[data-action="test-rule"]').first().click();
+    const replayDialog = page.getByRole("dialog");
+    await replayDialog
+      .getByRole("heading", { name: "Test a rule against evidence", exact: true })
+      .waitFor();
+    await assertSharedEmpty(
+      replayDialog,
+      "Captured samples for this application appear here. Enable traffic capture, send requests through it, and try again.",
+      "policy replay samples",
+    );
+    await replayDialog
+      .getByRole("button", { name: "Close dialog", exact: true })
+      .click();
+    await replayDialog.waitFor({ state: "detached" });
+    rules = [];
+
+    proposalFixtures = [decidedProposal];
+    await open("proposals", 1440, "light");
+    await assertSharedEmpty(
+      page.locator("#view"),
+      "No proposals are waiting for a decision.",
+      "proposals with only decided items",
+    );
+    await page
+      .getByRole("region", { name: "Decided proposals", exact: true })
+      .waitFor();
+    proposalFixtures = [];
+
+    sites = [oneSite];
+    ruleFeeds = feedSources;
+    await open("rule-feeds", 1440, "light");
+    for (const [name, description] of [
+      ["Application source", "No candidates available. Sync the source first."],
+      ["Workspace catalogue", "No candidates available."],
+    ]) {
+      const sourceRow = page.locator("#view tr").filter({ hasText: name });
+      await sourceRow.getByRole("button", { name: "Review", exact: true }).click();
+      const feedDialog = page.getByRole("dialog");
+      await feedDialog.getByRole("heading", { name, exact: true }).waitFor();
+      await assertSharedEmpty(
+        feedDialog,
+        description,
+        `feed review ${name}`,
+      );
+      await feedDialog.getByRole("button", { name: "Close", exact: true }).click();
+      await feedDialog.waitFor({ state: "detached" });
+    }
+    ruleFeeds = [];
+    sites = [];
+
+    await open("policies/new", 1440, "light");
+    const policyForm = page.locator("#policy-form");
+    await policyForm.waitFor();
+    await page
+      .getByRole("navigation", { name: "Policy sections" })
+      .getByRole("button", { name: "Targeted rules" })
+      .click();
+    await policyForm.locator("[name=community_enabled]").check();
+    await assertSharedEmpty(
+      policyForm,
+      "No catalogue rules available. Configure or sync a source to add community mitigations.",
+      "policy community catalogue",
+    );
+
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: every list page renders the shared empty state with empty data, filtered lists use distinct text, and no empty state repeats the main button.",
+      "PASS: every list page renders the shared empty state with empty data, filtered lists use distinct text, converted list branches behind dialogs and drill-downs assert their empty states, and no empty state repeats the main button.",
     );
   } finally {
     if (browser) await browser.close();

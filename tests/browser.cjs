@@ -1551,7 +1551,37 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("heading",{name:"United States · regions",exact:true}).waitFor();
     await page.getByRole("button",{name:"View Washington requests",exact:true}).click();
     await page.getByRole("heading",{name:"Washington · recent requests",exact:true}).waitFor();
+    const regionRecentEmpty=page
+      .locator("[data-empty-state][data-empty-kind='filtered']")
+      .filter({hasText:"Adjust the application or time range to see requests for this region."});
+    await regionRecentEmpty.waitFor();
+    assert.equal(
+      await regionRecentEmpty
+        .getByRole("heading",{name:"No match for these filters",exact:true})
+        .count(),
+      1,
+      "empty region recent requests use the shared filtered empty state",
+    );
     await screenshot("regional-map");
+    await page.getByRole("button",{name:"Back to world",exact:true}).click();
+    await page.locator('[data-map-country="US"]').waitFor();
+    await page.unroute("**/api/dashboard/regions?**");
+    await page.route("**/api/dashboard/regions?**",async route=>{
+      await route.fulfill({json:{country:"US",region:"",minutes:15,site_id:0,regions:[],recent:[]}});
+    });
+    await page.locator('[data-map-country="US"]').click();
+    await page.getByRole("heading",{name:"United States · regions",exact:true}).waitFor();
+    const regionCountsEmpty=page
+      .locator("[data-empty-state][data-empty-kind='filtered']")
+      .filter({hasText:"Adjust the scope to see regional request records."});
+    await regionCountsEmpty.waitFor();
+    assert.equal(
+      await regionCountsEmpty
+        .getByRole("heading",{name:"No match for these filters",exact:true})
+        .count(),
+      1,
+      "empty region counts use the shared filtered empty state",
+    );
     await page.getByRole("button",{name:"Back to world",exact:true}).click();
     await page.locator('[data-map-country="US"]').waitFor();
     await page.unroute("**/api/dashboard/regions?**");
