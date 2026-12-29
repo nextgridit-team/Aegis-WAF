@@ -159,6 +159,11 @@ var (
 	v4CompatiblePrefix = netip.MustParsePrefix("::/96")     // IPv4-compatible, RFC 4291
 )
 
+// v4TranslatedPrefix is the deprecated IPv4-translated range, which carries
+// the embedded address in the final 32 bits the way the IPv4-compatible
+// spelling does.
+var v4TranslatedPrefix = netip.MustParsePrefix("::ffff:0:0:0/96")
+
 // markerEmbedded extracts the IPv4 destination a marker-based wrapped
 // spelling carries in its interface identifier: the marker sits at bytes
 // 10-11 behind a zero pair at bytes 8-9, under any prefix, with the embedded
@@ -185,9 +190,9 @@ func markerEmbedded(ip netip.Addr) (netip.Addr, bool) {
 // the remaining bits to the sender's host suffix, so every spelling in the
 // range has the same embedded reading. Teredo carries the client's IPv4
 // address obfuscated — each of the final 32 bits inverted — in its suffix.
-// The deprecated IPv4-compatible spelling carries the address in the final
-// 32 bits; the unspecified and loopback spellings carry their own meanings
-// and keep their own verdicts.
+// The deprecated IPv4-compatible and IPv4-translated spellings carry the
+// address in the final 32 bits; the unspecified and loopback spellings
+// carry their own meanings and keep their own verdicts.
 func wrappedEmbedded(ip netip.Addr) []netip.Addr {
 	if embedded, ok := nat64Embedded(ip); ok {
 		return []netip.Addr{embedded}
@@ -208,6 +213,10 @@ func wrappedEmbedded(ip netip.Addr) []netip.Addr {
 		b := ip.As16()
 		readings = append(readings, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
 	}
+	if v4TranslatedPrefix.Contains(ip) {
+		b := ip.As16()
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
 	return readings
 }
 
@@ -216,7 +225,7 @@ func wrappedEmbedded(ip netip.Addr) []netip.Addr {
 // backends, so RFC1918 and unique-local addresses stay reachable — matching
 // the forwarding path's own posture. Link-local addresses (which include
 // every cloud metadata endpoint), multicast and unspecified addresses are
-// are refused: they are reconnaissance targets, never upstreams. Wrapped forms
+// refused: they are reconnaissance targets, never upstreams. Wrapped forms
 // are refused when any embedded IPv4 destination is itself refused or
 // sits in reserved space no upstream uses — a translating gateway or tunnel
 // can otherwise reach cloud metadata through an embedded form, the same gap

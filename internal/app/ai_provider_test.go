@@ -156,10 +156,12 @@ func TestAITargetIPRefusesNAT64WrappedDestinations(t *testing.T) {
 }
 
 // The AI dial guard judges every wrapped spelling the shared unwrap covers
-// by every IPv4 address it embeds — 6to4, Teredo, IPv4-compatible and
-// marker-based spellings like the NAT64 forms above — so a wrapped form of
-// a refused destination is rejected while wrapped forms of legitimate
-// endpoints and the IPv6 loopback stay dialable.
+// by every IPv4 address it embeds — 6to4, Teredo, IPv4-compatible,
+// IPv4-translated and marker-based spellings like the NAT64 forms above —
+// and by the wrapped form's own outer verdict, mirroring the other two
+// guards: a wrapped spelling is rejected when its outer form or any
+// embedded reading is refused, while wrapped forms of legitimate endpoints
+// and the IPv6 loopback stay dialable.
 func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 	for _, raw := range []string{
 		"2002:a9fe:a9fe::",              // 6to4 form of the metadata endpoint
@@ -173,9 +175,13 @@ func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 		"2001:db8::5efe:a9fe:a9fe",      // marker under a global prefix
 		"2001:db8::0100:5efe:a9fe:a9fe", // marker under a global prefix, identifier bit set
 		"fd00::5efe:a9fe:a9fe",          // marker under a unique-local prefix
-		"2002:808:808::5efe:a9fe:a9fe",  // marker reading of the metadata endpoint under a 6to4 prefix
+		"::ffff:0:a9fe:a9fe",            // translated form of the metadata endpoint
+		"::ffff:0:6464:64c8",            // translated form of the 100.100.100.200 literal
 		"2002:a9fe:a9fe::5efe:808:808",  // 6to4 reading of the metadata endpoint beside an allowed marker reading
 		"2001::5efe:5601:5601",          // Teredo reading of the metadata endpoint beside an allowed marker reading
+		"2001:0:0:0:0:5efe:5601:5601",   // Teredo form of the metadata endpoint with a marker suffix
+		"2002:6464:64c8::5efe:808:808",  // 6to4 form of the 100.100.100.200 literal with a marker suffix
+		"2002:808:808::5efe:a9fe:a9fe",  // marker reading of the metadata endpoint under a 6to4 prefix
 		"fe80::5efe:808:808",            // marker spelling under a link-local prefix
 		"fe80::0200:5efe:808:808",       // marker spelling under a link-local prefix, identifier bits set
 		"fe80::0100:5efe:a9fe:a9fe",     // marker spelling of the metadata endpoint under a link-local prefix
@@ -196,7 +202,10 @@ func TestAITargetIPJudgesWrappedDestinationsByEmbeddedAddress(t *testing.T) {
 		"::5efe:808:808",              // public endpoint, marker spelling
 		"::0200:5efe:808:808",         // public endpoint, marker spelling, identifier bits set
 		"fd00::5efe:a00:1",            // private endpoint, marker spelling
+		"::ffff:0:808:808",            // public endpoint, translated spelling
 		"2002:808:808::5efe:c0a8:101", // 6to4 and marker readings both allowed
+		"2002:808:808::5efe:808:808",  // public endpoint, 6to4 spelling with a marker suffix
+		"2001:0:0:0:0:5efe:9600:1",    // public endpoint, Teredo spelling with a marker suffix
 	} {
 		if !aiTargetIP(netip.MustParseAddr(raw)) {
 			t.Fatalf("legitimate wrapped destination refused: %s", raw)
