@@ -139,6 +139,16 @@ function upgradeLabel(
   const control = controlFor(label);
   if (!control) return null;
   const hints = takeHints(label, control);
+  // Moving the label or control in the document drops focus to the body, so a
+  // control a dialog focused as it opened (or a keyed step just focused) is
+  // put back after the upgrade.
+  const owner = label.ownerDocument;
+  const active = owner.activeElement;
+  const focused =
+    active instanceof HTMLElement &&
+    (active === control || label.contains(active))
+      ? active
+      : null;
   const group = document.createElement("div");
   group.className = "field-group";
   const head = document.createElement("div");
@@ -156,6 +166,11 @@ function upgradeLabel(
   label.htmlFor = control.id;
   group.append(control);
   moveHints(hints, group);
+  if (
+    focused?.isConnected &&
+    (!owner.activeElement || owner.activeElement === owner.body)
+  )
+    focused.focus({ preventScroll: true });
   return group;
 }
 
