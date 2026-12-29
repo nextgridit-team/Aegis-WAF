@@ -160,6 +160,15 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
+    const filteredRequest = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/access-logs" &&
+        url.searchParams.get("site_id") === "2" &&
+        url.searchParams.get("blocked") === "true" &&
+        url.searchParams.get("client_ip") === "198.51.100.0/24"
+      );
+    });
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("client_ip="));
     assert.match(
@@ -167,6 +176,7 @@ const assert = require("node:assert/strict"),
       /site_id=2/,
       "site filter must survive in the URL",
     );
+    await filteredRequest;
     await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     assert.ok(
       seenQueries.some((q) => q.includes("site_id=2") && q.includes("blocked=true") && q.includes("client_ip=198.51.100.0%2F24")),

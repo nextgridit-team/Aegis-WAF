@@ -249,7 +249,7 @@ const assert = require("node:assert/strict"),
       if (p === "/api/policies") json = policies;
       if (p === "/api/rules") json = rules;
       if (p === "/api/policy-capacity")
-        json = { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] };
+        json = { memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] };
       if (p === "/api/protection-settings") json = sites.map((s) => ({ site_id: s.id, settings: local }));
       if (p === "/api/application-declarations/1") json = { site_id: 1, revision: 0, declarations: [] };
       if (p === "/api/dashboard") {

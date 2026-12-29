@@ -1,4 +1,5 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 export type TemporaryBlock = {
   id: number;
   site_id: number;
@@ -147,7 +148,16 @@ export function makeTemporaryBlocks(c: C) {
       return true;
     }
     if (action === "cancel-temporary-block") {
-      if (!id || !confirm(`Stop temporary block #${id} early?`)) return true;
+      if (!id) return true;
+      const blocks = await api<TemporaryBlock[]>("/temporary-blocks");
+      const block = blocks.find((b) => b.id === id);
+      if (!block) return true;
+      const confirmed = await confirmDialog({
+        title: "Stop temporary block",
+        body: `<p>Stop the temporary block on <strong>${esc(siteName(block.site_id))}</strong> (${conditionText(block, esc)}) now? Matching traffic is no longer blocked.</p>`,
+        action: "Stop block",
+      });
+      if (!confirmed) return true;
       await api(`/temporary-blocks/${id}/cancel`, "POST", {});
       await c.refresh();
       c.notice("Temporary block cancelled.");

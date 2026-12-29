@@ -1,5 +1,6 @@
 import { ruleTabs } from "./rule-tabs";
 import { drawSection, loadArray, sectionFailure } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
 type Source = {
   id: number;
   name: string;
@@ -232,12 +233,15 @@ export function makeFeedsUI(c: Context) {
         );
         return true;
       }
-      case "remove-feed":
-        if (
-          confirm(
-            "Remove this source? Published policy snapshots and previously imported rules will be kept.",
-          )
-        ) {
+      case "remove-feed": {
+        const source = sources.find((s) => s.id === id);
+        if (!source) return true;
+        const confirmed = await confirmDialog({
+          title: "Remove rule source",
+          body: `<p>Remove <strong>${esc(source.name)}</strong>? Published policy snapshots and previously imported rules are kept.</p>`,
+          action: "Remove source",
+        });
+        if (confirmed) {
           await api(`/rule-feeds/${id}`, "DELETE");
           await c.refresh();
           c.notice(
@@ -245,6 +249,7 @@ export function makeFeedsUI(c: Context) {
           );
         }
         return true;
+      }
       default:
         return false;
     }

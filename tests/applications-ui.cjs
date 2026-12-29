@@ -387,9 +387,12 @@ const path = require("node:path");
         };
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 536870912,
+          estimated_bytes: 314572800,
           distinct: 1,
-          remaining: 7,
+          engines: 1,
+          evictions: 2,
+          recompiles: 1,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -581,6 +584,19 @@ const path = require("node:path");
       0,
       "the policy editor opens as a routed page, not a dialog",
     );
+    const capacityCaption = await page
+      .locator("#policy-form [data-policy-capacity]")
+      .innerText();
+    assert.match(
+      capacityCaption,
+      /1 distinct configuration \(~300 MiB estimated of 512 MiB budget\), 1 resident, 2 evictions, 1 recompile on this replica/,
+      "managed-signature caption renders the capacity report",
+    );
+    assert.doesNotMatch(
+      capacityCaption,
+      /NaN|undefined/,
+      "managed-signature caption has no placeholder values",
+    );
     assert.match(
       await page.locator("#policy-form").innerText(),
       /Unsaved exception.*request #51/,
@@ -720,8 +736,14 @@ const path = require("node:path");
       .getByRole("heading", { name: "No requests recorded in this window" })
       .waitFor();
     await go("applications/4");
+    await page.waitForFunction(() =>
+      /Routing is paused/.test(document.getElementById("view")?.innerText || ""),
+    );
     assert.match(await page.locator("#view").innerText(), /Routing is paused/);
     await go("applications/5");
+    await page.waitForFunction(() =>
+      /Certificate expired/.test(document.getElementById("view")?.innerText || ""),
+    );
     assert.match(
       await page.locator("#view").innerText(),
       /Certificate expired/,
@@ -779,6 +801,11 @@ const path = require("node:path");
       content_type: "rich-text",
     });
     await go("applications/2");
+    await page.waitForFunction(() =>
+      /No fields declared/.test(
+        document.querySelector("#application-declarations")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#application-declarations").innerText(),
       /No fields declared/,
@@ -795,11 +822,21 @@ const path = require("node:path");
     await page
       .getByRole("heading", { name: "Applications", exact: true })
       .waitFor();
+    await page.waitForFunction(() =>
+      /Partly protected/.test(
+        document.querySelector("#application-list")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#application-list").innerText(),
       /Partly protected/,
     );
     await go("applications/1");
+    await page.waitForFunction(() =>
+      /could not be loaded/.test(
+        document.querySelector("#application-protection")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#application-protection").innerText(),
       /could not be loaded/,
@@ -894,6 +931,7 @@ const path = require("node:path");
     assert.match(await page.locator("#application-list").innerText(), /New application/);
     await page.setViewportSize({ width: 390, height: 844 });
     await go("applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
     await statusShot("applications-all-states-390-light");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
@@ -1143,12 +1181,14 @@ const path = require("node:path");
     await page.getByRole("button", { name: "Switch color theme" }).click();
     await page.waitForTimeout(200);
     await go("applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
     await statusShot("applications-all-states-1440-dark");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-1440-dark");
     await page.setViewportSize({ width: 390, height: 844 });
     await go("applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
     await statusShot("applications-all-states-390-dark");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
@@ -1315,6 +1355,7 @@ const path = require("node:path");
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 950 });
       await go("applications");
+      await page.locator("#application-list tbody tr").first().waitFor();
       assert.equal(await page.locator("#view img").count(), 0);
       assert(
         await page.evaluate(
@@ -1617,6 +1658,11 @@ const path = require("node:path");
     // The fixture changes outside the app; reload for a fresh read store.
     await page.goto(url + "#applications");
     await page.reload();
+    await page.waitForFunction(() =>
+      /Customer portal[\s\S]*Partly protected/.test(
+        document.querySelector("#application-list")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#application-list").innerText(),
       /Customer portal[\s\S]*Partly protected/,
