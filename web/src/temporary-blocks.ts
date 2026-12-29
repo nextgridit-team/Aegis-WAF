@@ -1,5 +1,6 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
+import { temporaryBlockStatusLabel } from "./plain-labels";
 export type TemporaryBlock = {
   id: number;
   site_id: number;
@@ -48,7 +49,7 @@ const conditionText = (b: TemporaryBlock, esc: (v: unknown) => string) => {
 export function makeTemporaryBlocks(c: C) {
   const { api, esc } = c;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   async function renderSection() {
     const result = await loadSection("Temporary blocks", () =>
       api<TemporaryBlock[]>("/temporary-blocks"),
@@ -70,7 +71,7 @@ export function makeTemporaryBlocks(c: C) {
         conditionText(b, esc),
         esc(b.created_by),
         esc(b.reason),
-        `<span class="badge ${active ? "danger" : "neutral"}">${esc(b.status)}</span><small class="domain">${ends}</small>`,
+        `<span class="badge ${active ? "danger" : "neutral"}" title="${esc(b.status)}">${esc(temporaryBlockStatusLabel(b.status))}</span><small class="domain">${ends}</small>`,
         active && c.canManage()
           ? `<button type="button" class="danger compact" data-action="cancel-temporary-block" data-id="${b.id}">Cancel</button>`
           : "",

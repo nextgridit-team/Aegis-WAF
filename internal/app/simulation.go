@@ -40,6 +40,7 @@ type simulationResponse struct {
 	Body    string            `json:"body"`
 }
 type simulationPayload struct {
+	Name     string               `json:"name,omitempty"`
 	Identity *applicationIdentity `json:"identity,omitempty"`
 	Host     string               `json:"host"`
 	Method   string               `json:"method"`
@@ -69,7 +70,7 @@ type simulationPayloadList []simulationPayload
 // reported by name with the field path they should have used (#873).
 var (
 	simulationInputFields    = []string{"method", "path", "input", "lookback_minutes", "max_events", "test_payloads"}
-	simulationPayloadFields  = []string{"identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected"}
+	simulationPayloadFields  = []string{"name", "identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected"}
 	simulationResponseFields = []string{"status", "headers", "body"}
 	simulationIdentityFields = []string{"subject", "username", "email", "groups"}
 )
@@ -356,7 +357,9 @@ type composedPolicySummary struct {
 type simulationHarnessResult struct {
 	Evaluable   bool                `json:"evaluable"`
 	Index       int                 `json:"index"`
+	Name        string              `json:"name,omitempty"`
 	Outcome     string              `json:"outcome"`
+	Expected    string              `json:"expected"`
 	Passed      bool                `json:"passed"`
 	RuleIDs     []int64             `json:"rule_ids,omitempty"`
 	Explanation *requestExplanation `json:"explanation,omitempty"`
@@ -783,7 +786,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			// against its own applications only: a payload naming
 			// another application's host is not evaluated and cannot
 			// contribute to the receipt.
-			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: "unknown"})
+			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: "unknown", Expected: payload.Expected})
 			continue
 		}
 		explanation, e := simulatePayloadExplanation(ctx, harnessApp, candidate, payload)
@@ -797,7 +800,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		if !pass {
 			failedTests = append(failedTests, i)
 		}
-		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: outcome, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
+		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: outcome, Expected: payload.Expected, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
 		if evaluable {
 			known++
 		}
@@ -938,6 +941,11 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 	blocked, ids, emergencyUnknown, ruleUnknown := simulationRuleMatches(snapshot, site, rules, get)
 	if blocked {
 		return "block", ids, ""
+	}
+	if contractEnforcementActive(snapshot, site) {
+		// Retained metadata cannot decide a full contract validation (body,
+		// headers and query schema), so enforcement keeps the sample unknown.
+		return "unknown", ids, unknownReasonUncaptured
 	}
 	reason := simulationUnknownCause(policy, selected, tempUncertain, emergencyUnknown, ruleUnknown)
 	if reason != "" {

@@ -46,10 +46,15 @@ type contractWalkStep struct {
 // operation; an undeclared method keeps the matched path template and an
 // undeclared path keeps its bounded observed path.
 type contractEndpointObservation struct {
-	Method     string
-	Path       string
-	Declared   bool
-	Violations []contractViolation
+	Method   string
+	Path     string
+	Declared bool
+	// PathCanonical is true when the request path is already the canonical
+	// endpoint spelling: dot segments removed and duplicate slashes merged
+	// (see matchPath). Enforcement that can block requires the canonical
+	// spelling and treats any other as a fail-closed anomaly.
+	PathCanonical bool
+	Violations    []contractViolation
 }
 
 // observeRequest matches one request to the contract and returns both its
@@ -57,12 +62,13 @@ type contractEndpointObservation struct {
 // violations.
 func (v *apiContractValidator) observeRequest(r *http.Request) contractEndpointObservation {
 	method := contractObservedMethod(r.Method)
+	canonical := contractPathCanonical(r.URL.Path)
 	match := v.match(strings.ToUpper(r.Method), r.URL.Path)
 	if match.limited {
 		path := contractObservedPath(r.URL.Path)
 		cv := newContractValidation(method + " " + path)
 		cv.failAnomaly("", "path match step limit")
-		return contractEndpointObservation{Method: method, Path: path, Violations: cv.violations}
+		return contractEndpointObservation{Method: method, Path: path, PathCanonical: canonical, Violations: cv.violations}
 	}
 	if match.op == nil {
 		endpointPath := match.template
@@ -71,11 +77,18 @@ func (v *apiContractValidator) observeRequest(r *http.Request) contractEndpointO
 		}
 		cv := newContractValidation(method + " " + endpointPath)
 		cv.record("", "undeclared_endpoint", "")
-		return contractEndpointObservation{Method: method, Path: endpointPath, Violations: cv.violations}
+		return contractEndpointObservation{Method: method, Path: endpointPath, PathCanonical: canonical, Violations: cv.violations}
 	}
 	cv := newContractValidation(match.op.Method + " " + match.op.Path)
 	cv.validateOperation(r, match.op, match.captured)
-	return contractEndpointObservation{Method: match.op.Method, Path: match.op.Path, Declared: true, Violations: cv.violations}
+	return contractEndpointObservation{Method: match.op.Method, Path: match.op.Path, Declared: true, PathCanonical: canonical, Violations: cv.violations}
+}
+
+// contractPathCanonical reports whether a request path is already the
+// canonical endpoint spelling that a normalizing upstream routes on: RFC 3986
+// dot segments removed and duplicate slashes merged (see matchPath).
+func contractPathCanonical(path string) bool {
+	return matchPath(path) == path
 }
 
 // validateRequest evaluates one request and returns the recorded violations.

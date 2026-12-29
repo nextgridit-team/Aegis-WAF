@@ -1,6 +1,7 @@
 import { clientAddress } from "./response-status";
 import { usStates } from "./us-states";
 import { outcomeBadge } from "./status";
+import { geoSourceStatusLabel } from "./plain-labels";
 export type GeoSource = {
   kind: string;
   enabled: boolean;
@@ -41,7 +42,7 @@ export function geoSyncStatus(sources: GeoSource[], esc: Esc) {
     .filter((source) => source.enabled || source.updated_at)
     .map(
       (source) =>
-        `<small>${source.kind === "city" ? "Regions" : "Country"}: ${esc(source.status)}${source.auto_sync ? " · monthly sync" : ""}${source.updated_at ? ` · data updated ${esc(new Date(source.updated_at).toLocaleDateString())}` : ""}${source.error ? ` · ${esc(source.error)}` : ""}</small>`,
+        `<small>${source.kind === "city" ? "Regions" : "Country"}: <span title="${esc(source.status)}">${esc(geoSourceStatusLabel(source.status))}</span>${source.auto_sync ? " · monthly sync" : ""}${source.updated_at ? ` · data updated ${esc(new Date(source.updated_at).toLocaleDateString())}` : ""}${source.error ? ` · ${esc(source.error)}` : ""}</small>`,
     )
     .join("");
 }

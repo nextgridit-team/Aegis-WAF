@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 
+import acme_directory
 import dashboard_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,7 +127,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             response = error
         with response:
             data = json.loads(response.read())
-            assert response.status == expected, f"{path}: HTTP {response.status}, expected {expected}"
+            if response.status != expected:
+                raise AssertionError(acme_directory.api_failure(path, response.status, expected, data))
             return data
 
     def stdout_events(service):
@@ -193,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             public(service)
         assert "key_cipher" not in json.dumps(api("app_alt", "/api/certificates"))
         assert "PRIVATE KEY" not in json.dumps(api("app_alt", "/api/certificates"))
-        terms = api("app", "/api/acme/directory?url=staging")
+        terms = acme_directory.fetch_staging_terms(lambda path: api("app", path))
         assert terms["terms_url"].startswith("https://")
         print("PASS: setup, cross-replica sessions, encrypted certificate upload, cached HTTP/TLS routing on both replicas, private-key readback exclusion, ACME staging directory connectivity with packaged CAs", flush=True)
         def logging_coverage():
@@ -243,6 +245,26 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                 eventually(lambda service=service: crs_canary(service))
             report["crs_policy"] = baseline["spec"]["managed_signatures"]
             report["phases"].append({"name": "gateway_crs_baseline", **benchmark.measure(port("app", 8080))})
+            contract = {"openapi": "3.0.3", "info": {"title": "Container benchmark", "version": "1"},
+                        "paths": {
+                            "/": {"get": {"responses": {"200": {"description": "OK"}}}},
+                            "/healthy": {"get": {"parameters": [{"name": "Accept", "in": "header", "schema": {"type": "string", "enum": ["text/plain"]}}], "responses": {"200": {"description": "OK"}}}},
+                        }}
+            api("app", f"/api/sites/{site_id}/api-contract", "POST", {"document": contract}, 201)
+            time.sleep(2.5)
+            report["phases"].append({"name": "gateway_contract_observe", **benchmark.measure(port("app", 8080))})
+            settings = api("app", f"/api/sites/{site_id}/api-contract/enforcement")
+            api("app", f"/api/sites/{site_id}/api-contract/enforcement", "PUT", {"revision": settings["revision"], "schema_violations": "block", "undeclared_endpoints": "block", "exceptions": []})
+            def contract_enforced_canary():
+                connection = http.client.HTTPConnection("127.0.0.1", port("app", 8080), timeout=5)
+                try:
+                    connection.request("GET", "/not-declared", headers={"Host": "container.example.com", "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
+                    response = connection.getresponse(); response.read()
+                    assert response.status == 403, "API contract enforcement is not actively blocking an undeclared path"
+                finally:
+                    connection.close()
+            eventually(contract_enforced_canary)
+            report["phases"].append({"name": "gateway_contract_enforce", **benchmark.measure(port("app", 8080))})
             image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
             report["image_id"] = image_info["Id"]
             report["source_revision"] = image_info["Config"].get("Labels", {}).get("org.opencontainers.image.revision", "local working tree")

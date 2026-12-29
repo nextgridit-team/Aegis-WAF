@@ -95,7 +95,7 @@ Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` rout
 
 Tool calls use `id` for an existing resource and `input` for the corresponding management API payload.
 `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`;
-`save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the mode, a managed threshold or one group rule — answering with the new revision and changed fields instead of the whole policy.
+`save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the policy or signature mode (or `set_enforcement_mode` to move both together), a managed threshold, paranoia level, body limit and action, flood limits, the detection pack or one group rule — answering with the new revision and changed fields instead of the whole policy.
 Consult [the management API reference](management-api/README.md).
 SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
@@ -103,7 +103,8 @@ SDK tool descriptions expose these contracts and `get_rule_schema` supplies the 
 Its `input` is `{id}` for a recorded request or `{request:{site_id or host, method, path, client_ip, headers, body, identity}}` for a described one.
 The response names the decision, deciding layer, rule ids with names, score/threshold, matched request parts and parts that are unknown offline such as live rate state or client risk.
 It sends nothing to the application, stores and counts nothing, and applies the same Evidence permission and application limits as `get_request_details`.
-Simulation `test_results` carry the same `explanation` object for each test payload.
+A blocking managed-signature decision adds `suggested_exception` in the exact scoped-exclusion input shape, so an agent can pass it to `edit_policy`'s `add_scoped_exclusion` and simulate the fix; a recorded request's suggestion comes from its stored managed matches and retained path and targets, never raw values.
+Simulation `test_results` carry the same `explanation` object for each test payload, plus the test's optional `name` and its `expected` value next to `outcome`.
 See [request decision explanation](management-api/24-request-explanations.md).
 
 ## Required simulation before live protection changes
@@ -126,7 +127,8 @@ Draft creation and unused address creation do not require a receipt.
    A change to anything in that dependency requires a new simulation; an unrelated change, such as creating an unused address object or editing another application, leaves the receipt valid.
    Missing/invalid receipts fail with HTTP 428 through the management operation.
 
-Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`).
+Synthetic payloads accept an optional `name` (up to 128 bytes, echoed in the result), `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`).
+Each `test_results` entry carries `index`, `name` when sent, `outcome`, `expected`, `passed`, `rule_ids` and the `explanation`; a failed managed-signature result's `explanation.suggested_exception` names the narrowest scoped exclusion to simulate next.
 Bodies are capped at 64 KiB.
 Synthetic rate state starts empty; response-stage inspection runs only when a response is supplied.
 A key limited to certain applications samples traffic, evaluates test payloads and reports composed scopes for its own applications only; a test payload naming another application's host is not evaluable.
