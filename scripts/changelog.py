@@ -244,6 +244,12 @@ def join_release_sections(head: str, block: str, tail: str) -> str:
     return head + block + tail
 
 
+def has_release_section(changelog_text: str, tag: str) -> bool:
+    """Whether changelog text already carries a dated section heading for this tag."""
+    pattern = rf"^## {re.escape(tag)} — [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$"
+    return re.search(pattern, changelog_text, re.MULTILINE) is not None
+
+
 def insert_release_section(changelog_text: str, section: str, tag: str, day: str,
                            root: Path) -> Result:
     """Insert a dated release section below the exact `## Unreleased` pointer.
@@ -252,8 +258,13 @@ def insert_release_section(changelog_text: str, section: str, tag: str, day: str
     older releases so a newer release never lands below an older one. Only
     the untitled pointer heading matches — a titled
     `## Unreleased — <title> (#N)` section is never an assembly target, so a
-    half-migrated file fails the assembly instead of being consumed here.
+    half-migrated file fails the assembly instead of being consumed here. A
+    version is assembled once: a dated section for the same tag already in
+    the file is refused, so a second assembly never writes a duplicate.
     """
+    if has_release_section(changelog_text, tag):
+        return Result(False, None,
+                      f"{root / 'CHANGELOG.md'} already carries a dated section for {tag}")
     lines = changelog_text.splitlines(keepends=True)
     start = find_heading_start(lines, "## Unreleased")
     if start < 0:
@@ -304,8 +315,7 @@ def already_assembled(root: Path, tag: str) -> bool:
         text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     except OSError:
         return False
-    dated = re.search(rf"^## {re.escape(tag)} — [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$", text, re.MULTILINE)
-    return dated is not None
+    return has_release_section(text, tag)
 
 
 def empty_assembly_result(root: Path, tag: str, version: str) -> int:
@@ -319,9 +329,10 @@ def empty_assembly_result(root: Path, tag: str, version: str) -> int:
 
 
 def assembly_valid(text: str, header: str) -> bool:
-    """Whether assembled text keeps exactly one Unreleased pointer and the dated header."""
+    """Whether assembled text keeps one Unreleased pointer and one dated header."""
     pointer = re.findall(r"^## Unreleased$", text, re.MULTILINE)
-    return header in text and pointer == ["## Unreleased"]
+    dated = re.findall(rf"^{re.escape(header)}$", text, re.MULTILINE)
+    return dated == [header] and pointer == ["## Unreleased"]
 
 
 def read_changelog(changelog: Path) -> Result:

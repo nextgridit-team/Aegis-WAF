@@ -172,6 +172,25 @@ class ChangelogToolTest(unittest.TestCase):
         self.assertIn("already assembled", out.getvalue())
         self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), assembled)
 
+    def test_assemble_already_assembled_version_with_new_fragments_refuses(self) -> None:
+        """A second assembly of the same version with a new fragment present
+        refuses: the fragment stays and no duplicate dated section is written."""
+        self.fragment("231-inert-html.md", category="Changed", title="Inert HTML", note="A")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22"), 0)
+        assembled = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        fragment = self.fragment("232-second.md", title="Second", note="B")
+        before = fragment.read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-23")
+        self.assertEqual(code, 1)
+        self.assertIn("already carries a dated section for v0.2.0", err.getvalue())
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), assembled)
+        self.assertEqual(fragment.read_text(encoding="utf-8"), before)
+        self.assertEqual(re.findall(r"^## v0\.2\.0 — .*$", assembled, re.MULTILINE),
+                         ["## v0.2.0 — 2026-12-22"])
+
     def test_assemble_already_assembled_accepts_only_its_own_version(self) -> None:
         self.fragment("231-inert-html.md", category="Changed", title="Inert HTML", note="A")
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
