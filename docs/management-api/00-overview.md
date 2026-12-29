@@ -33,8 +33,9 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   `POST /sites/{id}/api-contract` (`document`): import an OpenAPI 3.0/3.1 document as JSON or YAML text; the parse is strict and bounded — no external reference fetching, no code execution, hard caps on paths, endpoints, parameters and content types — and a malformed document is rejected with 400 before anything is stored.
   YAML anchors and aliases are refused with 400: storing shared values would expand them, so reuse belongs to `$ref`, which the resolver bounds.
   Each import is versioned and audited (`api_contract.imported`) and replaces the endpoint inventory wholesale.
-  An imported contract also validates requests in Observe: violations are recorded in the access row's `api_contract_violations` array (endpoint, field, rule, optional detail), with the `api_contract_violation` signal and `api_contract_anomaly` for unsupported keywords or bound limits; responses are unchanged.
-  See [API contract validation](../api-contract.md).
+  An imported contract validates requests in Observe by default: violations are recorded in the access row's `api_contract_violations` array (endpoint, field, rule, optional detail), with the `api_contract_violation` signal and `api_contract_anomaly` for unsupported keywords or bound limits; responses are unchanged unless enforcement is switched on.
+  `GET /sites/{id}/api-contract/enforcement` and `PUT /sites/{id}/api-contract/enforcement` read and update the application's opt-in enforcement switches (`schema_violations` and `undeclared_endpoints`, each `observe` or `block`, default `observe`) and endpoint-scoped exceptions; a blocked violation answers 403 with the `api_contract_blocked` signal.
+  See [API contract enforcement](32-api-contract-enforcement.md) and [API contract validation](../api-contract.md).
 - `GET /certificates`: metadata, validity, and assignments; for ACME certificates, `renewal_due_at` is the planned renewal time and `renewal_source` is `ca` (CA ARI suggestion), `manual` or `default`, both null/omitted for uploads or before issuance.
   `POST /certificates`, `PUT /certificates/{id}`: `name`, `chain_pem`, `private_key_pem`.
   PUT replaces an uploaded certificate only.

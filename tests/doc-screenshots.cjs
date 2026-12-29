@@ -40,6 +40,7 @@ const SIZES = {
   "rule-catalogue.png": [1440, 1000, false],
   "policies.png": [1440, 1000, true],
   "agent-access.png": [1440, 1000, false],
+  "application-access.png": [1440, 1000, false],
   "system.png": [1440, 900, false],
   "bot-challenge.png": [1440, 1000, false],
   "alerts.png": [1440, 1000, false],
@@ -129,6 +130,40 @@ const temporaryBlocks = [
     status: "cancelled",
     remaining_seconds: 0,
   },
+];
+
+// One provider guards one application; the other applications stay public. Site ids match the applications below.
+const identityProviders = [
+  {
+    id: 7,
+    revision: 2,
+    has_secret: true,
+    settings: {
+      name: "Company sign-in",
+      type: "oidc",
+      enabled: true,
+      oidc: { issuer: "https://id.example.com/", client_id: "aegis", scopes: ["openid", "profile", "email"], groups_claim: "groups" },
+    },
+    applications: [{ id: 1, name: "Customer portal" }],
+  },
+];
+const accessSettings = (s) => ({
+  site_id: s.id,
+  name: s.name,
+  hostnames: s.hostnames,
+  revision: s.id === 1 ? 3 : 0,
+  settings: {
+    enabled: s.id === 1,
+    provider_id: s.id === 1 ? 7 : 0,
+    public_origin: "https://" + s.hostnames[0],
+    allowed_groups: s.id === 1 ? ["staff", "support"] : [],
+    allow_any_authenticated: false,
+    session_minutes: 480,
+  },
+});
+const accessSessions = [
+  { id: "a", site_id: 1, provider_id: 7, identity: { subject: "u-1", username: "alex@example.com", groups: ["staff"] }, created_at: "2026-12-25T14:10:00Z", expires_at: "2026-12-25T22:10:00Z" },
+  { id: "b", site_id: 1, provider_id: 7, identity: { subject: "u-2", username: "sam@example.com", groups: ["support"] }, created_at: "2026-12-25T13:35:00Z", expires_at: "2026-12-25T21:35:00Z" },
 ];
 
 const managed = {
@@ -1121,6 +1156,10 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/traffic-settings") json = [];
       else if (p === "/api/traffic-events") json = [];
       else if (p === "/api/agent-access") json = { enabled: true, mcp_url: "https://waf.example.com:9090/mcp" };
+      else if (p === "/api/identity-providers") json = identityProviders;
+      else if (p === "/api/identity-providers/presets") json = identityProviders.map((x) => x.settings);
+      else if (p === "/api/application-access") json = sites.map(accessSettings);
+      else if (p === "/api/application-sessions") json = accessSessions;
       else if (p === "/api/agent-keys") json = [{ id: 3, name: "night-watch", prefix: "ae_live_9f2c", scopes: ["read", "evidence"], allowed_addresses: { object_ids: [1], group_ids: [] }, expires_at: "2027-06-01T00:00:00Z", revoked_at: null }];
       else if (p === "/api/ai/provider") json = { base_url: "https://api.example.com/v1", has_api_key: false };
       else if (p === "/api/rate-state") json = { settings: { backend: "memory", address: "redis:6379", username: "", tls: false, timeout_ms: 120 }, revision: 6, loaded_revision: 6, has_password: false, backend_failures: 0 };
@@ -1248,6 +1287,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     // Agent access, system, alerts and custom rules.
     await go("ai", "#view h1");
     await shot("agent-access.png");
+    await go("application-access", "#view table");
+    await shot("application-access.png");
     await go("system", "#view h1");
     await shot("system.png");
     await go("alerts", "#view table");
