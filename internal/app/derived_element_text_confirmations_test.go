@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -109,9 +110,115 @@ func TestDerivedElementTextStillBlocksSplitAttack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(value), nil)
 			_, blocked, status := a.inspectManaged(runtime, options, r, ip)
+			r.Body.Close()
 			if !blocked || status != http.StatusForbidden {
 				t.Errorf("split attack passed: blocked=%v status=%d", blocked, status)
 			}
 		})
 	}
+}
+
+// A split command word that is not an ordinary word stays blocked in every
+// carrier, with a plain two-word tail after the reassembled command.
+func TestDerivedElementTextBlocksSplitCommandCarriers(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	value := `<p>report &amp; c<b>url</b> now please</p>`
+	requests := map[string]*http.Request{
+		"form": decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(value), nil),
+		"json": decodeRequest(http.MethodPost, "/api/posts", "application/json",
+			`{"text": "<p>report &amp; c<b>url</b> now please</p>"}`, nil),
+		"multipart": multipartFormRequest(t, "/cms", [][2]string{{"html", value}}),
+	}
+	for name, r := range requests {
+		t.Run(name, func(t *testing.T) {
+			_, blocked, status := a.inspectManaged(runtime, options, r, ip)
+			r.Body.Close()
+			if !blocked || status != http.StatusForbidden {
+				t.Errorf("split command passed: blocked=%v status=%d", blocked, status)
+			}
+		})
+	}
+}
+
+// For an attack text in each rule class, the derived element-text channel
+// never allows a request the ordinary argument channel refuses.
+func TestDerivedElementTextNeverLooserThanArgument(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	cases := map[string]struct{ plain, markup string }{
+		"sql":     {"1' or '1'='1", `<p>1' <b></b>or <b></b>'1'=<b></b>'1</p>`},
+		"script":  {"alert(1)", `<p>al<b></b>ert(1)</p>`},
+		"command": {"report & curl now please", `<p>report &amp; c<b>url</b> now please</p>`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			plain := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(c.plain), nil)
+			_, plainBlocked, _ := a.inspectManaged(runtime, options, plain, ip)
+			plain.Body.Close()
+			derived := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(c.markup), nil)
+			_, derivedBlocked, _ := a.inspectManaged(runtime, options, derived, ip)
+			derived.Body.Close()
+			if !plainBlocked {
+				t.Fatalf("ordinary argument allowed the attack text")
+			}
+			if !derivedBlocked {
+				t.Errorf("derived element text allowed text the argument channel refuses")
+			}
+		})
+	}
+}
+
+// Repeated names, several matches on one value and a small argument limit
+// keep their weights: a confirmed match removes its own weight once, and any
+// match left unconfirmed or cut by a limit keeps the request refused.
+func TestDerivedElementTextWeightsAndLimits(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	repeat := func(values ...string) *http.Request {
+		parts := make([]string, 0, len(values))
+		for _, value := range values {
+			parts = append(parts, "content="+url.QueryEscape(value))
+		}
+		return decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", strings.Join(parts, "&"), nil)
+	}
+	benign := `<p><strong>Print &amp; post:</strong> we print &amp; post your letters.</p>`
+	attack := `<p>report &amp; service ssh stop</p>`
+	several := `<p>Call us online = yes. report &amp; service ssh stop</p>`
+	cases := []struct {
+		name    string
+		request *http.Request
+		blocked bool
+	}{
+		{"repeated benign and attack", repeat(benign, attack), true},
+		{"repeated attack and benign", repeat(attack, benign), true},
+		{"repeated benign twice", repeat(benign, benign), false},
+		{"several matches on one value", repeat(several), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, blocked, status := a.inspectManaged(runtime, options, c.request, ip)
+			c.request.Body.Close()
+			if blocked != c.blocked {
+				t.Errorf("blocked=%v status=%d want blocked=%v", blocked, status, c.blocked)
+			}
+		})
+	}
+	limitedA, limitedRuntime, limitedOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 1 })
+	t.Run("limit keeps single benign value", func(t *testing.T) {
+		r := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+url.QueryEscape(benign), nil)
+		_, blocked, status := limitedA.inspectManaged(limitedRuntime, limitedOptions, r, ip)
+		r.Body.Close()
+		if blocked {
+			t.Errorf("single benign value refused at limit: status=%d", status)
+		}
+	})
+	t.Run("limit keeps repeated attack refused", func(t *testing.T) {
+		r := repeat(benign, attack)
+		_, blocked, status := limitedA.inspectManaged(limitedRuntime, limitedOptions, r, ip)
+		r.Body.Close()
+		if !blocked {
+			t.Errorf("repeated attack allowed at limit: status=%d", status)
+		}
+	})
 }

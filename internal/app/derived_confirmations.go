@@ -1,6 +1,7 @@
 package app
 
 import (
+	"html"
 	"regexp"
 	"slices"
 	"sort"
@@ -62,13 +63,15 @@ func newDerivedConfirmer(main types.Transaction, modes waiverModes) *derivedConf
 
 // confirms reports whether a match of id on candidate is confirmed by the
 // source value's own confirmations. It returns true only when the derived
-// text itself is inert under the rule family and every source value confirms.
-func (c *derivedConfirmer) confirms(id int, candidate decodeCandidate, weight int) bool {
+// text itself is inert under the rule family, in the value read and in the
+// text the rule matched after its transformations, and every source value
+// confirms.
+func (c *derivedConfirmer) confirms(id int, candidate decodeCandidate, matched string, weight int) bool {
 	if c == nil || candidate.saml {
 		return false
 	}
 	key, ok := strings.CutPrefix(candidate.field, "ARGS:")
-	if !ok || key == "" || !derivedCandidateSafe(c.modes, id, candidate.value) {
+	if !ok || key == "" || !derivedCandidateSafe(c.modes, id, candidate.value) || !derivedCandidateSafe(c.modes, id, matched) {
 		return false
 	}
 	source := literalArgumentValues(c.keyed, key)
@@ -111,14 +114,33 @@ func derivedCandidateSafe(modes waiverModes, id int, value string) bool {
 	if modes.windowsCommands[id] != nil {
 		return false
 	}
+	if id == scriptCallRule {
+		return derivedTextCommonInert(value) && onlyScriptWords(modes.files)(value)
+	}
 	return derivedTextInert(value)
 }
 
 // derivedTextInert reports whether a derived text value holds no way out of
 // text: no markup angle bracket, no quote with an equals sign, no DOM name,
-// and nothing libinjection classifies as SQLi or XSS.
+// no script URL scheme, nothing libinjection classifies as SQLi or XSS, and
+// no other active script or markup syntax.
 func derivedTextInert(value string) bool {
-	return utf8.ValidString(value) && derivedTextControlsValid(value) && !markupScript.MatchString(value) && markupText(value) && !injectionConfirmed(value)
+	if !derivedTextCommonInert(value) {
+		return false
+	}
+	if strings.ContainsAny(value, "\"'`\\()[]{}<;\x00") {
+		return false
+	}
+	if strings.Contains(strings.ToLower(value), "+adw-") || strings.Contains(strings.ToLower(value), "+ad4-") {
+		return false
+	}
+	return !derivedActiveSyntax.MatchString(value)
+}
+
+// derivedTextCommonInert reports whether a derived text value holds no markup
+// delimiter, DOM name, libinjection attack class or active URL scheme.
+func derivedTextCommonInert(value string) bool {
+	return utf8.ValidString(value) && derivedTextControlsValid(value) && !markupScript.MatchString(value) && markupText(value) && !injectionConfirmed(value) && !derivedTextActiveScheme(value)
 }
 
 // derivedTextControlsValid reports whether a derived text value holds no
@@ -131,6 +153,84 @@ func derivedTextControlsValid(value string) bool {
 	}
 	return true
 }
+
+// derivedTextActiveScheme reports whether a derived text value carries a
+// script or active document URL scheme, in plain or escaped spelling with
+// white space between its letters.
+func derivedTextActiveScheme(value string) bool {
+	flat := derivedFlatText(value)
+	for _, scheme := range []string{"javascript:", "vbscript:", "livescript:", "mocha:"} {
+		if containsScheme(flat, scheme) {
+			return true
+		}
+	}
+	return derivedDataSchemeActive(flat)
+}
+
+// derivedFlatText returns value folded to lower case with HTML references
+// decoded and white space and control characters removed.
+func derivedFlatText(value string) string {
+	text := value
+	for i := 0; i < 2; i++ {
+		if unescaped := html.UnescapeString(text); unescaped != text {
+			text = unescaped
+		}
+	}
+	var folded strings.Builder
+	for _, r := range strings.ToLower(text) {
+		if r <= ' ' || r == 0x7f {
+			continue
+		}
+		folded.WriteRune(r)
+	}
+	return folded.String()
+}
+
+// derivedDataSchemeActive reports whether flat holds an active data URL.
+func derivedDataSchemeActive(flat string) bool {
+	for at := 0; at < len(flat); {
+		next := strings.Index(flat[at:], "data:")
+		if next < 0 {
+			return false
+		}
+		pos := at + next
+		if pos == 0 || !isSchemeLetter(flat[pos-1]) {
+			if derivedDataURLActive(flat[pos+5:]) {
+				return true
+			}
+		}
+		at = pos + 5
+	}
+	return false
+}
+
+// derivedDataURLActive reports whether the part behind a data scheme names an
+// active document or an encoded payload.
+func derivedDataURLActive(rest string) bool {
+	for _, mark := range []string{"text/html", "image/svg", "application/xhtml", "text/javascript", ";base64"} {
+		if strings.Contains(rest, mark) {
+			return true
+		}
+	}
+	return strings.ContainsAny(rest, ",;")
+}
+
+// containsScheme reports whether flat holds scheme as a scheme, not inside a
+// longer word.
+func containsScheme(flat, scheme string) bool {
+	at := strings.Index(flat, scheme)
+	return at >= 0 && (at == 0 || !isSchemeLetter(flat[at-1]))
+}
+
+// isSchemeLetter reports whether c can stand in a word that ends in a scheme.
+func isSchemeLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+}
+
+// derivedActiveSyntax finds active markup and script syntax that libinjection
+// does not report on plain text: attribute assignments, global object access,
+// CSS and template constructs, and the remaining deny-list keywords.
+var derivedActiveSyntax = regexp.MustCompile(`(?i)(?:xlink:href|\bxmlns\b|\bxhtml\b|!entity\b|@import|;base64\b|pattern[ 	]*=|formaction\b|\b(?:style|src|href)\b[^=\n]{0,20}=|\b(?:self|document|this|top|window)[ 	]*(?:/\*|[)\[])|![!+ ]\[\]|\{\{.*?\}\})`)
 
 // derivedThreshold reports whether a decode or literal batch still reaches
 // the policy threshold after the confirmations of the source values remove
@@ -155,7 +255,10 @@ func (d *managedInspection) derivedThreshold(tx types.Transaction, confirmer *de
 }
 
 // derivedRemovedWeight sums the severity weights of the batch's matches that
-// the derived-value confirmations claim.
+// the derived-value confirmations claim. The engine adds a rule's weight once
+// per matched value of the rule that carries the weight action, so only the
+// starter rule's own matched values count; a chain link's matched value does
+// not carry the starter's weight again.
 func derivedRemovedWeight(tx types.Transaction, confirmer *derivedConfirmer, byName map[string][]decodeCandidate) int {
 	removed := 0
 	for _, match := range tx.MatchedRules() {
@@ -165,8 +268,11 @@ func derivedRemovedWeight(tx types.Transaction, confirmer *derivedConfirmer, byN
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
+			if data.ChainLevel() != 0 {
+				continue
+			}
 			candidate, found := matchCandidate(byName[data.Key()], data.Value())
-			if found && confirmer.confirms(id, candidate, weight) {
+			if found && confirmer.confirms(id, candidate, data.Value(), weight) {
 				removed += weight
 			}
 		}
@@ -174,8 +280,10 @@ func derivedRemovedWeight(tx types.Transaction, confirmer *derivedConfirmer, byN
 	return removed
 }
 
-// matchCandidate picks the candidate whose value the rule matched, preferring
-// an exact value match over the first candidate of the same name.
+// matchCandidate picks the candidate whose value the rule matched. An exact
+// value match is preferred; when the rule matched a transformed form of the
+// value, the candidate is known only if one candidate carries that name, and
+// an ambiguous choice is not confirmed.
 func matchCandidate(named []decodeCandidate, value string) (decodeCandidate, bool) {
 	if len(named) == 0 {
 		return decodeCandidate{}, false
@@ -185,7 +293,10 @@ func matchCandidate(named []decodeCandidate, value string) (decodeCandidate, boo
 			return candidate, true
 		}
 	}
-	return named[0], true
+	if len(named) == 1 {
+		return named[0], true
+	}
+	return decodeCandidate{}, false
 }
 
 // mergeDerivedWaivers folds the rule ids the derived-value confirmations
