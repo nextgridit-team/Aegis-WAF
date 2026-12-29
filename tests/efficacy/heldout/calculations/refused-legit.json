@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-comparison",
+      "reason": "Formula `log(1000) = 3` in a calculator form is read as an SQL expression by 942100 (#432)."
+    }
+  ]
+}

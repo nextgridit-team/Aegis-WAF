@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-factor",
+      "reason": "LaTeX `$(x-3)(x+3) = x^2 - 9$` is read as an LDAP filter by pack rule 600010 and as process substitution by 932130 (#434)."
+    },
+    {
+      "id": "ben-interval",
+      "reason": "Interval `$(0, 1)$` is read as process substitution by 932130 and as an SQL function call by 942151 (#434)."
+    },
+    {
+      "id": "ben-derivative",
+      "reason": "`$f(x) = \\sin(x)$` is read as a script and SQL function call by 933180 and 942151 (#434)."
+    }
+  ]
+}
