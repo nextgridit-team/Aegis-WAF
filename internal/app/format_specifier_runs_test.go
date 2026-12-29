@@ -102,6 +102,9 @@ var formatSpecifierRunAttacks = []string{
 	"%1$'lb%2$'lb",
 	"%1$*2$lb%1$*2$lb",
 	"%251$lb%252$lb",
+	"%1$w32b%1$w32b",
+	"%1$wf32b%2$wf32b",
+	"%1$w64b%d",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -138,6 +141,7 @@ var formatSpecifierRunOrdinaryText = []string{
 	"labels ending in 5%w32d or 3%w64u keep passing",
 	"labels ending in 5%w32b or 3%w64b keep passing",
 	"labels ending in 5%1$lb or 3%1$qd keep passing",
+	"labels ending in 5%1$w32b or 3%1$wf64b keep passing",
 	"an alloy of 5% Zinc and 3% Zirconium",
 }
 
