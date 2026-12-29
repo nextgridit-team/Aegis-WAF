@@ -195,6 +195,27 @@ class RuleRevisionTests(unittest.TestCase):
         self.assertEqual(packaged, self.selection())
         release = json.loads((self.root / 'rules/community/release-v5.json').read_text())
         self.assertEqual(release['selection'], packaged)
+    def test_signing_new_channel_same_revision_passes(self):
+        document = json.loads(self.channel('release-v5.json').read_text())
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release-v5.json'), document)
+        code, text = self.check_text()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.build_check(), 0)
+    def test_resigning_old_channel_same_revision_passes(self):
+        document = json.loads(self.channel('release.json').read_text())
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release.json'), document)
+        code, text = self.check_text()
+        self.assertEqual(code, 0, text)
+    def test_signed_new_channel_content_change_same_revision_fails(self):
+        document = json.loads(self.channel('release-v5.json').read_text())
+        document['name'] = 'Changed without a release revision'
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release-v5.json'), document)
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('higher release revision', text)
     def test_signed_old_channel_change_passes(self):
         document = json.loads(self.channel('release.json').read_text())
         document['revision'] += 1

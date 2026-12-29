@@ -1,4 +1,5 @@
 import { clientAddress } from "./response-status";
+import { confirmDialog } from "./confirm-dialog";
 import { managedSignatureSummary } from "./signature-sets";
 import { button, dateTime, esc, heading, icon, table } from "./ui";
 import {
@@ -213,7 +214,7 @@ export function makeActivityPage(c: Context) {
             ],
             accessRows.map((row) => [
               esc(dateTime(row.at)),
-              `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
+              `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small class="cell-detail">${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
               `${esc(row.method)} · ${row.status}`,
               [
                 ...(row.rule_results || []).map(
@@ -391,7 +392,7 @@ export function makeActivityPage(c: Context) {
       };
     });
     if (currentView)
-      currentView.onclick = (event) => {
+      currentView.onclick = async (event) => {
         const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
           "[data-activity-action]",
         );
@@ -420,11 +421,16 @@ export function makeActivityPage(c: Context) {
           renamingId = 0;
           paint();
         }
-        if (
-          action === "saved-search-delete" &&
-          confirm("Delete this saved search?")
-        )
-          void deleteSavedSearch(id);
+        if (action === "saved-search-delete") {
+          const search = savedSearches.find((s) => s.id === id);
+          if (!search) return;
+          const confirmed = await confirmDialog({
+            title: "Delete saved search",
+            body: `<p>Delete saved search <strong>${esc(search.name)}</strong>? Other saved searches and the request history stay as they are.</p>`,
+            action: "Delete saved search",
+          });
+          if (confirmed) void deleteSavedSearch(id);
+        }
       };
     const saveForm =
       document.querySelector<HTMLFormElement>("#saved-search-form");
