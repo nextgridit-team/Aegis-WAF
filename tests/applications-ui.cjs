@@ -1457,7 +1457,7 @@ const path = require("node:path");
               ...document.querySelectorAll("#application-list tbody tr"),
             ];
             const field = (id) =>
-              rect(document.querySelector(id)?.closest("label"));
+              rect(document.querySelector(id)?.closest(".field-group"));
             return {
               view,
               documentWidth: document.documentElement.scrollWidth,
