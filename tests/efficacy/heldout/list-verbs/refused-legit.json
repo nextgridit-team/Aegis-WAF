@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-paragraph",
+      "reason": "Email paragraph with `update your ...` is read by the line-statement pack rule 600140 and the Windows command rule 932370 (#429)."
+    },
+    {
+      "id": "ben-changelog",
+      "reason": "Changelog list items starting with Rename, Delete and Update are read by the line-statement pack rule 600140 and the SQL statement rule 942360 (#429)."
+    },
+    {
+      "id": "ben-short",
+      "reason": "Short list item `- Delete draft` is read by the line-statement pack rule 600140 and the SQL statement rule 942360 (#429)."
+    },
+    {
+      "id": "ben-plus",
+      "reason": "List item `+ Update prices for 2027` is read by the line-statement pack rule 600140 and the SQL statement rule 942360 (#429)."
+    }
+  ]
+}

@@ -16,6 +16,7 @@ import {
 } from "./bot-challenge";
 import type { ReadOptions } from "./data-store";
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
+import { pageHeader } from "./page-header";
 import { responseStatusPanel, type ResponseStatus } from "./response-status";
 import {
   healthVerdict,
@@ -158,7 +159,6 @@ type Deps = {
     options?: ReadOptions,
   ) => Promise<T>;
   esc: (v: unknown) => string;
-  heading: (title: string, text: string, buttons?: string) => string;
   table: (headers: string[], rows: string[][], label: string) => string;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
@@ -249,7 +249,7 @@ function costPanel(
   return `<section class="dashboard-panel"><div class="section-heading"><h2>Cost of protection</h2><span class="muted">${scope ? `Trailing hour${appName ? ` · ${esc(appName)}` : ""}` : "Per application"}</span></div>${body}<p class="muted">Total is the full request duration; WAF-added is total minus the measured upstream service time, over forwarded requests. Endpoints group dynamic segments ({id}, {uuid}, {hash}); query strings are excluded and at most 256 classes are tracked per application, with the rest folded into <code>other</code>.</p></section>`;
 }
 export function makeDashboardUI(d: Deps) {
-  const { api, esc, heading, table } = d;
+  const { api, esc, table } = d;
   let selectedCountry = "",
     selectedRegion = "";
   let hideLocal = hideLocalTraffic();
@@ -275,11 +275,14 @@ export function makeDashboardUI(d: Deps) {
     if (initialSite !== undefined) site = initialSite;
     if (site && !sites.some((s) => String(s.id) === site)) site = "";
     view.innerHTML =
-      heading(
-        "Dashboard",
-        "A live view of your applications and the traffic reaching them.",
-        '<button class="primary" data-action="live-map">Live traffic</button><button class="secondary" data-action="protection">Protection settings</button>',
-      ) +
+      pageHeader({
+        title: "Dashboard",
+        description: "A live view of your applications and the traffic reaching them.",
+        secondary: [
+          '<button class="secondary" data-action="live-map">Live traffic</button>',
+          '<button class="secondary" data-action="protection">Protection settings</button>',
+        ],
+      }) +
       (managementPlaintextNonLoopback
         ? `<div class="notice error" role="alert"><span><strong>Management connection is not encrypted.</strong> This replica serves the management listener over plaintext HTTP on a non-loopback address, so administrator credentials, session cookies and agent keys can be read on the network. Keep the listener on loopback, front it with a TLS-terminating proxy, or enable MANAGEMENT_TLS with a stored certificate.</span></div>`
         : "") +

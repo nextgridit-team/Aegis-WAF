@@ -1203,7 +1203,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("protection-status/applications-all-states-820-light.png");
     await shot("protection-status/applications-all-states-390-light.png");
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await go("applications/1", "#application-traffic");
+    await go("applications/1/traffic", "#application-traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor({ timeout: 8000 });
     await shot("application-detail.png");
     await shot("application-dark.png", "dark");
