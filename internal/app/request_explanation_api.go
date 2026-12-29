@@ -261,16 +261,7 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 	if e != nil {
 		return requestExplanation{}, e
 	}
-	if blocked {
-		var managed managedSignatureResult
-		if len(managedRaw) > 0 && json.Unmarshal(managedRaw, &managed) == nil {
-			knownPath := ""
-			if pathKnown {
-				knownPath = path
-			}
-			explanation.SuggestedException = suggestionFromRecorded(managed, knownPath)
-		}
-	}
+	explanation.SuggestedException = recordedManagedSuggestion(blocked, managedRaw, path, pathKnown)
 	return explanation, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -53,4 +54,35 @@ func TestExplainRequestSuggestsNarrowScopedException(t *testing.T) {
 	if custom.SuggestedException != nil {
 		t.Fatalf("custom-rule block suggested an exception: %+v", custom.SuggestedException)
 	}
+}
+
+// TestExplainRecordedSuggestionRequiresManagedBlockMode proves a recorded
+// row stores a suggestion only when its managed result ran in block mode.
+func TestExplainRecordedSuggestionRequiresManagedBlockMode(t *testing.T) {
+	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
+	if got := recordedManagedSuggestion(true, blockRaw, "/search", true); got == nil || got.PathPrefix != "/search" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
+		t.Fatalf("block-mode managed result suggestion = %+v", got)
+	}
+	observeRaw := []byte(`{"mode":"observe","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
+	if got := recordedManagedSuggestion(true, observeRaw, "/search", true); got != nil {
+		t.Fatalf("observe-mode managed matches suggested an exception: %+v", got)
+	}
+	if got := recordedManagedSuggestion(false, blockRaw, "/search", true); got != nil {
+		t.Fatalf("unblocked row suggested an exception: %+v", got)
+	}
+}
+
+// TestExplainRequestToolDescriptionMentionsSuggestion proves the MCP tool
+// description an agent reads names the suggested exception it returns.
+func TestExplainRequestToolDescriptionMentionsSuggestion(t *testing.T) {
+	for _, tool := range (&App{}).agentTools() {
+		if tool.name != "explain_request" {
+			continue
+		}
+		if !strings.Contains(tool.description, "suggested scoped exception") {
+			t.Fatalf("explain_request description does not mention the suggested exception: %s", tool.description)
+		}
+		return
+	}
+	t.Fatal("explain_request tool is not registered")
 }

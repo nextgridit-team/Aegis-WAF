@@ -75,7 +75,7 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	// A recorded row blocked by managed signatures suggests the narrowest
 	// scoped exclusion from its stored rule ids and targets.
 	var managedLog int64
-	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,managed_signatures,event_id) VALUES(now(),$1,'GET',403,1,'198.51.100.6','recorded.test',true,'{"rule_ids":[942100,949110],"targets":{"942100":["ARGS:q"]}}','rec-managed-1') RETURNING id`, site).Scan(&managedLog); e != nil {
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,managed_signatures,event_id) VALUES(now(),$1,'GET',403,1,'198.51.100.6','recorded.test',true,'{"mode":"block","rule_ids":[942100,949110],"targets":{"942100":["ARGS:q"]}}','rec-managed-1') RETURNING id`, site).Scan(&managedLog); e != nil {
 		t.Fatal(e)
 	}
 	managedEvidence := `{"schema_version":1,"facts":{"path:":{"state":"present","values":["/search"]}}}`
@@ -90,6 +90,20 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	suggestion := managedExplanation.SuggestedException
 	if suggestion == nil || len(suggestion.RuleIDs) != 1 || suggestion.RuleIDs[0] != 942100 || suggestion.PathPrefix != "/search" || len(suggestion.Parameters) != 1 || suggestion.Parameters[0] != "q" {
 		t.Fatalf("recorded managed suggestion = %+v in %s", suggestion, managedData)
+	}
+	// A row blocked by another layer while managed signatures ran in observe
+	// mode stores its matches but must carry no exception suggestion.
+	var observeLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,managed_signatures,event_id) VALUES(now(),$1,'GET',403,1,'198.51.100.7','recorded.test',true,'{"mode":"observe","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}','rec-managed-observe-1') RETURNING id`, site).Scan(&observeLog); e != nil {
+		t.Fatal(e)
+	}
+	observeData := api.call("POST", "/api/request-explanations", map[string]any{"id": observeLog}, 200)
+	var observeExplanation requestExplanation
+	if e := json.Unmarshal(observeData, &observeExplanation); e != nil {
+		t.Fatal(e)
+	}
+	if observeExplanation.SuggestedException != nil {
+		t.Fatalf("observe-mode managed matches suggested an exception: %s", observeData)
 	}
 	missing := api.call("POST", "/api/request-explanations", map[string]any{"id": missingID}, 200)
 	var missingExplanation requestExplanation

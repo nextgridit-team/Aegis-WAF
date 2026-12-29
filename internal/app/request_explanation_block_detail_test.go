@@ -142,3 +142,29 @@ func TestExplainBlockingLayersCarryPolicyRuleAndMatch(t *testing.T) {
 		assertBlockingLayerDetail(t, explained, "bot")
 	})
 }
+
+// TestExplainRateLimitMatchedFieldNamesTheKeyedPart proves each rate-limit
+// denial names the request part its budget was keyed on, and an outage
+// denial names none.
+func TestExplainRateLimitMatchedFieldNamesTheKeyedPart(t *testing.T) {
+	cases := []struct{ reason, field string }{
+		{"client_rate", "client_ip"},
+		{"endpoint_rate", "path"},
+		{"application_rate", "host"},
+		{"fingerprint_rate", "client_fingerprint"},
+		{"rate_state_unavailable", ""},
+	}
+	for _, tc := range cases {
+		b := newDecisionBuilder(requestEvaluation{})
+		b.policy = &protectionPolicy{}
+		b.policy.Mode = "block"
+		b.recordRateBlock(tc.reason, http.StatusTooManyRequests)
+		got := ""
+		if len(b.exp.Matched) > 0 {
+			got = b.exp.Matched[0].Field
+		}
+		if got != tc.field || len(b.exp.Matched) > 1 {
+			t.Fatalf("reason %s matched = %+v, want field %q", tc.reason, b.exp.Matched, tc.field)
+		}
+	}
+}

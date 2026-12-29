@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 )
@@ -55,6 +56,26 @@ func suggestionFromRules(rules []explainRule, path string) *suggestedException {
 		}
 	}
 	return assembleSuggestion(ruleIDs, parameters, path)
+}
+
+// recordedManagedSuggestion returns the suggestion a blocked recorded row
+// carries. Only a stored managed result that ran in block mode can have been
+// the layer that decided the row's block; matches stored in observe mode
+// belong to another layer's block and must not suggest waiving managed
+// inspection.
+func recordedManagedSuggestion(blocked bool, managedRaw []byte, path string, pathKnown bool) *suggestedException {
+	if !blocked || len(managedRaw) == 0 {
+		return nil
+	}
+	var managed managedSignatureResult
+	if json.Unmarshal(managedRaw, &managed) != nil || managed.Mode != "block" {
+		return nil
+	}
+	knownPath := ""
+	if pathKnown {
+		knownPath = path
+	}
+	return suggestionFromRecorded(managed, knownPath)
 }
 
 // suggestionFromRecorded builds the same object from the managed result a
