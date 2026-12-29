@@ -140,6 +140,30 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 			value: "  	 {\"first name\":\"a\"}",
 			want:  []string{"first name"},
 		},
+		"document behind a byte order mark": {
+			value: "\ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"byte order mark after leading white space": {
+			value: "  \t \ufeff{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"document behind a mark nested in a string member": {
+			value: `{"payload":"` + "\ufeff" + `{\"first name\":\"a\"}"}`,
+			want:  []string{"first name"},
+		},
+		"marked ordinary document adds nothing": {
+			value: "\ufeff{\"userName\":\"a\",\"address.line1\":\"b\",\"created-at\":\"c\"}",
+			want:  nil,
+		},
+		"mark without a document is left to the raw pass": {
+			value: "\ufeffThe \"quoted\" text: stays",
+			want:  nil,
+		},
+		"document behind two marks is left to the raw pass": {
+			value: "\ufeff\ufeff{\"first name\":\"a\"}",
+			want:  nil,
+		},
 	} {
 		feeder, added := newFeeder(1000)
 		feeder.value(c.value)
