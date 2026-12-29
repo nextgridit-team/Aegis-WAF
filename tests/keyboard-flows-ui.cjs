@@ -185,6 +185,18 @@ async function startAt(page, base, route) {
       info.tag === "A" && info.text === "Field trial" && info.href === `#applications/${createdSite.id}`,
     );
     await page.waitForFunction((id) => location.hash === `#applications/${id}`, createdSite.id);
+    await page
+      .locator(`nav.workspace-tabs a[href="#applications/${createdSite.id}/protection"]`)
+      .waitFor();
+    await activate(page, "Protection tab", (info) =>
+      info.tag === "A" &&
+      info.text === "Protection" &&
+      info.href === `#applications/${createdSite.id}/protection`,
+    );
+    await page.waitForFunction(
+      (id) => location.hash === `#applications/${id}/protection`,
+      createdSite.id,
+    );
     await page.locator("#application-protection").waitFor();
     const job1Text = await page.locator("#application-protection").innerText();
     assert.match(job1Text, /Who gets which policy/);
@@ -385,6 +397,13 @@ async function startAt(page, base, route) {
       info.tag === "A" && info.text === "Portal" && info.href === "#applications/2",
     );
     await page.waitForFunction(() => location.hash === "#applications/2");
+    await page
+      .locator('nav.workspace-tabs a[href="#applications/2/protection"]')
+      .waitFor();
+    await activate(page, "Protection tab", (info) =>
+      info.tag === "A" && info.text === "Protection" && info.href === "#applications/2/protection",
+    );
+    await page.waitForFunction(() => location.hash === "#applications/2/protection");
     await page.locator("#application-protection").waitFor();
     const scopedText = await page.locator("#application-protection").innerText();
     assert.match(scopedText, /Default · all other clients/);
