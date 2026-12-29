@@ -35,6 +35,11 @@ def valid_signature(document: dict[str, Any]) -> bool:
     )
 
 
+def release_identity(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the descriptor fields that identify a release, without its signature."""
+    return {key: value for key, value in document.items() if key != 'signature'}
+
+
 def read_head_descriptor(root: Path, relative: str) -> tuple[bytes, dict[str, Any]]:
     """Read and parse a head-channel descriptor, refusing a missing or malformed file."""
     path = root / relative
@@ -146,8 +151,9 @@ def main() -> int:
     old_path = NEW_CHANNEL if NEW_CHANNEL in paths else (OLD_CHANNEL if OLD_CHANNEL in paths else 'rules/community/manifest.json')
     old_release = json.loads(subprocess.check_output(['git', 'show', base + ':' + old_path], cwd=root))
     release = json.loads((root / NEW_CHANNEL).read_text())
-    old_bytes = subprocess.check_output(['git', 'show', base + ':' + old_path], cwd=root)
-    release_changed = (root / NEW_CHANNEL).read_bytes() != old_bytes
+    # Signing an already built descriptor adds a signature without changing
+    # the release it describes, so it needs no new revision.
+    release_changed = release_identity(release) != release_identity(old_release)
     # Source-only PRs (issue #402) commit rule sources without the regenerated
     # artifacts; the community feed rebuild PR refreshes them after merge. On such
     # PRs the release-revision requirement is deferred; main, release and PRs that

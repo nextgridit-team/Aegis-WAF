@@ -246,6 +246,7 @@ const assert = require("node:assert/strict"),
       /site_id=2/,
       "site filter must survive in the URL",
     );
+    await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     assert.ok(
       seenQueries.some((q) => q.includes("site_id=2") && q.includes("blocked=true") && q.includes("client_ip=198.51.100.0%2F24")),
       "filters must reach the API: " + JSON.stringify(seenQueries),
