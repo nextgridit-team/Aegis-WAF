@@ -8,6 +8,7 @@ These are real application screens with made-up traffic and example domains.
 
 - **See what is happening:** [live page, simple view](live-page/live-page-simple-1440-light.png) · [live page, analyst view](live-page/live-page-analyst-1440-light.png) · [live page on a phone](live-page/live-page-390-light.png) · [dashboard](overview.png)
 - **Set up protection:** [policies](policies.png) · [sensitivity](policy-sensitivity.png) · [signature sets](signature-sets.png) · [building your own set](curated-set-builder.png) · [community rules](rule-catalogue.png)
+- **Decide who gets in:** [a login in front of your apps](application-access.png)
 - **Run it:** [certificates](certificates-current.png) · [alerts](alerts.png) · [agent access](agent-access.png) · [system and metrics](system.png) · [the human check visitors see](bot-challenge.png)
 
 The README shows the [top of the live page](live-page/live-page-top-1440-light.png).
