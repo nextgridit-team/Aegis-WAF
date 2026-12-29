@@ -627,7 +627,7 @@ Applies across applications and replicas. The traffic window governs access logs
 
 Require an external identity before visitors reach an application. OIDC redirects to a sign-in provider; LDAP checks directory credentials over TLS.
 
-Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled.
+Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled. Open-path exceptions skip only the login for listed methods, paths and optional source addresses; inspection, rate limits, bot checks and rules still apply, and the root path / cannot be an exception.
 
 [Configuration guide](application-access.md)
 

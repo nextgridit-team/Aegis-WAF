@@ -27,7 +27,7 @@ func readIdentityProvider(ctx context.Context, q rowQuerier, id int64) (storedId
 	return p, e
 }
 func readApplicationAccess(ctx context.Context, q rowQuerier, id int64) (applicationAccess, error) {
-	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30}}
+	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30, Exceptions: []applicationAccessException{}}}
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT a.settings,coalesce(a.revision,0) FROM sites s LEFT JOIN application_access a ON a.site_id=s.id WHERE s.id=$1", id).Scan(&raw, &out.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -187,6 +187,9 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				}
 			}
 		}
+		if err := validateApplicationAccessExceptionSources(ctx, tx, settings); err != nil {
+			return err
+		}
 		if settings.PublicOrigin != "" {
 			var hosts []string
 			if err := tx.QueryRow(ctx, "SELECT hostnames FROM sites WHERE id=$1", id).Scan(&hosts); err != nil {
@@ -274,7 +277,7 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 	m.HandleFunc("GET /api/application-access", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
+		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30,'exceptions','[]'::jsonb)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
 	}))
 	m.HandleFunc("GET /api/application-access/{id}", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
 		id, e := resourceID(r)

@@ -14,7 +14,7 @@ Aegis sits between your visitors and the applications you host, and decides what
 
 **Operate it with your own agent.** The optional management MCP endpoint gives your agent scoped, expiring keys, a downloadable skill and an enforced offline impact simulation before any live protection change. Your agent and model run outside Aegis; there is no built-in inference. [Agent access](agent-access.md) · [Management API](management-api/README.md).
 
-**Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, and revoke application sessions. MFA and session policy remain your identity provider's responsibility. [Application access](application-access.md).
+**Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, revoke application sessions, and leave named paths such as webhooks and health checks out of the sign-in requirement. MFA and session policy remain your identity provider's responsibility. [Application access](application-access.md).
 
 **Handle APIs and streams.** Choose Website, API or SSE/streaming per application; API and SSE hosts return JSON denials instead of browser CAPTCHA, and policies can set method controls and connection, duration and idle limits. [Protocol coverage](protocol-coverage.md) · [Streaming profiles](management-api/10-streaming-profiles.md).
 
