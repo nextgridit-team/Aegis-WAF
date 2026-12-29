@@ -21,6 +21,7 @@ touching a real tag, registry or release:
 """
 import base64
 import contextlib
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -1323,7 +1324,7 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
     """The release branch step handles assembly and removes fragments in one commit."""
 
     TAG = "v1.2.3"
-    DAY = "2026-12-28"
+    FIXTURE_DAY = "2026-12-20"
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="aegis-release-branch-")
@@ -1360,7 +1361,7 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
         )
         if assembled:
             changelog += (
-                f"## {self.TAG} — {self.DAY}\n\n### Fixed\n\n"
+                f"## {self.TAG} — {self.FIXTURE_DAY}\n\n### Fixed\n\n"
                 "#### Existing entry (#9)\n\n- Already assembled.\n\n"
             )
         changelog += "## v0.1.0 — 2026-12-01\n\n- Old entry stays.\n"
@@ -1446,12 +1447,15 @@ class ReleaseBranchChangelogTests(unittest.TestCase):
 
     def test_publish_removes_more_than_150_fragments_in_one_commit(self):
         self.prepare(assembled=False, fragments=160)
+        before = datetime.date.today().isoformat()
         assembled = self.run_release_step("Assemble the changelog for this release")
+        after = datetime.date.today().isoformat()
         self.assertEqual(assembled.returncode, 0, assembled.stdout + assembled.stderr)
         self.assertEqual(len(list((self.root / "changelog.d").glob("[0-9]*-*.md"))), 0)
         changelog_text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## Unreleased", changelog_text)
-        self.assertIn(f"## {self.TAG} — {self.DAY}", changelog_text)
+        headers = [day for day in (before, after) if f"## {self.TAG} — {day}" in changelog_text]
+        self.assertTrue(headers, changelog_text)
 
         published = self.run_release_step("Publish the signed descriptor branch for merge")
         self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
