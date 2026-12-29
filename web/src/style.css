@@ -1364,7 +1364,7 @@ summary {
   padding-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
-#editor:has(#site-form) {
+#editor[open]:has(#site-form) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
