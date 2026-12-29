@@ -157,7 +157,13 @@ export function installContextHelp(root: HTMLElement) {
       if (toggleClosed) dismiss();
       else open(button, topic);
     });
-    if (element.tagName === "TH") {
+    if (
+      element.matches("label.field") &&
+      element.parentElement?.classList.contains("field-head")
+    ) {
+      // The shared field layout renders the caption row: help sits beside it.
+      element.parentElement.append(button);
+    } else if (element.tagName === "TH") {
       element.setAttribute("aria-label", caption(element));
       button.classList.add("context-help-inline");
       element.append(button);
