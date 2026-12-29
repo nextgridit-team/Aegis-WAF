@@ -14,6 +14,7 @@ import {
   type RuleEffect,
 } from "./rule-effectiveness";
 import { confirmDialog } from "./confirm-dialog";
+import { plural } from "./plain-labels";
 export type RuleSpec = {
   schema_version: number;
   name: string;
@@ -131,7 +132,7 @@ export function makePolicyUI(c: Context) {
     events: Event[] = [],
     rowID = 0;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   const siteOptions = (selected?: number) =>
     c
       .sites()
@@ -195,7 +196,7 @@ export function makePolicyUI(c: Context) {
       ruleTabs() +
       info +
       rulesBody +
-      `<div class="page-note">Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.</div>`
+      `<div class="page-note">Rules match requests by path, method, query, header or client address. <a href="/help.html#signatures" target="_blank" rel="noopener noreferrer">About detection rules</a></div>`
     );
   }
   async function renderTraffic() {
@@ -207,7 +208,7 @@ export function makePolicyUI(c: Context) {
     ]);
     settings = settingsResult.ok ? settingsResult.value : [];
     events = eventsResult.ok ? eventsResult.value : [];
-    const info = `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>`;
+    const info = `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields an application may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>`;
     const settingsMarkup = settingsResult.ok
       ? drawSection(
           "Traffic capture settings",
@@ -222,7 +223,7 @@ export function makePolicyUI(c: Context) {
                       defaults();
                     return [
                       `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                      badge(s.enabled ? "enabled" : "disabled"),
+                      badge(s.enabled ? "Enabled" : "Disabled"),
                       `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
                       btn(
                         "capture-settings",

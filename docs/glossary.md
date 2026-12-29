@@ -97,7 +97,7 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected. Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.
 
 [Configuration guide](managed-signatures.md)
 
@@ -217,7 +217,7 @@ Set burst at least as high as the requests-per-second value. Bigger bursts accom
 
 An endpoint override gives one path a tighter budget than the policy default, for example a login endpoint that only tolerates a few requests per second.
 
-Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
+Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; application-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
 
 [Configuration guide](policies.md)
 
@@ -367,7 +367,7 @@ Scheduled and manual sync update the local catalogue. Enabled policies following
 
 An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.
 
-The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.
+The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements. Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.
 
 [Configuration guide](getting-started.md)
 
@@ -397,7 +397,7 @@ Aegis terminates visitor TLS with its selected certificate. Upstream TLS is sepa
 
 ACME is the standard Aegis uses to request and renew HTTPS certificates automatically. You provide the domains and prove you control them.
 
-Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails.
+Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails. ACME certificates renew automatically before they expire. Existing certificates stay active during retries.
 
 [Configuration guide](certificates.md)
 

@@ -2,6 +2,7 @@ import { actorLabel, type AgentKeyName } from "./actor-name";
 import { clientAddress } from "./response-status";
 import { confirmDialog } from "./confirm-dialog";
 import { managedSignatureSummary } from "./signature-sets";
+import { ruleActionLabel, ruleResultLabel, exemptionLabel } from "./plain-labels";
 import { button, dateTime, esc, heading, icon, table } from "./ui";
 import {
   drawSection,
@@ -228,7 +229,7 @@ export function makeActivityPage(c: Context) {
         ? table(
             [
               "Time",
-              "Site / sender",
+              "Application / sender",
               "Request",
               "Rule outcomes",
               "Risk",
@@ -242,16 +243,10 @@ export function makeActivityPage(c: Context) {
               [
                 ...(row.rule_results || []).map(
                   (result) =>
-                    `#${result.rule_id} · ${esc(result.action)} · ${esc(result.result)}`,
+                    `#${result.rule_id} · <span title="${esc(result.action)} · ${esc(result.result)}">${esc(ruleActionLabel(result.action))} · ${esc(ruleResultLabel(result.result))}</span>`,
                 ),
                 ...(row.protection_exemptions || []).map((value) =>
-                  esc(
-                    value === "http_flood"
-                      ? "HTTP flood exempt"
-                      : value === "anti_bot"
-                        ? "Anti-bot exempt"
-                        : value,
-                  ),
+                  esc(exemptionLabel(value)),
                 ),
               ].join("<br>") || "—",
               riskColumn(row),
