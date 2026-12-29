@@ -210,50 +210,61 @@ const fixtures = () => ({
         tallest <= shortest * 1.6,
         `recent request rows stay even at 390 px (heights ${rows.join(", ")})`,
       );
-      // The client identity stays in the cell; secondary detail lines move to
-      // the request details view.
+      // The client identity stays in its cell; secondary detail lines across
+      // the row move to the request details view.
       const clientIndex = await panel.locator("thead th").evaluateAll((ths) =>
         ths.findIndex((th) => th.textContent.trim() === "Client"),
       );
       assert.ok(clientIndex >= 0, "the recent requests table has a Client column");
-      const client = await panel.locator("tbody tr").first().locator("td").nth(clientIndex).evaluate((td) => {
+      const client = await panel.locator("tbody tr").first().evaluate((tr, index) => {
+        const cells = [...tr.querySelectorAll("td")];
+        const clientCell = cells[index];
         // The table scrolls sideways at phone width; bring the client cell into
         // the visible window before measuring that its identity fits inside.
-        td.scrollIntoView({ block: "nearest", inline: "nearest" });
+        clientCell?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const details = [...tr.querySelectorAll("small.cell-detail")];
         return {
-        identity: td.querySelector("strong")?.textContent || td.textContent.trim(),
-        hiddenDetails: [...td.querySelectorAll("small.cell-detail")].filter(
-          (s) => getComputedStyle(s).display === "none",
-        ).length,
-        identityRight: (td.querySelector("strong") || td).getBoundingClientRect().right,
-        windowRight: td.closest(".table-wrap").getBoundingClientRect().right,
+          identity:
+            clientCell?.querySelector("strong")?.textContent ||
+            (clientCell?.textContent || "").trim(),
+          totalDetails: details.length,
+          hiddenDetails: details.filter(
+            (s) => getComputedStyle(s).display === "none",
+          ).length,
+          identityRight: (
+            clientCell?.querySelector("strong") || clientCell
+          )?.getBoundingClientRect().right,
+          windowRight: tr.closest(".table-wrap")?.getBoundingClientRect().right,
         };
-      });
+      }, clientIndex);
       assert.equal(client.identity, "Office VPN", "client identity stays visible at 390 px");
-      assert.ok(client.hiddenDetails >= 3, "secondary cell detail lines yield at 390 px");
+      assert.ok(client.totalDetails >= 2, `the fixture row carries detail lines (${client.totalDetails})`);
+      assert.equal(
+        client.hiddenDetails,
+        client.totalDetails,
+        "secondary cell detail lines yield at 390 px",
+      );
       assert.ok(
         client.identityRight <= client.windowRight + 1,
         "the client identity stays inside the visible table window at 390 px",
       );
     }
 
-    // 1b. Desktop keeps the detail lines in the same cell.
+    // 1b. Desktop keeps the detail lines in the same cells.
     await page.setViewportSize({ width: 1440, height: 1000 });
     await goto("dashboard");
     {
       const panel = page.locator("section.dashboard-panel").filter({ has: page.getByRole("heading", { name: "Recent requests" }) }).first();
       await waitFor(panel.locator("thead th").first(), "the recent requests table header");
-      const clientIndex = await panel.locator("thead th").evaluateAll((ths) =>
-        ths.findIndex((th) => th.textContent.trim() === "Client"),
-      );
-      assert.ok(clientIndex >= 0, "the recent requests table has a Client column");
-      await waitFor(panel.locator("tbody tr").first().locator("td").nth(clientIndex), "the recent requests table");
-      const visible = await panel.locator("tbody tr").first().locator("td").nth(clientIndex).evaluate((td) =>
-        [...td.querySelectorAll("small.cell-detail")].filter(
-          (s) => getComputedStyle(s).display !== "none",
-        ).length,
-      );
-      assert.ok(visible >= 3, "desktop keeps the cell detail lines");
+      const details = await panel.locator("tbody tr").first().evaluate((tr) => {
+        const all = [...tr.querySelectorAll("small.cell-detail")];
+        return {
+          total: all.length,
+          shown: all.filter((s) => getComputedStyle(s).display !== "none").length,
+        };
+      });
+      assert.ok(details.total >= 2, `the fixture row carries detail lines (${details.total})`);
+      assert.equal(details.shown, details.total, "desktop keeps the cell detail lines");
     }
 
     // 2. A view holds one primary action.

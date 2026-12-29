@@ -51,28 +51,30 @@ export function responseStatusPanel(
   total: number,
   scope: string,
 ) {
-  return `<section class="dashboard-panel"><h2>Response status</h2><p class="muted">${esc(scope)} · grouped by application, response source and HTTP status. Share uses all completed requests in the selected application/time range.</p>${
-    rows.length
-      ? table(
-          [
-            "Application",
-            "Response source",
-            "HTTP status",
-            { label: "Requests", align: "right" },
-            { label: "Share of selected traffic", align: "right" },
-          ],
-          rows.map((row) => [
-            `${esc(row.site_name || "Deleted application · #" + row.site_id)}<small>${esc(row.hostnames.join(", ") || "Configured hostnames unavailable")}</small>`,
-            esc(responseSource(row.response_source)),
-            `<span class="badge ${row.status >= 500 ? "danger" : row.status >= 400 ? "warning" : "success"}">${row.status}${statuses[row.status] ? " " + esc(statuses[row.status]) : ""}</span>`,
-            row.requests.toLocaleString(),
-            `${total ? ((row.requests / total) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 }) : "0"}%`,
-          ]),
-          "Response status breakdown",
-          { className: "response-status-table" },
-        )
-      : '<p class="muted">Status codes appear as requests complete.</p>'
-  }<p class="muted">Up to 100 most frequent groups. Host names and configured hostnames reflect current configuration. Older responses without recorded provenance show “Not recorded”; an upstream 403 or 502 is not automatically a WAF block.</p></section>`;
+  const body = rows.length
+    ? table(
+        [
+          "Application",
+          "Response source",
+          "HTTP status",
+          { label: "Requests", align: "right" },
+          { label: "Share of selected traffic", align: "right" },
+        ],
+        rows.map((row) => [
+          `${esc(row.site_name || "Deleted application · #" + row.site_id)}<small>${esc(row.hostnames.join(", ") || "Configured hostnames unavailable")}</small>`,
+          esc(responseSource(row.response_source)),
+          `<span class="badge ${row.status >= 500 ? "danger" : row.status >= 400 ? "warning" : "success"}">${row.status}${statuses[row.status] ? " " + esc(statuses[row.status]) : ""}</span>`,
+          row.requests.toLocaleString(),
+          `${total ? ((row.requests / total) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 }) : "0"}%`,
+        ]),
+        "Response status breakdown",
+        {
+          className: "response-status-table",
+          attributes: "data-context-help-ignore",
+        },
+      )
+    : '<p class="muted">Status codes appear as requests complete.</p>';
+  return `<section class="dashboard-panel response-status-panel"><div class="section-heading"><h2>Response status</h2><span class="muted">${esc(scope)}</span></div><div class="response-status-body">${body}</div></section>`;
 }
 
 export function clientAddress(peer: string, objects?: string[]) {

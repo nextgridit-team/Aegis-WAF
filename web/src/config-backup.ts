@@ -77,8 +77,8 @@ const reportMarkup = (report: ImportReport) => {
 };
 
 export const configBackupMarkup = () =>
-  `<section class="dashboard-panel" id="config-backup"><h2>Configuration backup</h2>
-    <p class="muted">Download a secret-free bundle, or restore one into this deployment. Check a bundle first to review its plan and recovery list.</p>
+  `<section class="dashboard-panel backup-panel" id="config-backup"><div class="section-heading"><h2>Configuration backup</h2><span class="muted">Export or restore</span></div>
+    <p class="muted">Download a secret-free bundle, or check one before restoring it.</p>
     <p><a href="/api/config-export" download="aegis-config-bundle.json">Download configuration bundle</a></p>
     <form id="config-import-form">
       <label class="field">Bundle file<input type="file" name="bundle" accept="application/json,.json" required></label>

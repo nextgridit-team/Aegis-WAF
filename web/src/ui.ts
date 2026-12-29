@@ -87,6 +87,12 @@ export const authority = (a: Account) =>
 export const heading = (title: string, text: string, buttons = "") =>
   `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
 
+export type TableOptions = {
+  className?: string;
+  // Extra attributes for the scrollable wrapper, such as data-context-help-ignore.
+  attributes?: string;
+};
+
 export type Column = string | { label: string; align?: "right" };
 export type TableAction = {
   label: string;
@@ -179,7 +185,7 @@ export function table(
   headers: Column[],
   rows: TableRowInput[],
   label: string,
-  options: { className?: string } = {},
+  options: TableOptions = {},
 ) {
   const hasActions = rows.some(
     (row) => !Array.isArray(row) && row.actions !== undefined,
@@ -220,5 +226,6 @@ export function table(
   const wrapClass = options.className
     ? `table-wrap ${esc(options.className)}`
     : "table-wrap";
-  return `<div class="table-shell"><div class="${wrapClass}" tabindex="0" role="region" aria-label="${esc(label)}"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="table-scroll-cue" aria-hidden="true" hidden>Scroll sideways →</span></div>`;
+  const wrapAttributes = options.attributes ? " " + options.attributes : "";
+  return `<div class="table-shell"><div class="${wrapClass}" tabindex="0" role="region" aria-label="${esc(label)}"${wrapAttributes}><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="table-scroll-cue" aria-hidden="true" hidden>Scroll sideways →</span></div>`;
 }
