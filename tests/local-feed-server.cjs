@@ -17,10 +17,16 @@ const files = {
     type: "application/json",
   },
   "/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json": {
-    path: required("FEED_RELEASE"),
+    path: required("FEED_RELEASE_V1"),
     type: "application/json",
   },
   "/repos/nextgridit-team/Aegis-WAF/contents/rules/community/community-rules.zip":
+    { path: required("FEED_PACKAGE_V1"), type: "application/zip" },
+  "/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json": {
+    path: required("FEED_RELEASE"),
+    type: "application/json",
+  },
+  "/repos/nextgridit-team/Aegis-WAF/contents/rules/community/community-rules-v5.zip":
     { path: required("FEED_PACKAGE"), type: "application/zip" },
 };
 

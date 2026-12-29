@@ -12,6 +12,40 @@ from typing import Any
 
 RULE_ID = re.compile(r'[A-Za-z0-9_.-]{1,64}')
 PER_POLICY_SELECTION_CAP = 100
+OLD_CHANNEL_SCHEMAS = (3, 4)
+OLD_CHANNEL_PACKAGE = 'community-rules.zip'
+
+
+def validate_old_channel(folder: Path) -> None:
+    """Check the frozen schema-3/4 published channel stays a valid release."""
+    descriptor_path = folder / 'release.json'
+    try:
+        document = json.loads(descriptor_path.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'published channel release.json is unreadable: {error}')
+    if not isinstance(document, dict) or document.get('schema_version') not in OLD_CHANNEL_SCHEMAS:
+        raise SystemExit('published channel release.json must stay a schema 3 or 4 release')
+    if 'selection' in document:
+        raise SystemExit('published channel release.json cannot carry a schema-5 selection')
+    package = document.get('package')
+    if not isinstance(package, dict) or package.get('path') != OLD_CHANNEL_PACKAGE:
+        raise SystemExit(f'published channel release.json must name {OLD_CHANNEL_PACKAGE}')
+    try:
+        raw = (folder / OLD_CHANNEL_PACKAGE).read_bytes()
+    except OSError as error:
+        raise SystemExit(f'published channel package is unreadable: {error}')
+    if len(raw) != package.get('size_bytes') or hashlib.sha256(raw).hexdigest() != package.get('sha256'):
+        raise SystemExit('published channel package does not match its release descriptor')
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = archive.namelist()
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
+        raise SystemExit(f'published channel package is invalid: {error}')
+    rules = [name for name in names if name.startswith('rules/') and name.endswith('.json')]
+    detections = [name for name in names if name.startswith('detections/')]
+    declared_detections = (package.get('detections') or {}).get('file_count', 0)
+    if 'selection.json' in names or len(rules) != package.get('rule_count') or len(detections) != declared_detections:
+        raise SystemExit('published channel package members do not match its release descriptor')
 
 
 def parse_args() -> argparse.Namespace:
@@ -127,13 +161,14 @@ def active_rule_count(rules: dict[str, dict[str, Any]]) -> int:
 args = parse_args()
 root = Path(__file__).resolve().parents[1]
 folder = root / 'rules/community'
-release = folder / 'release.json'
-package = folder / 'community-rules.zip'
+release = folder / 'release-v5.json'
+package = folder / 'community-rules-v5.zip'
 selection_path = folder / 'selection.json'
+validate_old_channel(folder)
 files = {}
 RULES: dict[str, dict[str, Any]] = {}
 for file in sorted(folder.rglob('*.json')):
-    if file in {folder / 'manifest.json', release, selection_path}:
+    if file in {folder / 'manifest.json', folder / 'release.json', release, selection_path}:
         continue
     if file.is_symlink():
         raise SystemExit('Rule symlinks are not supported')
