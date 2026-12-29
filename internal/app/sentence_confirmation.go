@@ -139,6 +139,9 @@ func neutralSentencesFor(rule int, pattern *regexp.Regexp, files signatureFS, va
 		if !sentenceRest.MatchString(rest) || sentenceCommand.MatchString(rest) {
 			return line
 		}
+		if sentenceStarterNameAhead(files, part[3], rest) {
+			return line
+		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
 	value = neutralSentenceWords(pattern, files, value)

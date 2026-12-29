@@ -20,8 +20,11 @@ const (
 	// restoredWordContinuation is the continuation the rule sets before
 	// CRS v4.32.0 accepted after the word group: optional obfuscation, an
 	// optional quote, a separator from either version's separator class,
-	// and any further text.
-	restoredWordContinuation = `)[\"'\)\[\x5c]*(?:(?:(?:\|\||&&)[\s\x0b]*)?\$[!#\(\*\-0-9\?@_a-\{]*)?\x5c?[\"']?[\s\x0b\$&\),<>\|].*`
+	// and further text. Complete markup tags and bracket runs that end at
+	// white space or a separator are crossed so a word in the text keeps
+	// its reach, while a word that sits inside a tag name is not read as a
+	// command (issue #1110).
+	restoredWordContinuation = `)[\"'\)\[\x5c]*(?:(?:(?:\|\||&&)[\s\x0b]*)?\$[!#\(\*\-0-9\?@_a-\{]*)?\x5c?[\"']?[\s\x0b\$&\),<>\|](?:[^<>]|<[^<>]*>|/?[^<>]*>|<(?:[^\s\x0b<>]|<)*[\s\x0b;|&()])*`
 )
 
 // commandWordContinuations returns the files compiled into the engine with

@@ -11,12 +11,15 @@ import (
 // more parameters than url.ParseQuery accepts; because ParseQuery rejects
 // those shapes with an empty map, the outbound request would lose the whole
 // query. Refusing it keeps the inspected and forwarded request consistent.
-// It reports whether the request was answered.
+// A query made only of valid OData options is the exception: the semicolons
+// inside its nested options are part of the option syntax and the query is
+// forwarded verbatim (issue #1110). It reports whether the request was
+// answered.
 func (f *requestFlow) rejectUnparseableQuery() bool {
 	if f.r.URL.RawQuery == "" {
 		return false
 	}
-	if _, e := url.ParseQuery(f.r.URL.RawQuery); e == nil {
+	if _, e := url.ParseQuery(f.r.URL.RawQuery); e == nil || odataQueryAcceptable(f.r.URL.RawQuery) {
 		return false
 	}
 	f.queryBlocked = true
