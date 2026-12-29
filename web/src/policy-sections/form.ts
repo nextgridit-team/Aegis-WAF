@@ -1,4 +1,5 @@
 import { mountPolicyControls } from "../policy-editor-controls";
+import { upgradeFields } from "../field-layout";
 import { mountPolicyLayout } from "../policy-editor-layout";
 import { mountPolicyPickers } from "../policy-editor-pickers";
 import type {
@@ -24,6 +25,7 @@ export function mountPolicyForm(
   for (const section of sections) {
     const template = document.createElement("template");
     template.innerHTML = section.markup(context);
+    upgradeFields(template.content);
     const nodes = Array.from(template.content.childNodes);
     const existing = merged.find((entry) => entry.id === section.group.id);
     if (existing) existing.nodes.push(...nodes);
