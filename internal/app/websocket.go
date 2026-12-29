@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -348,26 +349,74 @@ func (l *websocketSocketLimiter) acquire(key connectionBucketKey, client netip.A
 
 // websocketLog is the structured close summary stored on the handshake's
 // access row. It carries counts and the close reason, never message content.
+// FullChecks counts suspicious text messages sent to the full engine; Unchecked
+// counts text messages that were not fully checked (message-size or
+// decompression bound, decode or UTF-8 error, spend of the per-socket
+// full-check budget, unavailable engine or inspection limit); Binary counts
+// binary messages, which are limited by size and rate only.
 type websocketLog struct {
-	Opened      bool   `json:"opened"`
-	CloseReason string `json:"close_reason"`
-	Messages    int    `json:"messages"`
-	Bytes       int64  `json:"bytes"`
-	Outbound    int64  `json:"outbound_bytes"`
-	DurationMS  int64  `json:"duration_ms"`
+	Opened          bool   `json:"opened"`
+	CloseReason     string `json:"close_reason"`
+	Messages        int    `json:"messages"`
+	Bytes           int64  `json:"bytes"`
+	Outbound        int64  `json:"outbound_bytes"`
+	DurationMS      int64  `json:"duration_ms"`
+	FullChecks      int    `json:"full_checks"`
+	Unchecked       int    `json:"unchecked"`
+	Binary          int    `json:"binary_messages"`
+	MatchedMessages int    `json:"matched_messages"`
+}
+
+// websocketSessionKey carries the controlled socket on the handshake
+// request's context so the proxy can capture the upstream 101 response's
+// extension negotiation.
+type websocketSessionKey struct{}
+
+type websocketCompressionSettings struct {
+	enabled         bool
+	clientNoContext bool
 }
 
 type websocketSession struct {
-	settings compiledWebsocket
-	started  time.Time
-	mu       sync.Mutex
-	messages int
-	bytesIn  int64
-	bytesOut int64
-	reason   string
-	signals  []string
-	rateSec  int64
-	rateN    int
+	settings        compiledWebsocket
+	inspector       *websocketInspector
+	started         time.Time
+	mu              sync.Mutex
+	messages        int
+	bytesIn         int64
+	bytesOut        int64
+	reason          string
+	signals         []string
+	rateSec         int64
+	rateN           int
+	checkSec        int64
+	checkN          int
+	fullChecks      int
+	unchecked       int
+	binary          int
+	matchedMessages int
+	compression     bool
+	clientNoContext bool
+	ruleIDs         map[int]bool
+	decoded         []decodedField
+	targets         map[int][]string
+	customResults   []RuleResult
+}
+
+// configureCompression records the extension the upstream 101 response
+// accepted. It runs before the client connection is hijacked, so the frame
+// parser and decoder start with the negotiated setting.
+func (s *websocketSession) configureCompression(header string) {
+	enabled, clientNoContext := parseWebsocketExtensions(header)
+	s.mu.Lock()
+	s.compression, s.clientNoContext = enabled, clientNoContext
+	s.mu.Unlock()
+}
+
+func (s *websocketSession) compressionSettings() websocketCompressionSettings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return websocketCompressionSettings{enabled: s.compression, clientNoContext: s.clientNoContext}
 }
 
 func (s *websocketSession) signal(name string) {
@@ -387,7 +436,7 @@ func (s *websocketSession) signal(name string) {
 func (s *websocketSession) snapshot() websocketLog {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return websocketLog{Messages: s.messages, Bytes: s.bytesIn, Outbound: s.bytesOut, CloseReason: s.reason, DurationMS: time.Since(s.started).Milliseconds()}
+	return websocketLog{Messages: s.messages, Bytes: s.bytesIn, Outbound: s.bytesOut, CloseReason: s.reason, DurationMS: time.Since(s.started).Milliseconds(), FullChecks: s.fullChecks, Unchecked: s.unchecked, Binary: s.binary, MatchedMessages: s.matchedMessages}
 }
 
 func (s *websocketSession) takeSignals() []string {
@@ -451,8 +500,9 @@ func (f *requestFlow) evaluateWebsocketPolicy() bool {
 	if policy == nil || policy.websocket == nil || !isWebsocketHandshake(f.r) {
 		return false
 	}
-	session := &websocketSession{settings: *policy.websocket, started: time.Now()}
+	session := &websocketSession{settings: *policy.websocket, started: time.Now(), inspector: f.newWebsocketInspector()}
 	f.websocket = session
+	f.r = f.r.WithContext(context.WithValue(f.r.Context(), websocketSessionKey{}, session))
 	if !policy.websocket.Allow {
 		return f.websocketRefuse(session, "websocket_refused", "websocket_refused_would_block", "policy_refused", http.StatusForbidden)
 	}
@@ -516,6 +566,7 @@ func (f *requestFlow) finishWebsocket() {
 				session.setReason("connection_closed")
 			}
 		}
+		f.mergeWebsocketMatches(session.takeMatchState())
 	}
 	f.signals = append(f.signals, session.takeSignals()...)
 }

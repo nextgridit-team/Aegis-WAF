@@ -9,13 +9,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
-// Bounded client-to-server WebSocket frame scanner (issue #900, stage 1). It
-// parses only frame boundaries, mask bit and lengths so it can count messages
-// and bytes and enforce the per-message and per-second limits without ever
-// storing or logging message content. Full message inspection and
-// permessage-deflate decoding arrive in the next stage.
+// Bounded client-to-server WebSocket frame scanner (issue #900). It parses
+// frame boundaries, masking, fragments and control frames, counts messages and
+// bytes, enforces the per-message and per-second limits, and reassembles text
+// messages in memory up to the message-size limit for inspection. Message
+// content is never logged or retained after its inspection.
 type wsEventKind uint8
 
 const (
@@ -24,33 +25,44 @@ const (
 	wsEventClientClose
 	wsEventProtocolError
 	wsEventTooLarge
+	wsEventMessage
 )
 
 type wsEvent struct {
-	kind  wsEventKind
-	bytes uint64
+	kind       wsEventKind
+	bytes      uint64
+	payload    []byte
+	compressed bool
+	binary     bool
 }
 
 type wsFrameParser struct {
-	header       [14]byte
-	headerHave   int
-	headerWant   int
-	payloadLeft  uint64
-	fin          bool
-	opcode       byte
-	dataFrame    bool
-	frameEndsMsg bool
-	inFragment   bool
-	messageBytes uint64
-	messageOver  bool
-	stopped      bool
-	maxMessage   uint64
-	events       []wsEvent
-	closeSeen    bool
+	header            [14]byte
+	headerHave        int
+	headerWant        int
+	payloadLeft       uint64
+	payloadPos        uint64
+	mask              [4]byte
+	fin               bool
+	rsv1              bool
+	opcode            byte
+	compression       bool
+	dataFrame         bool
+	frameEndsMsg      bool
+	inFragment        bool
+	messageBytes      uint64
+	messageOver       bool
+	messageText       bool
+	messageCompressed bool
+	messageBuf        []byte
+	stopped           bool
+	maxMessage        uint64
+	events            []wsEvent
+	closeSeen         bool
 }
 
-func newWSFrameParser(maxMessage int) wsFrameParser {
-	return wsFrameParser{maxMessage: uint64(maxMessage)} //nolint:gosec // G115: message limit is validated positive by policy normalization
+func newWSFrameParser(maxMessage int, compression bool) wsFrameParser {
+	return wsFrameParser{maxMessage: uint64(maxMessage), compression: compression} //nolint:gosec // G115: message limit is validated positive by policy normalization
 }
 
 func (p *wsFrameParser) feed(data []byte) []wsEvent {
@@ -75,8 +87,30 @@ func (p *wsFrameParser) consumePayload(data []byte, i int) (int, uint64) {
 	}
 	if p.dataFrame {
 		p.events = append(p.events, wsEvent{kind: wsEventData, bytes: n})
+		p.appendMessagePayload(data[i : i+int(n)]) //nolint:gosec // G115: n is bounded by len(data)-i
 	}
 	return i + int(n), p.payloadLeft - n //nolint:gosec // G115: n is bounded by len(data)-i
+}
+
+// appendMessagePayload copies unmasked text-message bytes into the bounded
+// reassembly buffer. The caller's read buffer is never modified, so the
+// forwarded client bytes stay unchanged.
+func (p *wsFrameParser) appendMessagePayload(chunk []byte) {
+	if !p.messageText || p.messageOver {
+		return
+	}
+	pos := p.payloadPos
+	for _, b := range chunk {
+		p.messageBuf = append(p.messageBuf, b^p.mask[pos%4])
+		pos++
+		if uint64(len(p.messageBuf)) > p.maxMessage {
+			p.messageOver = true
+			p.clearMessage()
+			p.payloadPos = pos
+			return
+		}
+	}
+	p.payloadPos = pos
 }
 
 func (p *wsFrameParser) readHeaderBytes(data []byte, i int) int {
@@ -114,14 +148,20 @@ func wsHeaderSize(second byte) int {
 
 func (p *wsFrameParser) parseHeader() {
 	first, second := p.header[0], p.header[1]
-	length, ok := wsPayloadLength(p.header[:p.headerWant])
+	want := p.headerWant
+	length, ok := wsPayloadLength(p.header[:want])
 	p.headerHave, p.headerWant = 0, 0
 	p.fin = first&0x80 != 0
+	p.rsv1 = first&0x40 != 0
 	p.opcode = first & 0x0f
 	if !ok || p.protocolFault(first, second) {
 		p.protocolError()
 		return
 	}
+	if second&0x80 != 0 {
+		copy(p.mask[:], p.header[want-4:want])
+	}
+	p.payloadPos = 0
 	p.handleFrameHeader(length)
 }
 
@@ -142,6 +182,12 @@ func wsPayloadLength(header []byte) (uint64, bool) {
 func (p *wsFrameParser) protocolFault(first, second byte) bool {
 	rsv := first & 0x70
 	if rsv&0x30 != 0 {
+		return true
+	}
+	if rsv&0x40 != 0 && !p.compression {
+		return true
+	}
+	if rsv&0x40 != 0 && (p.opcode == 0 || p.opcode >= 8) {
 		return true
 	}
 	if second&0x80 == 0 {
@@ -196,28 +242,60 @@ func (p *wsFrameParser) startOrContinueMessage(length uint64) bool {
 			return false
 		}
 		p.inFragment = !p.fin
-		p.messageBytes = 0
-		p.messageOver = false
-		p.frameEndsMsg = p.fin
+		p.startMessage()
 		p.events = append(p.events, wsEvent{kind: wsEventMessageStart})
 	}
 	p.dataFrame = true
 	if p.messageBytes+length > p.maxMessage && !p.messageOver {
 		p.messageOver = true
+		p.clearMessage()
 		p.events = append(p.events, wsEvent{kind: wsEventTooLarge})
 	}
 	p.messageBytes += length
 	return true
 }
 
+func (p *wsFrameParser) startMessage() {
+	p.clearMessage()
+	p.messageBytes = 0
+	p.messageOver = false
+	p.frameEndsMsg = p.fin
+	p.messageText = p.opcode == 1
+	p.messageCompressed = p.rsv1
+}
+
+// clearMessage drops the reassembled text bytes and their capacity contents so
+// one message's content never outlives its inspection.
+func (p *wsFrameParser) clearMessage() {
+	clear(p.messageBuf)
+	p.messageBuf = p.messageBuf[:0]
+}
+
 func (p *wsFrameParser) finishFrame() {
 	if p.dataFrame && p.frameEndsMsg {
+		p.emitMessage()
 		p.inFragment = false
 		p.messageBytes = 0
 		p.messageOver = false
 		p.frameEndsMsg = false
+		p.messageText = false
+		p.messageCompressed = false
 	}
 	p.dataFrame = false
+}
+
+func (p *wsFrameParser) emitMessage() {
+	if p.messageOver {
+		p.clearMessage()
+		return
+	}
+	if !p.messageText {
+		p.events = append(p.events, wsEvent{kind: wsEventMessage, binary: true})
+		return
+	}
+	payload := append([]byte(nil), p.messageBuf...)
+	p.events = append(p.events, wsEvent{kind: wsEventMessage, payload: payload, compressed: p.messageCompressed})
+	p.clearMessage()
 }
 
 var errWebsocketViolation = errors.New("websocket connection closed by policy")
@@ -229,20 +307,22 @@ type wsViolation struct {
 }
 
 type websocketConn struct {
-	conn      net.Conn
-	session   *websocketSession
-	parser    wsFrameParser
-	writeMu   sync.Mutex
-	closeOnce sync.Once
-	closed    atomic.Bool
-	outHeader [10]byte
-	outHave   int
-	outNeed   int
-	outRemain uint64
+	conn          net.Conn
+	session       *websocketSession
+	parser        wsFrameParser
+	deflateWindow []byte
+	writeMu       sync.Mutex
+	closeOnce     sync.Once
+	closed        atomic.Bool
+	outHeader     [10]byte
+	outHave       int
+	outNeed       int
+	outRemain     uint64
 }
 
 func newWebsocketConn(conn net.Conn, session *websocketSession) *websocketConn {
-	return &websocketConn{conn: conn, session: session, parser: newWSFrameParser(session.settings.MaxMessageBytes)}
+	compression := session.compressionSettings()
+	return &websocketConn{conn: conn, session: session, parser: newWSFrameParser(session.settings.MaxMessageBytes, compression.enabled)}
 }
 
 func (c *websocketConn) LocalAddr() net.Addr                { return c.conn.LocalAddr() }
@@ -365,6 +445,55 @@ func (c *websocketConn) handleEvent(event wsEvent) *wsViolation {
 		}
 	case wsEventTooLarge:
 		return c.handleTooLarge()
+	case wsEventMessage:
+		if event.binary {
+			c.session.noteBinary()
+			return nil
+		}
+		return c.handleTextMessage(event)
+	}
+	return nil
+}
+
+// handleTextMessage decodes a compressed message within the unpacked-size
+// bound, validates UTF-8, and hands the text to the socket's message
+// inspection. Decompression failures are record-only in Observe and close the
+// socket in Block; the message itself never closes a socket in this stage.
+func (c *websocketConn) handleTextMessage(event wsEvent) *wsViolation {
+	payload := event.payload
+	if event.compressed {
+		out, outcome := c.decodeCompressedMessage(payload, c.session.settings.MaxMessageBytes)
+		switch outcome {
+		case wsDeflateOK:
+			payload = out
+		case wsDeflateTooLarge:
+			return c.handleUnpackedTooLarge()
+		default:
+			return c.handleInvalidMessage("protocol error", 1002)
+		}
+	}
+	if !utf8.Valid(payload) {
+		return c.handleInvalidMessage("invalid payload", 1007)
+	}
+	c.session.inspectTextMessage(payload)
+	return nil
+}
+
+func (c *websocketConn) handleUnpackedTooLarge() *wsViolation {
+	signal := c.session.limitSignal("websocket_message_unpacked_too_large", "websocket_message_unpacked_would_close")
+	c.session.signal(signal)
+	c.session.noteUnchecked()
+	if c.session.settings.Mode == "block" {
+		return &wsViolation{signal: signal, code: 1009, reason: "message too large"}
+	}
+	return nil
+}
+
+func (c *websocketConn) handleInvalidMessage(reason string, code uint16) *wsViolation {
+	c.session.signal("websocket_protocol_error")
+	c.session.noteUnchecked()
+	if c.session.settings.Mode == "block" {
+		return &wsViolation{signal: "websocket_protocol_error", code: code, reason: reason}
 	}
 	return nil
 }
@@ -384,6 +513,7 @@ func (c *websocketConn) handleMessageStart() *wsViolation {
 func (c *websocketConn) handleTooLarge() *wsViolation {
 	signal := c.session.limitSignal("websocket_message_too_large", "websocket_message_size_would_close")
 	c.session.signal(signal)
+	c.session.noteUnchecked()
 	if c.session.settings.Mode == "block" {
 		return &wsViolation{signal: signal, code: 1009, reason: "message too large"}
 	}
