@@ -72,6 +72,25 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	if len(explained.Matched) == 0 || explained.Matched[0].Field != "path" {
 		t.Fatalf("recorded matched part missing: %s", data)
 	}
+	// A recorded row blocked by managed signatures suggests the narrowest
+	// scoped exclusion from its stored rule ids and targets.
+	var managedLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,managed_signatures,event_id) VALUES(now(),$1,'GET',403,1,'198.51.100.6','recorded.test',true,'{"rule_ids":[942100,949110],"targets":{"942100":["ARGS:q"]}}','rec-managed-1') RETURNING id`, site).Scan(&managedLog); e != nil {
+		t.Fatal(e)
+	}
+	managedEvidence := `{"schema_version":1,"facts":{"path:":{"state":"present","values":["/search"]}}}`
+	if _, e := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('rec-managed-1',now(),$1,now()+interval '1 hour',$2)", site, managedEvidence); e != nil {
+		t.Fatal(e)
+	}
+	managedData := api.call("POST", "/api/request-explanations", map[string]any{"id": managedLog}, 200)
+	var managedExplanation requestExplanation
+	if e := json.Unmarshal(managedData, &managedExplanation); e != nil {
+		t.Fatal(e)
+	}
+	suggestion := managedExplanation.SuggestedException
+	if suggestion == nil || len(suggestion.RuleIDs) != 1 || suggestion.RuleIDs[0] != 942100 || suggestion.PathPrefix != "/search" || len(suggestion.Parameters) != 1 || suggestion.Parameters[0] != "q" {
+		t.Fatalf("recorded managed suggestion = %+v in %s", suggestion, managedData)
+	}
 	missing := api.call("POST", "/api/request-explanations", map[string]any{"id": missingID}, 200)
 	var missingExplanation requestExplanation
 	if e := json.Unmarshal(missing, &missingExplanation); e != nil {
