@@ -69,6 +69,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   )!;
   type Row = { value: Trap; node: HTMLFieldSetElement };
   let state: Row[] = [];
+  let selfChange = false;
   const robotsOn = () => robotsEnabled.value === "true";
   const serialize = () => {
     const decoy: Record<string, unknown> = {};
@@ -93,7 +94,12 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       raw.value = "";
     }
     raw.setCustomValidity("");
-    raw.dispatchEvent(new Event("change", { bubbles: true }));
+    selfChange = true;
+    try {
+      raw.dispatchEvent(new Event("change", { bubbles: true }));
+    } finally {
+      selfChange = false;
+    }
   };
   const updateCount = () => {
     state.forEach((row, i) => {
@@ -204,6 +210,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     serialize();
   });
   raw.addEventListener("change", () => {
+    if (selfChange) return;
     let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(raw.value || "{}");

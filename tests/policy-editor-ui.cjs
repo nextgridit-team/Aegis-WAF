@@ -737,6 +737,44 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove trap" })
       .click();
     assert.equal(await form().locator(".policy-deception-trap-row").count(), 10);
+    // Application robots.txt controls: on, a non-default interval in both
+    // directions, then off. The rebuild stays quiet and the JSON omits robots_txt.
+    const robotsEnabled = form().locator("[data-robots-enabled]");
+    const robotsRefresh = form().locator("[data-robots-refresh]");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    await robotsEnabled.selectOption("true");
+    assert.equal(await robotsRefresh.isDisabled(), false);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 3600,
+    });
+    await robotsRefresh.fill("7200");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    await robotsRefresh.fill("1800");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 1800,
+    });
+    await robotsEnabled.selectOption("false");
+    assert.equal(
+      await page.evaluate(() => 1),
+      1,
+      "the editor still answers after turning robots.txt off with a custom interval",
+    );
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    assert.equal(
+      await form().locator(".policy-deception-trap-row").count(),
+      10,
+      "turning robots.txt off keeps the trap rows",
+    );
     await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
