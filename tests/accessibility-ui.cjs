@@ -464,6 +464,44 @@ async function waitForRoute(page, route) {
             targetChecks: audit.targetChecks,
             nonTextChecks: audit.nonTextChecks,
           });
+          if (route === "policies/7/edit") {
+            const scrollClearance = await page.evaluate(() => {
+              const bar = document.querySelector(".policy-save-bar");
+              if (!bar) return null;
+              const barRect = bar.getBoundingClientRect();
+              const padding =
+                parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+              const controls = [
+                ...document.querySelectorAll(
+                  "#policy-form input, #policy-form select, #policy-form textarea",
+                ),
+              ].filter((el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 && !el.closest("[hidden]");
+              });
+              const last = controls.at(-1);
+              if (!last) return null;
+              last.focus({ preventScroll: true });
+              last.scrollIntoView({ block: "nearest" });
+              const rect = last.getBoundingClientRect();
+              return {
+                barHeight: barRect.height,
+                barTop: barRect.top,
+                padding,
+                bottom: rect.bottom,
+                control: last.name || last.id || last.tagName,
+              };
+            });
+            assert.ok(scrollClearance, `policy save bar geometry available at ${viewport.width}px`);
+            assert.ok(
+              scrollClearance.padding >= scrollClearance.barHeight,
+              `scroll padding ${scrollClearance.padding}px is smaller than the sticky save bar ${scrollClearance.barHeight}px at ${viewport.width}px`,
+            );
+            assert.ok(
+              scrollClearance.bottom <= scrollClearance.barTop,
+              `focused control ${scrollClearance.control} sits under the sticky save bar (${scrollClearance.bottom} > ${scrollClearance.barTop}) at ${viewport.width}px`,
+            );
+          }
         }
       }
     }

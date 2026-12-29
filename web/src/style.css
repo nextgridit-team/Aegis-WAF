@@ -28,6 +28,8 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  /* Clears the tallest wrapped sticky policy save bar plus the focus ring. */
+  --save-bar-clearance: calc(3 * var(--space-7) + var(--space-6));
 
   /* Shape and elevation */
   --radius-sm: 6px;
@@ -127,7 +129,7 @@
   box-sizing: border-box;
 }
 html {
-  scroll-padding-bottom: calc(2 * var(--space-7));
+  scroll-padding-bottom: var(--save-bar-clearance);
 }
 body {
   margin: 0;

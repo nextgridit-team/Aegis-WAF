@@ -33,8 +33,10 @@ chart lines, the focus ring (`--accent`) and the control border token
 (`--line-strong`) against the three surfaces. Inline links inside a sentence
 keep the WCAG 2.5.8 inline exception; every standalone link, button, summary,
 checkbox label, tab and menu item is at least 24 px tall. The policy editor's
-save bar is sticky, so the document reserves bottom scroll padding and the
-focused control is never scrolled underneath it.
+save bar is sticky, so the document reserves bottom scroll padding
+(`--save-bar-clearance`) that clears the tallest wrapped bar at every width and
+the focused control is never scrolled underneath it; the accessibility suite
+asserts that geometry on the policy editor at 1440 and 390 px.
 
 ## Keyboard flows
 
@@ -43,13 +45,14 @@ focused control is never scrolled underneath it.
 2. Open a blocked request's details from Dashboard → Recent requests and read
    the decision, managed signature matches and retained evidence.
 3. From Request #31 choose Draft exception, scope the seeded rule to
-   `/search`, save the policy, and return to the request with focus restored.
+   `/search`, save the policy, choose Save in Block mode in the Observe-first
+   dialog, and return to the request with focus restored.
 4. Check the Office VPN address object, open the policy's Access & location
    section, and see the default external policy and the internal
    `192.0.2.0/24` scope on the Portal application.
 5. Approve an agent change proposal on Proposals, read the Agent audit row,
-   restore policy version 11 from History and confirm the native confirm, and
-   read the Agent access key list.
+   restore policy version 11 from History and choose Restore version in the
+   confirmation dialog, and read the Agent access key list.
 6. Check the Dashboard protection health, expand Per-replica resources, open
    System and read Rate-limit state, Logs & retention and Prometheus metrics,
    then toggle the theme.
