@@ -35,16 +35,23 @@ func TestRobotsIgnoredWeightAndScriptLayout(t *testing.T) {
 	if len(args) != 46 {
 		t.Fatalf("script args = %d, want 46", len(args))
 	}
-	if args[3].(int) != 2 || args[13].(int) != 4 || args[14].(int) != 10 || args[17].(int) != 100 {
+	intArg := func(index int) int {
+		value, ok := args[index].(int)
+		if !ok {
+			t.Fatalf("script arg %d is %T, want int", index, args[index])
+		}
+		return value
+	}
+	if intArg(3) != 2 || intArg(13) != 4 || intArg(14) != 10 || intArg(17) != 100 {
 		t.Fatalf("weights/thresholds offsets wrong: weights=%v thresholds=%v", args[3:14], args[14:18])
 	}
-	if args[18] != "7" || args[19] != 0 || args[20] != 10 || args[21] != 2 {
+	if args[18] != "7" || intArg(19) != 0 || intArg(20) != 10 || intArg(21) != 2 {
 		t.Fatalf("site/enforce offsets wrong: %v", args[18:22])
 	}
-	if args[22] != "ip" || args[33].(int) != 1 {
+	if args[22] != "ip" || intArg(33) != 1 {
 		t.Fatalf("first write offsets wrong: kind=%v c11=%v", args[22], args[33])
 	}
-	if args[34] != "" || args[45].(int) != 0 {
+	if args[34] != "" || intArg(45) != 0 {
 		t.Fatalf("unused second write offsets wrong: kind=%v last=%v", args[34], args[45])
 	}
 }
