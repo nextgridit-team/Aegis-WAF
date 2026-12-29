@@ -100,7 +100,11 @@ func (a *App) botContext(p *protectionPolicy, site int64, policyID, revision int
 	// Scope changes invalidate clearance on policy/trust/tuning changes. No visitor
 	// data is stored in the clear in the challenge and clearance tables.
 	scope := hash(strconv.FormatInt(site, 10) + ":" + requestHost(r.Host) + ":" + strconv.FormatInt(policyID, 10) + ":" + strconv.FormatInt(revision, 10) + ":" + p.botFingerprint)
-	return botRequest{site: site, scope: scope, binding: a.botMAC("binding", scope+":"+ip.String()+":"+r.UserAgent()), bucket: a.botMAC("bucket", strconv.FormatInt(site, 10)+":"+ip.String()), secure: secure, result: botResult{Threshold: p.BotChallenge.Threshold}}
+	// The binding and bucket are keyed on the per-client limit identity, so
+	// an IPv6 sender cannot reset its challenge state by changing address
+	// within its /64.
+	limitKey := clientLimitKey(ip)
+	return botRequest{site: site, scope: scope, binding: a.botMAC("binding", scope+":"+limitKey+":"+r.UserAgent()), bucket: a.botMAC("bucket", strconv.FormatInt(site, 10)+":"+limitKey), secure: secure, result: botResult{Threshold: p.BotChallenge.Threshold}}
 }
 func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, profile ...string) botResult {
 	result := botResult{Threshold: p.BotChallenge.Threshold, Decision: "allow"}
@@ -127,9 +131,9 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	if sensitivePathProbe(r.URL.Path) {
 		add(35, "sensitive_path_probe")
 	}
-	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
+	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + clientLimitKey(ip)}
 	var decisions [1]bool
-	saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, ip.String()), local: &a.botRates, limits: []rateLimit{{Key: key, Rate: p.BotChallenge.RequestsPerSecond, Burst: p.BotChallenge.Burst}}, out: decisions[:]}, now)
+	saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, clientLimitKey(ip)), local: &a.botRates, limits: []rateLimit{{Key: key, Rate: p.BotChallenge.RequestsPerSecond, Burst: p.BotChallenge.Burst}}, out: decisions[:]}, now)
 	if err != nil {
 		result.StateUnavailable = true
 		result.Reasons = append(result.Reasons, "rate_state_unavailable")

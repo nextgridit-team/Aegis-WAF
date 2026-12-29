@@ -42,8 +42,9 @@ for name in sorted(old_rules & new_rules):
 old_path = 'rules/community/release.json' if 'rules/community/release.json' in paths else 'rules/community/manifest.json'
 old_release = json.loads(subprocess.check_output(['git', 'show', base + ':' + old_path], cwd=root))
 release = json.loads((root / 'rules/community/release.json').read_text())
-old_bytes = subprocess.check_output(['git', 'show', base + ':' + old_path], cwd=root)
-release_changed = (root / 'rules/community/release.json').read_bytes() != old_bytes
+# Signing an already built descriptor adds a signature without changing the
+# release it describes, so it needs no new revision.
+release_changed = {key: value for key, value in release.items() if key != 'signature'} != {key: value for key, value in old_release.items() if key != 'signature'}
 # Source-only PRs (issue #402) commit rule sources without the regenerated
 # artifacts; the community feed rebuild PR refreshes them after merge. On such
 # PRs the release-revision requirement is deferred; main, release and PRs that

@@ -133,7 +133,7 @@ func (s *sharedRateState) riskUpdate(ctx context.Context, op riskOperation) (ris
 	if time.Now().UnixMilli() < s.retryAfter.Load() {
 		return riskUpdateResult{}, errors.New("shared risk state unavailable")
 	}
-	release, granted := s.acquireWork(clientWorkKey(op.site, op.ip))
+	release, granted := s.acquireWork(clientWorkKey(op.site, op.limitKey))
 	if !granted {
 		return riskUpdateResult{}, errors.New("shared risk state busy")
 	}

@@ -140,12 +140,12 @@ type clientRiskRequest struct {
 // so this never delays forwarding; WithoutCancel keeps the shared client's
 // context values after the client disconnects.
 func (a *App) accumulateClientRisk(r *http.Request, q clientRiskRequest) []string {
-	op := riskOperation{site: q.site, ip: q.clientIP.String(), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array()}
+	op := riskOperation{site: q.site, ip: q.clientIP.String(), limitKey: clientLimitKey(q.clientIP), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array()}
 	if q.fingerprint != "" {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "fingerprint", q.fingerprint), kind: "fingerprint", counts: q.counts})
 	}
 	if q.reliable {
-		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
+		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", clientLimitKey(q.clientIP)), kind: "ip", counts: q.counts})
 	}
 	if len(op.writes) == 0 {
 		return nil

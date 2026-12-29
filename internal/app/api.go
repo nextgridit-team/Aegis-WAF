@@ -354,7 +354,9 @@ func (a *App) throttle(ctx context.Context, bucket string, limit int, window tim
 }
 func (a *App) authLimit(r *http.Request) error {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if e := a.throttle(r.Context(), "peer:"+hash(peer), 20, 10*time.Minute); e != nil {
+	// The peer bucket counts the per-client limit identity, so an IPv6
+	// peer cannot reset its sign-in budget by changing address within its /64.
+	if e := a.throttle(r.Context(), "peer:"+hash(clientLimitText(peer)), 20, 10*time.Minute); e != nil {
 		return e
 	}
 	return a.throttle(r.Context(), "global", 200, time.Minute)

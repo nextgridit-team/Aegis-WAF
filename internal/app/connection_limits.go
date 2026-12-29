@@ -55,6 +55,9 @@ type connectionLimiter struct {
 }
 
 func (l *connectionLimiter) acquire(key connectionBucketKey, client netip.Addr, settings connectionLimitSettings, enforce bool) (release func(), over bool) {
+	// The per-client cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its share by changing address within its /64.
+	client = clientLimitAddr(client)
 	l.mu.Lock()
 	if l.buckets == nil {
 		l.buckets = map[connectionBucketKey]*connectionBucket{}

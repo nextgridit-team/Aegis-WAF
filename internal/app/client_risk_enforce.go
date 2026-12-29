@@ -156,12 +156,12 @@ func (a *App) enforceClientRisk(r *http.Request, q clientRiskRequest) (riskEnfor
 // one, the coarse IP record when the trusted-proxy configuration resolved
 // the request's identity.
 func (a *App) riskEnforceOperation(q clientRiskRequest) riskOperation {
-	op := riskOperation{site: q.site, ip: q.clientIP.String(), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array(), enforce: true, blockMinutes: q.cfg.BlockMinutes, escalationFactor: q.cfg.EscalationFactor}
+	op := riskOperation{site: q.site, ip: q.clientIP.String(), limitKey: clientLimitKey(q.clientIP), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array(), enforce: true, blockMinutes: q.cfg.BlockMinutes, escalationFactor: q.cfg.EscalationFactor}
 	if q.fingerprint != "" {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "fingerprint", q.fingerprint), kind: "fingerprint", counts: q.counts})
 	}
 	if q.reliable {
-		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
+		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", clientLimitKey(q.clientIP)), kind: "ip", counts: q.counts})
 	}
 	return op
 }

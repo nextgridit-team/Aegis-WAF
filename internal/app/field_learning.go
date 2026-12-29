@@ -147,11 +147,12 @@ func (a *App) learning() *fieldLearningStore {
 	return a.fieldLearning
 }
 
-// learningClientKey hashes one client address under the install key so the
-// distinct-client count never stores an address.
+// learningClientKey hashes one client's per-client limit identity under the
+// install key so the distinct-client count never stores an address: an IPv6
+// client counts per its /64, like every other per-client count.
 func (a *App) learningClientKey(site int64, ip netip.Addr) string {
 	mac := hmac.New(sha256.New, a.cfg.Key)
-	_, _ = mac.Write([]byte("aegis-learning-v1:" + strconv.FormatInt(site, 10) + ":" + ip.String()))
+	_, _ = mac.Write([]byte("aegis-learning-v1:" + strconv.FormatInt(site, 10) + ":" + clientLimitAddr(ip).String()))
 	return hex.EncodeToString(mac.Sum(nil))[:16]
 }
 
