@@ -41,8 +41,9 @@ where noted. Checked by the connection- and parser-level attacks in
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 
-WebSocket frames, binary gRPC and unsupported content types are not
-body-inspected ([protocol coverage](protocol-coverage.md)).
+Binary WebSocket messages, binary gRPC and unsupported content types are not
+body-inspected; client WebSocket text messages are inspected observe-only
+([protocol coverage](protocol-coverage.md)).
 
 ## Request and response inspection
 
