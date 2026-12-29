@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#352 words behind an ampersand or entity that 932235 reads as commands, not pack rules"
+}

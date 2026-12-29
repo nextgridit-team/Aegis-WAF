@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#166 GraphQL confirmation: injection in document literals"
+}

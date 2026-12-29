@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#325 command mentions: PowerShell names in text beside commands, not pack rules"
+}
