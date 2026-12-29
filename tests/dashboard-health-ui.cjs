@@ -405,6 +405,12 @@ function reportFor(mode) {
         };
         const bg = (selector) =>
           getComputedStyle(document.querySelector(selector)).backgroundColor;
+        const fit = (selector) => {
+          const el = document.querySelector(selector);
+          return el
+            ? { scroll: el.scrollWidth, client: el.clientWidth }
+            : null;
+        };
         const verdict = document.querySelector(".health-verdict");
         const badge = verdict?.querySelector(".status");
         return {
@@ -436,6 +442,8 @@ function reportFor(mode) {
             (selector) => rect(selector),
           ),
           dataWidth: rect("#dashboard-data").width,
+          responseFit: fit(".response-status-panel .table-wrap"),
+          recentFit: fit(".dashboard-recent .table-wrap"),
           rows: [
             ".dashboard-row-traffic",
             ".dashboard-row-shared",
@@ -467,6 +475,14 @@ function reportFor(mode) {
         `${value}: dashboard fits in about two screens (${overview.height})`,
       );
       assert.equal(overview.overflow, 0, `${value}: no sideways scroll`);
+      assert.ok(
+        overview.responseFit.scroll <= overview.responseFit.client + 1,
+        `${value}: response status table fits its panel (${overview.responseFit.scroll} of ${overview.responseFit.client})`,
+      );
+      assert.ok(
+        overview.recentFit.scroll <= overview.recentFit.client + 1,
+        `${value}: recent requests table fits its panel (${overview.recentFit.scroll} of ${overview.recentFit.client})`,
+      );
       assert.notEqual(
         overview.dangerCard,
         overview.normalCard,
@@ -628,12 +644,21 @@ function reportFor(mode) {
             Math.round(el.getBoundingClientRect().top),
           ),
         ).size;
+        const rateSelect = document.querySelector("#rate-state-backend");
+        const rateForm = document.querySelector("#rate-state-form");
         return {
           headings,
           height: document.documentElement.scrollHeight,
           overflow: document.documentElement.scrollWidth - innerWidth,
           statusItems,
           statusRows,
+          primaries: [...document.querySelectorAll("#view .primary")].filter(
+            (el) => el.offsetParent !== null,
+          ).length,
+          rateSelect: {
+            width: Math.round(rateSelect.getBoundingClientRect().width),
+            formWidth: Math.round(rateForm.getBoundingClientRect().width),
+          },
         };
       });
       for (const heading of [
@@ -654,6 +679,11 @@ function reportFor(mode) {
       assert.ok(system.statusRows <= 2, `${value}: status grid shares rows`);
       assert.ok(system.height <= 1700, `${value}: System fits compactly (${system.height})`);
       assert.equal(system.overflow, 0, `${value}: System no sideways scroll`);
+      assert.equal(system.primaries, 1, `${value}: one primary button on System`);
+      assert.ok(
+        system.rateSelect.width >= system.rateSelect.formWidth - 1,
+        `${value}: counter backend select spans the form (${system.rateSelect.width} of ${system.rateSelect.formWidth})`,
+      );
     }
     await open("system");
     await page.setViewportSize({ width: 390, height: 844 });
