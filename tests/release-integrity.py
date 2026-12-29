@@ -21,6 +21,8 @@ touching a real tag, registry or release:
 """
 import base64
 import contextlib
+import datetime
+import hashlib
 import importlib.util
 import io
 import json
@@ -848,8 +850,10 @@ class WorkflowBindingTests(unittest.TestCase):
         publish = find_step(self.release, "Publish the signed descriptor branch for merge")
         self.assertEqual(publish["env"].get("DESCRIPTOR"), "${{ steps.feed.outputs.descriptor }}")
         self.assertEqual(publish["env"].get("PACKAGE"), "${{ steps.feed.outputs.package }}")
-        self.assertIn('contents/$DESCRIPTOR', publish["run"])
-        self.assertIn('contents/$PACKAGE', publish["run"])
+        self.assertIn('--arg descriptor "$DESCRIPTOR"', publish["run"])
+        self.assertIn('--arg package "$PACKAGE"', publish["run"])
+        self.assertIn("{path: $descriptor,", publish["run"])
+        self.assertIn("{path: $package,", publish["run"])
         self.assertIn('release-assets/community-rules.zip', publish["run"])
 
     def test_signatures_are_verified_under_the_tag_identity(self):
@@ -990,22 +994,55 @@ class PublishShellTests(unittest.TestCase):
         for command in (["init", "-q"], ["add", "-A"],
                         ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "released"]):
             subprocess.run(["git", *command], cwd=self.root, check=True, capture_output=True)
-        self.write_stub("gh", 'case "$*" in *"--input -"*) n=$(( $(cat "$HOME/body_count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$HOME/body_count"; cat > "$HOME/body-$n.json" ;; *"--jq .sha"*) echo abc123 ;; esac\n')
+        self.write_stub("gh", (
+            'method=""\n'
+            'url=""\n'
+            'input_path=""\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  case "$1" in\n'
+            '    -X) method="$2"; shift 2 ;;\n'
+            '    --input) input_path="$2"; shift 2 ;;\n'
+            '    -f) shift 2 ;;\n'
+            '    --jq) shift 2 ;;\n'
+            '    -*) shift ;;\n'
+            '    *) url="$1"; shift ;;\n'
+            '  esac\n'
+            'done\n'
+            'printf \'%s %s\\n\' "$method" "$url" >> "$HOME/calls.log"\n'
+            'case "$method $url" in\n'
+            '  "GET "*"/git/ref/heads/"*) exit 1 ;;\n'
+            '  "POST "*"/git/blobs")\n'
+            '    n=$(( $(cat "$HOME/blob_count" 2>/dev/null || echo 0) + 1 ))\n'
+            '    echo "$n" > "$HOME/blob_count"\n'
+            '    cp "$input_path" "$HOME/blob-$n.json"\n'
+            '    echo "blob-$n" ;;\n'
+            '  "POST "*"/git/trees")\n'
+            '    cp "$input_path" "$HOME/tree.json"\n'
+            '    echo "tree-sha" ;;\n'
+            '  "POST "*"/git/commits")\n'
+            '    cp "$input_path" "$HOME/commit.json"\n'
+            '    echo "commit-sha" ;;\n'
+            '  *) echo "" ;;\n'
+            'esac\n'
+        ))
         step = find_step(RELEASE.read_text(), "Publish the signed descriptor branch for merge")
         result = self.run_step(step, {
             "TAG": "v1.0.0", "SOURCE_SHA": REVISION, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SERVER_URL": "https://example.com",
             "DESCRIPTOR": "rules/community/release-v5.json", "PACKAGE": "rules/community/community-rules-v5.zip",
         })
         self.assertEqual(result.returncode, 0, result.stderr)
-        bodies = [json.loads((self.root / f"body-{n}.json").read_text()) for n in (1, 2, 3)]
+        bodies = [json.loads((self.root / f"blob-{n}.json").read_text()) for n in (1, 2, 3)]
         descriptor, package_body, changelog_body = bodies
         self.assertEqual(base64.b64decode(descriptor["content"].encode(), validate=True).decode(), '{"revision": 67}\n')
         self.assertEqual(base64.b64decode(package_body["content"].encode(), validate=True), package)
-        self.assertEqual(sorted(changelog_body), ["branch", "content", "message", "sha"])
-        self.assertEqual((changelog_body["branch"], changelog_body["sha"]), ("release/v1.0.0", "abc123"))
         self.assertEqual(base64.b64decode(changelog_body["content"].encode(), validate=True).decode(), changelog)
-        written = [call[4] for call in self.calls() if call[:4] == ["gh", "api", "-X", "PUT"]]
-        self.assertEqual(written, [f"repos/owner/repo/contents/{path}" for path in ("rules/community/release-v5.json", "rules/community/community-rules-v5.zip", "CHANGELOG.md")])
+        tree = json.loads((self.root / "tree.json").read_text())
+        self.assertEqual(
+            [entry["path"] for entry in tree["tree"]],
+            ["rules/community/release-v5.json", "rules/community/community-rules-v5.zip", "CHANGELOG.md"],
+        )
+        log = (self.root / "calls.log").read_text()
+        self.assertNotIn("contents/", log, "the publish step must not write through the contents API")
 
     def test_candidate_release_is_a_prerelease_and_never_latest(self):
         call = self.release_create("v1.0.0-rc1", "true")
@@ -1219,6 +1256,250 @@ class PublishShellTests(unittest.TestCase):
                 with self.subTest(step=name, kind=kind):
                     result = self.run_step(step, {"PRERELEASE": kind})
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+
+GH_GIT_DATA_STUB = r'''#!/usr/bin/env python3
+import base64
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+state = Path(os.environ["STUB_DIR"])
+log = Path(os.environ["STUB_LOG"])
+record = {"args": args, "method": "GET", "url": "", "fields": {}, "input": None}
+rest = args[1:] if args and args[0] == "api" else []
+index = 0
+input_path = None
+while index < len(rest):
+    arg = rest[index]
+    if arg in ("-X", "--method"):
+        record["method"] = rest[index + 1]
+        index += 2
+    elif arg == "--input":
+        input_path = rest[index + 1]
+        index += 2
+    elif arg in ("-f", "-F", "--field", "--raw-field"):
+        key, _, value = rest[index + 1].partition("=")
+        record["fields"][key] = value
+        index += 2
+    elif arg == "--jq":
+        index += 2
+    elif arg.startswith("-"):
+        index += 1
+    else:
+        record["url"] = arg
+        index += 1
+if input_path:
+    record["input"] = Path(input_path).read_text()
+with log.open("a") as handle:
+    handle.write(json.dumps(record) + "\n")
+url = record["url"]
+method = record["method"]
+counter = state / "sequence"
+seq = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(seq))
+if method == "GET" and "/git/ref/heads/" in url:
+    sys.exit(1)
+if method == "POST" and url.endswith("/git/blobs"):
+    payload = json.loads(record["input"])
+    content = base64.b64decode(payload["content"])
+    sha = hashlib.sha1(content).hexdigest()
+    (state / ("blob-" + sha)).write_bytes(content)
+    print(sha)
+elif method == "POST" and url.endswith("/git/trees"):
+    payload = json.loads(record["input"])
+    (state / ("tree-" + str(seq) + ".json")).write_text(record["input"])
+    print("tree-sha")
+elif method == "POST" and url.endswith("/git/commits"):
+    payload = json.loads(record["input"])
+    (state / ("commit-" + str(seq) + ".json")).write_text(record["input"])
+    print("commit-sha")
+'''
+
+
+class ReleaseBranchChangelogTests(unittest.TestCase):
+    """The release branch step handles assembly and removes fragments in one commit."""
+
+    TAG = "v1.2.3"
+    FIXTURE_DAY = "2026-12-20"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="aegis-release-branch-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.stubs = self.root / "stubs"
+        self.state = self.root / "stub-state"
+        self.stubs.mkdir()
+        self.state.mkdir()
+        self.log = self.root / "calls.jsonl"
+        stub = self.stubs / "gh"
+        stub.write_text(GH_GIT_DATA_STUB, encoding="utf-8")
+        stub.chmod(0o755)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Release test", "-c", "user.email=release-test@example.invalid", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+
+    def prepare(self, *, assembled, fragments):
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "changelog.py").write_text(
+            CHANGELOG_TOOL.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        changelog = (
+            "# Change history\n\nIntro.\n\n## Unreleased\n\n"
+            "Unreleased entries live in changelog.d/.\n\n"
+        )
+        if assembled:
+            changelog += (
+                f"## {self.TAG} — {self.FIXTURE_DAY}\n\n### Fixed\n\n"
+                "#### Existing entry (#9)\n\n- Already assembled.\n\n"
+            )
+        changelog += "## v0.1.0 — 2026-12-01\n\n- Old entry stays.\n"
+        (self.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+        directory = self.root / "changelog.d"
+        directory.mkdir()
+        (directory / "README.md").write_text("guide\n", encoding="utf-8")
+        for index in range(fragments):
+            (directory / f"{1000 + index}-change-{index}.md").write_text(
+                f"---\ncategory: Fixed\ntitle: Change {index}\n---\n- Entry {index}.\n",
+                encoding="utf-8",
+            )
+        rules = self.root / "rules" / "community"
+        rules.mkdir(parents=True)
+        (rules / "release.json").write_text('{"descriptor": "old"}\n', encoding="utf-8")
+        self.git("add", "CHANGELOG.md", "changelog.d", "rules", "scripts/changelog.py")
+        self.git("commit", "-q", "-m", "Tag commit")
+        self.source_sha = self.git("rev-parse", "HEAD").stdout.strip()
+        self.tree_sha = self.git("rev-parse", "HEAD^{tree}").stdout.strip()
+        assets = self.root / "release-assets"
+        assets.mkdir()
+        (assets / "release.json").write_text(
+            f'{{"descriptor": "signed", "tag": "{self.TAG}"}}\n', encoding="utf-8"
+        )
+        (assets / "community-rules.zip").write_bytes(b"PK\x03\x04fixture release package\n" * 8)
+
+    def run_release_step(self, name):
+        step = find_step(RELEASE.read_text(), name)
+        env = {
+            "PATH": f"{self.stubs}:/usr/bin:/bin",
+            "HOME": str(self.root),
+            "STUB_LOG": str(self.log),
+            "STUB_DIR": str(self.state),
+            "TAG": self.TAG,
+            "SOURCE_SHA": self.source_sha,
+            "GITHUB_REPOSITORY": "nextgridit-team/Aegis-WAF",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            "DESCRIPTOR": "rules/community/release.json",
+            "PACKAGE": "rules/community/community-rules.zip",
+        }
+        return subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        )
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def matching_calls(self, method, suffix):
+        return [
+            call for call in self.calls()
+            if call["method"] == method and call["url"].endswith(suffix)
+        ]
+
+    def tree_payload(self):
+        trees = self.matching_calls("POST", "/git/trees")
+        self.assertEqual(len(trees), 1)
+        return json.loads(trees[0]["input"])
+
+    def commit_payload(self):
+        commits = self.matching_calls("POST", "/git/commits")
+        self.assertEqual(len(commits), 1)
+        return json.loads(commits[0]["input"])
+
+    def assert_one_git_data_publish(self):
+        self.assertEqual(len(self.matching_calls("POST", "/git/commits")), 1)
+        self.assertEqual(len(self.matching_calls("POST", "/git/trees")), 1)
+        self.assertEqual(len(self.matching_calls("POST", "/git/blobs")), 3)
+        content_calls = [call for call in self.calls() if "/contents/" in call["url"]]
+        self.assertEqual(content_calls, [])
+
+    def assert_blob_matches(self, entries, path, source):
+        expected = hashlib.sha1(source.read_bytes()).hexdigest()
+        self.assertEqual(entries[path]["sha"], expected)
+
+    def test_publish_removes_more_than_150_fragments_in_one_commit(self):
+        self.prepare(assembled=False, fragments=160)
+        before = datetime.date.today().isoformat()
+        assembled = self.run_release_step("Assemble the changelog for this release")
+        after = datetime.date.today().isoformat()
+        self.assertEqual(assembled.returncode, 0, assembled.stdout + assembled.stderr)
+        self.assertEqual(len(list((self.root / "changelog.d").glob("[0-9]*-*.md"))), 0)
+        changelog_text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## Unreleased", changelog_text)
+        headers = [day for day in (before, after) if f"## {self.TAG} — {day}" in changelog_text]
+        self.assertTrue(headers, changelog_text)
+
+        published = self.run_release_step("Publish the signed descriptor branch for merge")
+        self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+        self.assert_one_git_data_publish()
+
+        tree = self.tree_payload()
+        self.assertEqual(tree["base_tree"], self.tree_sha)
+        entries = {entry["path"]: entry for entry in tree["tree"]}
+        self.assert_blob_matches(entries, "rules/community/release.json",
+                                 self.root / "release-assets" / "release.json")
+        self.assert_blob_matches(entries, "rules/community/community-rules.zip",
+                                 self.root / "release-assets" / "community-rules.zip")
+        self.assert_blob_matches(entries, "CHANGELOG.md", self.root / "CHANGELOG.md")
+        deleted = sorted(path for path, entry in entries.items() if entry.get("sha") is None)
+        self.assertEqual(len(deleted), 160)
+        self.assertIn("changelog.d/1000-change-0.md", deleted)
+        self.assertIn("changelog.d/1159-change-159.md", deleted)
+
+        commit = self.commit_payload()
+        self.assertEqual(commit["parents"], [self.source_sha])
+        self.assertEqual(commit["tree"], "tree-sha")
+        ref_updates = self.matching_calls("PATCH", f"/git/refs/heads/release/{self.TAG}")
+        self.assertEqual(len(ref_updates), 1)
+        self.assertEqual(ref_updates[0]["fields"].get("sha"), "commit-sha")
+
+    def test_publish_works_for_an_already_assembled_commit(self):
+        self.prepare(assembled=True, fragments=0)
+        before = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        assembled = self.run_release_step("Assemble the changelog for this release")
+        self.assertEqual(assembled.returncode, 0, assembled.stdout + assembled.stderr)
+        self.assertIn("already assembled", assembled.stdout)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), before)
+
+        published = self.run_release_step("Publish the signed descriptor branch for merge")
+        self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+        tree = self.tree_payload()
+        entries = {entry["path"]: entry for entry in tree["tree"]}
+        self.assertEqual(
+            set(entries),
+            {"rules/community/release.json", "rules/community/community-rules.zip", "CHANGELOG.md"},
+        )
+        self.assertTrue(all(entry["sha"] for entry in entries.values()))
+        commit = self.commit_payload()
+        self.assertEqual(commit["parents"], [self.source_sha])
 
 
 if __name__ == "__main__":

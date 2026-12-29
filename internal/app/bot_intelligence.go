@@ -181,7 +181,7 @@ func (a *App) botIntelKey(site int64, fingerprint string, ip netip.Addr, reliabl
 	case fingerprint != "":
 		identity = "fp:" + fingerprint
 	case reliable && ip.IsValid():
-		identity = "ip:" + ip.String()
+		identity = "ip:" + clientLimitKey(ip)
 	default:
 		return "", false
 	}
