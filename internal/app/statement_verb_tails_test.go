@@ -29,6 +29,13 @@ var statementTailStatements = []string{
 	"lock only t, u in row exclusive mode",
 	"lock t, u, v in share update exclusive mode",
 	"lock t*, u in access exclusive mode",
+	"lock t, u",
+	"lock t, u nowait",
+	"lock only t",
+	"lock only t nowait",
+	"lock t*",
+	"lock t*, u",
+	"lock only t*, u nowait",
 }
 
 // statementTailSentences are ordinary sentences with the same words that
@@ -41,11 +48,14 @@ var statementTailSentences = []string{
 	"We left early; lock the garage, side gate and shed before nightfall",
 	"The door is closed; lock only the front desk",
 	"a; lock the doors, windows and gates in turn",
+	"Everyone left; lock up, then check the doors again",
+	"The night shift arrives at nine; lock only the side gate, front door and shed in turn",
 }
 
 // statementTailIncomplete are shapes with the same words that are not
 // complete statements: a continuation behind the tail, a tail another word
-// ends, a name list with no mode clause, or a mode clause no mode word ends.
+// ends, a bare single name with no mode clause, or a mode clause no mode
+// word ends.
 var statementTailIncomplete = []string{
 	"commit release notes after review",
 	"commit releases",
@@ -53,7 +63,9 @@ var statementTailIncomplete = []string{
 	"commit no changes are needed",
 	"commit no chain",
 	"commit release and chain",
-	"lock t, u",
+	"lock t",
+	"lock t, u and v",
+	"lock only the front desk",
 	"lock t, u in a moment",
 	"lock t, u and v in share mode",
 	"lock t, u in share",

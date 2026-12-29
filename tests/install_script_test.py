@@ -1537,6 +1537,43 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("compose up", log)
         self.assertEqual([p for p in target.rglob(".aegis-staging.*")], [])
 
+    def test_second_run_after_failed_start_starts_aegis(self):
+        target = self.root / "install-recover"
+        args = ("--dir", str(target), "--http-port", "18081", "--https-port", "18444", "--management-port", "19097")
+        first = self.run_script(*args, extra_env={"STUB_UP": "fail"})
+        self.assertEqual(first.returncode, 1, first.stderr)
+        self.assertIn("Aegis did not start or did not become healthy.", first.stderr)
+        before = self.snapshot(target)
+        self.log.write_text("", encoding="utf-8")
+        second = self.run_script(*args, extra_env={"STUB_HEALTH": "missing"})
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("Aegis is installed in", second.stdout)
+        self.assertIn("but is not running", second.stdout)
+        self.assertIn("Starting it with the existing settings and keys.", second.stdout)
+        self.assertIn("Aegis is running in", second.stdout)
+        self.assertIn("Dashboard: https://192.168.50.10:19097/", second.stdout)
+        self.assertIn("To update Aegis:", second.stdout)
+        self.assertEqual(before, self.snapshot(target))
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("compose up -d --wait", log)
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assertEqual(self.count_downloads("curl", "/releases"), 0)
+        with self.subTest(case="start still fails"):
+            self.log.write_text("", encoding="utf-8")
+            failed = self.run_script(*args, extra_env={"STUB_HEALTH": "missing", "STUB_UP": "fail"})
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("Aegis is installed in", failed.stdout)
+            self.assertIn("but is not running", failed.stdout)
+            self.assertIn("Aegis did not start or did not become healthy.", failed.stderr)
+            self.assertEqual(before, self.snapshot(target))
+        with self.subTest(case="dry run changes nothing"):
+            self.log.write_text("", encoding="utf-8")
+            dry = self.run_script(*args, "--dry-run", extra_env={"STUB_HEALTH": "missing"})
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("Dry run: would start it with docker compose up -d --wait", dry.stdout)
+            self.assertEqual(before, self.snapshot(target))
+            self.assert_no_calls("compose up")
+
     def test_existing_volume_without_keys_stops(self):
         with self.subTest(case="folder missing"):
             target = self.root / "orphan-volume"

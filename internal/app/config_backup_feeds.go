@@ -29,7 +29,7 @@ func (s *importScope) importRuleFeed(item exportRuleFeed) error {
 	if e != nil {
 		return e
 	}
-	if created && site == 0 && item.URL == communityFeedURL {
+	if created && site == 0 && (item.URL == communityFeedURL || item.URL == communityV1FeedURL) {
 		if _, e = s.tx.Exec(s.ctx, "INSERT INTO built_in_rule_feeds(key,feed_id) VALUES('aegis-community',$1) ON CONFLICT(key) DO UPDATE SET feed_id=excluded.feed_id WHERE built_in_rule_feeds.feed_id IS NULL", id); e != nil {
 			return e
 		}
