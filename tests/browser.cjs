@@ -664,7 +664,7 @@ const { execFileSync } = require("node:child_process");
         .getByRole("region", { name: "Rules", exact: true })
         .locator("tbody tr")
         .filter({ hasText: "Environment file probes" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     assert.equal(
       (await httpsRequest(ports[0], "manual.example.test", null, "/.env"))
         .status,
@@ -750,7 +750,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("button", { name: "Save draft", exact: true })
       .click();
     await dialog().waitFor({ state: "detached" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     for (const port of ports)
       await eventually(async () =>
         assert.equal(
@@ -798,7 +798,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("region", { name: "Rules", exact: true })
       .locator("tbody tr")
       .filter({ hasText: "Imported <img src=x> probe draft" })
-      .getByText("draft", { exact: true })
+      .getByText("Draft", { exact: true })
       .waitFor();
     const importedRow = page
       .getByRole("region", { name: "Rules", exact: true })
