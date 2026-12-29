@@ -16,12 +16,14 @@ import {
 } from "./bot-challenge";
 import type { ReadOptions } from "./data-store";
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
-import { localLocationNote } from "./location";
+import { responseStatusPanel, type ResponseStatus } from "./response-status";
 import {
-  clientAddress,
-  responseStatusPanel,
-  type ResponseStatus,
-} from "./response-status";
+  healthVerdict,
+  healthVerdictMarkup,
+  type HealthSite,
+} from "./dashboard-health";
+import { recentRequestsMarkup } from "./dashboard-recent";
+import type { Certificate } from "./types";
 import type {
   AddressSelection,
   AddressObject,
@@ -34,14 +36,10 @@ import {
   type GeoSource,
   type RegionReport,
 } from "./geo-dashboard";
-import {
-  managedSignatureSummary,
-  type ManagedSignatureResult,
-} from "./signature-sets";
+import type { ManagedSignatureResult } from "./signature-sets";
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
-import { outcomeBadge } from "./status";
 import {
   countProtectionTotals,
   protectionFixButtons,
@@ -54,6 +52,9 @@ import {
 type Site = {
   id: number;
   name: string;
+  enabled?: boolean;
+  redirect_https?: boolean;
+  certificate_id?: number | null;
   policies?: PolicySummary[];
   protection_status?: ProtectionStatus;
 };
@@ -257,17 +258,20 @@ export function makeDashboardUI(d: Deps) {
     minutes = "15",
     serial = 0,
     canManageActions = false,
-    sites: Site[] = [];
+    sites: Site[] = [],
+    certs: Certificate[] = [];
   async function mount(
     view: HTMLElement,
     apps: Site[],
     initialSite?: string,
     managementPlaintextNonLoopback?: boolean,
     canManage = false,
+    certificates: Certificate[] = [],
   ) {
     hideLocal = hideLocalTraffic();
     canManageActions = canManage;
     sites = apps;
+    certs = certificates;
     if (initialSite !== undefined) site = initialSite;
     if (site && !sites.some((s) => String(s.id) === site)) site = "";
     view.innerHTML =
@@ -407,7 +411,7 @@ export function makeDashboardUI(d: Deps) {
         n >= 1073741824
           ? `${format(n / 1073741824)} GiB`
           : `${format(n / 1048576)} MiB`;
-      const resources = `<section class="dashboard-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All gateway replicas · independent of traffic filters</span></div><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${table(
+      const resources = `<section class="dashboard-panel resources-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All replicas · live</span></div><div class="resource-body"><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${table(
         ["Replica", "CPU", "RAM", "Memory limit"],
         systems.map((s) => [
           esc(s.id),
@@ -420,10 +424,10 @@ export function makeDashboardUI(d: Deps) {
           s.memory_limit_bytes ? bytes(s.memory_limit_bytes) : "Not configured",
         ]),
         "Replica resources",
-      )}</details><small>Container usage where available, process fallback otherwise. CPU is normalized to the available CPU quota. PostgreSQL and other host services are excluded.</small></section>`;
+      )}</details></div></section>`;
 
-      const metric = (title: string, value: string, note: string) =>
-        `<article class="metric-card"><span>${title}</span><strong>${value}</strong><small>${note}</small></article>`;
+      const metric = (title: string, value: string, note: string, tone = "") =>
+        `<article class="metric-card${tone ? ` metric-card--${tone}` : ""}"><span>${title}</span><strong>${value}</strong><small>${note}</small></article>`;
       const geo = new Map(r.countries.map((c) => [c.country, c]));
       const largest = Math.max(1, ...r.countries.map((c) => c.requests));
       const map = world
@@ -464,7 +468,7 @@ export function makeDashboardUI(d: Deps) {
           )
           .join(" ");
       const rateChart = `<svg class="traffic-chart" viewBox="0 0 700 145" preserveAspectRatio="none" role="img" aria-label="Completed requests and blocks per second over the selected time range"><path class="chart-baseline" d="M0 130H700 M0 70H700 M0 10H700"/><path class="chart-requests" d="${path("requests")}"/><path class="chart-blocks" d="${path("blocked")}"/></svg><div class="chart-labels"><span>${esc(new Date(start).toLocaleTimeString())}</span><span>Peak ${format(peak)} req/s · 10-second buckets</span><span>Now</span></div>`;
-      const topCountries = r.countries.slice(0, 8);
+      const topCountries = r.countries.slice(0, 6);
       const rowList = (rows: string[], empty: string) =>
         rows.length ? rows.join("") : `<p class="muted">${empty}</p>`;
       const scoped = scope
@@ -495,6 +499,18 @@ export function makeDashboardUI(d: Deps) {
         }))
         .sort((a, b) => protectionRank(a.status) - protectionRank(b.status))
         .slice(0, 8);
+      const scopedTotals = scope
+        ? countProtectionTotals(scoped.map((s) => statusBySite.get(s.id)))
+        : protectionTotals;
+      const verdict = healthVerdict({
+        reportingReplicas: r.reporting_replicas,
+        droppedLogs: r.dropped_logs,
+        totals: t,
+        minutes: r.minutes,
+        protectionTotals: scopedTotals,
+        sites: scoped as HealthSite[],
+        certs,
+      });
       const focused = document.activeElement as HTMLElement | null;
       const focusKeys = [
         "data-map-country",
@@ -511,65 +527,48 @@ export function makeDashboardUI(d: Deps) {
       const focusID = focused?.dataset.id;
       const statusScroll =
         target.querySelector(".response-status-table")?.scrollTop || 0;
-      target.innerHTML = `${r.dropped_logs ? `<div class="notice error">Reporting replicas have dropped ${format(r.dropped_logs)} access logs since starting. Request statistics may be incomplete.</div>` : ""}<div class="metric-grid">${metric("Requests / second", format(t.rps), "Completed requests · trailing 10s")}${metric("Open connections", format(r.connections), `${r.reporting_replicas} reporting replica${r.reporting_replicas === 1 ? "" : "s"} · includes keep-alive`)}${metric("In-flight requests", format(r.inflight), "Currently being processed")}${metric("Total requests", format(t.requests), `Last ${r.minutes} minutes · ${format(t.clients)} clients`)}${metric("Blocked requests", format(t.blocked), `${t.requests ? format((t.blocked / t.requests) * 100) : "0"}% of traffic`)}${metric("Flagged requests", format(t.flagged), `Bot or flood signals · ${format(t.exempt || 0)} requests exempt`)}</div>
-   <section class="dashboard-panel dashboard-protection"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">Computed by the gateway from what each application enforces.</p></div><button class="text-button" data-action="protection">Configure local settings</button></div>${protectionTotalsMarkup(protectionTotals)}${rowList(
-     protectionRows.map(
-       ({ site: app, status }) =>
-         `<div class="dashboard-row protection-row"><div class="protection-row-main"><strong>${esc(app.name)}</strong>${protectionStatusBadge(status)}<small>${esc(status?.reason || "Status unavailable")}</small></div><div class="protection-row-actions">${protectionFixButtons(app.id, status, canManageActions)}<a href="#applications/${app.id}">Open</a></div></div>`,
-     ),
-     "Add an application to see protection status.",
-   )}${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}<p class="muted">Rate limits, bot checks and other local settings stay local to each application and never change this status.</p></section>
-   ${resources}<section class="dashboard-panel"><div class="section-heading"><div class="chart-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a></div><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div>${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect an application to start seeing requests.</p>' : ""}</section>
-   <div class="dashboard-columns">${regionFailure ? sectionFailure(regionFailure, "Incoming traffic") : `<section class="dashboard-panel world-panel">${regions ? regions.mapPanel : `<div class="section-heading"><h2>Incoming traffic</h2><small>Select a country for regional detail</small></div><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg>`}<div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Country estimates, not precise visitor locations</small></div><div class="geo-status">${r.geo_updated_at ? `Country database updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}.` : "Enable the country database to locate public client IPs."} <button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button></div>${geoSyncStatus(r.geo_sources || [], esc)}<button class="text-button" data-action="geo-sync">Database sync & regions</button><small>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Map boundaries: Natural Earth</small></section>`}
-   <section class="dashboard-panel"><h2>${regions ? "Regional traffic" : "Traffic origins"}</h2>${
-     regions
-       ? regions.counts
-       : rowList(
-           topCountries.map(
-             (c) =>
-               `<div class="dashboard-row"><span>${esc(countryName(c.country))}</span><strong>${format(c.requests)}</strong><small>${format(c.blocked)} blocked</small></div>`,
-           ),
-           "No incoming requests yet.",
-         )
-   }<p class="muted">Private IPs and unresolved locations are counted as unknown.</p></section></div>${regions?.recent || ""}
-   ${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}
-   <section class="dashboard-panel"><h2>Bot & flood signals</h2>${rowList(
-     r.signals.map(
-       (s) =>
-         `<div class="dashboard-row"><span>${esc(signalNames[s.signal.replace(/:[0-9]+$/, "")] || s.signal)}</span><strong>${format(s.requests)}</strong></div>`,
-     ),
-     "No bot or flood signals in this time range.",
-   )}<p class="muted">Signals indicate suspicious requests. User-agent signals can be spoofed and do not prove a visitor is a bot.</p></section>
-   ${costsResult.ok ? drawSection("Cost of protection", costsResult.value, (costs) => costPanel(scope, costs, sites, table, esc, format)) : sectionFailure(costsResult.kind, "Cost of protection")}
-   <section class="dashboard-panel"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest 20 in this scope</span></div>${
-     r.recent.length
-       ? table(
-           ["Time", "Application", "Client", "Status", "Outcome", ""],
-           r.recent.map((event) => [
-             esc(new Date(event.at).toLocaleTimeString()),
-             esc(
-               sites.find((s) => s.id === event.site_id)?.name ||
-                 `Application ${event.site_id}`,
-             ),
-             clientAddress(event.peer, event.client_objects) +
-               (localLocationNote(event)
-                 ? `<small class="cell-detail">${esc(localLocationNote(event))}</small>`
-                 : "") +
-               (event.policy_name
-                 ? `<small class="cell-detail">${esc(event.policy_name)} · v${event.policy_revision}</small>`
-                 : "") +
-               managedSignatureSummary(event.managed_signatures, esc),
-             String(event.status),
-             outcomeBadge(event) +
-               (event.protection_exemptions?.length
-                 ? `<small>${event.protection_exemptions.map((v) => esc(v === "http_flood" ? "HTTP flood exempt" : v === "anti_bot" ? "Anti-bot exempt" : v)).join(" · ")}</small>`
-                 : ""),
-             `<button type="button" class="secondary compact" data-action="request-details" data-id="${event.id}">View details</button>`,
-           ]),
-           "Recent requests",
-         )
-       : '<p class="muted">Requests will appear here as traffic arrives.</p>'
-   }</section><p class="page-note">Open connections count gateway sockets. A socket serving several applications appears in each application view; application counts cannot be summed. Requests refresh every 4 seconds with a short logging delay.</p>`;
+      const metrics = `<div class="metric-grid">${metric("Requests / second", format(t.rps), "Completed · trailing 10s")}${metric("Open connections", format(r.connections), `${r.reporting_replicas} reporting replica${r.reporting_replicas === 1 ? "" : "s"}`)}${metric("In-flight requests", format(r.inflight), "Being processed")}${metric("Total requests", format(t.requests), `Last ${r.minutes} min · ${format(t.clients)} clients`)}${metric("Blocked requests", format(t.blocked), `${t.requests ? format((t.blocked / t.requests) * 100) : "0"}% of traffic`, "danger")}${metric("Flagged requests", format(t.flagged), `${format(t.exempt || 0)} exempt`, "warning")}</div>`;
+      const trafficPanel = `<section class="dashboard-panel traffic-panel"><div class="section-heading"><div class="chart-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a></div><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div><div class="traffic-body">${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect an application to start seeing requests.</p>' : ""}${scope ? "" : '<p class="dashboard-hint">Cost of protection: select an application to see per-endpoint timings.</p>'}</div></section>`;
+      const worldPanel = regionFailure
+        ? sectionFailure(regionFailure, "Incoming traffic")
+        : `<section class="dashboard-panel world-panel">${
+            regions
+              ? `<div class="map-body">${regions.mapPanel}</div>`
+              : `<div class="section-heading"><h2>Incoming traffic</h2>${r.geo_updated_at ? `<span class="muted">Updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}</span>` : ""}</div><div class="map-body"><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg><div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Approx. · <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Natural Earth</small></div><div class="map-foot"><button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button><button class="text-button" data-action="geo-sync">Database sync &amp; regions</button>${geoSyncStatus(r.geo_sources || [], esc)}</div></div>`
+          }</section>`;
+      const originsPanel = `<section class="dashboard-panel origins-panel"><h2>${regions ? "Regional traffic" : "Traffic origins"}</h2><div class="origin-list">${
+        regions
+          ? regions.counts
+          : rowList(
+              topCountries.map(
+                (c) =>
+                  `<div class="dashboard-row"><span>${esc(countryName(c.country))}</span><strong>${format(c.requests)}</strong><small>${format(c.blocked)} blocked</small></div>`,
+              ),
+              "No incoming requests yet.",
+            )
+      }</div><p class="muted">Private IPs and unresolved locations are counted as unknown.</p></section>`;
+      const protectionPanel = `<section class="dashboard-panel dashboard-protection"><div class="section-heading"><h2>Protection status</h2><button class="text-button" data-action="protection">Configure local settings</button></div><div class="protection-body">${protectionTotalsMarkup(protectionTotals)}<div class="protection-rows">${rowList(
+        protectionRows.map(
+          ({ site: app, status }) =>
+            `<div class="dashboard-row protection-row"><div class="protection-row-main"><strong>${esc(app.name)}</strong>${protectionStatusBadge(status)}<small>${esc(status?.reason || "Status unavailable")}</small></div><div class="protection-row-actions">${protectionFixButtons(app.id, status, canManageActions)}<a href="#applications/${app.id}">Open</a></div></div>`,
+        ),
+        "Add an application to see protection status.",
+      )}</div>${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}</div></section>`;
+      const signalsPanel = `<section class="dashboard-panel signals-panel"><h2>Bot &amp; flood signals</h2><div class="signals-body">${rowList(
+        r.signals.map(
+          (s) =>
+            `<div class="dashboard-row"><span>${esc(signalNames[s.signal.replace(/:[0-9]+$/, "")] || s.signal)}</span><strong>${format(s.requests)}</strong></div>`,
+        ),
+        "No bot or flood signals in this time range.",
+      )}</div></section>`;
+      const costSection = scope
+        ? costsResult.ok
+          ? drawSection("Cost of protection", costsResult.value, (costs) =>
+              costPanel(scope, costs, sites, table, esc, format),
+            )
+          : sectionFailure(costsResult.kind, "Cost of protection")
+        : "";
+      target.innerHTML = `${healthVerdictMarkup(verdict, esc)}${metrics}<div class="dashboard-columns dashboard-row-traffic">${trafficPanel}${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}</div><div class="dashboard-columns dashboard-row-map">${worldPanel}${originsPanel}</div>${regions?.recent || ""}<div class="dashboard-columns dashboard-row-shared">${protectionPanel}<div class="dashboard-stack">${resources}${signalsPanel}</div></div>${costSection}${recentRequestsMarkup(r.recent, sites, scope, { esc, table })}`;
       const mapAction = (event: Event) => {
         if (
           event.type === "keydown" &&
