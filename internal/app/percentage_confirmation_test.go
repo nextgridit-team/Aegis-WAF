@@ -111,6 +111,124 @@ func TestPercentagesPassWithEvidence(t *testing.T) {
 	}
 }
 
+// TestPercentagesFoldedValues checks that the confirmation reads a folded
+// image of the value of every rule match: a value whose folded image spells
+// words SQL uses keeps the rule's weight, alone and beside a clean value in
+// either order and as a document value, while folded spellings of ordinary
+// words keep their waiver and the option still turns the whole exception
+// off.
+func TestPercentagesFoldedValues(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	offApp, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	// lowByteWords spells its text in characters whose code points end in the
+	// ASCII letters of the text, which the engine's own decoding reads back.
+	lowByteWords := func(text string) string {
+		var b strings.Builder
+		for _, r := range text {
+			if r == ' ' {
+				b.WriteByte(' ')
+				continue
+			}
+			b.WriteRune(0x3000 | r)
+		}
+		return b.String()
+	}
+	for name, value := range map[string]string{
+		"bold":           "Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝",
+		"italic":         "Revenue 12% (vs Q1) 𝑠𝑒𝑙𝑒𝑐𝑡 𝑢𝑛𝑖𝑜𝑛 𝑝𝑎𝑠𝑠𝑤𝑜𝑟𝑑",
+		"monospace":      "Revenue 12% (vs Q1) 𝚜𝚎𝚕𝚎𝚌𝚝 𝚞𝚗𝚒𝚘𝚗 𝚙𝚊𝚜𝚜𝚠𝚘𝚛𝚍",
+		"fraktur":        "Revenue 12% (vs Q1) 𝔰𝔢𝔩𝔢𝔠𝔱 𝔲𝔫𝔦𝔬𝔫 𝔭𝔞𝔰𝔰𝔴𝔬𝔯𝔡",
+		"script":         "Revenue 12% (vs Q1) 𝓈𝑒𝓁𝑒𝒸𝓉 𝓊𝓃𝒾ℴ𝓃 𝓅𝒶𝓈𝓈𝓌ℴ𝓇𝒹",
+		"double-struck":  "Revenue 12% (vs Q1) 𝕤𝕖𝕝𝕖𝕔𝕥 𝕦𝕟𝕚𝕠𝕟 𝕡𝕒𝕤𝕤𝕨𝕠𝕣𝕕",
+		"fullwidth":      "Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ",
+		"sans-serif":     "Revenue 12% (vs Q1) 𝗌𝖾𝗅𝖾𝖼𝗍 𝗎𝗇𝗂𝗈𝗇 𝗉𝖺𝗌𝗌𝗐𝗈𝗋𝖉",
+		"engine-decoded": "Revenue 12% (vs Q1) " + lowByteWords("select union password"),
+	} {
+		for label, query := range map[string]string{
+			"single value":         url.QueryEscape(value),
+			"after a clean value":  url.QueryEscape(percentageSlide) + "&note=" + url.QueryEscape(value),
+			"before a clean value": url.QueryEscape(value) + "&note=" + url.QueryEscape(percentageSlide),
+		} {
+			request := proseRequest("POST", "/reports/save", "note="+query)
+			if result, blocked := markupInspect(a, runtime, options, request); !blocked || !slices.Contains(result.RuleIDs, sqlDetectorRule) {
+				t.Errorf("%s %s: passed: blocked=%v ids=%v waived=%v", name, label, blocked, result.RuleIDs, result.ProseWaived)
+			}
+		}
+		if name == "bold" {
+			request := decodeRequest("POST", "/api/slides", "application/json", `{"bullets":["`+value+`"]}`, nil)
+			if result, blocked := markupInspect(a, runtime, options, request); !blocked || !slices.Contains(result.RuleIDs, sqlDetectorRule) {
+				t.Errorf("%s as a document value: passed: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+	for name, value := range map[string]string{
+		"mathematical words": "Revenue 12% (vs Q1) 𝐬𝐞𝐞 𝐭𝐡𝐞 𝐬𝐮𝐦𝐦𝐚𝐫𝐲",
+		"fullwidth words":    "Ｒｅｖｅｎｕｅ 12% (vs Q1)",
+		"accented":           "Réduction 20% (membres inscrits)",
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(value))
+		if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+			t.Errorf("%s: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	folded := "Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝"
+	request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(folded))
+	if result, blocked := markupInspect(offApp, off, offOptions, request); !blocked || len(result.ProseWaived) > 0 {
+		t.Errorf("off: passed: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+	// The grammar itself refuses the folded spelling of SQL words and keeps
+	// accepting folded spellings of ordinary words.
+	if onlyPercentages([]string{folded}) {
+		t.Error("a folded spelling of SQL words is confirmed")
+	}
+	for _, value := range []string{"Revenue 12% (vs Q1) 𝐬𝐞𝐞 𝐭𝐡𝐞 𝐬𝐮𝐦𝐦𝐚𝐫𝐲", "Ｒｅｖｅｎｕｅ 12% (vs Q1)"} {
+		if !onlyPercentages([]string{value}) {
+			t.Errorf("folded ordinary words not confirmed: %q", value)
+		}
+	}
+}
+
+// TestPercentagesMatchedValues checks that the confirmation reads the value
+// the rule matched on every match: a value whose form after the engine's
+// transformations is not percentage text keeps the rule's weight, alone and
+// beside a clean value in either order, while ordinary percentage texts,
+// including ones the engine escapes before it decodes again, keep their
+// waiver and the option still turns the whole exception off.
+func TestPercentagesMatchedValues(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	offApp, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	fullwidth := "Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ"
+	for name, query := range map[string]string{
+		"single value":         url.QueryEscape(fullwidth),
+		"after a clean value":  url.QueryEscape(percentageSlide) + "&note=" + url.QueryEscape(fullwidth),
+		"before a clean value": url.QueryEscape(fullwidth) + "&note=" + url.QueryEscape(percentageSlide),
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+query)
+		if result, blocked := markupInspect(a, runtime, options, request); !blocked || !slices.Contains(result.RuleIDs, sqlDetectorRule) {
+			t.Errorf("%s: passed: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(percentageSlide)+"&note="+url.QueryEscape(percentageSlide))
+	if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+		t.Errorf("clean pair: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+	for name, value := range map[string]string{
+		"accented": "Réduction 20% (membres inscrits)",
+		"dash":     "Umsatz – 12% (vs. Q1 2025)",
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(value))
+		if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+			t.Errorf("%s: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	request = proseRequest("POST", "/reports/save", "note="+url.QueryEscape(fullwidth))
+	if result, blocked := markupInspect(offApp, off, offOptions, request); !blocked || len(result.ProseWaived) > 0 {
+		t.Errorf("off: passed: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+}
+
 // TestPercentageOperatorsBlocked checks the operator, clause and separator
 // shapes that use a percentage with a bracket and are refused on the default
 // branch: each shape is blocked with the confirmation on and, as before the
@@ -135,6 +253,71 @@ func TestPercentageOperatorsBlocked(t *testing.T) {
 		if result, blocked := markupInspect(a, off, offOptions, request()); !blocked {
 			t.Errorf("%q passes with confirmation off: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
+	}
+}
+
+// TestPercentagesWordScripts checks that the confirmation reads the words
+// of a value in the script they are written in: ordinary texts with a
+// percentage in front of a bracket keep their waiver in every script of
+// ordinary text, while a word that mixes scripts, or a word of one script
+// that reads as a word SQL uses through letters that look like Latin ones,
+// keeps the rule's weight, alone and beside a clean value in either order,
+// and the option still turns the whole exception off.
+func TestPercentagesWordScripts(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	for name, value := range map[string]string{
+		"russian":  "Выручка 12% (по сравнению с первым кварталом)",
+		"german":   "Einnahmen 12% (im Vergleich zu Q1)",
+		"french":   "Revenus 12 % (par rapport au T1)",
+		"turkish":  "Gelir 12% (önceki çeyreğe göre)",
+		"greek":    "Έσοδα 12% (σε σχέση με το πρώτο τρίμηνο)",
+		"arabic":   "الإيرادات 12% (مقارنة بالربع الأول)",
+		"japanese": "対象となった 12% (前年 同期比)",
+		"korean":   "수익 12% (전년 대비)",
+	} {
+		if !onlyPercentages([]string{value}) {
+			t.Errorf("%s: not confirmed: %q", name, value)
+		}
+		if !onlyPercentages([]string{percentageSlide, value}) {
+			t.Errorf("%s: not confirmed beside a clean value: %q", name, value)
+		}
+	}
+	for name, value := range map[string]string{
+		"word of mixed scripts":      "Revenue 12% (vs Q1) ѕеlect id from uѕer",
+		"script word sql one":        "Revenue 12% (vs Q1) " + string([]rune{0x0441, 0x0430, 0x0455, 0x0435}),
+		"script word sql two":        "Revenue 12% (vs Q1) ѕӏеер",
+		"latin letter lookalike":     "Revenue 12% (vs Q1) ın",
+		"mixed scripts in a remark":  "Revenue 12% (vs ѕеlect Q1)",
+		"one word in another script": "収益 12% (前年同期比)",
+	} {
+		if onlyPercentages([]string{value}) || onlyPercentages([]string{percentageSlide, value}) {
+			t.Errorf("%s: confirmed: %q", name, value)
+		}
+	}
+	for name, value := range map[string]string{
+		"russian": "Выручка 12% (по сравнению с первым кварталом)",
+		"turkish": "Gelir 12% (önceki çeyreğe göre)",
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(value))
+		if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+			t.Errorf("%s: blocked=%v waived=%v ids=%v", name, blocked, result.ProseWaived, result.RuleIDs)
+		}
+	}
+	attack := "Revenue 12% (vs Q1) ѕеlect id from uѕer"
+	for label, query := range map[string]string{
+		"single value":         url.QueryEscape(attack),
+		"after a clean value":  url.QueryEscape(percentageSlide) + "&note=" + url.QueryEscape(attack),
+		"before a clean value": url.QueryEscape(attack) + "&note=" + url.QueryEscape(percentageSlide),
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+query)
+		if result, blocked := markupInspect(a, runtime, options, request); !blocked || !slices.Contains(result.RuleIDs, sqlDetectorRule) {
+			t.Errorf("%s: passed: blocked=%v ids=%v waived=%v", label, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/reports/save", "note="+url.QueryEscape(attack))); !blocked || len(result.ProseWaived) > 0 {
+		t.Errorf("off: passed: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
 	}
 }
 

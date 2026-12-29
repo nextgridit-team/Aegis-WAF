@@ -52,14 +52,6 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if e != nil {
 		return nil, options, invalid("managed signature configuration could not compile")
 	}
-	decodeWAF, literalWAF, e := compileLiteralEngines(base, options, known)
-	if e != nil {
-		return nil, options, e
-	}
-	streamWAF, e := compileStreamEngine(base, options)
-	if e != nil {
-		return nil, options, e
-	}
 	// Set-derived confirmation patterns ride the shared runtime: their
 	// extraction depends on the set (and its mounted detection pack) alone,
 	// while the per-transaction waiver modes decide whether they are used.
@@ -67,7 +59,42 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if setHasDetectionPack(set) {
 		mailHeaders = mailHeaderPattern(mountedDetectionPack(set))
 	}
-	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPatterns(set), MailHeaders: mailHeaders, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set), WrappedMethodList: methodListWrapped(set), ParameterRuleHelpers: parameterRuleHelpers(set), JSONSQL: jsonSQLPatternForSet(set.Files)}, options, nil
+	runtime := &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPatterns(set), MailHeaders: mailHeaders, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set), WrappedMethodList: methodListWrapped(set), ParameterRuleHelpers: parameterRuleHelpers(set), JSONSQL: jsonSQLPatternForSet(set.Files)}
+	if e = attachFamilyEngines(runtime, managedCompileStages{
+		literal: func() (coraza.WAF, coraza.WAF, error) { return compileLiteralEngines(base, options, known) },
+		stream:  func() (coraza.WAF, error) { return compileStreamEngine(base, options) },
+	}); e != nil {
+		return nil, options, e
+	}
+	return runtime, options, nil
+}
+
+// managedCompileStages compiles the family members beside the main WAF. It
+// is a pair of closures so the partial-family cleanup can be exercised
+// without a signature set whose main engine succeeds and a sibling fails.
+type managedCompileStages struct {
+	literal func() (coraza.WAF, coraza.WAF, error)
+	stream  func() (coraza.WAF, error)
+}
+
+// attachFamilyEngines compiles the decode/literal and streaming engines onto
+// the runtime that already owns the main WAF. When either stage fails, the
+// runtime is closed before returning so the engines compiled so far release
+// their memoized-pattern ownership instead of retaining it forever.
+func attachFamilyEngines(runtime *managedSignatureRuntime, stages managedCompileStages) error {
+	decodeWAF, literalWAF, e := stages.literal()
+	if e != nil {
+		closeManagedRuntime(runtime)
+		return e
+	}
+	runtime.DecodeWAF, runtime.LiteralWAF = decodeWAF, literalWAF
+	streamWAF, e := stages.stream()
+	if e != nil {
+		closeManagedRuntime(runtime)
+		return e
+	}
+	runtime.StreamWAF = streamWAF
+	return nil
 }
 
 // managedExclusionKnowledge validates that every excluded rule exists in
@@ -166,13 +193,15 @@ func markManagedReportable(reportable map[int]bool, rule types.RuleMetadata) {
 // compileLiteralEngines compiles the decode engine that inspects decoded
 // values and the literal engine behind the confirmations: GraphQL string
 // literals, confirmed upload names (issue #252) and OData query literals
-// (issue #297). Rule exclusions are per-transaction removals now, so
-// neither engine compiles an exclusion slice.
+// (issue #297). The GraphQL literals are inspected whatever the
+// graphql_confirmation setting decided about the waiver, so the engine
+// compiles whenever the set carries the inbound blocking evaluation the
+// literal pass hangs from; the upload-name and OData channels run
+// under that same evaluation, so their switches are subsumed by it.
+// Rule exclusions are per-transaction removals now, so neither
+// engine compiles an exclusion slice.
 func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, e error) {
-	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
-	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
+	if options.DecodeInspection != "on" && !known[proseBlockingRule] {
 		return nil, nil, nil
 	}
 	literalWAF, e = compileDecodeWAF(base, "")

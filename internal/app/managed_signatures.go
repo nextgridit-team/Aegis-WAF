@@ -102,9 +102,11 @@ type managedSignatureRuntime struct {
 	// detection pack mounted in the set; nil without the pack. The
 	// per-transaction modes gate its use on mail confirmation.
 	MailHeaders *regexp.Regexp
-	// LiteralWAF inspects GraphQL string literals and confirmed upload
-	// names: the decode engine's detectors, compiled even when decode
-	// inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals, confirmed upload names,
+	// OData query literals and XML document values: the decode engine's
+	// detectors, compiled even when decode inspection itself is off,
+	// whenever the set carries the inbound blocking evaluation the literal
+	// pass hangs from.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
 	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue

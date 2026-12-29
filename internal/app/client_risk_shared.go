@@ -122,9 +122,10 @@ return {overflow,unpack(scores)}
 `)
 
 // riskUpdate applies one operation as a single EVALSHA, sharing the work
-// channel, timeout and failure cooldown discipline with Take. The risk
-// update runs after the response completes, so this round trip is off the
-// response path; under pressure it fails fast and the request is signalled.
+// channel, its per-client bound, timeout and failure cooldown discipline
+// with Take. The risk update runs after the response completes, so this
+// round trip is off the response path; under pressure it fails fast and
+// the request is signalled.
 func (s *sharedRateState) riskUpdate(ctx context.Context, op riskOperation) (riskUpdateResult, error) {
 	if len(op.writes) < 1 || len(op.writes) > 2 {
 		return riskUpdateResult{}, errors.New("invalid risk operation")
@@ -132,16 +133,15 @@ func (s *sharedRateState) riskUpdate(ctx context.Context, op riskOperation) (ris
 	if time.Now().UnixMilli() < s.retryAfter.Load() {
 		return riskUpdateResult{}, errors.New("shared risk state unavailable")
 	}
-	select {
-	case s.work <- struct{}{}:
-		defer func() { <-s.work }()
-	default:
+	release, granted := s.acquireWork(clientWorkKey(op.site, op.ip))
+	if !granted {
 		return riskUpdateResult{}, errors.New("shared risk state busy")
 	}
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.stored.Settings.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	client, release := s.acquire()
-	defer release()
+	client, releaseClient := s.acquire()
+	defer releaseClient()
 	prefix := "aegis:{" + s.stored.Namespace + "}:risk:"
 	keys := []string{prefix + op.writes[0].key, prefix + op.writes[len(op.writes)-1].key, prefix + "registry"}
 	values, e := riskUpdateScript.Run(ctx, client, keys, riskScriptArgs(op)...).Slice()

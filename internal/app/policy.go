@@ -290,6 +290,18 @@ func viewRuleIDs(rules []policyRule) []int64 {
 	return ids
 }
 
+// validateManagedPolicySignatures compiles one engine family to validate a
+// policy's managed-signature options and closes it again, so the short-lived
+// compile releases its memoized-pattern ownership instead of retaining it.
+func validateManagedPolicySignatures(set signatureSet, options managedSignatureOptions) error {
+	runtime, _, e := compileManagedSignatures(set, options)
+	if e != nil {
+		return e
+	}
+	closeManagedRuntime(runtime)
+	return nil
+}
+
 func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput, frozen map[int64]policyRule) (policySpec, error) {
 	managed, e := normalizeManagedSignatures(in.ManagedSignatures)
 	if e != nil {
@@ -300,7 +312,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		if e != nil {
 			return policySpec{}, e
 		}
-		if _, _, e = compileManagedSignatures(set, managed); e != nil {
+		if e = validateManagedPolicySignatures(set, managed); e != nil {
 			return policySpec{}, e
 		}
 	}

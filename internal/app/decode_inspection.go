@@ -372,11 +372,9 @@ func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates [
 // collectDecodeMatches records the field, chain and rule ids of every
 // reportable decode match into result.Decoded and result.RuleIDs.
 func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidates []decodeCandidate) {
-	byName := map[string]decodeCandidate{}
+	byName := map[string][]decodeCandidate{}
 	for _, candidate := range candidates {
-		if _, ok := byName[candidate.name]; !ok {
-			byName[candidate.name] = candidate
-		}
+		byName[candidate.name] = append(byName[candidate.name], candidate)
 	}
 	fields := map[string]*decodedField{}
 	ids := map[int]bool{}
@@ -392,12 +390,21 @@ func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidate
 }
 
 // recordDecodeEvidence attributes one match's data to the decoded fields it
-// came from, up to the evidence bound.
-func (d *managedInspection) recordDecodeEvidence(id int, match types.MatchedRule, byName map[string]decodeCandidate, fields map[string]*decodedField) {
+// came from, up to the evidence bound. Several candidates can share one
+// name (a value and its joined element text, or a repeated parameter), so
+// the candidate whose value the rule saw is preferred.
+func (d *managedInspection) recordDecodeEvidence(id int, match types.MatchedRule, byName map[string][]decodeCandidate, fields map[string]*decodedField) {
 	for _, data := range match.MatchedDatas() {
-		candidate, ok := byName[data.Key()]
-		if !ok {
+		named := byName[data.Key()]
+		if len(named) == 0 {
 			continue
+		}
+		candidate := named[0]
+		for _, option := range named {
+			if option.value == data.Value() {
+				candidate = option
+				break
+			}
 		}
 		field := fields[candidate.field]
 		if field == nil {

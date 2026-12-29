@@ -41,7 +41,6 @@ type managedEngineKeyStruct struct {
 	TextMediaTypes     string `json:"text_media_types,omitempty"`
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
-	LiteralsInspection bool   `json:"literals_inspection"`
 	// BrowserMediaTypes: the plain-text body-selection rules (issue #296)
 	// compile into the request engine only when text media types are
 	// accepted and no per-transaction allowed-content-types override
@@ -73,16 +72,16 @@ func managedEngineKey(options managedSignatureOptions) string {
 		TextMediaTypes:     options.TextMediaTypes,
 		ResponseInspection: options.ResponseMode != "off",
 		DecodeInspection:   options.DecodeInspection == "on",
-		// The literal engine exists to waive GraphQL grammar weight and
-		// inspect the string literals those documents carry, the names of
-		// confirmed uploads (issue #252) and OData query literals (issue
-		// #297), so it follows those confirmation switches. Curated sets
-		// without CRS's inbound evaluation rule compile no literal engine
-		// either way; keying on the switches is conservative and never
-		// shares across them.
-		LiteralsInspection: options.GraphQLConfirmation == "on" || options.UploadNames == "on" || options.ODataConfirmation == "on",
-		BrowserMediaTypes:  options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
-		DetectionPack:      options.DetectionPack,
+		// The literal engine exists to inspect the GraphQL string
+		// literals of the documents the reader reads (issue #863),
+		// whatever the graphql_confirmation setting decided about the
+		// waiver, beside the names of confirmed uploads (issue #252)
+		// and OData query literals (issue #297); it compiles whenever
+		// the set carries the inbound blocking evaluation the literal
+		// pass hangs from, so the confirmation switches are
+		// per-transaction tuning and do not fork the key.
+		BrowserMediaTypes: options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
+		DetectionPack:     options.DetectionPack,
 	}
 	raw, e := json.Marshal(key)
 	if e != nil {
@@ -112,15 +111,6 @@ func normalizeEngineKeyOptions(o managedSignatureOptions) managedSignatureOption
 	}
 	if o.TextMediaTypes == "" {
 		o.TextMediaTypes = "on"
-	}
-	if o.GraphQLConfirmation == "" {
-		o.GraphQLConfirmation = "on"
-	}
-	if o.UploadNames == "" {
-		o.UploadNames = "on"
-	}
-	if o.ODataConfirmation == "" {
-		o.ODataConfirmation = "on"
 	}
 	return o
 }
@@ -165,11 +155,10 @@ type engineEntry struct {
 // engineCache is the per-replica pool of compiled managed engines. Snapshots
 // reference engines by key and compile on first use; the cache bounds the
 // total estimated resident cost and evicts least-recently-used engines when
-// a new compile exceeds the budget. Evicted engines are dropped from the map
-// and left to the garbage collector — the same lifecycle a retired snapshot's
-// engines already have. Close is deliberately not called: an in-flight
-// transaction may still hold the engine, and coraza's WAFCloser is only
-// exercised for the short-lived validation compiles that never see traffic.
+// a new compile exceeds the budget. Evicted engines are closed so Coraza
+// releases their memoized-pattern ownership (in-flight transactions keep the
+// rule pointers they already hold), then dropped from the map and left to
+// the garbage collector.
 type engineCache struct {
 	mu         sync.Mutex
 	entries    map[string]*engineEntry
@@ -211,12 +200,13 @@ func (c *engineCache) lookup(key string) *managedSignatureRuntime {
 // is never evicted here; a single engine larger than the whole budget stays
 // resident and over-budget, which the capacity endpoint reports.
 func (c *engineCache) install(key string, runtime *managedSignatureRuntime, estimate int64) {
+	var released []*managedSignatureRuntime
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if old := c.entries[key]; old != nil {
 		c.order.Remove(old.touch)
 		c.bytes -= old.estimate
 		delete(c.entries, key)
+		released = append(released, old.runtime)
 	}
 	entry := &engineEntry{key: key, runtime: runtime, estimate: estimate}
 	entry.touch = c.order.PushFront(entry)
@@ -235,6 +225,13 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 		delete(c.entries, victim.key)
 		c.bytes -= victim.estimate
 		c.evictions.Add(1)
+		released = append(released, victim.runtime)
+	}
+	c.mu.Unlock()
+	for _, old := range released {
+		if old != runtime {
+			closeManagedRuntime(old)
+		}
 	}
 }
 
@@ -363,6 +360,22 @@ func matchedEngineDeny(tx types.Transaction) int {
 func matchedOutboundThreshold(tx types.Transaction) bool {
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == outboundBlockingRule {
+			return true
+		}
+	}
+	return false
+}
+
+// responseArgumentLimitRule is the bundled engine configuration's
+// response-side argument-limit deny rule (200012, phase 4): parsed response
+// values past the argument limit were dropped from RESPONSE_ARGS.
+const responseArgumentLimitRule = 200012
+
+// matchedResponseArgumentLimit reports whether the response-side
+// argument-limit deny rule matched this transaction.
+func matchedResponseArgumentLimit(tx types.Transaction) bool {
+	for _, match := range tx.MatchedRules() {
+		if match.Rule().ID() == responseArgumentLimitRule {
 			return true
 		}
 	}

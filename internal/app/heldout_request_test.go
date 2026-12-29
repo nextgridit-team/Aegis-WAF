@@ -74,8 +74,20 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	headers, hasHeaders := testCase["headers"].(map[string]any)
-	contentType, hasContentType := headers["Content-Type"].(string)
+	recorded, hasHeaders := testCase["headers"].(map[string]any)
+	headers := map[string]string{}
+	for name, raw := range recorded {
+		value, isText := raw.(string)
+		if !isText {
+			t.Fatalf("%s: header %q is not a string", id, name)
+		}
+		expanded, e := expandHeldOutTemplates(value)
+		if e != nil {
+			t.Fatalf("%s: header %q: %v", id, name, e)
+		}
+		headers[name] = expanded
+	}
+	contentType, hasContentType := headers["Content-Type"]
 	switch {
 	case hasContentType:
 		r.Header.Set("Content-Type", contentType)
@@ -85,6 +97,13 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 		r.Header.Set("Content-Type", heldOutMultipartContentType)
 	case !hasHeaders && body != "":
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	// Every header the case records is sent, as tests/efficacy.py sends it:
+	// a case header wins over the defaults above (a recorded Accept or
+	// Cookie belongs to the request the case describes), with {{...}}
+	// templates expanded as the harness expands them.
+	for name, value := range headers {
+		r.Header.Set(name, value)
 	}
 	return r
 }
@@ -158,6 +177,35 @@ func TestHeldOutRequestContentType(t *testing.T) {
 		if e := r.Body.Close(); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+// TestHeldOutRequestAppliesHeaders pins that a recorded case's request headers
+// reach the request the pack walker inspects, and that the defaults stand when
+// the case names none of them.
+func TestHeldOutRequestAppliesHeaders(t *testing.T) {
+	r := heldOutRequest(t, map[string]any{
+		"method": "GET", "path": "/",
+		"headers": map[string]any{"User-Agent": "ExampleScanner/1.0", "X-Callback-Ref": "https://callback.example.com/x"},
+	})
+	if got := r.Header.Get("User-Agent"); got != "ExampleScanner/1.0" {
+		t.Errorf("User-Agent %q, want the case's value", got)
+	}
+	if got := r.Header.Get("X-Callback-Ref"); got != "https://callback.example.com/x" {
+		t.Errorf("X-Callback-Ref %q, want the case's value", got)
+	}
+	if got := r.Header.Get("Accept"); got != "text/html" {
+		t.Errorf("Accept %q, want the default text/html", got)
+	}
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
+	defaulted := heldOutRequest(t, map[string]any{"method": "GET", "path": "/"})
+	if got := defaulted.Header.Get("User-Agent"); got != "Aegis-efficacy-heldout/1.0" {
+		t.Errorf("default User-Agent %q, want the walker's own value", got)
+	}
+	if e := defaulted.Body.Close(); e != nil {
+		t.Fatal(e)
 	}
 }
 

@@ -11,6 +11,19 @@ import (
 
 const beaconType = "text/plain;charset=UTF-8"
 
+// beaconRequest builds one POST to the collect endpoint for the default site.
+func beaconRequest(contentType, body string, headers map[string]string) *http.Request {
+	r := decodeRequest("POST", "/collect", contentType, body, headers)
+	r.Host = "example.com"
+	return r
+}
+
+// inspectBeaconWith runs one POST through a runtime the caller compiled.
+func inspectBeaconWith(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) (managedSignatureResult, bool) {
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+	return result, blocked
+}
+
 // inspectBeacon runs one POST through the pipeline with the default policy.
 func inspectBeacon(t testing.TB, change func(*managedSignatureOptions), contentType, body string, headers map[string]string) (managedSignatureResult, bool) {
 	t.Helper()
