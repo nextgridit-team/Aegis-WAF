@@ -1,5 +1,5 @@
 import type { ReadOptions } from "./data-store";
-import { esc } from "./ui";
+import { esc, helper } from "./ui";
 import { pageHeader } from "./page-header";
 import {
   drawSection,
@@ -38,7 +38,7 @@ export function addressPicker(
     ...(selection?.object_ids || []).map((id) => "o:" + id),
     ...(selection?.group_ids || []).map((id) => "g:" + id),
   ]);
-  return `<label class="field">${esc(label)}<select multiple name="${esc(name)}" aria-label="${esc(label)}" size="4"><optgroup label="Address groups">${inventory.groups.map((g) => `<option value="g:${g.id}" ${selected.has("g:" + g.id) ? "selected" : ""}>${esc(g.name)} · ${g.object_ids.length} objects</option>`).join("")}</optgroup><optgroup label="Address objects">${inventory.objects.map((o) => `<option value="o:${o.id}" ${selected.has("o:" + o.id) ? "selected" : ""}>${esc(o.name)} · ${esc(o.value)}</option>`).join("")}</optgroup></select></label><small>Select objects or groups; Ctrl/Command-click to select several. Manage entries in Address objects. ${inventory.objects.length ? "" : "Create an object first."}</small>`;
+  return `<label class="field">${esc(label)}<select multiple name="${esc(name)}" aria-label="${esc(label)}" size="4"><optgroup label="Address groups">${inventory.groups.map((g) => `<option value="g:${g.id}" ${selected.has("g:" + g.id) ? "selected" : ""}>${esc(g.name)} · ${g.object_ids.length} objects</option>`).join("")}</optgroup><optgroup label="Address objects">${inventory.objects.map((o) => `<option value="o:${o.id}" ${selected.has("o:" + o.id) ? "selected" : ""}>${esc(o.name)} · ${esc(o.value)}</option>`).join("")}</optgroup></select></label>${helper("Select objects or groups; Ctrl-click selects several.", "address-object")}`;
 }
 export function readAddressPicker(f: FormData, name: string): AddressSelection {
   const values = f.getAll(name).map(String);

@@ -61,6 +61,10 @@ export const button = (
   `<button type="button" class="${style}" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
 export const badge = (label: string, tone = "neutral") =>
   `<span class="badge ${tone}"><span class="badge-dot"></span>${esc(label)}</span>`;
+export const helpLink = (topic: string) =>
+  `<a href="/help.html#${esc(topic)}" target="_blank" rel="noopener noreferrer">Details</a>`;
+export const helper = (text: string, topic?: string) =>
+  `<small class="field-help">${esc(text)}${topic ? ` ${helpLink(topic)}` : ""}</small>`;
 export const field = (
   name: string,
   label: string,

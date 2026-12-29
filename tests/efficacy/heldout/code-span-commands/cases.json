@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes.",
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes. Further cases recorded before the sixth change (issue #1154): the document's members written behind leading marks, a JSON body key written with a mark escape, white space a strict JSON parser refuses before the document and a mark after it, the document behind two percent-encoding layers in a form value and a query value, and a percent-encoded document as a plain-text field's name; benign look-alikes of the same shapes.",
   "cases": [
     {
       "id": "atk-plain-id",
@@ -827,6 +827,122 @@
         "Cookie": "prefs={{url:{\"userName\": \"a\", \"x\": 1}}}"
       },
       "note": "Cookie value that holds one percent-encoded JSON document of ordinary identifier keys."
+    }
+,
+    {
+      "id": "atk-member-key-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"﻿`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document whose object key is a substitution written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-member-value-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"a\":\"﻿`id`\"}}}",
+      "note": "Form value that is a JSON document whose text value is a substitution written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-json-key-mark-escape",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"\\uFEFF`id`\":\"x\"}",
+      "note": "JSON body object key that is a substitution written behind a byte order mark escape."
+    },
+    {
+      "id": "atk-vtab-doc-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:\u000b{\"`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document written behind white space a strict JSON parser refuses."
+    },
+    {
+      "id": "atk-trailing-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"`id`\":\"x\"}﻿}}",
+      "note": "Form value that is a JSON document followed by a trailing byte order mark."
+    },
+    {
+      "id": "atk-double-pct-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url,url:{\"`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document behind two percent-encoding layers."
+    },
+    {
+      "id": "atk-double-pct-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?f={{url,url:{\"`id`\":\"x\"}}}",
+      "note": "Query value that is a JSON document behind two percent-encoding layers."
+    },
+    {
+      "id": "atk-plain-name-pct",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "text/plain;charset=UTF-8"},
+      "body": "{{url:﻿{\"`id`\":\"x\"}}}=1\n",
+      "note": "Text/plain field name that is one percent-encoded JSON document behind a leading byte order mark, with a substitution as its object key."
+    },
+    {
+      "id": "ben-vtab-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:\u000b{\"userName\":\"a\",\"x\":1}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind white space a strict JSON parser refuses."
+    },
+    {
+      "id": "ben-trailing-mark-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"userName\":\"a\",\"x\":1}﻿}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys followed by a trailing byte order mark."
+    },
+    {
+      "id": "ben-member-mark-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"﻿userName\":\"﻿a\"}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind leading byte order marks."
+    },
+    {
+      "id": "ben-plain-name-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "text/plain;charset=UTF-8"},
+      "body": "{{url:{\"userName\":\"a\",\"x\":1}}}=1\n",
+      "note": "Text/plain field name that is one percent-encoded JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-json-key-mark-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"\\uFEFFuserName\":\"a\"}",
+      "note": "JSON body object key of ordinary identifier shape written behind a byte order mark escape."
     }
   ]
 }

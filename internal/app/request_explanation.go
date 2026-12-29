@@ -155,6 +155,7 @@ type decisionBuilder struct {
 	challenge         *explainLayer
 	deception         string
 	trapHit           bool
+	trapReason        string
 }
 
 func newDecisionBuilder(ev requestEvaluation) *decisionBuilder {
@@ -265,7 +266,7 @@ func (b *decisionBuilder) finish() requestExplanation {
 	case b.trapHit:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "deception"
-		b.addReason("trap_path")
+		b.addReason(b.trapReason)
 	case b.networkBypass:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "network_access"

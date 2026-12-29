@@ -79,16 +79,16 @@ function certificateStatus(site: Site, cert?: Certificate): Status {
       tone: "warning",
       note: "Certificate private key not restored",
     };
-  if (site.certificate_id === null)
+  if (site.certificate_id == null)
     return {
       label: "HTTP only",
-      tone: "warning",
+      tone: "neutral",
       note: "No TLS certificate assigned",
     };
   if (!cert)
     return {
       label: "Certificate unavailable",
-      tone: "danger",
+      tone: "neutral",
       note: "Review the certificate assignment",
     };
   const until = cert.not_after ? new Date(cert.not_after).getTime() : NaN;
@@ -150,7 +150,7 @@ export function makeApplications(c: Context) {
           action: "",
         });
       if (
-        (tls.tone === "warning" || tls.tone === "danger") &&
+        tls.tone !== "success" &&
         !(s.recovery_pending && tls.label === "TLS key missing")
       )
         result.push({

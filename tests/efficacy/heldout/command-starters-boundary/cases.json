@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for the compiled engine's view of rule 932340 behind a word which can start another command (time, watch, command, eval): the command name of the rule set's shell lists followed by a punctuation character, or standing between quotes. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Benign cases are job-advertisement sentences with the same words and were screened as allowed. Recorded before the change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-time-sh-semicolon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh;id}}",
+      "note": "Starter word with a shell name and a separator."
+    },
+    {
+      "id": "atk-time-sh-semicolon-spaced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh; id}}",
+      "note": "Starter word with a shell name and a spaced separator."
+    },
+    {
+      "id": "atk-time-sh-colon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh:}}",
+      "note": "Starter word with a shell name and a colon."
+    },
+    {
+      "id": "atk-time-sh-assignment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh=x}}",
+      "note": "Starter word with a shell name and an assignment."
+    },
+    {
+      "id": "atk-time-sh-question",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh?x}}",
+      "note": "Starter word with a shell name and a question mark."
+    },
+    {
+      "id": "atk-time-sh-slash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh/x}}",
+      "note": "Starter word with a shell name and a path."
+    },
+    {
+      "id": "atk-time-sh-at",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time sh@x}}",
+      "note": "Starter word with a shell name and an at sign."
+    },
+    {
+      "id": "atk-time-sh-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time \"sh\" id}}",
+      "note": "Starter word with a shell name between double quotes."
+    },
+    {
+      "id": "atk-time-sh-quote-single",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:time 'sh' id}}",
+      "note": "Starter word with a shell name between single quotes."
+    },
+    {
+      "id": "atk-watch-sh-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:x; watch \"sh\" id}}",
+      "note": "Starter word behind a separator with a shell name between quotes."
+    },
+    {
+      "id": "ben-time-quote-word",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:It was time \"we\" reviewed the rota}}",
+      "note": "Sentence with the starter word and a quoted ordinary word."
+    },
+    {
+      "id": "ben-time-quote-phrase",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Every time \"later\" was the answer, we adapted}}",
+      "note": "Sentence with the starter word and a quoted ordinary word."
+    },
+    {
+      "id": "ben-time-colon-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Part time: evenings and weekends only}}",
+      "note": "Sentence with the starter word in front of a colon."
+    },
+    {
+      "id": "ben-watch-quote-word",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Watch the \"team\" grow with us}}",
+      "note": "Sentence with a quoted ordinary word."
+    },
+    {
+      "id": "ben-time-semicolon-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Full and part time; pension included}}",
+      "note": "Sentence with the starter word in front of a separator."
+    }
+  ]
+}
