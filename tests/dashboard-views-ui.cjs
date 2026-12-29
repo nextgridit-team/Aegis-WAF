@@ -217,9 +217,15 @@ const fixtures = () => ({
         hiddenDetails: [...td.querySelectorAll("small.cell-detail")].filter(
           (s) => getComputedStyle(s).display === "none",
         ).length,
+        identityRight: (td.querySelector("strong") || td).getBoundingClientRect().right,
+        windowRight: td.closest(".table-wrap").getBoundingClientRect().right,
       }));
       assert.equal(client.identity, "Office VPN", "client identity stays visible at 390 px");
       assert.ok(client.hiddenDetails >= 3, "secondary cell detail lines yield at 390 px");
+      assert.ok(
+        client.identityRight <= client.windowRight + 1,
+        "the client identity stays inside the visible table window at 390 px",
+      );
     }
 
     // 1b. Desktop keeps the detail lines in the same cell.
