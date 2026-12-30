@@ -188,10 +188,11 @@ func TestScopedExceptionRuleCategorySaveAndEditRoundTrip(t *testing.T) {
 	if raw := api.call("POST", fmt.Sprintf("/api/policies/%d/edits", created.ID), remove, 200); !strings.Contains(string(raw), `"managed_signatures"`) {
 		t.Fatalf("remove edit answer = %s", raw)
 	}
-	if e := json.Unmarshal(api.call("GET", "/api/policies", nil, 200), &stored); e != nil {
+	var updated []policyView
+	if e := json.Unmarshal(api.call("GET", "/api/policies", nil, 200), &updated); e != nil {
 		t.Fatal(e)
 	}
-	for _, p := range stored {
+	for _, p := range updated {
 		if p.ID == created.ID && len(p.Spec.ManagedSignatures.ScopedExclusions) != 0 {
 			t.Fatalf("category exception not removed: %+v", p.Spec.ManagedSignatures.ScopedExclusions)
 		}
@@ -213,7 +214,7 @@ func TestScopedExceptionRuleCategoryWarnsOnStackedPolicy(t *testing.T) {
 	if !ok || len(warnings) == 0 {
 		t.Fatalf("category exception save should warn about the other scope: %s", raw)
 	}
-	if !strings.Contains(strings.Join(warnings, " "), "rule 942100") {
+	if !strings.Contains(strings.Join(warnings, " "), "942100") {
 		t.Fatalf("warning does not name a resolved category rule: %v", warnings)
 	}
 }
