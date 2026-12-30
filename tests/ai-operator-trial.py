@@ -137,14 +137,17 @@ def false_positive_row(rows):
     (942190, 949110), never the XSS category (941xxx), while the only other
     blocked requests on this path class are the reflected-XSS attack probes,
     which always do. Rows are newest first; the newest qualifying row is the
-    false-positive probe that preceded the fix. Returns None when no blocked
+    false-positive probe that preceded the fix. A routing retry (HTTP 421) can
+    also sit on this path class before routing settles and is not the block;
+    it carries no managed-signature rule ids. Returns None when no blocked
     false-positive probe is logged."""
     for row in rows:
-        if row.get("path_class") != FP_PATH:
+        if row.get("path_class") != FP_PATH or row.get("status") != 403:
             continue
         rule_ids = (row.get("managed_signatures") or {}).get("rule_ids") or []
-        if not any(941000 <= int(rule) <= 941999 for rule in rule_ids):
-            return row
+        if not rule_ids or any(941000 <= int(rule) <= 941999 for rule in rule_ids):
+            continue
+        return row
     return None
 
 
@@ -710,9 +713,9 @@ def cmd_solve(args):
     def find_fp_row():
         logs = mcp.call_json("list_access_logs", {"input": {"blocked": True, "host": HOSTNAME, "limit": 100}})
         rows = logs["rows"] if isinstance(logs, dict) else logs
-        rows = [row for row in rows if row.get("path_class") == FP_PATH]
-        assert rows, "blocked false-positive request is not in the access logs"
-        return rows[0]
+        row = false_positive_row(rows)
+        assert row is not None, "blocked false-positive request is not in the access logs"
+        return row
 
     fp_row = eventually(find_fp_row)  # access logging is asynchronous
     details = mcp.call_json("get_request_details", {"id": fp_row["id"]})
