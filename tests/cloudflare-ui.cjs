@@ -15,6 +15,41 @@ fs.mkdirSync(outDir, { recursive: true });
 
 let autoMode = "watch";
 let underAttackOn = false;
+let configured = true;
+const TOKEN_LINK =
+  "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Aegis";
+const connectView = () => ({
+  configured: false,
+  revision: 0,
+  application_ids: [],
+  applications: [],
+  required_permissions: [
+    { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications.", prefilled: true },
+    { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare.", prefilled: true },
+    { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone.", prefilled: false },
+    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency.", prefilled: true },
+    { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist.", prefilled: false },
+  ],
+  create_token_url: TOKEN_LINK,
+  block_group_ids: [],
+  allow_group_ids: [],
+  allowlist_only: false,
+  blocklist_entry_count: 0,
+  blocklist_synced_at: null,
+  blocklist_sync_error: "",
+  address_groups: [],
+  auto_block_mode: "off",
+  auto_blocks: [],
+  auto_block_active_count: 0,
+  auto_block_hourly_count: 0,
+  auto_block_max_active: 1000,
+  auto_block_max_per_hour: 60,
+  auto_block_warning:
+    "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.",
+  under_attack: [],
+  under_attack_warning:
+    "Under Attack mode applies to the whole zone, including every site and API client in it, and can block ordinary visitors. Aegis restores the previous security level at the end time.",
+});
 const underAttackView = () => ({
   zone_id: "zone0000000000000000000000000001",
   zone_name: "example.com",
@@ -45,13 +80,13 @@ const connectedView = () => ({
     },
   ],
   required_permissions: [
-    { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications." },
-    { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare." },
-    { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone." },
-    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency." },
-    { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist." },
+    { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications.", prefilled: true },
+    { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare.", prefilled: true },
+    { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone.", prefilled: false },
+    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency.", prefilled: true },
+    { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist.", prefilled: false },
   ],
-  create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  create_token_url: "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Aegis",
   block_group_ids: [1],
   allow_group_ids: [],
   allowlist_only: false,
@@ -106,7 +141,7 @@ const report = () => ({
     },
   ],
   problems: [],
-  create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  create_token_url: "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Aegis",
 });
 
 const fixtures = {
@@ -177,6 +212,22 @@ const auditLayout = () => {
   return { problems, text };
 };
 
+const auditConnect = () => {
+  const problems = [];
+  const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+  if (overflow > 0) problems.push(`page overflows horizontally by ${overflow} px`);
+  const panel = [...document.querySelectorAll(".dashboard-panel")].find((item) =>
+    item.querySelector("h2")?.textContent.includes("Required permissions"),
+  );
+  if (!panel) return { problems: ["required permissions panel is missing"] };
+  const title = panel.querySelector("h2");
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  if (lines > 1) problems.push(`required permissions title wraps to ${lines} lines`);
+  return { problems };
+};
+
 (async () => {
   const server = http.createServer((req, res) => {
     const file = path.join(
@@ -212,7 +263,7 @@ const auditLayout = () => {
       const url = new URL(request.url());
       const p = "/api" + url.pathname.slice(4);
       if (p === "/api/cloudflare" && request.method() === "GET") {
-        return route.fulfill({ json: connectedView() });
+        return route.fulfill({ json: configured ? connectedView() : connectView() });
       }
       if (p === "/api/cloudflare/auto-blocks" && request.method() === "PUT") {
         saved = request.postDataJSON();
@@ -289,6 +340,43 @@ const auditLayout = () => {
       revision: 2,
     });
     await page.getByText("Under Attack mode is off and the earlier security level was restored.").waitFor({ timeout: 5000 });
+    configured = false;
+    await page.goto(base + "/#cloudflare");
+    await page.getByRole("heading", { name: "Required permissions", exact: true }).waitFor({ timeout: 15000 });
+    await page.waitForTimeout(300);
+    const permissionPanel = page.locator(".dashboard-panel", { hasText: "Required permissions" });
+    const tokenHref = await permissionPanel.locator("a[href*=\"permissionGroupKeys\"]").getAttribute("href");
+    assert.equal(tokenHref, TOKEN_LINK, "token link pre-fills the token form");
+    const permissionRows = await permissionPanel.locator("tbody tr").evaluateAll((rows) =>
+      rows.map((row) => [row.cells[0].innerText.trim(), row.cells[2].innerText.trim()]),
+    );
+    assert.deepEqual(permissionRows, [
+      ["Zone → Zone → Read", "Pre-filled"],
+      ["Zone → DNS → Read", "Pre-filled"],
+      ["Zone → Zone WAF → Edit", "Add by hand"],
+      ["Zone → Zone Settings → Edit", "Pre-filled"],
+      ["Account → Account Filter Lists → Edit", "Add by hand"],
+    ]);
+    const permissionText = await permissionPanel.innerText();
+    assert.ok(
+      permissionText.includes("The link fills in the rows marked Pre-filled; add the others and choose your account and zones."),
+      "token link hint is missing",
+    );
+    for (const theme of ["light", "dark"]) {
+      for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+        }, theme);
+        await page.waitForTimeout(150);
+        const result = await page.evaluate(auditConnect);
+        for (const problem of result.problems) failures.push(`connect ${viewport.width}px ${theme}: ${problem}`);
+        await page.screenshot({
+          path: path.join(outDir, `cloudflare-connect-${viewport.width}-${theme}.png`),
+          fullPage: true,
+        });
+      }
+    }
     if (errors.length) failures.push(`page errors: ${errors.join("; ")}`);
   } finally {
     if (browser) await browser.close();
@@ -298,7 +386,7 @@ const auditLayout = () => {
     console.error("cloudflare-ui failures:\n" + failures.join("\n"));
     process.exit(1);
   }
-  console.log("cloudflare-ui: ok (1440/390 light/dark, watch fixture, mode save)");
+  console.log("cloudflare-ui: ok (1440/390 light/dark, watch fixture, mode save, connect token link)");
 })().catch((error) => {
   console.error(error);
   process.exit(1);
