@@ -1,5 +1,6 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 import { emergencyStatusLabel, ruleActionLabel } from "./plain-labels";
 export type EmergencyRule = {
   id: number;
@@ -107,7 +108,10 @@ export function makeEmergencyRules(c: C) {
                 rows,
                 "Emergency rules",
               )
-            : '<p class="muted">No emergency rules. Attach a scoped rule to an application for up to 24 hours when its policy is full.</p>'
+            : emptyState({
+                description:
+                  "Emergency rules appear here while active or recently ended. Use Add emergency rule to attach a scoped rule when a policy is full.",
+              })
         }</section>`,
       "section",
     );

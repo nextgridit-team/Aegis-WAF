@@ -84,7 +84,11 @@ Access assignment example for application 123 and provider 7:
   "public_origin": "https://finance.example.com",
   "allowed_groups": ["Finance.Reader"],
   "allow_any_authenticated": false,
-  "session_minutes": 30
+  "session_minutes": 30,
+  "exceptions": [
+    {"match": "prefix", "path": "/webhooks", "methods": ["POST"], "sources": {"object_ids": [], "group_ids": []}},
+    {"match": "exact", "path": "/healthz", "methods": ["GET", "HEAD"], "sources": {"object_ids": [12], "group_ids": []}}
+  ]
 }
 ```
 
@@ -97,6 +101,17 @@ Missing OIDC claims, including group-overage tokens without group values, deny r
 Google ID tokens do not include Workspace group membership.
 `allow_any_authenticated:true` requires empty `allowed_groups` and explicitly permits every identity accepted by the provider; for Google this can mean any Google account.
 Configure tenant/account restrictions at the provider.
+
+`exceptions` is empty by default and accepts at most 32 entries.
+`exceptions` are compared with the same path, method and expanded source-address matcher as the live gate, so a simulated open path matches the live decision.
+Each entry has `match` (`exact` or `prefix`), a canonical `path`, 1–16 distinct uppercase `methods`, and optional `sources` (`object_ids`, `group_ids`, at most 128 references total; empty means any client address).
+The root path `/` and reserved `/__aegis` paths are refused; a prefix ends at a path separator, so `/public` never opens `/publicity`.
+Exceptions skip only the login; inspection, rate limits, bot checks, network policy and rules stay on, `X-Aegis-Identity-*` headers and session cookies are still stripped, and an allowed request logs the `application_access_exception` signal.
+The comparison uses the literal path the application receives, with case preserved. Any spelling a path normalizer would rewrite (dot segments, duplicate slashes), percent-encoded paths, path parameters (`;x=y`), trailing dot segments, backslashes, control characters and path/method override headers such as `X-HTTP-Method-Override` or `X-Original-URL` keep the login.
+A WebSocket on a protected path still needs the login.
+Exceptions are stored in the access settings JSON; no schema change is needed.
+Version 3 configuration bundles carry `access_exceptions`; a restore applies them only when the source required access and the target already has an enabled gate, never opening more than the bundle described.
+An agent key needs the Enforce scope and a fresh `simulate_rule_impact` receipt for the exact input; a tighten-only key cannot add an exception.
 
 Sessions last 5–1440 minutes (default 30), capped by OIDC ID-token expiry.
 Membership is checked at sign-in; revoke sessions to force earlier reevaluation.
@@ -120,7 +135,7 @@ Synthetic requests accept optional `identity:{subject,username?,email?,groups:[.
 Omit identity to test anonymous access; use an unrelated group for denial and a permitted group for acceptance.
 Claims are synthetic test data, never a way to authenticate a live request.
 Historical traffic has no retained identity claims and produces unknown for protected applications.
-Simulation tests group authorization and the configured WAF rules; it does not contact the identity provider or verify credentials.
+Simulation tests group authorization, open-path exceptions and the configured WAF rules; it does not contact the identity provider or verify credentials.
 Provider edits/tests and session revocation do not require a simulation receipt.
 See the [application access guide](../application-access.md).
 

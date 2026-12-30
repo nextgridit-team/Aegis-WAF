@@ -1,5 +1,6 @@
 import { badge, dateTime, esc, table } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 
 export type SuggestionEvidence = {
   top_block_kind?: string;
@@ -187,12 +188,15 @@ export function makeSuggestionsPage(c: C) {
     if (!rows.length) {
       return (
         headingMarkup +
-        '<div class="simple-empty">No suggestions right now. Aegis only suggests something when an attack clearly needs action outside itself.</div>'
+        emptyState({
+          description:
+            "Suggestions appear here when an attack needs action outside Aegis, such as at your firewall or provider.",
+        })
       );
     }
     const openMarkup = open.length
       ? `<section class="section"><div class="section-heading"><div><h2>Open suggestions</h2><p>${open.length} open ${open.length === 1 ? "suggestion" : "suggestions"}</p></div></div>${open.map((s) => openCard(s, canManage)).join("")}</section>`
-      : '<div class="simple-empty">No open suggestions.</div>';
+      : emptyState({ description: "No suggestions are open." });
     return headingMarkup + openMarkup + decidedTable(decided.slice(0, 50));
   }
 

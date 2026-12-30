@@ -98,7 +98,7 @@ class StyleRules(unittest.TestCase):
                     ".application-attention > * + *",
                     ".info-panel > * + *",
                     ".empty-state > * + *",
-                    ".simple-empty > * + *",
+                    ".section-notice > * + *",
                     ".section > * + *",
                     ".request-detail > * + *",
                     ".policy-editor-section > * + *",

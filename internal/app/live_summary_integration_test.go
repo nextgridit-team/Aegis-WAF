@@ -505,6 +505,13 @@ func TestLiveSummaryFiltersAndParityIntegration(t *testing.T) {
 	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
+	// The parity comparison below is byte-for-byte, and every computation
+	// stamps its window from the database clock. A share window longer than
+	// the test keeps the API route, the MCP tool and the management operation
+	// on one cached computation, so the comparison cannot race a one-second
+	// expiry (#1180). A genuinely different filter still names a different
+	// share key and computes its own body, so a real divergence is caught.
+	a.liveSummaryShare.ttl = time.Hour
 	ctx := context.Background()
 	srv := httptest.NewTLSServer(a.Management())
 	defer srv.Close()
