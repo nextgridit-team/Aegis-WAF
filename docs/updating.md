@@ -150,6 +150,10 @@ Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode
 
 Schema 70 adds the `api_contract_enforcement` table for optional per-application API contract enforcement; it is additive and existing applications have no row, so they keep the Observe-only behavior and require no operator action. Sealed recovery caches move to format 16 (per-application API contract enforcement settings): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Cloudflare edge blocklist (schema 71)
+
+Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudflare_blocklist_entries` and `cloudflare_zone_rules` tables for the shared Cloudflare blocklist and allowlist; it is additive and existing connections keep no blocklist configured, so they change no traffic until an operator saves one. Sealed recovery caches move to format 18 (Cloudflare edge blocklists): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.

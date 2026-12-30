@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 export type CommunityRule = {
   id: number;
   official?: boolean;
@@ -60,7 +61,11 @@ export function communityMarkup(
         return `<article class="feed-candidate" data-community-item data-search="${esc([rule.spec.name, rule.pack, ...(rule.cves || []), ...(rule.metadata?.technology || []), availability].join(" ").toLowerCase())}"><label class="check"><input type="checkbox" data-community-rule value="${rule.id}" ${selected.has(rule.id) ? "checked" : ""}><span>${esc(rule.spec.name)}<small>${esc((rule.cves || []).join(", "))} · ${availability}${pinned ? ` · pinned r${pinned}` : ""}</small></span></label>${rule.metadata ? `<details class="advanced"><summary>Coverage and compatibility</summary><p><strong>Affected versions:</strong> ${esc(rule.metadata.affected_versions)}</p><p>${esc(rule.metadata.coverage)}</p><p><strong>Compatibility:</strong> ${esc(rule.metadata.false_positive_risk)}</p><p><strong>Limits:</strong> ${esc(rule.metadata.limitations)}</p>${rule.metadata.references.map((url) => `<p><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></p>`).join("")}</details>` : ""}</article>`;
       })
       .join("") ||
-    '<p>No catalogue rules available. Configure or sync a source in <a href="#rule-feeds">Rule feeds</a>.</p>'
+    emptyState({
+      description:
+        "No catalogue rules available. Configure or sync a source to add community mitigations.",
+      link: { href: "#rule-feeds", label: "Open rule feeds" },
+    })
   }</div><small data-community-count></small><label class="check"><input type="checkbox" name="community_refresh"><span>Refresh selected mitigation snapshots</span></label><small>All available selects the current catalogue. Automatic following applies only to the official Aegis source; turn it off to keep individual frozen selections.</small></div></section>`;
 }
 export function mountCommunity(

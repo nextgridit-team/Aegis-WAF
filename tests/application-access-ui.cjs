@@ -268,7 +268,7 @@ const assert = require("node:assert/strict"),
     await revokeDialog
       .getByRole("button", { name: "Revoke session", exact: true })
       .click();
-    await page.getByText("No active application sessions.").waitFor();
+    await page.getByText("Active sign-in sessions appear here after a client signs in through an assigned provider.").waitFor();
     await page.getByRole("button", { name: "Configure access" }).click();
     await page.getByLabel("Who can sign in?").selectOption("any");
     assert.equal(await page.locator("#access-any-help").isVisible(), true);

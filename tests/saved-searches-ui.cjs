@@ -203,7 +203,7 @@ const assert = require("node:assert/strict"),
     await deleteDialog
       .getByRole("button", { name: "Delete saved search", exact: true })
       .click();
-    await page.getByText("No saved searches yet").waitFor();
+    await page.getByText("Set request filters and save them under a name to reopen them later.").waitFor();
     assert.equal(deletes.length, 1, "one delete call");
     // A read-only administrator sees the panel without manage controls.
     meRole = "read_only";
