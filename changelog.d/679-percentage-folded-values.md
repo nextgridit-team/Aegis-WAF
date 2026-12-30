@@ -1,8 +1,0 @@
----
-category: Security
-title: The percentage exception reads a folded image of the matched value
----
-
-- **Each form of a value that rule 942100 matched now decides on its folded image as well.** The percentage-text exception of prose confirmation (#483) keeps the rule's weight out only while the text of the match at hand, and a folded image of it, are ordinary text with a percentage in front of a bracket. Applications that fold characters can read words in a value that its characters do not show as they stand; a value whose folded image spells words SQL uses now keeps the rule's weight, alone or repeated, while folded spellings of ordinary words keep their waiver. A form the grammar cannot verify keeps the rule's weight, as it does with the confirmation off, and the engine's escaped image of a value is read as the value it escapes.
-- **Evidence and measurement.** Engine tests keep the weight on the folded spellings as single values, beside a clean value in both orders and as a document value, with the confirmation off as the control, while folded ordinary words, fullwidth words and accented texts keep their waiver listed in `prose_waived_rule_ids`. Held-out replay (`tests/efficacy.py --heldout-only`): the set `percentages` blocks 40/40 attacks with 9/24 benign blocked, the same nine look-alikes with a one-word remark as before the change; every other held-out set keeps its exact result, and the whole held-out corpus blocks 2167/2168 attacks with 83/1743 benign blocked, the one miss being the comment-truncation case that predates the change.
-- **Upgrade note.** No configuration change is needed. Setting `managed_signatures.prose_confirmation` to `off` counts every hit as before.
