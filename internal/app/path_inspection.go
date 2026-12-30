@@ -41,7 +41,9 @@ type pathArgument struct {
 // true when more than pathInspectMaxSegments segments need inspection or one
 // exceeds pathInspectMaxSegmentBytes; the caller fails closed.
 func pathArguments(escapedPath string) (out []pathArgument, limit bool) {
-	for n, raw := range strings.Split(escapedPath, "/") {
+	n := -1
+	for raw := range strings.SplitSeq(escapedPath, "/") {
+		n++
 		if raw == "" {
 			continue
 		}
@@ -69,6 +71,9 @@ func pathArguments(escapedPath string) (out []pathArgument, limit bool) {
 func addPathArguments(tx types.Transaction, escapedPath string) (added map[string]bool, limit bool) {
 	arguments, limit := pathArguments(escapedPath)
 	defer clear(arguments)
+	if len(arguments) == 0 {
+		return nil, limit
+	}
 	added = make(map[string]bool, len(arguments))
 	for _, argument := range arguments {
 		tx.AddGetRequestArgument(argument.name, argument.value)

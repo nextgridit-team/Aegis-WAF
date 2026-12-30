@@ -46,15 +46,20 @@ func graphqlOperationsCandidates(tx types.Transaction) (candidates []decodeCandi
 		return nil, nil
 	}
 	arguments := state.Variables().Args()
-	read := map[string]bool{}
-	checked := map[string]bool{}
+	var read, checked map[string]bool
 	for _, match := range arguments.FindAll() {
 		key := match.Key()
-		if checked[key] || key != graphqlOperationsArgument {
+		if key != graphqlOperationsArgument || checked[key] {
 			continue
+		}
+		if checked == nil {
+			checked = map[string]bool{}
 		}
 		checked[key] = true
 		for _, value := range arguments.FindString(key) {
+			if read == nil {
+				read = map[string]bool{}
+			}
 			candidates = appendOperationsValue(candidates, read, key, value.Value())
 		}
 	}

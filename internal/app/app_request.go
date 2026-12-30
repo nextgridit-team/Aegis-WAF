@@ -88,8 +88,10 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 
 func requestHost(raw string) string {
 	h := raw
-	if v, _, e := net.SplitHostPort(raw); e == nil {
-		h = v
+	if strings.IndexByte(raw, ':') >= 0 {
+		if v, _, e := net.SplitHostPort(raw); e == nil {
+			h = v
+		}
 	}
 	return strings.ToLower(strings.TrimSuffix(h, "."))
 }

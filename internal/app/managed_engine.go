@@ -365,12 +365,37 @@ func applyManagedTuning(tx types.Transaction, options managedSignatureOptions) e
 	if !ok {
 		return errors.New("transaction tuning unavailable")
 	}
-	state.Variables().TX().Set("inbound_anomaly_score_threshold", []string{strconv.Itoa(options.Threshold)})
-	state.Variables().TX().Set("outbound_anomaly_score_threshold", []string{strconv.Itoa(options.OutboundThreshold)})
+	state.Variables().TX().Set("inbound_anomaly_score_threshold", thresholdVariable(options.Threshold))
+	state.Variables().TX().Set("outbound_anomaly_score_threshold", thresholdVariable(options.OutboundThreshold))
 	for _, id := range options.Exclusions {
 		state.RemoveRuleByID(id)
 	}
 	return nil
+}
+
+// tunedThresholdValues holds the threshold strings the per-transaction tuning
+// sets, one single-element slice per value in the validated 1–100 range, so a
+// request does not format and allocate them again. Coraza's Set copies the
+// values it is given.
+var tunedThresholdValues = buildTunedThresholdValues()
+
+// buildTunedThresholdValues builds tunedThresholdValues.
+func buildTunedThresholdValues() [101][]string {
+	var values [101][]string
+	for n := range values {
+		values[n] = []string{strconv.Itoa(n)}
+	}
+	return values
+}
+
+// thresholdVariable returns the transaction value for an anomaly threshold:
+// the shared slice for a value in the validated range, a fresh slice for any
+// other value a raw option set carries.
+func thresholdVariable(value int) []string {
+	if value >= 0 && value < len(tunedThresholdValues) {
+		return tunedThresholdValues[value]
+	}
+	return []string{strconv.Itoa(value)}
 }
 
 // matchedEngineDeny reports whether an @coraza.conf-recommended deny rule has
