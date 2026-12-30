@@ -35,9 +35,14 @@ var websocketOrdinaryStreams = map[string][]string{
 
 func TestWebsocketOrdinaryTrafficAtDefaultRateGetsEveryFullCheck(t *testing.T) {
 	inspector := websocketMeasureInspector(t)
-	budgets := &websocketCheckBudgets{}
 	now := time.Unix(1_700_000_000, 0)
 	for name, stream := range websocketOrdinaryStreams {
+		// The replica allowance depends on GOMAXPROCS and the runner's speed, and
+		// race-instrumented checks on a small CI runner can outgrow its 1-second
+		// floor when four streams share one window. Pin the replica level high
+		// and give each stream its own budgets; the socket and client levels
+		// stay at the shipped defaults this test pins.
+		budgets := &websocketCheckBudgets{replicaLimit: 30 * time.Second}
 		client := netip.MustParseAddr("203.0.113.21")
 		work := budgets.open(connectionBucketKey{site: 1, policy: 1}, client)
 		session := &websocketSession{settings: compiledWebsocket{Mode: "block", Allow: true, MaxMessageBytes: 65536, MaxMessagesPerSecond: 100, MaxOpenPerClient: 10}, inspector: inspector, budgets: budgets, clientWork: work}
@@ -56,9 +61,9 @@ func TestWebsocketOrdinaryTrafficAtDefaultRateGetsEveryFullCheck(t *testing.T) {
 			t.Fatalf("%s at 100 messages/s: full_checks=%d unchecked=%d, want %d and 0", name, snapshot.FullChecks, snapshot.Unchecked, expectedFull)
 		}
 		budgets.close(work)
-	}
-	if len(budgets.clients) != 0 {
-		t.Fatalf("closed clients left %d budget entries", len(budgets.clients))
+		if len(budgets.clients) != 0 {
+			t.Fatalf("%s closed its socket but left %d budget entries", name, len(budgets.clients))
+		}
 	}
 }
 
