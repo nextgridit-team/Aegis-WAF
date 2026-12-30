@@ -233,7 +233,7 @@ func TestWebsocketBlockInspectionFailuresClose(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://ws.test/socket", nil)
 	budget := &websocketSession{settings: compiledWebsocket{Mode: "block"}, inspector: &websocketInspector{request: request}}
-	budget.checkSec, budget.checkN = now.Unix(), websocketFullChecksPerSecond
+	budget.checkWindow = websocketWorkWindow{second: now.Unix(), used: websocketSocketCheckWork}
 	if violation := budget.inspectTextMessageAt([]byte("suspicious <tag>"), now); violation == nil || violation.code != 1008 || violation.reason != "inspection budget exceeded" {
 		t.Fatalf("budget violation = %+v", violation)
 	}
