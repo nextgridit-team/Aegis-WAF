@@ -417,7 +417,7 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
           configurations: [],
         };
       if (p === "/api/protection-settings")
-        json = sites.map((s) => ({ site_id: s.id, settings: local }));
+        json = sites.map((s, i) => ({ site_id: s.id, name: s.name, settings: local, default: i === sites.length - 1 }));
       if (p.startsWith("/api/application-declarations/")) {
         const sid = Number(p.split("/").pop());
         json =
