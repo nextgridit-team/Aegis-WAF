@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from typing import Any
 
 import authentik_login_lib as lib
@@ -30,6 +31,12 @@ _SPEC = importlib.util.spec_from_file_location("nightly_browser_test", _BRIDGE)
 assert _SPEC is not None and _SPEC.loader is not None
 nbt = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(nbt)
+
+_HARNESS = Path(__file__).resolve().parent / "authentik-login.py"
+_HARNESS_SPEC = importlib.util.spec_from_file_location("authentik_login_harness", _HARNESS)
+assert _HARNESS_SPEC is not None and _HARNESS_SPEC.loader is not None
+harness = importlib.util.module_from_spec(_HARNESS_SPEC)
+_HARNESS_SPEC.loader.exec_module(harness)
 
 PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 CRON = re.compile(r"^(\d+) (\d+) \* \* \*$")
@@ -375,13 +382,32 @@ class AuthentikHarnessSelfTests(unittest.TestCase):
             self.assertIn("DNS:app.example.com", app_text)
             self.assertIn("DNS:app2.example.com", app_text)
 
-    def test_report_round_trip(self) -> None:
+    def test_write_report_creates_parents_and_trailing_newline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "nested" / "report.json"
             report = {"harness": "authentik login", "checks": ["check"], "passed": 1}
-            target.parent.mkdir(parents=True)
-            target.write_text(json.dumps(report), encoding="utf-8")
-            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), report)
+            harness.write_report(str(target), report)
+            text = target.read_text(encoding="utf-8")
+            self.assertTrue(text.endswith("\n"))
+            self.assertEqual(json.loads(text), report)
+
+    def test_preflight_failure_is_reported_cleanly(self) -> None:
+        args = harness.build_parser().parse_args(["--no-build"])
+        report: dict[str, object] = {"passed": 0, "ok": False}
+        with mock.patch.object(harness, "require_tools", side_effect=RuntimeError("tools missing")):
+            code = harness.run_harness(args, report)
+        self.assertEqual(code, 1)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["error"], "tools missing")
+
+    def test_image_inspect_failure_carries_detail(self) -> None:
+        completed = subprocess.CompletedProcess(
+            ["docker"], 1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
+        with mock.patch.object(lib, "try_command", return_value=completed):
+            with self.assertRaises(RuntimeError) as caught:
+                lib.check_image_present("aegis-waf:test")
+        self.assertIn("is not present", str(caught.exception))
+        self.assertIn("Cannot connect to the Docker daemon", str(caught.exception))
 
 
 if __name__ == "__main__":
