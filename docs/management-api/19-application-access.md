@@ -74,7 +74,7 @@ A configured group base searches additional membership using `{dn}` and/or `{use
 Nested groups are not expanded automatically.
 Only explicitly configured group searches can add them.
 
-Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes` and `identity_headers`.
+Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, `identity_headers` and `identity_token`.
 `identity_headers` is the optional identity-forwarding block, off by default:
 
 ```json
@@ -96,6 +96,29 @@ All configured and `X-Aegis-Identity-*` headers are stripped from every incoming
 Values are ASCII: `%` and bytes outside U+0020–U+007E are percent-encoded from UTF-8, a comma inside a group name becomes `%2C`, groups are comma-separated, at most 100 groups and 8 KiB per value are forwarded.
 A value or group list over a limit refuses the request with 403 instead of sending fewer groups.
 The values are personal data and are not written to access logs, samples or configuration exports ([evidence privacy](../evidence-privacy.md)).
+`identity_token` is the optional signed identity token block, off by default:
+
+```json
+{
+  "enabled": false,
+  "header": "X-Aegis-Identity-Token",
+  "ttl_seconds": 60
+}
+```
+
+`identity_token.enabled` requires `enabled:true` on the access assignment and can be enabled alone or with `identity_headers`.
+An update that omits the `identity_token` block keeps the stored block; send the block with `enabled:false` to turn it off, and creation without the block gets the off default.
+`identity_token.header` defaults to `X-Aegis-Identity-Token`, is case-insensitive, at most 128 bytes, and follows the same forbidden-name and custom `X-Aegis-Identity-*` rules as an identity field name.
+`identity_token.header` must also differ from every configured identity field name and from every header used by the application's `headers` settings, whether or not either option is enabled; the collision checks apply on application-access saves, application header saves and configuration bundle imports.
+`identity_token.ttl_seconds` accepts 15–300 seconds (default 60).
+When enabled, each allowed signed-in visitor's upstream request and WebSocket opening request carries one compact ES256 JWT in the configured header.
+The token claims are `iss` and `aud` (both equal the application's `public_origin`), `sub`, optional `preferred_username` and `email`, array `groups`, `iat` and `exp`; the protected JWS header carries `alg: ES256`, `typ: JWT` and `kid`.
+The public key set is published without sign-in at `https://<public_origin>/__aegis/auth/jwks` (GET/HEAD, JSON Web Key Set, five-minute cache).
+Signing keys rotate on a 24-hour lifetime and retired keys remain published for at least two hours, so tokens from before a rotation stay verifiable during the overlap.
+All configured identity token and `X-Aegis-Identity-*` headers are stripped from incoming requests in every spelling, repeated form, underscore variant and trailer.
+An application verifies the token by checking the ES256 signature against the matching `kid`, then `iss` and `aud` equal to its exact `public_origin`, and `exp` in the future with a small clock-skew allowance; it also rejects unknown key identifiers and another application's token.
+Token claim limits are 8 KiB each for `sub`, `preferred_username` and `email`, 100 `groups` entries and 8 KiB of JSON groups, and 16 KiB for the serialized header value; over a limit the request is refused with 403.
+The token header value is personal data and is not written to access logs, samples or configuration exports; the private signing keys are sealed with the deployment encryption key and never returned by management reads.
 
 Access assignment example for application 123 and provider 7:
 
@@ -118,6 +141,11 @@ Access assignment example for application 123 and provider 7:
     "username": {"enabled": true, "header": "Remote-User"},
     "email": {"enabled": true, "header": "Remote-Email"},
     "groups": {"enabled": true, "header": "Remote-Groups"}
+  },
+  "identity_token": {
+    "enabled": true,
+    "header": "X-Aegis-Identity-Token",
+    "ttl_seconds": 60
   }
 }
 ```
@@ -152,7 +180,7 @@ Provider failure never grants access.
 Login routes bypass traffic-body capture; session cookies and spoofed `X-Aegis-Identity-*` headers are removed before forwarding.
 An upstream application's own login remains independent.
 Identity forwarding sends the signed-in subject, user name, email and groups; the application must be reachable only through Aegis, otherwise anyone can send those headers.
-The signed-token header option is not part of this surface.
+`identity_token` sends the same identity as a short-lived signed ES256 JWT with the application audience; applications verify it with the published keys at `/__aegis/auth/jwks` on their own origin.
 Application logout is `/__aegis/auth/logout` and requires a CSRF-protected form submission.
 
 OIDC uses code flow, PKCE, state, nonce and issuer/audience/signature checks.

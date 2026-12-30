@@ -270,20 +270,21 @@ func TestWebsocketInvalidUTF8MessageRecorded(t *testing.T) {
 func TestWebsocketFullCheckBudgetRecordsUnchecked(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	session := &websocketSession{settings: compiledWebsocket{Mode: "observe"}}
-	for range websocketFullChecksPerSecond {
-		if !session.reserveFullCheck(now) {
-			t.Fatal("budget refused a check below the limit")
-		}
+	if !session.checkWindow.reserve(now.Unix(), 0, websocketSocketCheckWork) {
+		t.Fatal("budget refused an empty reservation")
 	}
-	if session.reserveFullCheck(now) {
+	if !session.checkWindow.reserve(now.Unix(), websocketSocketCheckWork, websocketSocketCheckWork) {
+		t.Fatal("budget refused a check up to the limit")
+	}
+	if session.checkWindow.reserve(now.Unix(), time.Millisecond, websocketSocketCheckWork) {
 		t.Fatal("budget accepted a check past the limit")
 	}
-	if !session.reserveFullCheck(now.Add(time.Second)) {
+	if !session.checkWindow.reserve(now.Add(time.Second).Unix(), time.Millisecond, websocketSocketCheckWork) {
 		t.Fatal("budget did not reset in the next second")
 	}
 	_ = session.snapshot()
 	fullSession := &websocketSession{settings: compiledWebsocket{Mode: "observe"}, inspector: &websocketInspector{request: httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://ws.test/socket", nil)}}
-	fullSession.checkSec, fullSession.checkN = now.Unix(), websocketFullChecksPerSecond
+	fullSession.checkWindow = websocketWorkWindow{second: now.Unix(), used: websocketSocketCheckWork}
 	fullSession.inspectTextMessageAt([]byte("suspicious <tag>"), now)
 	snapshot := fullSession.snapshot()
 	if snapshot.FullChecks != 0 || snapshot.Unchecked != 1 || !websocketContainsSignal(fullSession.takeSignals(), "websocket_inspection_budget_exceeded") {
