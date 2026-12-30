@@ -5,14 +5,14 @@ import math
 import time
 
 
-def measure(port, requests=64000, concurrency=16):
+def measure(port, requests=64000, concurrency=16, host="container.example.com"):
     def client(count):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         samples = []
         try:
             for _ in range(count):
                 start = time.perf_counter_ns()
-                conn.request("GET", "/healthy", headers={"Host": "container.example.com", "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
+                conn.request("GET", "/healthy", headers={"Host": host, "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
                 response = conn.getresponse()
                 body = response.read()
                 samples.append((time.perf_counter_ns() - start) / 1e6)

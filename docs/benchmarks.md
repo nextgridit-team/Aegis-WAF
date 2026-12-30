@@ -89,6 +89,14 @@ An interleaved container run checked whether assigning a contract adds a proxy-l
 
 The three conditions overlap (p50 1.70–1.73 ms, 8.7k–8.9k requests/s); no phase shows a contract penalty. The earlier 2026-12-29 table that reported 1.9–2.8 ms more with a contract is withdrawn: its contract phases always ran after the CRS baseline while other CI jobs shared the host, so rising host load over the fixed order produced the apparent slowdown. Every measured response was 200 with the fixed upstream body and the enforcement canary answered 403; the fixture stops and removes only its own Compose stack.
 
+Reproduce with the interleaved harness after building an image:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-contract.json python3 tests/api-contract-benchmark.py <image>
+```
+
+It creates an isolated Compose project with one gateway, PostgreSQL and a test upstream, configures the three applications and their contracts, checks the CRS and enforcement canaries, and writes the six phases in mirrored order to the report. Do not run competing benchmarks on the host while measuring.
+
 ## Earlier forwarding and engine measurements
 
 Run engine measurements with `go test ./internal/app -run '^$' -bench 'BenchmarkRuleEvaluation|BenchmarkResolvedProtection' -benchmem -count=3`. The engine fixtures use simple nonmatching path conditions and reuse a request, with a virtual clock for protection. They isolate matching/allocation cost rather than reporting proxy latency. The 1000-rule case is synthetic engine scaling; the supported standalone per-application limit is 100.
