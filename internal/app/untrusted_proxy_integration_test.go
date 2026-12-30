@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,10 +12,9 @@ import (
 	"time"
 )
 
-// untrustedProxyProbe sends one request through the gateway and returns the
-// access event it recorded.
-func untrustedProxyProbe(t *testing.T, a *App, host, peer string, headers map[string][]string) accessEvent {
-	t.Helper()
+// untrustedProxyRequest builds one gateway request from the given peer with
+// the given headers.
+func untrustedProxyRequest(host, peer string, headers map[string][]string) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+host+"/", nil)
 	r.RemoteAddr = peer + ":41000"
 	for key, values := range headers {
@@ -22,6 +22,28 @@ func untrustedProxyProbe(t *testing.T, a *App, host, peer string, headers map[st
 			r.Header.Add(key, value)
 		}
 	}
+	return r
+}
+
+// untrustedProxyProbe sends one request through the gateway and returns the
+// access event it recorded.
+func untrustedProxyProbe(t *testing.T, a *App, host, peer string, headers map[string][]string) accessEvent {
+	t.Helper()
+	return untrustedProxyProbeRequest(t, a, untrustedProxyRequest(host, peer, headers))
+}
+
+// untrustedProxyClaimProbe sends one request from the trusted proxy peer
+// through the gateway with the given PROXY protocol claim connection and
+// returns the access event it recorded.
+func untrustedProxyClaimProbe(t *testing.T, a *App, host string, headers map[string][]string, conn net.Conn) accessEvent {
+	t.Helper()
+	r := untrustedProxyRequest(host, "198.51.100.7", headers)
+	r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, conn))
+	return untrustedProxyProbeRequest(t, a, r)
+}
+
+func untrustedProxyProbeRequest(t *testing.T, a *App, r *http.Request) accessEvent {
+	t.Helper()
 	w := httptest.NewRecorder()
 	a.Public(w, r)
 	select {
@@ -137,6 +159,14 @@ func TestClientHeaderMismatchedSignalIntegration(t *testing.T) {
 	if !containsSignal(passthrough.signals, "client_header_mismatched:True-Client-IP:header_not_supported") {
 		t.Fatalf("request with a passthrough header was not marked: %v", passthrough.signals)
 	}
+	// A trusted proxy whose connection carried a PROXY protocol header that
+	// named no address: resolution stopped at the peer before any header
+	// was read, so the request still counts and the signal names the header
+	// without a reason.
+	claimless := untrustedProxyClaimProbe(t, f.a, host, map[string][]string{"X-Real-IP": {"203.0.113.9"}}, addresslessProxyProtocolConn())
+	if !containsSignal(claimless.signals, "client_header_mismatched:X-Real-IP") {
+		t.Fatalf("request beside an addressless proxy claim was not marked: %v", claimless.signals)
+	}
 	// The configured header from the same trusted proxy is the client
 	// identity, and a request without a client address header is plain
 	// traffic: neither records a client address header signal.
@@ -187,6 +217,7 @@ func TestUntrustedProxyNoticeIntegration(t *testing.T) {
 	mixed := f.site(t, "Mixed traffic")
 	wrongHeader := f.site(t, "Wrong header choice")
 	namedHeader := f.site(t, "Named header")
+	unreasoned := f.site(t, "Unreasoned header")
 	rows := []proxyAccessRow{
 		// Two addresses behind an untrusted proxy carry every request.
 		{site: proxied, peer: "198.51.100.7", count: 12, minutes: 1, signal: signalClientHeaderUntrusted},
@@ -208,6 +239,10 @@ func TestUntrustedProxyNoticeIntegration(t *testing.T) {
 		// form resolution does not use; the notice names the header.
 		{site: namedHeader, peer: "198.51.100.7", count: 12, minutes: 1, signal: "client_header_mismatched:X-Real-IP:value_unusable"},
 		{site: namedHeader, peer: "198.51.100.8", count: 10, minutes: 1, signal: "client_header_mismatched:X-Real-IP:value_unusable"},
+		// Two trusted-proxy addresses whose requests counted without a
+		// reason; the notice keeps the standing advice.
+		{site: unreasoned, peer: "198.51.100.7", count: 12, minutes: 1, signal: "client_header_mismatched:X-Real-IP"},
+		{site: unreasoned, peer: "198.51.100.8", count: 10, minutes: 1, signal: "client_header_mismatched:X-Real-IP"},
 	}
 	// Every request carries the header, but they come from six addresses.
 	for n := 1; n <= 6; n++ {
@@ -253,8 +288,18 @@ func TestUntrustedProxyNoticeIntegration(t *testing.T) {
 	if namedHeaderNotice == nil {
 		t.Fatalf("named header application has no notice: %+v", statuses[namedHeader])
 	}
-	if !strings.Contains(namedHeaderNotice.Hint, "X-Real-IP carried a value that does not resolve to a client address") {
+	if !strings.Contains(namedHeaderNotice.Hint, "an X-Real-IP whose value does not resolve to a client address") {
 		t.Fatalf("named header notice does not name the header: %q", namedHeaderNotice.Hint)
+	}
+	unreasonedNotice := statuses[unreasoned].UntrustedProxy
+	if unreasonedNotice == nil {
+		t.Fatalf("unreasoned header application has no notice: %+v", statuses[unreasoned])
+	}
+	if unreasonedNotice.Requests != 22 || unreasonedNotice.SourceAddresses != 2 || unreasonedNotice.ClientHeaderRequests != 22 {
+		t.Fatalf("unreasoned header notice counts = %+v", unreasonedNotice)
+	}
+	if unreasonedNotice.Hint != defaultUntrustedProxyHint {
+		t.Fatalf("unreasoned header notice carried an unexpected hint: %q", unreasonedNotice.Hint)
 	}
 	for _, id := range []int64{unmarked, spread, quiet, old} {
 		if statuses[id].UntrustedProxy != nil {

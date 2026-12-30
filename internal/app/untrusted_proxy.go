@@ -93,7 +93,8 @@ WHERE s.id = ANY($1)`
 // resolved the visitor to the transport peer: the peer is not a trusted
 // proxy of the effective protection policy, or the peer is trusted but the
 // header did not supply the client identity. The signal names the header it
-// saw and why it was not read, so the notice can name them.
+// saw and, when one honestly applies, why it was not read, so the notice can
+// name them.
 func (f *requestFlow) appendClientHeaderUntrustedSignal() {
 	if !requestCarriesClientAddressHeader(f.r) {
 		return
@@ -151,8 +152,15 @@ func firstClientAddressHeader(r *http.Request) string {
 // carries a client address header still resolved to the proxy's own address,
 // and names the header that best explains it: the configured header when its
 // value was not usable, another readable header when only that was sent,
-// otherwise a header outside the readable vocabulary.
+// otherwise a header outside the readable vocabulary. It returns an empty
+// reason when the connection's PROXY protocol header named no address:
+// resolution stopped at the transport peer before any client address header
+// was read, so the header's value is not what stopped it, and the signal
+// names the header that was seen without a reason.
 func clientHeaderMismatchReason(r *http.Request, configured string) (string, string) {
+	if claim := proxyProtocolClaimOf(r); claim.parsed && !claim.addr.IsValid() {
+		return "", firstClientAddressHeader(r)
+	}
 	if hasHeaderValue(r, configured) {
 		return clientHeaderReasonValueUnusable, configured
 	}
@@ -173,8 +181,13 @@ func clientHeaderMismatchReason(r *http.Request, configured string) (string, str
 }
 
 // clientHeaderSignal formats one access-row client-header signal: the
-// marker, the header that was seen and the reason it was not read.
+// marker, the header that was seen and, when one holds, the reason it was
+// not read. An empty reason leaves the signal at the marker and header, so
+// the notice hint keeps the standing advice.
 func clientHeaderSignal(marker, header, reason string) string {
+	if reason == "" {
+		return marker + ":" + clientAddressHeaderSpelling(header)
+	}
 	return marker + ":" + clientAddressHeaderSpelling(header) + ":" + reason
 }
 
@@ -229,24 +242,28 @@ func untrustedProxyNotice(sample protectionTrafficSample) *protectionUntrustedPr
 
 // clientHeaderNoticeHint names the header the sample most often saw and why
 // it was not read, in front of the standing advice. A signal recorded before
-// the header and reason were part of it, or one that cannot be read, keeps
-// the standing advice alone.
+// the header and reason were part of it, one that cannot be read, or one
+// without a reason, keeps the standing advice alone.
 func clientHeaderNoticeHint(mostFrequent string) string {
 	parts := strings.Split(mostFrequent, ":")
 	if len(parts) != 3 {
 		return defaultUntrustedProxyHint
 	}
 	header, reason := parts[1], parts[2]
+	article := "a"
+	if strings.HasPrefix(header, "X-") {
+		article = "an"
+	}
 	var seen string
 	switch reason {
 	case clientHeaderReasonPeerUntrusted:
-		seen = header + " arrived from an address outside trusted_proxies"
+		seen = article + " " + header + " from an address outside trusted_proxies"
 	case clientHeaderReasonOtherHeader:
-		seen = header + " is not the selected client_ip_header"
+		seen = article + " " + header + ", which is not the selected client_ip_header"
 	case clientHeaderReasonValueUnusable:
-		seen = header + " carried a value that does not resolve to a client address"
+		seen = article + " " + header + " whose value does not resolve to a client address"
 	case clientHeaderReasonUnsupported:
-		seen = header + " is not a header Aegis reads as a client identity"
+		seen = article + " " + header + " header, which is not read as a client identity"
 	default:
 		return defaultUntrustedProxyHint
 	}
