@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -191,8 +192,9 @@ func riskOutcomeSignals(result riskUpdateResult, cfg *clientRiskSettings) []stri
 }
 
 // clientRiskRequestCounts is the request-time contribution subset: this
-// request's managed hits, the sensitive-path probe, and the rate denials in
-// the signals. The challenge-failure and upstream-4xx contributions are
+// request's managed hits, the sensitive-path probe, the rate denials, trap
+// and robots.txt signals, and the canary trips in the signals. The
+// challenge-failure, upstream-4xx and bot intelligence contributions are
 // response-time and stay with the deferred path.
 func clientRiskRequestCounts(path string, managedRuleHits int, signals []string) [riskSignalCount]int {
 	var counts [riskSignalCount]int
@@ -209,8 +211,20 @@ func clientRiskRequestCounts(path string, managedRuleHits int, signals []string)
 		case "robots_ignored":
 			counts[riskSignalRobotsIgnored]++
 		}
+		if strings.HasPrefix(signal, canaryTripPrefix) {
+			counts[riskSignalCanaryTrips]++
+		}
 	}
 	return counts
+}
+
+// addRiskCounts sums two contribution vectors (the request-time and
+// response-time subsets of one request's deferred update).
+func addRiskCounts(a, b [riskSignalCount]int) [riskSignalCount]int {
+	for i := range a {
+		a[i] += b[i]
+	}
+	return a
 }
 
 // clientRiskResponseCounts is the deferred response-time contribution

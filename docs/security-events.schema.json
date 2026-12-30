@@ -113,6 +113,16 @@
     "host": {
       "type": "string"
     },
+    "path_class": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Normalized request path class with query strings removed and dynamic segments replaced; empty when no request path was parsed."
+    },
+    "user_agent": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "Bounded, control-character-escaped browser string. Present only on live events when the operator opts in; absent from historical database backfill."
+    },
     "site_name": {
       "type": "string"
     },
