@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -33,6 +34,13 @@ type cloudflareConnectionView struct {
 	Applications        []cloudflareSelectedApplication `json:"applications"`
 	RequiredPermissions []cloudflarePermissionDef       `json:"required_permissions"`
 	CreateTokenURL      string                          `json:"create_token_url"`
+	BlockGroupIDs       []int64                         `json:"block_group_ids"`
+	AllowGroupIDs       []int64                         `json:"allow_group_ids"`
+	AllowlistOnly       bool                            `json:"allowlist_only"`
+	BlocklistEntryCount int                             `json:"blocklist_entry_count"`
+	BlocklistSyncedAt   *time.Time                      `json:"blocklist_synced_at"`
+	BlocklistSyncError  string                          `json:"blocklist_sync_error"`
+	AddressGroups       []cloudflareGroupChoice         `json:"address_groups"`
 }
 
 type cloudflareStoredConnection struct {
@@ -70,10 +78,13 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 		Applications:        []cloudflareSelectedApplication{},
 		RequiredPermissions: cloudflareRequiredPermissions,
 		CreateTokenURL:      cloudflareConsoleLink,
+		BlockGroupIDs:       []int64{},
+		AllowGroupIDs:       []int64{},
+		AddressGroups:       []cloudflareGroupChoice{},
 	}}
 	var verified time.Time
-	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,account_name,token_status,token_expires_on,verified_at,revision FROM cloudflare_connections WHERE id").
-		Scan(&stored.cipher, &stored.keyID, &stored.view.AccountID, &stored.view.AccountName, &stored.view.TokenStatus, &stored.view.TokenExpiresOn, &verified, &stored.view.Revision)
+	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,account_name,token_status,token_expires_on,verified_at,revision,block_group_ids,allow_group_ids,allowlist_only,blocklist_synced_at,blocklist_error FROM cloudflare_connections WHERE id").
+		Scan(&stored.cipher, &stored.keyID, &stored.view.AccountID, &stored.view.AccountName, &stored.view.TokenStatus, &stored.view.TokenExpiresOn, &verified, &stored.view.Revision, &stored.view.BlockGroupIDs, &stored.view.AllowGroupIDs, &stored.view.AllowlistOnly, &stored.view.BlocklistSyncedAt, &stored.view.BlocklistSyncError)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return stored, nil
 	}
@@ -82,20 +93,35 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 	}
 	stored.view.Configured = true
 	stored.view.VerifiedAt = &verified
-	rows, e := a.db.Query(ctx, "SELECT s.id,s.name,s.hostnames,ca.proxied,ca.zone_id,ca.zone_name FROM cloudflare_applications ca JOIN sites s ON s.id=ca.site_id ORDER BY s.id")
+	if e = a.readCloudflareApplications(ctx, &stored); e != nil {
+		return stored, e
+	}
+	if e = a.db.QueryRow(ctx, "SELECT count(*) FROM cloudflare_blocklist_entries WHERE connection_id").Scan(&stored.view.BlocklistEntryCount); e != nil {
+		return stored, e
+	}
+	groups, e := a.readCloudflareGroupChoices(ctx)
 	if e != nil {
 		return stored, e
+	}
+	stored.view.AddressGroups = groups
+	return stored, nil
+}
+
+func (a *App) readCloudflareApplications(ctx context.Context, stored *cloudflareStoredConnection) error {
+	rows, e := a.db.Query(ctx, "SELECT s.id,s.name,s.hostnames,ca.proxied,ca.zone_id,ca.zone_name FROM cloudflare_applications ca JOIN sites s ON s.id=ca.site_id ORDER BY s.id")
+	if e != nil {
+		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var app cloudflareSelectedApplication
 		if e = rows.Scan(&app.SiteID, &app.Name, &app.Hostnames, &app.Proxied, &app.ZoneID, &app.ZoneName); e != nil {
-			return stored, e
+			return e
 		}
 		stored.view.Applications = append(stored.view.Applications, app)
 		stored.view.ApplicationIDs = append(stored.view.ApplicationIDs, app.SiteID)
 	}
-	return stored, rows.Err()
+	return rows.Err()
 }
 
 func (a *App) cloudflareSites(ctx context.Context) ([]cloudflareSite, error) {
@@ -404,6 +430,9 @@ func (a *App) saveCloudflareConnection(w http.ResponseWriter, r *http.Request, a
 	if e != nil {
 		return e
 	}
+	if syncErr := a.syncCloudflareBlocklistIfConfigured(ctx, actor.Username); syncErr != nil {
+		slog.WarnContext(ctx, "Cloudflare connection saved but the blocklist is not synced; Aegis keeps blocking locally", "error", syncErr)
+	}
 	current, e := a.readCloudflareConnection(ctx)
 	if e != nil {
 		return e
@@ -420,7 +449,21 @@ func (a *App) deleteCloudflareConnection(w http.ResponseWriter, r *http.Request,
 		return e
 	}
 	ctx := r.Context()
-	e := a.change(ctx, func(tx pgx.Tx) error {
+	var revision int64
+	e := a.db.QueryRow(ctx, "SELECT revision FROM cloudflare_connections WHERE id").Scan(&revision)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return apiError{409, "Cloudflare connection changed or was already removed; reload settings"}
+	}
+	if e != nil {
+		return e
+	}
+	if revision != body.Revision {
+		return apiError{409, "Cloudflare connection changed or was already removed; reload settings"}
+	}
+	if e = a.disconnectCloudflareResources(ctx); e != nil {
+		return e
+	}
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, "DELETE FROM cloudflare_connections WHERE id AND revision=$1", body.Revision)
 		if e != nil {
 			return e
@@ -442,6 +485,9 @@ func cloudflareEdgeAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/cloudflare/test", a.wrap(true, a.testCloudflareConnection))
 	m.HandleFunc("PUT /api/cloudflare", a.wrap(true, a.saveCloudflareConnection))
 	m.HandleFunc("DELETE /api/cloudflare", a.wrap(true, a.deleteCloudflareConnection))
+	m.HandleFunc("POST /api/cloudflare/blocklist/preview", a.wrap(true, a.previewCloudflareBlocklist))
+	m.HandleFunc("PUT /api/cloudflare/blocklist", a.wrap(true, a.saveCloudflareBlocklist))
+	m.HandleFunc("POST /api/cloudflare/blocklist/sync", a.wrap(true, a.syncCloudflareBlocklistRoute))
 }
 
 func init() { registerRoutes(cloudflareEdgeAPI) }

@@ -13,6 +13,7 @@ import {
   type FailureKind,
 } from "./failure";
 import type { Access, Audit, Site } from "./types";
+import { emptyState } from "./empty-state";
 
 /* Activity: investigation history over access logs and the administrative
    audit trail. Filters live in the URL hash (#activity?site_id=2&blocked=true)
@@ -204,6 +205,7 @@ export function makeActivityPage(c: Context) {
   function auditMarkup(): string {
     if (auditFailure)
       return sectionFailure(auditFailure, "Administrative audit", "section");
+    const filtered = auditFilters.some((filter) => filterValue(filter.key));
     return `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">${auditRows.length} events${auditCursor ? " · more available" : ""}</span></div>${
       auditRows.length
         ? table(
@@ -216,13 +218,19 @@ export function makeActivityPage(c: Context) {
             ]),
             "Administrative audit",
           )
-        : '<div class="simple-empty">No administrative events match these filters.</div>'
+        : emptyState({
+            filtered,
+            description: filtered
+              ? "Adjust or clear the filters to see administrative events from a wider window."
+              : "Administrative changes appear here as they are recorded.",
+          })
     }${auditCursor ? activityButton("audit-load-more") : ""}</section>`;
   }
   function accessMarkup(): string {
     if (accessFailure)
       return sectionFailure(accessFailure, "Application requests", "section");
     const applied = buildQuery(accessFilters);
+    const filtered = accessFilters.some((filter) => filterValue(filter.key));
     const exportBase = `/api/access-logs/export${applied ? "?" + applied : ""}`;
     const joiner = applied ? "&" : "?";
     return `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">${accessRows.length} requests${accessCursor ? " · more available" : ""}</span></div>${
@@ -257,7 +265,12 @@ export function makeActivityPage(c: Context) {
             })),
             "Application requests",
           )
-        : '<div class="simple-empty">No requests match these filters.</div>'
+        : emptyState({
+            filtered,
+            description: filtered
+              ? "Adjust or clear the filters to see requests from a wider window."
+              : "Recorded requests appear here as traffic reaches your applications.",
+          })
     }${accessCursor ? activityButton("access-load-more") : ""}<p class="muted">Export the filtered window as <a href="${exportBase}${joiner}format=csv">CSV</a> or <a href="${exportBase}${joiner}format=json">JSON</a> — bounded to 10,000 rows; larger windows are rejected rather than truncated.</p></section>`;
   }
   function activityButton(name: string): string {
@@ -336,7 +349,7 @@ export function makeActivityPage(c: Context) {
         actions,
       };
     });
-    return `<section class="section"><div class="section-heading"><h2>Saved searches</h2><span class="muted">Private to your account · applies the request filters</span></div>${c.canManage() ? `<form id="saved-search-form" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" placeholder="Blocked requests on checkout" required></label><div class="filter-actions"><button type="submit" class="secondary">Save current request filters</button></div></form>` : ""}${savedSearches.length ? table(["Name", "Filters", ""], rows, "Saved searches") : '<div class="simple-empty">No saved searches yet. Set request filters and save them under a name.</div>'}</section>`;
+    return `<section class="section"><div class="section-heading"><h2>Saved searches</h2><span class="muted">Private to your account · applies the request filters</span></div>${c.canManage() ? `<form id="saved-search-form" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" placeholder="Blocked requests on checkout" required></label><div class="filter-actions"><button type="submit" class="secondary">Save current request filters</button></div></form>` : ""}${savedSearches.length ? table(["Name", "Filters", ""], rows, "Saved searches") : emptyState({ description: c.canManage() ? "Set request filters and save them under a name to reopen them later." : "Saved searches appear here when an administrator saves request filters." })}</section>`;
   }
   async function loadSavedSearches() {
     savedSearches = await c.api<SavedSearch[]>("/saved-searches");

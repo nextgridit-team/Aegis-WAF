@@ -2,6 +2,7 @@ import { clientAddress } from "./response-status";
 import { usStates } from "./us-states";
 import { outcomeBadge } from "./status";
 import { requestCell, table } from "./ui";
+import { emptyState } from "./empty-state";
 import { geoSourceStatusLabel } from "./plain-labels";
 export type GeoSource = {
   kind: string;
@@ -89,7 +90,10 @@ export function regionPanels(
           `<div class="dashboard-row"><button type="button" class="text-button" data-map-region="${esc(row.region_code || "unknown")}">${esc(row.region_name || row.region_code || "Unknown region")}</button><strong>${row.requests}</strong><small>${row.blocked} blocked</small></div>`,
       )
       .join("") ||
-    '<p class="muted">No regional request records in this scope.</p>';
+    emptyState({
+      filtered: true,
+      description: "Adjust the scope to see regional request records.",
+    });
   const mapPanel = `<div class="section-heading"><h2 id="region-title" tabindex="-1">${esc(countryName)} · regions</h2><button type="button" class="text-button" data-map-back>Back to world</button></div>${map}<p class="muted">IP location is approximate. Older country-only logs and unresolved regions remain unknown. Enable regional data to record state detail on future requests.</p>`;
   const recent = report.region
     ? `<section class="dashboard-panel"><div class="section-heading"><h2>${esc(report.region === "unknown" ? "Unknown region" : usStates.find((state) => report.country === "US" && state.code === report.region)?.name || report.region)} · recent requests</h2><button type="button" class="text-button" data-map-clear-region>All regions</button></div>${
@@ -114,7 +118,11 @@ export function regionPanels(
             })),
             "Regional requests",
           )
-        : '<p class="muted">No requests for this region in the selected application/time range.</p>'
+        : emptyState({
+            filtered: true,
+            description:
+              "Adjust the application or time range to see requests for this region.",
+          })
     }</section>`
     : "";
   return { mapPanel, counts, recent };

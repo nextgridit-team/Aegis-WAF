@@ -1,7 +1,8 @@
 import { badge, esc, dateTime, icon, table } from "./ui";
 import { agentScopeLabel } from "./plain-labels";
 import { pageHeader } from "./page-header";
-import { drawSection, loadSection, sectionFailure } from "./failure";
+import { emptyState } from "./empty-state";
+import { drawSection, loadArray, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
   readAddressPicker,
@@ -65,11 +66,11 @@ export function makeAgentAccess(c: C) {
         loadSection("MCP endpoint", () =>
           c.api<{ enabled: boolean; endpoint: string }>("/agent-access"),
         ),
-        loadSection("Agent API keys", () => c.api<Key[]>("/agent-keys")),
-        loadSection("Address objects", () =>
+        loadArray("Agent API keys", () => c.api<Key[]>("/agent-keys")),
+        loadArray("Address objects", () =>
           c.api<AddressObject[]>("/address-objects"),
         ),
-        loadSection("Address groups", () =>
+        loadArray("Address groups", () =>
           c.api<AddressGroup[]>("/address-groups"),
         ),
       ]);
@@ -99,7 +100,10 @@ export function makeAgentAccess(c: C) {
           (rows) =>
             `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p>${
               rows.length === 0
-                ? '<div class="simple-empty">No agent keys yet.</div>'
+                ? emptyState({
+                    description:
+                      "API keys you create appear here with their permissions and expiry. Use Create API key to connect an agent.",
+                  })
                 : table(
                     [
                       "Name",

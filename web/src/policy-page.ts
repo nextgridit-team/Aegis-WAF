@@ -3,6 +3,7 @@ import { mountPolicyForm } from "./policy-sections/form";
 import { pageHeader } from "./page-header";
 import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
+import { emptyState } from "./empty-state";
 import { modeBadge } from "./status";
 import type { Column, TableRowInput } from "./ui";
 import { plural } from "./plain-labels";
@@ -454,7 +455,10 @@ export function makePoliciesPage(c: C) {
                   })),
                   "Protection policies",
                 )
-              : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>',
+              : emptyState({
+                  description:
+                    "Policies you create appear here. Use Create policy to add one and assign it to your applications.",
+                }),
           "section",
         )
       : sectionFailure(result.kind, "Protection policies", "section");
@@ -472,7 +476,7 @@ export function makePoliciesPage(c: C) {
       rollbackNotices +
       watchNotices +
       policiesSection +
-      `<section class="section"><h2>Who gets which policy</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and the bypass list remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
+      `<section class="section"><h2>Who gets which policy</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and the bypass list remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : emptyState({ description: "Applications appear here with their assigned policies. Add an application before assigning a policy.", link: { href: "#applications", label: "Open applications" } })}</section>` +
       tempSection +
       emergencySection
     );

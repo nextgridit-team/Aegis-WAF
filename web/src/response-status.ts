@@ -1,4 +1,5 @@
 import { esc, table } from "./ui";
+import { emptyState } from "./empty-state";
 export type ResponseStatus = {
   site_id: number;
   site_name: string | null;
@@ -73,7 +74,9 @@ export function responseStatusPanel(
           attributes: "data-context-help-ignore",
         },
       )
-    : '<p class="muted">Status codes appear as requests complete.</p>';
+    : emptyState({
+        description: "Status codes appear here as requests complete.",
+      });
   return `<section class="dashboard-panel response-status-panel"><div class="section-heading"><h2>Response status</h2><span class="muted">${esc(scope)}</span></div><div class="response-status-body">${body}</div></section>`;
 }
 

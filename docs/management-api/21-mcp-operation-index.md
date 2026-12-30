@@ -93,6 +93,9 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/sites` | read |
 | `GET /api/sites/{id}/api-contract` | read |
 | `GET /api/sites/{id}/api-contract/endpoints` | read |
+| `GET /api/sites/{id}/api-contract/summary` | read |
+| `GET /api/sites/{id}/api-contract/violations` | read |
+| `GET /api/sites/{id}/api-contract/undeclared` | read |
 | `GET /api/sites/{id}/api-contract/enforcement` | read |
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |
@@ -105,6 +108,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/address-groups` | configuration |
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
+| `POST /api/cloudflare/blocklist/preview` | configuration |
+| `POST /api/cloudflare/blocklist/sync` | configuration |
 | `POST /api/cloudflare/test` | configuration |
 | `POST /api/alert-rules` | configuration |
 | `POST /api/alert-setup/certificate-rules` | configuration |
@@ -165,6 +170,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/agent-access` | agent_admin |
 | `PUT /api/ai/provider` | configuration |
 | `PUT /api/cloudflare` | configuration |
+| `PUT /api/cloudflare/blocklist` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |
 | `PUT /api/application-declarations/{id}` | enforce |

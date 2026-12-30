@@ -16,6 +16,7 @@ import {
   type RuleEffect,
 } from "./rule-effectiveness";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 import { icon } from "./ui";
 import { plural, ruleActionLabel, ruleStatusLabel } from "./plain-labels";
 export type RuleSpec = {
@@ -111,8 +112,6 @@ const ruleStatusBadge = (value: string) => {
   const text = status === value ? ruleActionLabel(value) : status;
   return `<span class="badge neutral" title="${esc(value)}">${esc(text)}</span>`;
 };
-const empty = (title: string, text: string) =>
-  `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
   enabled: false,
   capture_path: false,
@@ -199,10 +198,10 @@ export function makePolicyUI(c: Context) {
                   })),
                   "Rules",
                 )
-              : empty(
-                  "No rules yet",
-                  "Create a rule or import a JSON proposal. Nothing blocks traffic until you explicitly activate it.",
-                ),
+              : emptyState({
+                  description:
+                    "Rules you create or import appear here. Use Create rule to add one; nothing blocks traffic until you activate it.",
+                }),
           "section",
         )
       : sectionFailure(result.kind, "Rules", "section");
@@ -263,10 +262,11 @@ export function makePolicyUI(c: Context) {
                   }),
                   "Traffic capture settings",
                 )
-              : empty(
-                  "Add an application first",
-                  "Traffic capture is configured separately for each application.",
-                ),
+              : emptyState({
+                  description:
+                    "Applications appear here for per-application capture settings.",
+                  link: { href: "#applications", label: "Open applications" },
+                }),
           "section",
         )
       : sectionFailure(
@@ -300,10 +300,10 @@ export function makePolicyUI(c: Context) {
                     })),
                     "Traffic evidence",
                   )
-                : empty(
-                    "No captured evidence",
-                    "Enable capture for an application, then send requests through it. Samples expire and may be limited by sampling budgets.",
-                  )
+                : emptyState({
+                    description:
+                      "Captured samples appear here after capture is enabled and requests arrive. Configure capture for an application to start.",
+                  })
             }</section>`,
           "section",
         )
@@ -520,10 +520,10 @@ export function makePolicyUI(c: Context) {
               .join(
                 "",
               )}</div><div id="replay-output" aria-live="polite"></div>${actions("Evaluate locally")}</form>`
-          : empty(
-              "No evidence for this application",
-              "Enable traffic capture, send requests through it, and try again.",
-            )
+          : emptyState({
+              description:
+                "Captured samples for this application appear here. Enable traffic capture, send requests through it, and try again.",
+            })
       }`,
     );
     if (samples.length)

@@ -2,6 +2,7 @@ import { openSignatureBuilder } from "./signature-set-builder";
 import { mountSignatureBrowser } from "./signature-browser";
 import { ruleTabs } from "./rule-tabs";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeLabel } from "./plain-labels";
 export type SignatureSet = {
@@ -96,46 +97,51 @@ export function makeSignatureSetsUI(c: Context) {
           "Available signature sets",
           available,
           () =>
-            c.table(
-              [
-                "Available set",
-                "Version / engine",
-                { label: "Bundle entries", align: "right" },
-                "",
-              ],
-              available.map((item) => ({
-                cells: [
-                  `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
-                  `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>${item.loaded ? '<small><span class="badge success">Loaded</span></small>' : ""}`,
-                  String(item.set.rule_count),
-                ],
-                actions: [
-                  {
-                    label: item.loaded
-                      ? "Apply to policy"
-                      : "Load & apply to policy",
-                    action: "apply-signature-set",
-                    id: item.set.id,
-                    visible: true,
-                  },
-                  {
-                    label: "View signatures",
-                    action: "view-signature-set",
-                    id: item.set.id,
-                  },
-                  ...(item.loaded
-                    ? []
-                    : [
-                        {
-                          label: "Load signature set",
-                          action: "load-signature-set",
-                          id: item.set.id,
-                        },
-                      ]),
-                ],
-              })),
-              "Available signature sets",
-            ),
+            available.length
+              ? c.table(
+                  [
+                    "Available set",
+                    "Version / engine",
+                    { label: "Bundle entries", align: "right" },
+                    "",
+                  ],
+                  available.map((item) => ({
+                    cells: [
+                      `<strong>${c.esc(item.set.name)}</strong><small>Request headers and bounded request bodies</small>`,
+                      `${c.esc(item.set.version)}<small>Coraza ${c.esc(item.engine_version)}</small>${item.loaded ? '<small><span class="badge success">Loaded</span></small>' : ""}`,
+                      String(item.set.rule_count),
+                    ],
+                    actions: [
+                      {
+                        label: item.loaded
+                          ? "Apply to policy"
+                          : "Load & apply to policy",
+                        action: "apply-signature-set",
+                        id: item.set.id,
+                        visible: true,
+                      },
+                      {
+                        label: "View signatures",
+                        action: "view-signature-set",
+                        id: item.set.id,
+                      },
+                      ...(item.loaded
+                        ? []
+                        : [
+                            {
+                              label: "Load signature set",
+                              action: "load-signature-set",
+                              id: item.set.id,
+                            },
+                          ]),
+                    ],
+                  })),
+                  "Available signature sets",
+                )
+              : emptyState({
+                  description:
+                    "Signature sets available in this build appear here.",
+                }),
           "section",
         )
       : sectionFailure(
@@ -183,7 +189,10 @@ export function makeSignatureSetsUI(c: Context) {
                     })),
                     "Loaded signature sets",
                   )
-                : '<p class="muted">No detection rule sets loaded yet.</p>'
+                : emptyState({
+                    description:
+                      "Loaded signature sets appear here. Load a set from Available signature sets to use it in a policy.",
+                  })
             }</section>`,
           "section",
         )

@@ -49,10 +49,13 @@ var adminPathSiteRoutes = map[string]bool{
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
 	"POST /api/application-access/{id}/revoke": true,
 	"GET /api/application-declarations/{id}":   true, "PUT /api/application-declarations/{id}": true,
-	"GET /api/sites/{id}/api-contract":           true,
-	"POST /api/sites/{id}/api-contract":          true,
-	"GET /api/sites/{id}/api-contract/endpoints": true,
-	"GET /api/live-traffic/applications/{id}":    true,
+	"GET /api/sites/{id}/api-contract":            true,
+	"POST /api/sites/{id}/api-contract":           true,
+	"GET /api/sites/{id}/api-contract/endpoints":  true,
+	"GET /api/sites/{id}/api-contract/summary":    true,
+	"GET /api/sites/{id}/api-contract/violations": true,
+	"GET /api/sites/{id}/api-contract/undeclared": true,
+	"GET /api/live-traffic/applications/{id}":     true,
 
 	"GET /api/sites/{id}/api-contract/enforcement": true,
 	"PUT /api/sites/{id}/api-contract/enforcement": true,
@@ -131,6 +134,7 @@ var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
 	"GET /api/suggestions":          true,
+	"GET /api/protection-settings":  true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.

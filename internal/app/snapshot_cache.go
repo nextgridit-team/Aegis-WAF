@@ -56,7 +56,12 @@ const snapshotCacheLimit = 64 << 20
 // Format 16 added per-application API contract enforcement settings (#593
 // stage 2): an older cache cannot carry the opt-in switches and endpoint
 // exceptions, so it is rejected and rebuilt from the database.
-const snapshotCacheFormat = 16
+// Format 17 added the deception robots.txt option (#372): an older cache
+// cannot carry the compiled refresh setting, so it is rejected and rebuilt.
+// Format 18 added Cloudflare edge blocklists (#907): an older cache would drop
+// the local blocklist Aegis enforces for a connected application, so it is
+// rejected and rebuilt from the database.
+const snapshotCacheFormat = 18
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -83,6 +88,8 @@ type cachedBinding struct {
 	EndpointRates []compiledEndpointRate
 	Traps         []compiledTrap
 	Decoy         compiledDecoy
+	// Robots carries the compiled deception robots.txt option (nil off).
+	Robots *compiledRobots
 	// DeceptionActions is the binding's validated deception action settings;
 	// the divert proxy is rebuilt from the restored routes, never cached.
 	DeceptionActions *deceptionActionSettings
@@ -165,7 +172,13 @@ type cachedRuleSetWatch struct {
 	ManagedSetID   string
 	ManagedKey     string
 }
+type cachedEdgeBlock struct {
+	Blocked       []string
+	Allowed       []string
+	AllowlistOnly bool
+}
 type cachedSnapshot struct {
+	EdgeBlocks      map[int64]cachedEdgeBlock
 	Canaries        map[int64]cachedCanary
 	RuleSetWatches  map[int64]cachedRuleSetWatch
 	RateState       *storedRateState
@@ -266,7 +279,7 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]contractEnforcementSettings{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
+	cache := cachedSnapshot{EdgeBlocks: map[int64]cachedEdgeBlock{}, LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]contractEnforcementSettings{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
 	for site, blocks := range s.temporaryBlocks {
 		for _, block := range blocks {
 			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
@@ -333,13 +346,23 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	for id, p := range s.protection {
 		cache.Protection[id] = p.ProtectionSettings
 	}
+	for site, policy := range s.edgeBlocks {
+		cachedPolicy := cachedEdgeBlock{AllowlistOnly: policy.allowlistOnly}
+		for _, prefix := range policy.blocked {
+			cachedPolicy.Blocked = append(cachedPolicy.Blocked, cloudflarePrefixEntry(prefix))
+		}
+		for _, prefix := range policy.allowed {
+			cachedPolicy.Allowed = append(cachedPolicy.Allowed, cloudflarePrefixEntry(prefix))
+		}
+		cache.EdgeBlocks[site] = cachedPolicy
+	}
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
 			setID := ""
 			if b.ManagedSet != nil {
 				setID = b.ManagedSet.ID
 			}
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, Robots: b.Protection.robots, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			for hash, ref := range b.canaries {
 				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
 				if !ref.expires.IsZero() {
@@ -384,7 +407,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
 	for site, blocks := range cached.TemporaryBlocks {
 		if len(blocks) > maxActiveTemporaryBlocks {
 			return nil, errors.New("cached temporary block capacity exceeded")
@@ -515,6 +538,12 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, e
 		}
 	}
+	for site, settings := range cached.EdgeBlocks {
+		s.edgeBlocks[site], e = compileEdgeBlockPolicy(edgeBlockSettings(settings))
+		if e != nil {
+			return nil, errors.New("invalid cached Cloudflare edge blocklist")
+		}
+	}
 	for site, bindings := range cached.Bindings {
 		if len(bindings) > 10 {
 			return nil, errors.New("cache policy capacity exceeded")
@@ -547,6 +576,10 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, e
 			}
 			p.decoy, e = validateCachedDecoy(b.Decoy)
+			if e != nil {
+				return nil, e
+			}
+			p.robots, e = validateCachedRobots(b.Robots)
 			if e != nil {
 				return nil, e
 			}

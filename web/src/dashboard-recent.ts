@@ -4,6 +4,7 @@
 // request page when clicked or activated with Enter or Space.
 import { localLocationNote } from "./location";
 import { requestCell, type Column, type TableRowInput, type TableOptions } from "./ui";
+import { emptyState } from "./empty-state";
 import { exemptionLabel } from "./plain-labels";
 import type { ManagedSignatureResult } from "./signature-sets";
 import { outcomeBadge } from "./status";
@@ -109,6 +110,9 @@ export function recentRequestsMarkup(
         "Recent requests",
         { attributes: "data-context-help-ignore" },
       )
-    : '<p class="muted">Requests will appear here as traffic arrives.</p>';
+    : emptyState({
+        description:
+          "Requests appear here as traffic reaches your applications.",
+      });
   return `<section class="dashboard-panel dashboard-recent"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest ${RECENT_ROWS} in this scope</span><a class="text-button" href="${more}">View all requests</a></div>${body}</section>`;
 }

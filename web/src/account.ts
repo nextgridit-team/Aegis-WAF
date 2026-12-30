@@ -2,11 +2,13 @@ import qrcode from "qrcode-generator";
 import { esc, field, button, badge, table } from "./ui";
 import { pageHeader } from "./page-header";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 import { APIError } from "./api-error";
 import {
   classifyFailure,
   drawSection,
   isSessionEnded,
+  loadArray,
   loadSection,
   logFailure,
   sectionFailure,
@@ -69,13 +71,15 @@ export function makeAccountPage(c: Context) {
     const stamp = ++serial;
     const [meResult, sessionsResult] = await Promise.all([
       loadSection("Account", () => c.api<Me>("/me")),
-      loadSection("Sessions", () => c.api<SessionRow[]>("/sessions")),
+      loadArray("Sessions", () => c.api<SessionRow[]>("/sessions")),
     ]);
     if (stamp !== serial || !view.isConnected) return;
     let admins: Administrator[] | null = null;
     let adminsFailure: FailureKind | null = null;
     try {
-      admins = await c.api<Administrator[]>("/administrators");
+      const list = await c.api<Administrator[]>("/administrators");
+      if (!Array.isArray(list)) throw new Error("Expected a list");
+      admins = list;
     } catch (error) {
       // Listing administrators requires the owner role; a refusal is not a fault.
       if (isSessionEnded(error)) throw error;
@@ -139,42 +143,57 @@ export function makeAccountPage(c: Context) {
   }
 
   function sessionsMarkup(rows: SessionRow[]) {
-    return `<section class="dashboard-panel"><h2>Sessions</h2><p>Every signed-in browser for your account, across all replicas. Revoking a session takes effect on its next request.</p>${table(
-      ["Session", "Address", "User agent", "Created", "Last seen", ""],
-      rows.map((s) => ({
-        cells: [
-          s.current ? "<strong>This session</strong>" : `Session #${s.id}`,
-          esc(s.ip),
-          `<span class="mono">${esc(s.user_agent)}</span>`,
-          esc(new Date(s.created_at).toLocaleString()),
-          esc(new Date(s.last_seen_at).toLocaleString()),
-        ],
-        actions: s.current
-          ? []
-          : [
-              {
-                label: "Revoke",
-                attrs: { "data-revoke": String(s.id) },
-                danger: true,
-              },
-            ],
-      })),
-      "Active sessions",
-    )}<div class="form-actions"><button type="button" class="secondary" id="revoke-all-sessions">Revoke all sessions</button></div></section>`;
+    return `<section class="dashboard-panel"><h2>Sessions</h2><p>Every signed-in browser for your account, across all replicas. Revoking a session takes effect on its next request.</p>${
+      rows.length
+        ? `${table(
+            ["Session", "Address", "User agent", "Created", "Last seen", ""],
+            rows.map((s) => ({
+              cells: [
+                s.current
+                  ? "<strong>This session</strong>"
+                  : `Session #${s.id}`,
+                esc(s.ip),
+                `<span class="mono">${esc(s.user_agent)}</span>`,
+                esc(new Date(s.created_at).toLocaleString()),
+                esc(new Date(s.last_seen_at).toLocaleString()),
+              ],
+              actions: s.current
+                ? []
+                : [
+                    {
+                      label: "Revoke",
+                      attrs: { "data-revoke": String(s.id) },
+                      danger: true,
+                    },
+                  ],
+            })),
+            "Active sessions",
+          )}<div class="form-actions"><button type="button" class="secondary" id="revoke-all-sessions">Revoke all sessions</button></div>`
+        : emptyState({
+            description: "Signed-in browsers for your account appear here.",
+          })
+    }</section>`;
   }
 
   function administratorsMarkup(admins: Administrator[], me: Me) {
-    return `<section class="dashboard-panel"><h2>Administrators</h2><p>Owners manage accounts and credential minting; operators run the workspace; read-only accounts can view but not change anything. Password, MFA and session management remain self-service for every administrator. An explicit application scope limits an administrator to those applications: every workspace-wide authority and unfiltered collection read is denied.</p>${table(
-      ["Username", "Role", "Scope", "MFA", ""],
-      admins.map((a) => [
-        `${esc(a.username)}${a.username === me.username ? " <small>(you)</small>" : ""}`,
-        esc(roleLabels[a.role] ?? a.role),
-        scopeLabel(a),
-        a.mfa_enabled ? badge("Enabled", "success") : badge("Off", "neutral"),
-        a.username === me.username ? "" : roleSelect(a),
-      ]),
-      "Administrators",
-    )}<form id="administrator-form">${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="off"')}${field("password", "Initial password", "", "password", 'required minlength="14" maxlength="72" autocomplete="new-password"')}<label class="field" for="administrator-role">Role</label><select id="administrator-role" name="role"><option value="read_only">Read-only</option><option value="operator">Operator</option><option value="owner">Owner</option></select><div class="form-actions"><button type="submit" class="secondary" data-label="Create administrator">Create administrator</button></div></form></section>`;
+    return `<section class="dashboard-panel"><h2>Administrators</h2><p>Owners manage accounts and credential minting; operators run the workspace; read-only accounts can view but not change anything. Password, MFA and session management remain self-service for every administrator. An explicit application scope limits an administrator to those applications: every workspace-wide authority and unfiltered collection read is denied.</p>${
+      admins.length
+        ? table(
+            ["Username", "Role", "Scope", "MFA", ""],
+            admins.map((a) => [
+              `${esc(a.username)}${a.username === me.username ? " <small>(you)</small>" : ""}`,
+              esc(roleLabels[a.role] ?? a.role),
+              scopeLabel(a),
+              a.mfa_enabled ? badge("Enabled", "success") : badge("Off", "neutral"),
+              a.username === me.username ? "" : roleSelect(a),
+            ]),
+            "Administrators",
+          )
+        : emptyState({
+            description:
+              "Administrators for this workspace appear here. Use Create administrator to add one.",
+          })
+    }<form id="administrator-form">${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="off"')}${field("password", "Initial password", "", "password", 'required minlength="14" maxlength="72" autocomplete="new-password"')}<label class="field" for="administrator-role">Role</label><select id="administrator-role" name="role"><option value="read_only">Read-only</option><option value="operator">Operator</option><option value="owner">Owner</option></select><div class="form-actions"><button type="submit" class="secondary" data-label="Create administrator">Create administrator</button></div></form></section>`;
   }
 
   function scopeLabel(a: Administrator) {

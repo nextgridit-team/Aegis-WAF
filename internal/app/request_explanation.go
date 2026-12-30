@@ -123,6 +123,9 @@ type requestEvaluation struct {
 	recorded   bool
 	recordedID int64
 	response   *simulationResponse
+	// websocketMessage carries one synthetic client-to-server WebSocket text
+	// message when the simulation test payload is a WebSocket message test.
+	websocketMessage *string
 }
 
 type blockCandidate struct {
@@ -152,6 +155,7 @@ type decisionBuilder struct {
 	challenge         *explainLayer
 	deception         string
 	trapHit           bool
+	trapReason        string
 }
 
 func newDecisionBuilder(ev requestEvaluation) *decisionBuilder {
@@ -235,7 +239,7 @@ func (b *decisionBuilder) addReason(reason string) {
 // bot, client risk) answer before a plain custom-rule block and the method
 // allowlist; the application sign-in gate answers before all of them, and the
 // temporary block overlay right after it.
-var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method", "api_contract"}
+var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method", "api_contract", "websocket", "websocket_message"}
 
 func (b *decisionBuilder) finish() requestExplanation {
 	switch {
@@ -262,7 +266,7 @@ func (b *decisionBuilder) finish() requestExplanation {
 	case b.trapHit:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "deception"
-		b.addReason("trap_path")
+		b.addReason(b.trapReason)
 	case b.networkBypass:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "network_access"

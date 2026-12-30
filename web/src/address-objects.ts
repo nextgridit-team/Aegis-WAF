@@ -1,9 +1,11 @@
 import type { ReadOptions } from "./data-store";
 import { esc, helper, table } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import {
   drawSection,
   inlineCopy,
+  loadArray,
   loadSection,
   logFailure,
   sectionFailure,
@@ -76,10 +78,10 @@ export function makeAddressObjects(c: C) {
   }
   async function render() {
     const [objectsResult, groupsResult, locationResult] = await Promise.all([
-      loadSection("Address objects", () =>
+      loadArray("Address objects", () =>
         c.api<AddressObject[]>("/address-objects"),
       ),
-      loadSection("Address groups", () =>
+      loadArray("Address groups", () =>
         c.api<AddressGroup[]>("/address-groups"),
       ),
       loadSection("Local network location", () =>
@@ -110,7 +112,10 @@ export function makeAddressObjects(c: C) {
           () =>
             `<section class="dashboard-panel"><h2>Objects</h2>${
               inventory.objects.length === 0
-                ? '<div class="simple-empty">No address objects yet.</div>'
+                ? emptyState({
+                    description:
+                      "Address objects you create appear here. Use New object to add an IP address or subnet.",
+                  })
                 : table(
                     ["Name", "Address / subnet", "Description", ""],
                     inventory.objects.map((o) => ({
@@ -146,7 +151,10 @@ export function makeAddressObjects(c: C) {
           () =>
             `<section class="dashboard-panel"><h2>Groups</h2>${
               inventory.groups.length === 0
-                ? '<div class="simple-empty">No groups yet.</div>'
+                ? emptyState({
+                    description:
+                      "Address groups collect related objects. Use New group to create one.",
+                  })
                 : table(
                     ["Name", "Members", ""],
                     inventory.groups.map((g) => ({

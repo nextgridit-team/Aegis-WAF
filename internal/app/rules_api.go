@@ -677,3 +677,5 @@ func (a *App) updateRuleTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSp
 	}
 	return prior, recordRuleEditTx(ctx, tx, id, spec, i.Username)
 }
+
+func init() { registerSnapshotSection(40, "policies", (*App).loadPolicies) }

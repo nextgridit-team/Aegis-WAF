@@ -271,14 +271,20 @@ const fixtures = () => ({
     sitesList = [];
     await goto("applications");
     await page.reload();
-    await waitFor(page.locator(".application-start"), "the applications onboarding card");
+    await waitFor(
+      page.locator("#view .application-start"),
+      "the first-application guide",
+    );
     {
       const primaries = await page.locator("#view button.primary").evaluateAll((btns) =>
         btns.filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()),
       );
       assert.deepEqual(primaries, ["Add application"], "the empty applications view holds one primary action");
-      const secondary = await page.locator(".application-start button.secondary").filter({ hasText: "Add application" }).count();
-      assert.equal(secondary, 1, "the onboarding card repeats the action as a secondary button");
+      assert.equal(
+        await page.locator("#view .application-start button.primary").count(),
+        0,
+        "the first-application guide does not repeat the main button",
+      );
     }
 
     // 2b. The identity-provider empty state follows the same rule.
