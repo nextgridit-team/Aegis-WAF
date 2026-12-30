@@ -86,6 +86,9 @@ type Config struct {
 	AccessSpoolDir                                                           string
 	AccessSpoolMaxBytes                                                      int64
 	AccessSpoolMaxAge                                                        time.Duration
+	// SecurityEventUserAgent includes a bounded, escaped user_agent on live
+	// request stdout events. Off by default: a browser string is identifying.
+	SecurityEventUserAgent bool
 	// DatabaseVolumePath is an optional folder on the database volume. When
 	// set and readable, its filesystem's total and free space are sampled for
 	// the storage-pressure metrics and alerts; otherwise free space stays
@@ -211,6 +214,7 @@ func loadRuntimeSettings(c *Config) error {
 		loadEngineBudget,
 		loadCatalogueBudget,
 		loadAccessSpoolSettings,
+		loadSecurityEventSettings,
 		loadPathSettings,
 	} {
 		if e := load(c); e != nil {
