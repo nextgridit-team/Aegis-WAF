@@ -2,11 +2,12 @@
 """Self-test for the activity view split into one module per view (issue #408).
 
 The activity page is one shell, web/src/activity.ts, over one module per view
-in web/src/activity/: the filter forms and URL hash, the application requests
-list, the administrative audit list and saved searches. The shell composes the
-views and owns the page state; each view owns its markup and actions, so a
-change to one view edits its own file instead of the shared page. Request
-details are already their own module in web/src/request-details.ts.
+in web/src/activity/: the tab addresses, the filter forms and URL hash, the
+application requests list, the administrative audit list and saved searches.
+The shell composes the views and owns the page state; each view owns its
+markup and actions, so a change to one view edits its own file instead of the
+shared page. Request details are already their own module in
+web/src/request-details.ts.
 """
 import unittest
 from pathlib import Path
@@ -22,10 +23,19 @@ class ActivityViewLayoutTest(unittest.TestCase):
 
     def test_each_view_lives_in_its_own_module(self) -> None:
         expectations = {
+            "views.ts": (
+                "export const activityViews",
+                'href: "#activity/audit"',
+                "export function viewFromAddress",
+                "export function viewBase",
+            ),
             "filters.ts": (
                 "export const accessFilters",
                 "export const auditFilters",
                 "export function filterForm",
+                "export function filterChips",
+                "remove-filter",
+                "activity-more-filters",
                 "export function applyFilters",
                 "export function filterSummary",
             ),
@@ -63,10 +73,13 @@ class ActivityViewLayoutTest(unittest.TestCase):
             'from "./activity/requests"',
             'from "./activity/audit"',
             'from "./activity/saved-searches"',
-            'filterForm("audit-filters", auditFilters, state.sites)',
+            'from "./activity/views"',
+            'viewTabs("Activity views", tabs)',
+            'filterSection("access-filters", "Request filters", accessFilters)',
+            'filterSection("audit-filters", "Audit trail filters", auditFilters)',
+            "filterForm(id, filters, state.sites, state.moreOpen)",
             'auditMarkup(state)',
-            'filterForm("access-filters", accessFilters, state.sites)',
-            'accessMarkup(state)',
+            "accessMarkup(state)",
             'savedSearchesMarkup(state, c.canManage())',
         ):
             with self.subTest(marker=marker):
@@ -85,6 +98,8 @@ class ActivityViewLayoutTest(unittest.TestCase):
             "riskSignalLabels",
             "min_risk_tier",
             "emptyState(",
+            "filter-chip",
+            "activity-more-filters",
         ):
             with self.subTest(token=token):
                 self.assertNotIn(token, shell)

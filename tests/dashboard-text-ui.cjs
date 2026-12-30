@@ -720,7 +720,8 @@ const pageShows = {
   "#applications": { heading: "Applications", content: "portal.example.com" },
   "#cloudflare": { heading: "Cloudflare", content: "Zone → DNS → Read" },
   "#traffic": { heading: "Traffic", content: "Recent evidence" },
-  "#activity": { heading: "Audit & requests", content: "Policy saved" },
+  "#activity": { heading: "Audit & requests", content: "Application requests" },
+  "#activity/audit": { heading: "Audit & requests", content: "Policy saved" },
   "#policies": { heading: "Policies", content: "External traffic baseline" },
   "#rules": { heading: "Rules", content: "Rules you create or import appear here" },
   "#address-objects": { heading: "Address objects", content: "Office VPN" },
@@ -949,7 +950,7 @@ function auditSubtree(rootSelector) {
     /* Nested pages that render inside another page's workspace, so they have
        no page link of their own in the sidebar, plus the routed request-details
        page (#requests/<id>), which the sidebar reaches only through a row. */
-    const extraViews = ["#rule-feeds", "#signature-sets", "#live-map", "#requests/31"];
+    const extraViews = ["#rule-feeds", "#signature-sets", "#live-map", "#requests/31", "#activity/audit"];
 
     const assertFixturesKnown = (href, where) => {
       assert.deepEqual(

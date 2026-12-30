@@ -506,12 +506,12 @@ const rawException =
     await noSectionError();
 
     faults.set("/api/audit", { mode: "abort" });
-    await open("#activity");
+    await open("#activity/audit");
     await page.getByRole("heading", { name: "Audit & requests", exact: true }).waitFor();
     const auditFailure = sectionError("gateway", "Administrative audit").first();
     await auditFailure.waitFor();
     await page
-      .getByRole("heading", { name: "Application requests", exact: true })
+      .getByRole("heading", { name: "Administrative audit", exact: true })
       .first()
       .waitFor();
     await assertNoRawText("activity audit abort");
@@ -528,10 +528,6 @@ const rawException =
     await open("#activity");
     await sectionError("data", "Saved searches").first().waitFor();
     await page
-      .getByRole("heading", { name: "Administrative audit", exact: true })
-      .first()
-      .waitFor();
-    await page
       .getByRole("heading", { name: "Application requests", exact: true })
       .first()
       .waitFor();
@@ -542,7 +538,7 @@ const rawException =
     await open("#activity");
     await sectionError("internal", "Application requests").first().waitFor();
     await page
-      .getByRole("heading", { name: "Administrative audit", exact: true })
+      .getByRole("heading", { name: "Application requests", exact: true })
       .first()
       .waitFor();
     await assertNoRawText("activity internal fault");
