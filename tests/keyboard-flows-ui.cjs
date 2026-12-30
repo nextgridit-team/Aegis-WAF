@@ -209,6 +209,9 @@ async function startAt(page, base, route) {
     // Back returns focus to the Connection step's first field.
     await startAt(page, base, "applications");
     await page.locator("#application-list tbody tr").first().waitFor();
+    await activate(page, "Portal application row actions", (info) =>
+      info.tag === "BUTTON" && info.text === "More actions",
+    );
     await activate(page, "Edit Portal application", (info) =>
       info.tag === "BUTTON" && info.dataset.action === "edit-site" && info.dataset.id === "2" && info.text === "Edit",
     );
