@@ -100,6 +100,14 @@ func (f *identityHeadersFixture) configure(headers identityHeaderSettings) {
 	f.refresh()
 }
 
+func (f *identityHeadersFixture) configureWithExceptions(headers identityHeaderSettings, exceptions []applicationAccessException) {
+	f.t.Helper()
+	input := f.accessInput(headers)
+	input.Exceptions = exceptions
+	f.api.call("PUT", fmt.Sprintf("/api/application-access/%d", f.site), input, 200)
+	f.refresh()
+}
+
 func (f *identityHeadersFixture) mintSession(identity applicationIdentity) *http.Cookie {
 	f.t.Helper()
 	ctx := context.Background()
@@ -506,6 +514,55 @@ func TestIdentityHeadersSentOnlyToAllowedSignedInVisitor(t *testing.T) {
 	denied, _ := f.request("/private", nil, outsider)
 	if denied.Code != http.StatusFound || len(f.requests()) != before {
 		t.Fatalf("unassigned identity was forwarded: %d", denied.Code)
+	}
+}
+
+// TestIdentityHeadersAbsentOnSignInExceptionPath pins that a valid session on
+// an application sign-in exception path receives no forwarded identity and has
+// every spoofed identity spelling stripped, while the same session on a
+// protected path still receives Aegis's own identity values.
+func TestIdentityHeadersAbsentOnSignInExceptionPath(t *testing.T) {
+	t.Parallel()
+	f := newIdentityHeadersFixture(t)
+	settings := allIdentityFields()
+	settings.Username.Header = "Remote-User"
+	settings.Email.Header = "Remote-Email"
+	f.configureWithExceptions(settings, []applicationAccessException{{Match: "exact", Path: "/public", Methods: []string{"GET"}}})
+	session := f.mintSession(applicationIdentity{
+		Subject: "alice-subject", Username: "alice", Email: "alice@example.test", Groups: []string{"finance"},
+	})
+	recorder, _ := f.request("/public", func(r *http.Request) {
+		r.Header.Add("Remote-User", "spoofed")
+		r.Header.Add("Remote_User", "spoofed-underscore")
+		r.Header.Add("Remote-Email", "spoofed-email")
+		r.Header.Add("X-Aegis-Identity-User", "spoofed-fixed")
+		r.Header.Add("X-Aegis-Identity-Subject", "spoofed-subject")
+	}, session)
+	if recorder.Code != 200 {
+		t.Fatalf("exception path request failed: %d %s", recorder.Code, recorder.Body.String())
+	}
+	captured := f.requests()
+	if len(captured) != 1 {
+		t.Fatalf("upstream requests = %d", len(captured))
+	}
+	for _, name := range []string{"Remote-User", "Remote_User", "Remote-Email", "Remote_Email", "X-Aegis-Identity-User", "X-Aegis-Identity-Subject", "X-Aegis-Identity-Email", "X-Aegis-Identity-Groups"} {
+		if values := captured[0].Header.Values(name); len(values) != 0 {
+			t.Fatalf("identity header reached upstream on an exception path: %q = %v", name, values)
+		}
+	}
+	control, _ := f.request("/private", nil, session)
+	if control.Code != 200 {
+		t.Fatalf("protected path request failed: %d %s", control.Code, control.Body.String())
+	}
+	captured = f.requests()
+	if len(captured) != 2 {
+		t.Fatalf("upstream requests = %d", len(captured))
+	}
+	if got := captured[1].Header.Get("Remote-User"); got != "alice" {
+		t.Fatalf("protected path identity = %q", got)
+	}
+	if got := captured[1].Header.Get(identityHeaderSubject); got != "alice-subject" {
+		t.Fatalf("protected path subject = %q", got)
 	}
 }
 
