@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -40,11 +41,15 @@ import (
 // JSON decoder refuses is left to the raw scoring the text already has. A
 // document nested inside a string member of another document is unwrapped
 // too, up to jsonDocumentMaxDepth documents deep; the depth is shared by
-// every nested walk of one carrier. The reader's work is bounded by the
-// same budget at every placement: each text yields at most three readings,
-// each reading is trimmed and parsed at most once, and the carrier, member,
-// count and depth bounds below cap the rest, so the walk stays linear in
-// the carrier's bytes whatever it carries.
+// every nested walk of one carrier. A reading that is an XML document is
+// read through its own text values — every element text run and attribute
+// value is read the way a carrier reading is, one XML layer per text, within
+// the same shared depth — and the name and the file name of a multipart
+// part are walked the way its content is. The reader's work is bounded by
+// the same budget at every placement: each text yields at most three
+// readings, each reading is trimmed and parsed at most once, and the
+// carrier, member, count and depth bounds below cap the rest, so the walk
+// stays linear in the carrier's bytes whatever it carries.
 //
 // Nothing is confirmed and no weight is waived: the raw carrier keeps
 // scoring exactly as before, and the unwrapped members are inspected on
@@ -158,9 +163,10 @@ func (f *jsonDocumentFeeder) room() bool {
 }
 
 // carrier walks one text a value or name travels under: every reading is
-// parsed as a document, and one the strict parser accepts is unwrapped.
-// A reading over the carrier bound, or one the parser refuses, keeps the
-// raw scoring the text it came from already has.
+// parsed as a document — a JSON document directly, an XML document through
+// its text values — and one the strict parser accepts is unwrapped. A
+// reading over the carrier bound, or one the parser refuses, keeps the raw
+// scoring the text it came from already has.
 func (f *jsonDocumentFeeder) carrier(value string) {
 	if f.limit || len(value) == 0 || len(value) > jsonDocumentMaxCarrierBytes {
 		return
@@ -170,23 +176,93 @@ func (f *jsonDocumentFeeder) carrier(value string) {
 			return
 		}
 		f.seen[reading] = true
-		f.document(reading, 1)
+		if !f.document(reading, 1) {
+			f.xmlTextValues(reading, 1)
+		}
 	})
 }
 
-// document parses one reading as a document and walks its members at
+// document parses one reading as a JSON document and walks its members at
 // depth. The parse decides: a reading a JSON decoder refuses keeps the raw
-// scoring of the text it came from.
-func (f *jsonDocumentFeeder) document(reading string, depth int) {
+// scoring of the text it came from, and the caller may read it as XML
+// instead. It reports whether the reading was unwrapped.
+func (f *jsonDocumentFeeder) document(reading string, depth int) bool {
 	trimmed := jsonDocumentTrim(reading)
 	if !jsonDocumentCandidate(trimmed) {
-		return
+		return false
 	}
 	var node any
 	if json.Unmarshal([]byte(trimmed), &node) != nil {
-		return
+		return false
 	}
 	f.walk(node, depth)
+	return true
+}
+
+// xmlTextValues walks one reading that is an XML document: every element
+// text run and attribute value is read the way a carrier reading is — a
+// document carried in it is unwrapped while the shared depth allows, and
+// a reading written behind marks is added in its trimmed spelling, the
+// reading a consumer that reads past the marks receives, which the raw
+// scoring of the value does not carry. The reading as it arrives is left
+// to that scoring, which the joined-text channel already reads. The
+// reading is transcoded from a byte order mark or UTF-16 first — the same
+// text a DOM reader parses — and the read follows the per-read value
+// bound that channel keeps, the policy's argument limit. A read past the
+// depth bound is left to the channels that already refuse it; a read that
+// ends with an error still returned values keeps them, and one that
+// returned nothing is left to the raw scoring of the text it came from.
+// A text value is never parsed as XML again: one XML layer per text, so
+// the walk of one carrier stays linear in its bytes.
+func (f *jsonDocumentFeeder) xmlTextValues(reading string, depth int) {
+	if depth >= jsonDocumentMaxDepth {
+		return
+	}
+	data := utf8Text([]byte(reading))
+	if !xmlTextCandidate(data) {
+		return
+	}
+	read, err := readAegisXML(bytes.NewReader(data), aegisXMLLimits{
+		maxDepth:   xmlTextMaxDepth,
+		valueLimit: max(f.argumentLimit, 1),
+	})
+	if err != nil {
+		if len(read.joined) == 0 && len(read.content) == 0 && len(read.attrs) == 0 {
+			return
+		}
+	}
+	for _, text := range read.joined {
+		f.textValue(text, depth)
+	}
+	for _, text := range read.content {
+		f.textValue(text, depth)
+	}
+	for _, value := range read.attrs {
+		f.textValue(value, depth)
+	}
+}
+
+// textValue walks one text value of an XML document at depth: every
+// reading is parsed as a JSON document and unwrapped while the shared
+// depth allows, and a reading written behind marks is added in its
+// trimmed spelling beside the raw scoring the value already has. A
+// reading whose trim removes only white space is left to that scoring,
+// which the joined-text channel already reads as it arrives.
+func (f *jsonDocumentFeeder) textValue(text string, depth int) {
+	jsonDocumentReadings(text, func(reading string) {
+		if f.limit || len(reading) == 0 || f.seen[reading] {
+			return
+		}
+		f.seen[reading] = true
+		if f.document(reading, depth+1) {
+			return
+		}
+		if strings.ContainsRune(reading, '\ufeff') {
+			if trimmed := jsonDocumentTrim(reading); trimmed != reading {
+				f.addMember(trimmed)
+			}
+		}
+	})
 }
 
 // walk visits one unwrapped JSON document at depth: every object key and
@@ -224,9 +300,10 @@ func (f *jsonDocumentFeeder) memberValue(node any, depth int) {
 }
 
 // member walks one member key or value at depth: every reading of the
-// text is read like a carrier — a reading that parses as a document is
-// unwrapped while depth allows — and a reading that is not a document is
-// added as an argument the way a member of the outer document is, beside
+// text is read like a carrier — a reading that parses as a JSON document is
+// unwrapped while depth allows, a reading that parses as an XML document is
+// read through its text values the same way, and a reading that is neither
+// is added as an argument the way a member of the outer document is, beside
 // its trimmed spelling: the reading a consumer that reads past marks and
 // white space receives is what the whole-value detectors are anchored on,
 // and the reading as it arrives keeps its own spelling, which a detector
@@ -241,6 +318,7 @@ func (f *jsonDocumentFeeder) member(text string, depth int) {
 				return
 			}
 		}
+		f.xmlTextValues(reading, depth+1)
 		f.addMember(reading)
 		if trimmed != reading {
 			f.addMember(trimmed)
@@ -424,20 +502,25 @@ func walkFormJSONDocuments(feeder *jsonDocumentFeeder, inspected []byte) {
 	}
 }
 
-// walkMultipartJSONDocuments walks the content of every part of a multipart
-// body the engine itself reads as a form field: a field part's content is an
-// argument value, so its document is unwrapped like any other. A part that
-// carries a file is left alone — its bytes are a file the application
-// stores, not a value its parsers hand it, and the engine files them the
-// same way. A read that ends with an error still returned the part's bytes
-// inside the inspected prefix, so that prefix is walked like the prefix of
-// any other partial body value.
+// walkMultipartJSONDocuments walks the name, the file name and the content
+// of every part of a multipart body the engine itself reads as a form
+// field: a field part's content is an argument value, its name an argument
+// name the engine scores raw, and a file part's name and file name the
+// names its collections carry — each is read the way the content is, so a
+// document carried in any of them is unwrapped like any other. A part that
+// carries a file is left alone beyond its names — its bytes are a file the
+// application stores, not a value its parsers hand it, and the engine files
+// them the same way. A read that ends with an error still returned the
+// part's bytes inside the inspected prefix, so that prefix is walked like
+// the prefix of any other partial body value.
 func walkMultipartJSONDocuments(feeder *jsonDocumentFeeder, reader *multipart.Reader) {
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
 			return
 		}
+		feeder.carrier(part.FormName())
+		feeder.carrier(part.FileName())
 		if multipartFilePart(part) {
 			// Discard this part's bytes so the next call reaches its
 			// boundary.

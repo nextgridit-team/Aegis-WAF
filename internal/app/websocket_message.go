@@ -132,11 +132,24 @@ var websocketSuspiciousWords = map[string]bool{
 	"node": true, "perl": true, "php": true, "pkill": true, "python": true,
 	"ruby": true, "sed": true, "sudo": true, "wget": true, "xargs": true,
 	"rm": true, "cp": true, "mv": true, "mkdir": true, "ssh": true, "scp": true,
+	"cat": true, "head": true, "tail": true, "less": true, "more": true,
+	"open": true, "uname": true, "find": true,
 }
 
 var websocketSuspiciousSequences = [][]byte{
 	[]byte("../"), []byte("..\\"), []byte("--"), []byte("/*"), []byte("{{"),
 	[]byte("\\u"), []byte("\\x"), []byte("\\U"), []byte("\\X"),
+}
+
+// websocketSuspiciousOSSegments are the OS file path segments the bundled
+// engine's OS-file rules key on: the common system directories, the log
+// directory and the shell history file. The engine's own list holds many
+// more names, so this is the cheap check's share of that vocabulary; a
+// message naming a file outside it still reaches the full engine whenever
+// another suspicion fires.
+var websocketSuspiciousOSSegments = []string{
+	"etc/", "proc/", "var/log", "root/", "boot/", "sys/", "tmp/",
+	"windows/", "win.ini", ".bash_",
 }
 
 const (
@@ -145,9 +158,10 @@ const (
 )
 
 // websocketMessageSuspicious is the cheap single-pass text-message check: a
-// suspicious mark byte, a suspicious word, an attack-shaped sequence or a
-// non-whitespace control byte sends the message to the full engine. It never
-// decides that a message is safe; a clean answer only skips the full pass.
+// suspicious mark byte, a suspicious word, an attack-shaped sequence, an OS
+// file path segment or a non-whitespace control byte sends the message to the
+// full engine. It never decides that a message is safe; a clean answer only
+// skips the full pass.
 func websocketMessageSuspicious(payload []byte) bool {
 	if len(payload) == 0 {
 		return false
@@ -155,7 +169,7 @@ func websocketMessageSuspicious(payload []byte) bool {
 	if websocketScanMarkBytes(payload) || websocketScanWords(payload) {
 		return true
 	}
-	return websocketScanSequences(payload)
+	return websocketScanSequences(payload) || websocketScanOSSegments(payload)
 }
 
 func websocketLooksJSON(payload []byte) bool {
@@ -225,6 +239,43 @@ func websocketLowerASCII(b byte) byte {
 func websocketScanSequences(payload []byte) bool {
 	for _, sequence := range websocketSuspiciousSequences {
 		if bytes.Contains(payload, sequence) {
+			return true
+		}
+	}
+	return false
+}
+
+// websocketScanOSSegments reports whether the message carries one of the OS
+// file path segments the bundled engine's OS-file rules match. The engine
+// reads those segments without regard to case, so the comparison folds ASCII
+// case.
+func websocketScanOSSegments(payload []byte) bool {
+	for _, segment := range websocketSuspiciousOSSegments {
+		if websocketContainsFold(payload, segment) {
+			return true
+		}
+	}
+	return false
+}
+
+// websocketContainsFold reports whether the lower-case needle occurs in
+// haystack with ASCII case folded.
+func websocketContainsFold(haystack []byte, needle string) bool {
+	if needle == "" || len(haystack) < len(needle) {
+		return false
+	}
+	for start := 0; start+len(needle) <= len(haystack); start++ {
+		if websocketLowerASCII(haystack[start]) != needle[0] {
+			continue
+		}
+		match := true
+		for index := 1; index < len(needle); index++ {
+			if websocketLowerASCII(haystack[start+index]) != needle[index] {
+				match = false
+				break
+			}
+		}
+		if match {
 			return true
 		}
 	}

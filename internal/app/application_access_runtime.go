@@ -145,6 +145,13 @@ func applicationPage(w http.ResponseWriter, status int, title, message, action, 
 func (a *App) logApplicationAuthRequest(r *http.Request, site Site, start time.Time, status int, requestID string) {
 	peer := verifiedClientIP(r)
 	event := accessEvent{at: time.Now(), host: hostField(r.Host), site: site.ID, siteName: site.Name, method: r.Method, status: status, duration: time.Since(start).Milliseconds(), peer: peer, responseSource: "application_auth", blocked: status >= 400, requestID: requestID}
+	if r.URL != nil {
+		event.pathClass = a.pathClasses.classify(site.ID, r.URL.Path)
+	}
+	if a.cfg.SecurityEventUserAgent {
+		event.includeUserAgent = true
+		event.userAgent = sanitizeSecurityEventUserAgent(r.UserAgent())
+	}
 	if status >= 400 {
 		event.signals = []string{"application_auth"}
 	}
