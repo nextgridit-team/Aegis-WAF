@@ -62,6 +62,7 @@ type applicationAccessSettings struct {
 	AllowAnyAuthenticated bool                         `json:"allow_any_authenticated"`
 	SessionMinutes        int                          `json:"session_minutes"`
 	Exceptions            []applicationAccessException `json:"exceptions"`
+	IdentityHeaders       identityHeaderSettings       `json:"identity_headers"`
 }
 type applicationAccessInput struct {
 	applicationAccessSettings
@@ -282,6 +283,14 @@ func normalizeApplicationAccess(s applicationAccessSettings) (applicationAccessS
 		}
 		s.PublicOrigin = "https://" + strings.ToLower(u.Host)
 	}
+	identityHeaders, err := normalizeIdentityHeaderSettings(s.IdentityHeaders)
+	if err != nil {
+		return s, err
+	}
+	if identityHeaders.Enabled && !s.Enabled {
+		return s, refused("enable sign-in before forwarding identity headers", refusalProblem{Code: codeConflict, Field: "identity_headers.enabled", Received: true, Hint: "enable sign-in for this application first, or turn identity header forwarding off"})
+	}
+	s.IdentityHeaders = identityHeaders
 	return s, nil
 }
 func identityAllowed(settings applicationAccessSettings, identity applicationIdentity, providerType string) bool {

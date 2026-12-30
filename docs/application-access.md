@@ -23,15 +23,31 @@ All operations use the ordinary authenticated API and are discoverable through M
 
 Provider configuration is separate from application authorization. A provider has `name`, `type`, `enabled`, `oidc` or `ldap` settings, optional `ca_pem`, a write-only `secret` and `revision` on update. Omitted/empty secrets preserve the stored value. Changing credential destinations requires supplying the secret again. Provider secrets are encrypted with the deployment key.
 
-A configuration-bundle restore does not carry identity-provider or application-access settings, except open-path exceptions carried by version 3 bundles. Version 3 bundles carry each application's open-path exceptions (`access_exceptions`); an import applies them only when the bundle says the source required access and the target already has an enabled access gate, and it never opens more than the bundle described. An application that required access is restored disabled with an access-gate recovery dependency until an enabled provider and access gate are configured again on this deployment, or until an administrator explicitly waives the dependency with a reason (see [restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+A configuration-bundle restore does not carry identity-provider or application-access settings, except open-path exceptions carried by version 3 bundles. A site header operation in a bundle that names a header the application's stored identity settings configure is refused on the dry run and the apply, with the same conflict message the dashboard save gives, and the whole import is rolled back. Version 3 bundles carry each application's open-path exceptions (`access_exceptions`); an import applies them only when the bundle says the source required access and the target already has an enabled access gate, and it never opens more than the bundle described. An application that required access is restored disabled with an access-gate recovery dependency until an enabled provider and access gate are configured again on this deployment, or until an administrator explicitly waives the dependency with a reason (see [restored applications in recovery](deployment.md#restored-applications-in-recovery)).
 
-Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, `exceptions` and `revision`. An enabled restriction must explicitly select groups or allow all authenticated identities. `public_origin` must be HTTPS and match an application hostname. Group values are exact OIDC claim values or LDAP distinguished names. Custom OIDC group claims can use `roles` for Entra application roles. Google login does not supply Workspace group membership; use a group-capable broker or explicitly allow authenticated identities from a configured provider.
+Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, `exceptions`, `identity_headers` and `revision`. An enabled restriction must explicitly select groups or allow all authenticated identities. `public_origin` must be HTTPS and match an application hostname. Group values are exact OIDC claim values or LDAP distinguished names. Custom OIDC group claims can use `roles` for Entra application roles. Google login does not supply Workspace group membership; use a group-capable broker or explicitly allow authenticated identities from a configured provider.
+
+`identity_headers` is off by default and has this shape:
+
+```json
+{
+  "enabled": true,
+  "subject": {"enabled": true, "header": "X-Aegis-Identity-Subject"},
+  "username": {"enabled": true, "header": "Remote-User"},
+  "email": {"enabled": false, "header": "X-Aegis-Identity-Email"},
+  "groups": {"enabled": true, "header": "X-Aegis-Identity-Groups"}
+}
+```
+
+The fixed names are `X-Aegis-Identity-Subject`, `X-Aegis-Identity-User`, `X-Aegis-Identity-Email` and `X-Aegis-Identity-Groups`; each field can name one custom header instead. Header names are case-insensitive and limited to 128 bytes. `Host`, `Cookie`, `Authorization`, `Forwarded`, `X-Forwarded-*`, hop-by-hop headers, another gateway-managed name and any header already used by the application's header settings are rejected. Forwarding requires sign-in to be enabled and at least one selected field.
 
 ## Enforcement and operations
 
 Sessions are host- and application-bound, stored as token hashes in PostgreSQL, and validated against current provider/access revisions on each protected request. Cookies are Secure, HttpOnly, SameSite=Lax and host-only. Database failure denies protected requests. Provider failure never grants access. Group membership is evaluated at sign-in and remains valid only for the configured session lifetime (also capped by OIDC token expiry); revoke sessions to require earlier reevaluation. Revocation applies to new requests; already authorized requests and open WebSocket/streaming connections may finish. No user password is stored.
 
-OIDC callback URLs are the configured application origin plus `/__aegis/auth/callback`. LDAP login and logout use the same reserved `/__aegis/auth/` namespace. Browser navigation can redirect to login; API requests receive an authentication-required response. Login routes have bounded bodies, concurrency and attempt limits and bypass traffic-body capture. Application session cookies are removed before forwarding. Incoming `X-Aegis-Identity-*` headers are stripped; authentication does not automatically log a user into an upstream application's own account system.
+OIDC callback URLs are the configured application origin plus `/__aegis/auth/callback`. LDAP login and logout use the same reserved `/__aegis/auth/` namespace. Browser navigation can redirect to login; API requests receive an authentication-required response. Login routes have bounded bodies, concurrency and attempt limits and bypass traffic-body capture. Application session cookies are removed before forwarding.
+
+Incoming identity headers are removed from every request before inspection and forwarding, on every path and for signed-out visitors: all configured names, every `X-Aegis-Identity-*` name, mixed-case and repeated spellings, `_` in place of `-`, trailer declarations and trailer values. Only after that strip does Aegis set the selected headers on a signed-in visitor's upstream request. A field with no value is omitted. Values are encoded as ASCII: `%` and every byte outside U+0020–U+007E are percent-encoded from UTF-8 (`%XX`, uppercase), and a comma inside a group name is encoded as `%2C`; groups are comma-separated. Each value is limited to 8 KiB, and at most 100 groups (8 KiB combined) are forwarded. Over a limit, Aegis refuses the request with 403 instead of sending a shortened group list. WebSocket upgrade requests carry the same headers. Authentication does not automatically log a user into an upstream application's own account system, and an application must be reachable only through Aegis: anyone who can reach it directly can send these headers themselves. Forwarding is not part of the signed-token option, which is tracked separately.
 
 Only expose upstream applications through Aegis. TLS verification is mandatory for providers; an internal CA can be supplied. LDAP accepts `ldaps://` or mandatory StartTLS on `ldap://`. Private directory and identity-provider hosts are supported through explicitly configured destinations; discovery endpoints cannot silently send client secrets to a different origin.
 
@@ -63,6 +79,24 @@ If a callback includes `iss`, it must exactly match the assigned issuer. If disc
 4. Review **Active sessions**. Revoke one session or all application sessions when access needs to be reevaluated. Disabling a provider denies access to applications that still require it; turn off the application's requirement explicitly to make it public.
 
 For LDAP, the default membership search covers direct groups. Nested membership is directory-specific and must be configured deliberately in `group_filter` (for example an appropriate Active Directory matching-rule filter). OIDC requests only configured scopes; some providers require adding `groups` to scopes before issuing that claim. Entra app-role values are easier to assign and evaluate than large group lists. Provider sessions and MFA policies remain managed by the identity provider.
+
+## Forwarding identity headers to an application
+
+Enable **Forward identity to the application** in the application's access settings, choose the fields and optional header names, and make the application reachable only through Aegis. The application must trust only Aegis for these headers; a direct connection or another proxy path lets a client spoof them. If an application login also exists, disable or restrict it so the forwarded identity is used.
+
+Grafana (`[auth.proxy]` with local accounts disabled or auto sign-up as appropriate; check your Grafana version's option names) uses `username` in `X-WEBAUTH-USER`, `email` in `X-WEBAUTH-EMAIL` and `groups` in `X-WEBAUTH-ROLE` (map the role/email headers in `headers`). Set the Aegis access settings to:
+
+```json
+{"identity_headers": {"enabled": true, "subject": {"enabled": false}, "username": {"enabled": true, "header": "X-WEBAUTH-USER"}, "email": {"enabled": true, "header": "X-WEBAUTH-EMAIL"}, "groups": {"enabled": true, "header": "X-WEBAUTH-ROLE"}}}
+```
+
+Jenkins with the Reverse Proxy Auth plugin, where the plugin's header names are changed from their defaults to names that avoid the managed `X-Forwarded-*` namespace, can use:
+
+```json
+{"identity_headers": {"enabled": true, "subject": {"enabled": false}, "username": {"enabled": true, "header": "X-Remote-User"}, "email": {"enabled": true, "header": "X-Remote-Email"}, "groups": {"enabled": true, "header": "X-Remote-Groups"}}}
+```
+
+Both examples are checked as settings by `TestDocumentedIdentityHeaderExamples`; they do not start or contact the named applications. Group names are comma-separated in the header, with commas inside a group percent-encoded; configure the application's group or role mapping to decode the same convention. Forwarded header values are personal data: they are generated per request and never written to access logs, request samples or configuration exports (see [evidence privacy](evidence-privacy.md)).
 
 ## Agent setup without dashboard interaction
 
