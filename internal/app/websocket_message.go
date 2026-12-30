@@ -158,15 +158,18 @@ const (
 )
 
 // websocketMessageSuspicious is the cheap single-pass text-message check: a
-// suspicious mark byte, a suspicious word, an attack-shaped sequence, an OS
-// file path segment or a non-whitespace control byte sends the message to the
-// full engine. It never decides that a message is safe; a clean answer only
-// skips the full pass.
+// suspicious mark byte, a suspicious word, an attack-shaped sequence, a
+// rule-set command name at a command position, an OS file path segment or a
+// non-whitespace control byte sends the message to the full engine. It never
+// decides that a message is safe; a clean answer only skips the full pass.
 func websocketMessageSuspicious(payload []byte) bool {
 	if len(payload) == 0 {
 		return false
 	}
 	if websocketScanMarkBytes(payload) || websocketScanWords(payload) {
+		return true
+	}
+	if websocketScanCommandNames(payload) {
 		return true
 	}
 	return websocketScanSequences(payload) || websocketScanOSSegments(payload)

@@ -212,9 +212,16 @@ const fixtures = () => ({
       );
       // The client identity stays in its cell; secondary detail lines across
       // the row move to the request details view.
-      const client = await panel.locator("tbody tr").first().evaluate((tr) => {
+      const clientIndex = await panel.locator("thead th").evaluateAll((ths) =>
+        ths.findIndex((th) => th.textContent.trim() === "Client"),
+      );
+      assert.ok(clientIndex >= 0, "the recent requests table has a Client column");
+      const client = await panel.locator("tbody tr").first().evaluate((tr, index) => {
         const cells = [...tr.querySelectorAll("td")];
-        const clientCell = cells[2];
+        const clientCell = cells[index];
+        // The table scrolls sideways at phone width; bring the client cell into
+        // the visible window before measuring that its identity fits inside.
+        clientCell?.scrollIntoView({ block: "nearest", inline: "nearest" });
         const details = [...tr.querySelectorAll("small.cell-detail")];
         return {
           identity:
@@ -229,7 +236,7 @@ const fixtures = () => ({
           )?.getBoundingClientRect().right,
           windowRight: tr.closest(".table-wrap")?.getBoundingClientRect().right,
         };
-      });
+      }, clientIndex);
       assert.equal(client.identity, "Office VPN", "client identity stays visible at 390 px");
       assert.ok(client.totalDetails >= 2, `the fixture row carries detail lines (${client.totalDetails})`);
       assert.equal(
@@ -248,7 +255,7 @@ const fixtures = () => ({
     await goto("dashboard");
     {
       const panel = page.locator("section.dashboard-panel").filter({ has: page.getByRole("heading", { name: "Recent requests" }) }).first();
-      await waitFor(panel.locator("tbody tr").first().locator("td").nth(2), "the recent requests table");
+      await waitFor(panel.locator("thead th").first(), "the recent requests table header");
       const details = await panel.locator("tbody tr").first().evaluate((tr) => {
         const all = [...tr.querySelectorAll("small.cell-detail")];
         return {
@@ -300,7 +307,13 @@ const fixtures = () => ({
         clips: input.clientWidth < 180 && input.placeholder.length > 24,
       }));
       assert.equal(save.overflow, "ellipsis", "the save form's name field ellipsizes overflowing values");
-      await page.locator('[data-activity-action="saved-search-rename"]').click();
+      // Rename sits in the saved search row's menu behind the three-dot button.
+      await page
+        .locator('[aria-label="Saved searches"] tbody tr')
+        .first()
+        .locator("[data-row-menu]")
+        .click();
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
       const rename = await page.locator("#saved-search-rename input[name=name]").evaluate((input) => ({
         overflow: getComputedStyle(input).textOverflow,
         clippedValue: input.scrollWidth > input.clientWidth,

@@ -98,6 +98,7 @@ export type Access = {
   at: string;
   site_id: number;
   method: string;
+  path_class?: string;
   status: number;
   duration_ms: number;
   peer: string;

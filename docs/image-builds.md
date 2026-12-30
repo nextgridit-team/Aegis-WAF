@@ -14,7 +14,7 @@ dependency audit, then verifies the exact image with the container smoke suite,
 including direct HTTPS management, before publishing. The race tests run through
 `tests/race_tests.py`: the `PostgreSQL integration and race checks` pull-request
 and merge-queue check runs them in parallel parts under one final check, this
-job runs the four parts in order with the same 12-minute part timeout, and the
+job runs the four parts in order with the same 15-minute part timeout, and the
 local full gate's `tests/go-integration.py` run keeps the same suite. The `Complete matrix
 tests without race` check runs the matrix tests in parallel parts under its own
 final check.

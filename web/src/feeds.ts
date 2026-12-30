@@ -49,7 +49,7 @@ type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   sites: () => { id: number; name: string }[];
   esc: (v: unknown) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
@@ -91,18 +91,38 @@ export function makeFeedsUI(c: Context) {
               (sources.length
                 ? c.table(
                     ["Source", "Scope", "Sync status", "Rules", ""],
-                    sources.map((s) => [
-                      `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
-                      esc(
-                        !s.site_id
-                          ? "Workspace catalogue"
-                          : c.sites().find((site) => site.id === s.site_id)
-                              ?.name || s.site_id,
-                      ),
-                      `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
-                      `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
-                      `<div class="row-actions">${button("sync-feed", "Sync now", s.id)}${button("review-feed", "Review", s.id)}${button("remove-feed", "Remove", s.id)}</div>`,
-                    ]),
+                    sources.map((s) => ({
+                      cells: [
+                        `<strong>${esc(s.name)}</strong><small class="domain">${esc(s.url)}</small>${trustBadge(s)}`,
+                        esc(
+                          !s.site_id
+                            ? "Workspace catalogue"
+                            : c.sites().find((site) => site.id === s.site_id)
+                                ?.name || s.site_id,
+                        ),
+                        `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
+                        `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Sync now",
+                          action: "sync-feed",
+                          id: s.id,
+                          visible: true,
+                        },
+                        {
+                          label: "Review",
+                          action: "review-feed",
+                          id: s.id,
+                        },
+                        {
+                          label: "Remove",
+                          action: "remove-feed",
+                          id: s.id,
+                          danger: true,
+                        },
+                      ],
+                    })),
                     "Rule sources",
                   )
                 : emptyState({
