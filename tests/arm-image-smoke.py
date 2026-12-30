@@ -34,6 +34,8 @@ UPSTREAM_BODY = b"arm verified upstream"
 SITE_HOST = "arm.example.com"
 COMMAND_TIMEOUT = 600
 ATTACK_PATH = "/?q=%3Cscript%3Ealert(1)%3C/script%3E"
+PROGRAM_PATH = "/usr/local/bin/aegis-waf"
+SCAN_CHUNK_BYTES = 1 << 20
 
 
 class FullHelpArgumentParser(argparse.ArgumentParser):
@@ -245,17 +247,51 @@ def check_architecture(stack: ComposeStack, container: str) -> str:
 def check_dashboard(stack: ComposeStack) -> None:
     """Verify the management console serves the built dashboard and the binary embeds no placeholder."""
     dashboard_assets.check_served_dashboard(stack.port("app", 9090))
-    scan = subprocess.run(
-        (
-            "docker", "exec", stack.container("app"), "grep", "-q",
-            dashboard_assets.PLACEHOLDER_MARKER, "/usr/local/bin/aegis-waf",
-        ),
-        capture_output=True, text=True, timeout=60, check=False,
-    )
-    if scan.returncode == 0:
-        raise AssertionError("the release image embeds the dashboard placeholder")
-    if scan.returncode != 1:
-        raise RuntimeError(f"could not scan the image binary for the dashboard placeholder: {scan.stderr}")
+    copy_and_scan_program_file(stack)
+
+
+def copy_and_scan_program_file(stack: ComposeStack) -> None:
+    """Copy the serving container's program file out and search the copy on the host.
+
+    The copy is taken from the running container the stack serves, so the
+    search reads the file the container actually runs and never executes
+    inside it. The temporary copy is removed when this check ends, on every
+    path.
+    """
+    container = stack.container("app")
+    with tempfile.TemporaryDirectory(prefix="aegis-arm-scan-") as directory:
+        copied = Path(directory) / "aegis-waf"
+        try:
+            run("docker", "cp", f"{container}:{PROGRAM_PATH}", str(copied))
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"could not copy {PROGRAM_PATH} out of the serving container {container}: {exc}"
+            ) from exc
+        scan_program_file(copied)
+
+
+def scan_program_file(path: Path) -> None:
+    """Fail when the copied program file carries the dashboard placeholder marker.
+
+    The file is searched on the host in bounded chunks, so the search never
+    runs inside the container. A missing, empty or unreadable file fails with
+    a clear message instead of passing as marker-free.
+    """
+    marker = dashboard_assets.PLACEHOLDER_MARKER.encode()
+    total = 0
+    carry = b""
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(SCAN_CHUNK_BYTES):
+                total += len(chunk)
+                window = carry + chunk
+                if marker in window:
+                    raise AssertionError("the release image embeds the dashboard placeholder")
+                carry = window[-(len(marker) - 1):]
+    except OSError as exc:
+        raise RuntimeError(f"could not read the copied program file {path}: {exc}") from exc
+    if total == 0:
+        raise RuntimeError(f"the copied program file {path} is empty")
 
 
 def check_health(stack: ComposeStack, client: Management) -> None:

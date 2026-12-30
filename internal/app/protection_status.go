@@ -23,11 +23,15 @@ const (
 // one of the five stable values; Reason is a short plain sentence; Scopes
 // describes each client scope the gateway can select; WebSocket reports the
 // effective WebSocket control mode and whether messages are inspected.
+// UntrustedProxy is present when the newest traffic sample shows a few
+// addresses sending a client address header their address is not trusted to
+// supply.
 type protectionStatus struct {
-	State     string                    `json:"state"`
-	Reason    string                    `json:"reason"`
-	Scopes    []protectionScopeStatus   `json:"scopes"`
-	WebSocket protectionWebsocketStatus `json:"websocket"`
+	State          string                    `json:"state"`
+	Reason         string                    `json:"reason"`
+	Scopes         []protectionScopeStatus   `json:"scopes"`
+	WebSocket      protectionWebsocketStatus `json:"websocket"`
+	UntrustedProxy *protectionUntrustedProxy `json:"untrusted_proxy,omitempty"`
 }
 
 // protectionWebsocketStatus reports whether WebSocket messages are checked and
@@ -147,11 +151,16 @@ func protectionStatusesTx(ctx context.Context, tx pgx.Tx, scope []int64, technol
 	if e != nil {
 		return nil, protectionTotals{}, e
 	}
+	identities, e := loadProtectionClientIdentities(ctx, tx, sites)
+	if e != nil {
+		return nil, protectionTotals{}, e
+	}
 	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}, compilePool: newRuleCompilePool()}
 	out := make([]protectionApplication, 0, len(sites))
 	totals := protectionTotals{}
 	for _, site := range sites {
 		status := evaluator.application(site, inputs[site.id], local[site.id])
+		status.UntrustedProxy = identities[site.id]
 		out = append(out, protectionApplication{SiteID: site.id, Name: site.name, ProtectionStatus: status})
 		totals.add(status.State)
 	}

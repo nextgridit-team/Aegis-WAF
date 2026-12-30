@@ -68,6 +68,9 @@ async function openFixture() {
       ],
       decoy_response: "content",
       decoy_content: "<!doctype html><html><body>gone</body></html>",
+      hidden_link: {
+        routes: [{ path_pattern: "/docs/", match: "prefix" }],
+      },
     },
     bot_challenge: {
       enabled: false,

@@ -68,6 +68,7 @@ var agentTightenWriteRoutes = map[string]bool{
 	"PUT /api/rules/{id}":                           true, // edit own rule (ownership checked in the handler)
 	"DELETE /api/rules/{id}":                        true, // remove own rule (ownership checked in the handler)
 	"POST /api/rules/replay":                        true, // offline evaluation
+	"POST /api/protection-check":                    true, // read-only check over maintained samples
 	"POST /api/rules/{id}/activate":                 true, // activate protection (TTL and caps checked in the handler)
 	"POST /api/rules/{id}/disable":                  true, // retire own rule (ownership checked in the handler)
 	"POST /api/rules/{id}/rollback":                 true, // roll back own rule (ownership checked in the handler)
@@ -546,6 +547,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
 	case "explain_request":
 		return a.agentCheckExplainRequest(ctx, p, tool, payload)
+	case "check_protection":
+		return a.agentCheckProtectionCheckSite(ctx, p, tool, payload)
 	case "replay_rule", "propose_rule":
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
@@ -715,6 +718,19 @@ func (a *App) agentCheckPayloadSite(ctx context.Context, p agentPrincipal, tool 
 	}
 	if !scopeCovers(p.ApplicationScope, []int64{spec.Scope.SiteID}) {
 		return a.agentRefuseScope(ctx, p, tool, "input.scope.site_id", "rule is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckProtectionCheckSite refuses a built-in protection check naming an
+// application outside the key's application scope.
+func (a *App) agentCheckProtectionCheckSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var input protectionCheckInput
+	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Received: input.SiteID, Hint: "pass {\"site_id\": <id>} with an application id from list_applications"})
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
+		return a.agentRefuseScope(ctx, p, tool, "input.site_id", "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }

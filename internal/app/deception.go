@@ -55,7 +55,7 @@ const (
 var (
 	trapKeys      = map[string]bool{"method": true, "path_pattern": true, "match": true}
 	robotsKeys    = map[string]bool{"enabled": true, "refresh_seconds": true}
-	deceptionKeys = map[string]bool{"traps": true, "decoy_response": true, "decoy_content": true, "robots_txt": true}
+	deceptionKeys = map[string]bool{"traps": true, "decoy_response": true, "decoy_content": true, "robots_txt": true, "hidden_link": true}
 )
 
 // trapRule is one stored deception trap: the method it applies to (empty means
@@ -86,18 +86,20 @@ type robotsTxtSettings struct {
 // decoy every matched trap is answered with, and the optional robots.txt
 // option.
 type deceptionSettings struct {
-	Traps         []trapRule         `json:"traps,omitempty"`
-	DecoyResponse string             `json:"decoy_response,omitempty"`
-	DecoyContent  string             `json:"decoy_content,omitempty"`
-	RobotsTxt     *robotsTxtSettings `json:"robots_txt,omitempty"`
+	Traps         []trapRule          `json:"traps,omitempty"`
+	DecoyResponse string              `json:"decoy_response,omitempty"`
+	DecoyContent  string              `json:"decoy_content,omitempty"`
+	RobotsTxt     *robotsTxtSettings  `json:"robots_txt,omitempty"`
+	HiddenLink    *hiddenLinkSettings `json:"hidden_link,omitempty"`
 }
 
 // deceptionSettingsInput is the request twin of deceptionSettings.
 type deceptionSettingsInput struct {
-	Traps         []trapRuleInput    `json:"traps,omitempty"`
-	DecoyResponse string             `json:"decoy_response,omitempty"`
-	DecoyContent  string             `json:"decoy_content,omitempty"`
-	RobotsTxt     *robotsTxtSettings `json:"robots_txt,omitempty"`
+	Traps         []trapRuleInput          `json:"traps,omitempty"`
+	DecoyResponse string                   `json:"decoy_response,omitempty"`
+	DecoyContent  string                   `json:"decoy_content,omitempty"`
+	RobotsTxt     *robotsTxtSettings       `json:"robots_txt,omitempty"`
+	HiddenLink    *hiddenLinkSettingsInput `json:"hidden_link,omitempty"`
 }
 
 // compiledRobots is the compiled robots.txt option: non-nil when the policy
@@ -139,7 +141,7 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 		if e := json.Unmarshal(probe.Spec.Deception, &settings); e == nil {
 			for _, key := range sortedKeys(settings) {
 				if !deceptionKeys[key] {
-					return refused(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response, decoy_content and robots_txt", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception." + key, Allowed: []string{"traps", "decoy_response", "decoy_content", "robots_txt"}, Hint: "remove the unknown key; allowed keys are traps, decoy_response, decoy_content and robots_txt"})
+					return refused(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response, decoy_content, robots_txt and hidden_link", key), refusalProblem{Code: codeUnknownField, Field: "spec.deception." + key, Allowed: []string{"traps", "decoy_response", "decoy_content", "robots_txt", "hidden_link"}, Hint: "remove the unknown key; allowed keys are traps, decoy_response, decoy_content, robots_txt and hidden_link"})
 				}
 			}
 			var traps []map[string]json.RawMessage
@@ -153,6 +155,9 @@ func rejectUnknownDeceptionKeys(body []byte) error {
 				}
 			}
 			if e := rejectUnknownRobotsKeys(settings["robots_txt"]); e != nil {
+				return e
+			}
+			if e := rejectUnknownHiddenLinkKeys(settings["hidden_link"]); e != nil {
 				return e
 			}
 		}
@@ -217,11 +222,15 @@ func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) 
 	if e != nil {
 		return nil, e
 	}
-	if len(in.Traps) == 0 && robots == nil && in.DecoyResponse == "" && in.DecoyContent == "" {
+	hidden, e := normalizeHiddenLink(in.HiddenLink)
+	if e != nil {
+		return nil, e
+	}
+	if len(in.Traps) == 0 && robots == nil && hidden == nil && in.DecoyResponse == "" && in.DecoyContent == "" {
 		return nil, nil
 	}
-	if len(in.Traps) == 0 && robots == nil {
-		return nil, refused("deception requires at least one trap or robots_txt enabled", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, or omit the deception object"})
+	if len(in.Traps) == 0 && robots == nil && hidden == nil {
+		return nil, refused("deception requires at least one trap, robots_txt enabled or hidden_link routes", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, add hidden_link routes, or omit the deception object"})
 	}
 	if len(in.Traps) > maxTrapRules {
 		return nil, refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: len(in.Traps), Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
@@ -240,7 +249,7 @@ func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) 
 	if e != nil {
 		return nil, e
 	}
-	return &deceptionSettings{DecoyResponse: response, DecoyContent: in.DecoyContent, Traps: traps, RobotsTxt: robots}, nil
+	return &deceptionSettings{DecoyResponse: response, DecoyContent: in.DecoyContent, Traps: traps, RobotsTxt: robots, HiddenLink: hidden}, nil
 }
 
 // normalizeTrapList validates every trap rule and returns the stored list.
@@ -315,30 +324,34 @@ func compileDecoyResponse(response, content string) (compiledDecoy, error) {
 // option. The stored form arrives from the database (already normalized) or
 // the sealed disk snapshot cache (untrusted), so every bound is re-checked
 // here.
-func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, *compiledRobots, error) {
+func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, *compiledRobots, *compiledHiddenLink, error) {
 	if s == nil {
-		return nil, compiledDecoy{Status: http.StatusNotFound}, nil, nil
+		return nil, compiledDecoy{Status: http.StatusNotFound}, nil, nil, nil
 	}
 	decoy, e := compileDecoyResponse(s.DecoyResponse, s.DecoyContent)
 	if e != nil {
-		return nil, compiledDecoy{}, nil, e
+		return nil, compiledDecoy{}, nil, nil, e
 	}
 	robots, e := compileRobots(s.RobotsTxt)
 	if e != nil {
-		return nil, compiledDecoy{}, nil, e
+		return nil, compiledDecoy{}, nil, nil, e
 	}
-	if e = validateDeceptionTrapCount(len(s.Traps), robots); e != nil {
-		return nil, compiledDecoy{}, nil, e
+	hidden, e := compileHiddenLink(s.HiddenLink)
+	if e != nil {
+		return nil, compiledDecoy{}, nil, nil, e
+	}
+	if e = validateDeceptionTrapCount(len(s.Traps), robots, hidden); e != nil {
+		return nil, compiledDecoy{}, nil, nil, e
 	}
 	traps := make([]compiledTrap, 0, len(s.Traps))
 	for _, trap := range s.Traps {
 		method, pattern, match, e := normalizeTrapRule(trap.Method, trap.PathPattern, trap.Match)
 		if e != nil {
-			return nil, compiledDecoy{}, nil, e
+			return nil, compiledDecoy{}, nil, nil, e
 		}
 		traps = append(traps, compiledTrap{Method: method, Pattern: pattern, Exact: match == "exact"})
 	}
-	return traps, decoy, robots, nil
+	return traps, decoy, robots, hidden, nil
 }
 
 // compileRobots validates the stored robots.txt option and compiles its
@@ -355,13 +368,14 @@ func compileRobots(s *robotsTxtSettings) (*compiledRobots, error) {
 }
 
 // validateDeceptionTrapCount enforces the 32-trap cap and the requirement
-// that a stored deception block carries traps or enables robots.txt.
-func validateDeceptionTrapCount(count int, robots *compiledRobots) error {
+// that a stored deception block carries traps, enables robots.txt or
+// configures hidden-link routes.
+func validateDeceptionTrapCount(count int, robots *compiledRobots, hidden *compiledHiddenLink) error {
 	if count > maxTrapRules {
 		return refused(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Received: count, Limit: maxLimit(maxTrapRules, "traps"), Hint: "keep at most the allowed number of traps"})
 	}
-	if count == 0 && robots == nil {
-		return refused("deception requires at least one trap or robots_txt enabled", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, or omit the deception object"})
+	if count == 0 && robots == nil && hidden == nil {
+		return refused("deception requires at least one trap, robots_txt enabled or hidden_link routes", refusalProblem{Code: codeMissingField, Field: "spec.deception.traps", Hint: "add at least one trap, enable robots_txt, add hidden_link routes, or omit the deception object"})
 	}
 	if robots != nil && count >= maxTrapRules {
 		return refused(fmt.Sprintf("deception robots_txt needs room under the %d-trap cap; remove hand-picked traps", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.robots_txt", Received: count, Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove hand-picked traps so robots.txt entries and hand-picked traps fit the 32-trap cap"})
@@ -448,6 +462,8 @@ func validateCachedRobots(robots *compiledRobots) (*compiledRobots, error) {
 func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 	composed := deceptionSettings{}
 	any := false
+	var hidden *hiddenLinkSettings
+	var hiddenErr error
 	for _, member := range members {
 		settings := member.Spec.Deception
 		if settings == nil {
@@ -460,6 +476,10 @@ func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 			composed.Traps = append(composed.Traps, settings.Traps...)
 		}
 		composed.RobotsTxt = composeRobotsTxt(composed.RobotsTxt, settings.RobotsTxt)
+		hidden, hiddenErr = composeHiddenLink(hidden, settings.HiddenLink)
+		if hiddenErr != nil {
+			return nil, hiddenErr
+		}
 	}
 	if !any {
 		return nil, nil
@@ -467,6 +487,7 @@ func composeDeception(members []scopeMember) (*deceptionSettings, error) {
 	if len(composed.Traps) > maxTrapRules {
 		return nil, refused(fmt.Sprintf("stacked deception traps exceed the %d-trap cap; remove traps from a contributing policy", maxTrapRules), refusalProblem{Code: codeTooMany, Field: "spec.deception.traps", Limit: maxLimit(maxTrapRules, "traps"), Hint: "remove traps from a contributing policy"})
 	}
+	composed.HiddenLink = hidden
 	return &composed, nil
 }
 

@@ -326,7 +326,14 @@ func (f *requestFlow) evaluateTrapPolicy() {
 		return
 	}
 	policy := f.policy
-	if policy == nil || (len(policy.traps) == 0 && policy.robots == nil) {
+	if policy == nil {
+		return
+	}
+	if f.hiddenLinkVisit() {
+		f.recordTrapHit(policy.decoy, "trap_path")
+		return
+	}
+	if len(policy.traps) == 0 && policy.robots == nil {
 		return
 	}
 	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {

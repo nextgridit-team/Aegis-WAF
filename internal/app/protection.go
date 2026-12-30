@@ -59,6 +59,7 @@ type protectionPolicy struct {
 	traps            []compiledTrap
 	decoy            compiledDecoy
 	robots           *compiledRobots
+	hiddenLink       *compiledHiddenLink
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
