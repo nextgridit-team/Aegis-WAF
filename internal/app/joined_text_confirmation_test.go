@@ -73,6 +73,9 @@ func TestJoinedElementTextKeepsOrdinarySavesAllowed(t *testing.T) {
 			if testCase.chain != "" && !resultHasDecoded(result.Decoded, testCase.chain) {
 				t.Errorf("joined element text not inspected: %+v", result.Decoded)
 			}
+			if containsInt(result.RuleIDs, proseBlockingRule) {
+				t.Errorf("allowed save reports the blocking rule: rules=%v", result.RuleIDs)
+			}
 		})
 	}
 }
@@ -176,22 +179,51 @@ func TestJoinedElementTextNeverLooserThanArgument(t *testing.T) {
 	}
 }
 
-// A decoded value is never confirmed through its source: a Base64 value whose
-// decoded markup carries a command sentence stays refused.
+// A decoded value is never confirmed through its source or through a
+// same-named joined element text candidate: a Base64 value whose decoded
+// markup or text carries a command sentence stays refused, also beside an
+// allowed markup save of the same field in either order.
 func TestJoinedElementTextDoesNotConfirmDecodedValues(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	a, runtime, options := decodeRuntime(t, "block", nil)
+	form := func(values ...string) *http.Request {
+		parts := make([]string, 0, len(values))
+		for _, value := range values {
+			parts = append(parts, "content="+url.QueryEscape(value))
+		}
+		return decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", strings.Join(parts, "&"), nil)
+	}
 	for name, text := range map[string]string{
 		"decoded post save":     `<p>we print &amp; post your letters.</p>`,
 		"decoded split command": `<p>report &amp; c<b>url</b> now please</p>`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			encoded := url.QueryEscape(b64(text))
-			r := decodeRequest(http.MethodPost, "/pages/save", "application/x-www-form-urlencoded", "content="+encoded, nil)
+			r := form(b64(text))
 			_, blocked, status := a.inspectManaged(runtime, options, r, ip)
 			r.Body.Close()
 			if !blocked {
 				t.Errorf("decoded value confirmed through its source: status=%d", status)
+			}
+		})
+	}
+	save := `<p>we print &amp; post your letters.</p>`
+	encoded := b64("we read & sleep 900 now please")
+	siblings := []struct {
+		name    string
+		values  []string
+		blocked bool
+	}{
+		{"sibling save alone", []string{save}, false},
+		{"sibling save then encoded sentence", []string{save, encoded}, true},
+		{"sibling encoded sentence then save", []string{encoded, save}, true},
+	}
+	for _, c := range siblings {
+		t.Run(c.name, func(t *testing.T) {
+			r := form(c.values...)
+			_, blocked, status := a.inspectManaged(runtime, options, r, ip)
+			r.Body.Close()
+			if blocked != c.blocked {
+				t.Errorf("blocked=%v status=%d want blocked=%v", blocked, status, c.blocked)
 			}
 		})
 	}

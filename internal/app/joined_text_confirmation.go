@@ -95,8 +95,8 @@ func (d *managedInspection) joinedTextThreshold(tx types.Transaction, candidates
 // so only the starter rule's own matched values count; a chain link's matched
 // value does not carry the starter's weight again.
 func joinedTextRemovedWeight(tx types.Transaction, candidates []decodeCandidate, modes waiverModes) (int, []int) {
-	byName := joinedTextCandidateMap(candidates)
-	if len(byName) == 0 {
+	index := joinedTextCandidateIndex(candidates)
+	if len(index.joined) == 0 {
 		return 0, nil
 	}
 	removed := 0
@@ -111,7 +111,7 @@ func joinedTextRemovedWeight(tx types.Transaction, candidates []decodeCandidate,
 			continue
 		}
 		for _, data := range match.MatchedDatas() {
-			if data.ChainLevel() != 0 || !joinedTextMatchConfirmed(modes, id, byName, data) {
+			if data.ChainLevel() != 0 || !joinedTextMatchConfirmed(modes, id, index, data) {
 				continue
 			}
 			removed += weight
@@ -121,22 +121,32 @@ func joinedTextRemovedWeight(tx types.Transaction, candidates []decodeCandidate,
 	return removed, sortedRuleIDs(seen)
 }
 
-// joinedTextCandidateMap groups the batch's joined element text candidates by
-// candidate name, the key the decode envelope uses.
-func joinedTextCandidateMap(candidates []decodeCandidate) map[string][]decodeCandidate {
-	byName := map[string][]decodeCandidate{}
+// joinedTextIndex holds a batch's joined element text candidates by candidate
+// name, the key the decode envelope uses, beside the count of every candidate
+// under each name. A match is attributed to a joined candidate by name only
+// when the name carries no other candidate the rule could have matched.
+type joinedTextIndex struct {
+	joined map[string][]decodeCandidate
+	total  map[string]int
+}
+
+// joinedTextCandidateIndex groups a batch's candidates by candidate name and
+// keeps the joined element text candidates of each name.
+func joinedTextCandidateIndex(candidates []decodeCandidate) joinedTextIndex {
+	index := joinedTextIndex{joined: map[string][]decodeCandidate{}, total: map[string]int{}}
 	for _, candidate := range candidates {
+		index.total[candidate.name]++
 		if joinedTextCandidate(candidate) {
-			byName[candidate.name] = append(byName[candidate.name], candidate)
+			index.joined[candidate.name] = append(index.joined[candidate.name], candidate)
 		}
 	}
-	return byName
+	return index
 }
 
 // joinedTextMatchConfirmed reports whether one matched value of rule id on a
 // joined element text candidate passes the confirmation on its own text.
-func joinedTextMatchConfirmed(modes waiverModes, id int, byName map[string][]decodeCandidate, data types.MatchData) bool {
-	candidate, found := matchJoinedTextCandidate(byName[data.Key()], data.Value())
+func joinedTextMatchConfirmed(modes waiverModes, id int, index joinedTextIndex, data types.MatchData) bool {
+	candidate, found := matchJoinedTextCandidate(index.joined[data.Key()], index.total[data.Key()], data.Value())
 	return found && joinedTextValueConfirmed(modes, id, candidate.value) && joinedTextValueConfirmed(modes, id, data.Value())
 }
 
@@ -156,8 +166,10 @@ func sortedRuleIDs(seen map[int]bool) []int {
 // matchJoinedTextCandidate picks the joined-text candidate whose value the
 // rule matched. An exact value match is preferred; when the rule matched a
 // transformed form of the value, the candidate is known only if one joined
-// candidate carries that name, and an ambiguous choice is not confirmed.
-func matchJoinedTextCandidate(named []decodeCandidate, value string) (decodeCandidate, bool) {
+// candidate carries that name and no other candidate of the batch carries the
+// name, since a sibling value such as a decoded layer's could have produced
+// the match. An ambiguous choice is not confirmed.
+func matchJoinedTextCandidate(named []decodeCandidate, total int, value string) (decodeCandidate, bool) {
 	if len(named) == 0 {
 		return decodeCandidate{}, false
 	}
@@ -166,7 +178,7 @@ func matchJoinedTextCandidate(named []decodeCandidate, value string) (decodeCand
 			return candidate, true
 		}
 	}
-	if len(named) == 1 {
+	if len(named) == 1 && total == 1 {
 		return named[0], true
 	}
 	return decodeCandidate{}, false
