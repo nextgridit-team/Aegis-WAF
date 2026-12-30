@@ -412,11 +412,13 @@ def stop_part_timer(
     state: dict[str, bool],
     started: float,
 ) -> float:
-    """Stop the warning timer and return how long the part took."""
+    """Stop the warning timer, wait for a started warning, and return how long the part took."""
     elapsed = time.monotonic() - started
     with guard:
         state["done"] = True
     timer.cancel()
+    if timer.is_alive():
+        timer.join()
     return elapsed
 
 
