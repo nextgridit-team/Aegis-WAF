@@ -90,6 +90,7 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		slog.Any("rule_triggered", triggers), slog.Any("matched_payload", payload), slog.String("matched_payload_source", source), slog.Bool("payload_truncated", truncated),
 		slog.Any("rule_ids", ids), slog.Any("signature_ids", signatureIDs), slog.Any("signals", signals), slog.Any("network_access", e.network), slog.Any("bot", e.bot),
 	}
+	attrs = append(attrs, securityEventLocationAttrs(e)...)
 	if e.listener != "" {
 		attrs = append(attrs, slog.String("listener", e.listener))
 	}

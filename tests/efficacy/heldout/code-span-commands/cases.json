@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes. Further cases recorded before the sixth change (issue #1154): the document's members written behind leading marks, a JSON body key written with a mark escape, white space a strict JSON parser refuses before the document and a mark after it, the document behind two percent-encoding layers in a form value and a query value, and a percent-encoded document as a plain-text field's name; benign look-alikes of the same shapes.",
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes. Further cases recorded before the sixth change (issue #1154): the document's members written behind leading marks, a JSON body key written with a mark escape, white space a strict JSON parser refuses before the document and a mark after it, the document behind two percent-encoding layers in a form value and a query value, and a percent-encoded document as a plain-text field's name; benign look-alikes of the same shapes. Further cases recorded before the seventh change (issue #1166): the document as a multipart part's name, in an XML body's element text and attribute values plain, behind a leading mark and percent-encoded, a marked substitution value directly in element text, and an XML document carrying the document in its element text as a query value, a JSON body string value and a JSON body object key; benign look-alikes of the same placements and shapes.",
   "cases": [
     {
       "id": "atk-plain-id",
@@ -943,6 +943,145 @@
       "headers": {"Content-Type": "application/json"},
       "body": "{\"\\uFEFFuserName\":\"a\"}",
       "note": "JSON body object key of ordinary identifier shape written behind a byte order mark escape."
+    },
+    {
+      "id": "atk-mp-name-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%7B%22%60id%60%22%3A%22x%22%7D",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart field part whose name is one percent-encoded JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{\"`id`\":\"x\"}</r>",
+      "note": "XML body whose element text is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-elem-mark-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>\ufeff{\"`id`\":\"x\"}</r>",
+      "note": "XML body whose element text is a whole JSON document written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-xml-elem-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{{url:{\"`id`\":\"x\"}}}</r>",
+      "note": "XML body whose element text is one percent-encoded JSON document."
+    },
+    {
+      "id": "atk-xml-elem-marked-value",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>\ufeff`id`</r>",
+      "note": "XML body whose element text is a substitution value written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-xml-attr-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{\"`id`\":\"x\"}'/>",
+      "note": "XML body whose attribute value is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-attr-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{{url:{\"`id`\":\"x\"}}}'/>",
+      "note": "XML body whose attribute value is one percent-encoded JSON document."
+    },
+    {
+      "id": "atk-query-xml-elem-doc",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:<r>{\"`id`\":\"x\"}</r>}}",
+      "note": "Query value that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "atk-json-value-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"a\":\"<r>{\\\"`id`\\\":\\\"x\\\"}</r>\"}",
+      "note": "JSON body string value that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "atk-json-key-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"<r>{\\\"`id`\\\":\\\"x\\\"}</r>\":1}",
+      "note": "JSON body object key that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "ben-mp-name-pct-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%7B%22userName%22%3A%22a%22%7D",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart field part whose name is one percent-encoded JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-elem-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{\"userName\":\"a\"}</r>",
+      "note": "XML body whose element text is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-attr-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{\"userName\":\"a\"}'/>",
+      "note": "XML body whose attribute value is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-elem-html",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r><d>Summary of &lt;b&gt;bold&lt;/b&gt; words</d></r>",
+      "note": "XML body whose element text holds escaped HTML, as a syndication description does."
+    },
+    {
+      "id": "ben-query-xml-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:<r>{\"userName\":\"a\"}</r>}}",
+      "note": "Query value that is an XML document whose element text is a JSON document of ordinary identifier keys."
     }
   ]
 }

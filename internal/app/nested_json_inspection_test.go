@@ -295,3 +295,95 @@ func TestJSONDocumentFeederWalksEachCarrierOnce(t *testing.T) {
 		t.Fatalf("same document twice: added %v, want the members once", added.values)
 	}
 }
+
+func TestJSONDocumentFeederWalksXMLTextValues(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		value string
+		want  []string
+	}{
+		"document in element text": {
+			value: `<r>{"first name":"a"}</r>`,
+			want:  []string{"first name"},
+		},
+		"document in an attribute value": {
+			value: `<r a='{"first name":"a"}'/>`,
+			want:  []string{"first name"},
+		},
+		"document in element text of a child element": {
+			value: `<r>a<s>{"first name":"a"}</s>b</r>`,
+			want:  []string{"first name"},
+		},
+		"document in the tight join of the root element": {
+			value: `<r><s>{"</s><t>first name":"a"}</t></r>`,
+			want:  []string{"first name"},
+		},
+		"element text behind a mark": {
+			value: "<r> \ufeff {\"first name\":\"a\"} \ufeff </r>",
+			want:  []string{"first name"},
+		},
+		"percent-encoded document in element text": {
+			value: `<r>` + url.QueryEscape(`{"first name":"a"}`) + `</r>`,
+			// The reading the carrier's own decode layer produces is the
+			// one the element text's decode already produced, so the
+			// document is unwrapped once.
+			want: []string{"first name"},
+		},
+		"document in element text spelled with references": {
+			value: `<r>&#x7B;"first name":"a"&#x7D;</r>`,
+			want:  []string{"first name"},
+		},
+		"document in an attribute value spelled with references": {
+			value: `<r a='&#x7B;"first name":"a"&#x7D;'/>`,
+			want:  []string{"first name"},
+		},
+		"ordinary document in element text adds nothing": {
+			value: `<r>{"userName":"a"}</r>`,
+			want:  nil,
+		},
+		"ordinary document in an attribute value adds nothing": {
+			value: `<r a='{"userName":"a"}'/>`,
+			want:  nil,
+		},
+		"prose element text is left to the raw scoring": {
+			value: `<r>first name</r>`,
+			want:  nil,
+		},
+		"identifier-shaped element text adds nothing": {
+			value: `<r>userName</r>`,
+			want:  nil,
+		},
+		"marked element text is added in its trim": {
+			value: "<r>\ufeff`id`</r>",
+			want:  []string{"`id`"},
+		},
+		"non-markup value is left to the raw pass": {
+			value: `The "quoted" text: stays`,
+			want:  nil,
+		},
+		"document nested in element text past the shared depth": {
+			// The XML document spends one shared depth level, so a document
+			// nested two members deep inside element text is fed as text,
+			// the way a carrier past the depth bound is.
+			value: `<r>{"a":"{\"b\":\"{\\\"first name\\\":\\\"x\\\"}\"}"}</r>`,
+			want:  []string{`{"first name":"x"}`},
+		},
+		"xml in a text value is left to the raw scoring": {
+			value: `<r><![CDATA[<s>{"first name":"a"}</s>]]></r>`,
+			want:  nil,
+		},
+		"values beside a read error are kept": {
+			value: `<r><!DOCTYPE d [<!ENTITY e "x">]><s>{"first name":"a"}</s></r>`,
+			want:  []string{"first name"},
+		},
+	} {
+		feeder, added := newFeeder(1000)
+		feeder.carrier(c.value)
+		if got := feederValues(added); !slices.Equal(got, c.want) {
+			t.Errorf("%s: added %q, want %q", name, got, c.want)
+		}
+		if feeder.limit {
+			t.Errorf("%s: unexpected limit", name)
+		}
+	}
+}

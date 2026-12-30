@@ -51,6 +51,15 @@ func (a *App) earlyAccessEvent(req earlyRequest) accessEvent {
 		duration = time.Since(req.started).Milliseconds()
 	}
 	event := accessEvent{at: at, host: host, site: req.site, siteName: req.siteName, listener: req.listener, method: method, status: req.status, duration: duration, peer: peer, clientIP: clientIP, responseSource: req.source, blocked: req.signal != "", requestID: req.requestID}
+	if req.r != nil {
+		if req.r.URL != nil {
+			event.pathClass = a.pathClasses.classify(req.site, req.r.URL.Path)
+		}
+		if a.cfg.SecurityEventUserAgent {
+			event.includeUserAgent = true
+			event.userAgent = sanitizeSecurityEventUserAgent(req.r.UserAgent())
+		}
+	}
 	if req.signal != "" {
 		event.signals = []string{req.signal}
 	}
