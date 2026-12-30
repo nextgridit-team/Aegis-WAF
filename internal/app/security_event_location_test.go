@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -169,5 +170,56 @@ func TestLoadSecurityEventSettings(t *testing.T) {
 				t.Fatalf("err=%v enabled=%v want=%v", err, c.SecurityEventUserAgent, tc.want)
 			}
 		})
+	}
+}
+
+// The application-access gate builds its request rows from the live request,
+// so they carry the same path_class and opt-in user_agent as every other
+// request record.
+func TestApplicationAuthEventCarriesPathClassAndOptInUserAgent(t *testing.T) {
+	a := &App{cfg: Config{SecurityEventUserAgent: true}, access: make(chan accessEvent, 4)}
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.example.com/some/login/path/12345?token=secret-query", strings.NewReader("body-secret"))
+	r.RemoteAddr = "192.0.2.10:1234"
+	r.Header.Set("Cookie", "session=secret-cookie")
+	r.Header.Set("Authorization", "Bearer secret-auth")
+	r.Header.Set("User-Agent", "Probe	/1.0")
+	a.logApplicationAuthRequest(r, Site{ID: 1, Name: "Portal"}, time.Now(), http.StatusUnauthorized, "request-1")
+	event := <-a.access
+	var output bytes.Buffer
+	if err := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	for _, secret := range []string{"secret-query", "secret-cookie", "secret-auth", "body-secret"} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("request secret %q leaked into stdout event: %s", secret, text)
+		}
+	}
+	record := decodeSingleSecurityEvent(t, output.Bytes())
+	if record["path_class"] != "/some/login/path/{id}" {
+		t.Fatalf("path_class = %v, want /some/login/path/{id}", record["path_class"])
+	}
+	if _, ok := record["user_agent"].(string); !ok {
+		t.Fatalf("opted-in user_agent missing: %s", text)
+	}
+}
+
+func TestApplicationAuthEventOmitsUserAgentWithoutOptIn(t *testing.T) {
+	a := &App{access: make(chan accessEvent, 4)}
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com"+applicationAuthPrefix+"login?next=x", nil)
+	r.RemoteAddr = "192.0.2.10:1234"
+	r.Header.Set("User-Agent", "Probe/1.0")
+	a.logApplicationAuthRequest(r, Site{ID: 1, Name: "Portal"}, time.Now(), http.StatusUnauthorized, "request-2")
+	event := <-a.access
+	var output bytes.Buffer
+	if err := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); err != nil {
+		t.Fatal(err)
+	}
+	record := decodeSingleSecurityEvent(t, output.Bytes())
+	if record["path_class"] != applicationAuthPrefix+"login" {
+		t.Fatalf("path_class = %v, want %q", record["path_class"], applicationAuthPrefix+"login")
+	}
+	if _, ok := record["user_agent"]; ok {
+		t.Fatalf("user_agent emitted without opt-in: %s", output.String())
 	}
 }

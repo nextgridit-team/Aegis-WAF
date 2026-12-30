@@ -113,4 +113,10 @@ func TestApplicationAuthCorrelationIDMatchesResponseHeader(t *testing.T) {
 	if event.requestID != headerID {
 		t.Fatalf("row request_id %q != response header %q", event.requestID, headerID)
 	}
+	if event.pathClass != applicationAuthPrefix+"login" {
+		t.Fatalf("row path_class %q != classified request path %q", event.pathClass, applicationAuthPrefix+"login")
+	}
+	if event.includeUserAgent {
+		t.Fatal("row opted into user_agent without SECURITY_EVENT_USER_AGENT")
+	}
 }
