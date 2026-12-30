@@ -205,6 +205,9 @@ func (p *cloudflareProbe) checkZonesAndApplications(ctx context.Context) error {
 	if e := p.checkZoneWAF(ctx, used); e != nil {
 		return e
 	}
+	if e := p.checkZoneSettings(ctx, used); e != nil {
+		return e
+	}
 	if e := p.checkZoneDNS(ctx, used); e != nil {
 		return e
 	}

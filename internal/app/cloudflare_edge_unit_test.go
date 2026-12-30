@@ -19,6 +19,7 @@ type cloudflareStub struct {
 	denyLists      map[string]bool
 	denyWAF        map[string]bool
 	denyDNS        map[string]bool
+	denySettings   map[string]bool
 	records        map[string][]cloudflareDNSRecord
 	listCalls      int
 	zoneCalls      int
@@ -26,6 +27,7 @@ type cloudflareStub struct {
 	userVerifyCall int
 	wafCalls       int
 	dnsCalls       int
+	settingsCalls  int
 	hostCalls      int
 }
 
@@ -71,6 +73,14 @@ func (s *cloudflareStub) probeZoneDNS(_ context.Context, _, zoneID string) error
 	return nil
 }
 
+func (s *cloudflareStub) probeZoneSettings(_ context.Context, _, zoneID string) error {
+	s.settingsCalls++
+	if s.denySettings[zoneID] {
+		return errCloudflareDenied
+	}
+	return nil
+}
+
 func (s *cloudflareStub) dnsRecords(_ context.Context, _, zoneID, hostname string) ([]cloudflareDNSRecord, error) {
 	s.hostCalls++
 	return s.records[zoneID+"/"+hostname], nil
@@ -84,9 +94,10 @@ func cloudflareTestStub() *cloudflareStub {
 			ID: zoneID, Name: "example.com", Status: "active",
 			AccountID: "acct0000000000000000000000000001", AccountName: "Example account",
 		}},
-		denyLists: map[string]bool{},
-		denyWAF:   map[string]bool{},
-		denyDNS:   map[string]bool{},
+		denyLists:    map[string]bool{},
+		denyWAF:      map[string]bool{},
+		denyDNS:      map[string]bool{},
+		denySettings: map[string]bool{},
 		records: map[string][]cloudflareDNSRecord{
 			zoneID + "/portal.example.com": {{Proxied: true}},
 			zoneID + "/direct.example.com": {{Proxied: false}},
