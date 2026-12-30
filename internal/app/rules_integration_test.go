@@ -211,7 +211,7 @@ drained:
 }
 
 func TestRulesSchemaUpgrade(t *testing.T) {
-	cfg := testDB(t)
+	cfg := emptyTestDB(t)
 	a, e := New(context.Background(), cfg)
 	if e != nil {
 		t.Fatal(e)

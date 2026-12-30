@@ -76,18 +76,6 @@ func TestSchemaVersionRefusesSchemaWithoutMarker(t *testing.T) {
 func TestCurrentSchemaSetupTakesNoTableLocks(t *testing.T) {
 	ctx := context.Background()
 	cfg := testDB(t)
-	// This branch's testDB gives a fresh empty schema, unlike the prepared
-	// template database on the default branch; bring the schema to the
-	// current version first, as the test's premise describes.
-	setup, e := New(ctx, cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = setup.initialize(ctx); e != nil {
-		setup.Close()
-		t.Fatal(e)
-	}
-	setup.Close()
 	a, e := New(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)

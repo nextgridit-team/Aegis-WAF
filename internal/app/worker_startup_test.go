@@ -110,7 +110,7 @@ func embeddedVersion(t *testing.T) int {
 func runStartupWhileMigrationLocked(t *testing.T, legacy string) {
 	t.Helper()
 	ctx := context.Background()
-	cfg := testDB(t)
+	cfg := emptyTestDB(t)
 	// The configuration's feed interval would otherwise let the feed worker
 	// contact its public source during the test.
 	cfg.FeedInterval = time.Hour
