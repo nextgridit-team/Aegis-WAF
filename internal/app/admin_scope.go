@@ -112,6 +112,7 @@ var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
 	"POST /api/temporary-blocks":             true,
 	"POST /api/emergency-rules":              true,
+	"POST /api/protection-check":             true,
 	"POST /api/field-learning/drafts/accept": true,
 	"POST /api/field-learning/drafts/edit":   true,
 	"POST /api/field-learning/drafts/reject": true,
@@ -365,6 +366,7 @@ var scopeBodySiteResolvers = map[string]func(*http.Request, []int64) ([]int64, b
 	"POST /api/policies":                     func(r *http.Request, _ []int64) ([]int64, bool) { return scopePolicyBodyTargets(r) },
 	"POST /api/temporary-blocks":             scopeTemporaryBlockBodyTargets,
 	"POST /api/emergency-rules":              scopeEmergencyRuleBodySite,
+	"POST /api/protection-check":             scopeProtectionCheckBodySite,
 	"POST /api/field-learning/drafts/accept": scopeFieldLearningAcceptBodySite,
 	"POST /api/field-learning/drafts/edit":   scopeFieldLearningEditBodySite,
 	"POST /api/field-learning/drafts/reject": scopeFieldLearningRejectBodySite,
@@ -392,6 +394,16 @@ func scopeTemporaryBlockBodyTargets(r *http.Request, scope []int64) ([]int64, bo
 // scopeEmergencyRuleBodySite resolves an emergency-rule creation body.
 func scopeEmergencyRuleBodySite(r *http.Request, _ []int64) ([]int64, bool) {
 	var input emergencyRuleInput
+	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+		return nil, false
+	}
+	return []int64{input.SiteID}, true
+}
+
+// scopeProtectionCheckBodySite resolves the application a built-in protection
+// check names; the check is read-only and evaluates that application only.
+func scopeProtectionCheckBodySite(r *http.Request, _ []int64) ([]int64, bool) {
+	var input protectionCheckInput
 	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
 		return nil, false
 	}
