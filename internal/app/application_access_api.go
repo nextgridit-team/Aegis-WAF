@@ -27,7 +27,7 @@ func readIdentityProvider(ctx context.Context, q rowQuerier, id int64) (storedId
 	return p, e
 }
 func readApplicationAccess(ctx context.Context, q rowQuerier, id int64) (applicationAccess, error) {
-	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30, Exceptions: []applicationAccessException{}}}
+	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30, Exceptions: []applicationAccessException{}, IdentityHeaders: defaultIdentityHeaderSettings()}}
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT a.settings,coalesce(a.revision,0) FROM sites s LEFT JOIN application_access a ON a.site_id=s.id WHERE s.id=$1", id).Scan(&raw, &out.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -38,6 +38,9 @@ func readApplicationAccess(ctx context.Context, q rowQuerier, id int64) (applica
 	}
 	if len(raw) > 0 {
 		e = json.Unmarshal(raw, &out.Settings)
+		if e == nil {
+			out.Settings.IdentityHeaders = normalizeIdentityHeaderDefaults(out.Settings.IdentityHeaders)
+		}
 	}
 	return out, e
 }
@@ -206,6 +209,19 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				return refused("public_origin must match one of this application's hostnames", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: settings.PublicOrigin, Hint: "use the HTTPS origin of one of this application's hostnames"})
 			}
 		}
+		var rawHeaders []byte
+		if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT settings FROM proxy_headers WHERE site_id=$1),'{}'::jsonb)", id).Scan(&rawHeaders); err != nil {
+			return err
+		}
+		var siteHeaders HeaderSettings
+		if len(rawHeaders) > 0 {
+			if err := json.Unmarshal(rawHeaders, &siteHeaders); err != nil {
+				return err
+			}
+		}
+		if err := validateIdentityHeaderConflicts(settings.IdentityHeaders, siteHeaders); err != nil {
+			return err
+		}
 		raw, _ := json.Marshal(settings)
 		if _, err := tx.Exec(ctx, "INSERT INTO application_access(site_id,provider_id,settings) VALUES($1,nullif($2::bigint,0),$3) ON CONFLICT(site_id) DO UPDATE SET provider_id=excluded.provider_id,settings=excluded.settings,revision=application_access.revision+1", id, settings.ProviderID, raw); err != nil {
 			return err
@@ -277,7 +293,7 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 	m.HandleFunc("GET /api/application-access", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30,'exceptions','[]'::jsonb)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
+		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,jsonb_build_object('identity_headers',jsonb_build_object('enabled',false,'subject',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Subject'),'username',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-User'),'email',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Email'),'groups',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Groups'))) || coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30,'exceptions','[]'::jsonb)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
 	}))
 	m.HandleFunc("GET /api/application-access/{id}", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
 		id, e := resourceID(r)
