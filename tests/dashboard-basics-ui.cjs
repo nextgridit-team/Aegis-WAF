@@ -171,6 +171,7 @@ function extendFixtures(state) {
       { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications." },
       { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare." },
       { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone." },
+      { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency." },
       { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist." },
     ],
     create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
@@ -197,6 +198,20 @@ function extendFixtures(state) {
     auto_block_max_per_hour: 60,
     auto_block_warning:
       "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.",
+    under_attack: [
+      {
+        zone_id: "zone0000000000000000000000000001",
+        zone_name: "example.com",
+        previous_level: "medium",
+        confirmed: true,
+        started_at: now,
+        started_by: "operator",
+        expires_at: "2026-12-22T16:04:00Z",
+        error: "",
+      },
+    ],
+    under_attack_warning:
+      "Under Attack mode applies to the whole zone, including every site and API client in it, and can block ordinary visitors. Aegis restores the previous security level at the end time.",
   };
   f["/api/cloudflare/test"] = {
     ok: true,
@@ -207,6 +222,7 @@ function extendFixtures(state) {
       { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the zones.", status: "ok" },
       { key: "dns_read", name: "Zone → DNS → Read", purpose: "Proxied state.", status: "ok" },
       { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the rule.", status: "ok" },
+      { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Under Attack mode.", status: "ok" },
       { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Maintain the list.", status: "ok" },
     ],
     applications: [
@@ -407,6 +423,7 @@ const DIALOGS = [
   { name: "new-address-group", route: "address-objects", click: "New group", form: "#address-form" },
   { name: "local-location", route: "address-objects", click: "Set local network location", form: "#local-location-form" },
   { name: "cloudflare-disconnect", route: "cloudflare", click: "Disconnect", form: "#cloudflare-disconnect-form" },
+  { name: "restore-under-attack", route: "cloudflare", click: "Restore now", form: "#cloudflare-under-attack-cancel-form" },
   { name: "protection-settings", route: "dashboard", click: "Protection settings", form: "#protection-form" },
   { name: "geo-update", route: "dashboard", click: "Update database", form: "#geo-form" },
   { name: "suggestion-dismiss", route: "suggestions", click: "Dismiss", form: "#suggestion-decision-form" },
