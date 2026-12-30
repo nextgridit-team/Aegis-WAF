@@ -108,6 +108,16 @@ func isProse(value string) bool {
 	return !libinjection.IsXSS(value)
 }
 
+// isElementProse reports whether joined element text is plain prose. A DOM
+// reader joins text runs with the line breaks and indentation the document
+// carries, so white space separates words there like a single space does.
+func isElementProse(value string) bool {
+	if len(value) > proseMaxBytes {
+		return false
+	}
+	return isProse(strings.Join(strings.Fields(value), " "))
+}
+
 // isDecodedProse reports whether a value that still carries percent or plus
 // encoding (a multipart part, or a JSON string from a client that encoded the
 // text) is plain prose after exactly one decoding. Query and urlencoded form
@@ -165,7 +175,7 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 		// prose. isProse includes the libinjection checks, so a
 		// transformation that happens to reveal prose-looking text from a
 		// SQLi or XSS payload still counts.
-		return data.Key() == "/*" && isProse(data.Value())
+		return data.Key() == "/*" && isElementProse(data.Value())
 	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return false
