@@ -9,15 +9,20 @@ other test is assigned by a stable hash of its name, so a new test joins one
 part without moving the others. check_parts() refuses a part that is empty, a
 test that is in no part or in two, and a test name that appears in two parts.
 A part runs with a Go timeout shorter than its job limit, so a slow run stops
-inside the test binary and names the test; `run` without a part runs every
-part in order.
+inside the test binary and names the test; it runs `go test -json`, prints each
+test's elapsed time and the part's total against the timeout, and warns in the
+GitHub job summary from 80 percent of the timeout on. `run` without a part runs
+every part in order.
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,59 +30,63 @@ LIST_PATTERN = "^(Test|Fuzz|Example)"
 TEST_NAME = re.compile(r"^(?:Test|Fuzz|Example)[A-Za-z0-9_]*$")
 PACKAGES = ("./...",)
 PART_COUNT = 4
-# The heaviest tests measured on the complete suite, balanced across the four
-# parts so they never share a part. Every other test is assigned by hash.
+# The 40 heaviest tests by per-test elapsed, read from the four part logs of
+# the PostgreSQL integration and race checks run 52708527132 on the head
+# 7d1f6df3 merged into the default branch. Pinned tests are placed by weight
+# so the four parts carry the same total; every other test is assigned by hash.
 PINNED_TESTS: dict[int, tuple[str, ...]] = {
     1: (
-        "TestCommunityScheduledFollowEnforcement",
-        "TestDecodeInspectionBoundsFailClosed",
-        "TestGraphQLBatchLiteralsAlwaysInspected",
+        "TestCuratedSignatureIntegration",
+        "TestFormatSpecifierRunMemberMatrixRefused",
+        "TestGrantPrivilegeStatementsRefused",
+        "TestJavaExceptionReflectionAndCamelWordsThroughEngine",
+        "TestJobAdTimeFragmentsStayRefused",
         "TestManagedEquivalenceMatrix",
-        "TestManagedRequestBodyReservationReleasedOnUpstreamFailure",
-        "TestManagedRequestSignatures",
-        "TestManagedSlowBodiesBoundedPerClient",
-        "TestMatrixTestsSelfTest",
-        "TestMultipartPartLimitBoundaryAndTuning",
-        "TestNumberStatementHeldOutSet",
-        "TestPolicyRuleSetSwitchPreviewRollback",
-        "TestRunAccessLoggerSpoolOverflow",
+        "TestMarkupConfirmationRepeatedValuesStayLinear",
     ),
     2: (
+        "TestAccessSpoolKillRecovery",
+        "TestBaselineCommunityUpgradeAtAssignedCapacity",
+        "TestContractEveryCatalogOperationHasDocumentation",
         "TestGraphQLEscapedLiteralsInspectedWhenReadingRefuses",
-        "TestJobAdWordCommandsStayBlocked",
-        "TestPolicyRuleUpdatePromotionOneCandidate",
-        "TestPolicySpecRoundTripAPI",
+        "TestHeldOutLegitCasesMatchRefusedList",
+        "TestJavaExceptionPassesWithEvidence",
+        "TestManagedSignaturesIntegration",
+        "TestPolicyNamedEditsPreserveEveryOtherField",
     ),
     3: (
-        "TestAccessSpoolKillRecovery",
-        "TestCuratedResponseSelection",
+        "TestCommunityAssignmentCapacity",
         "TestDetectionPackHeldOutCases",
-        "TestGraphQLLiteralsInspectedAcrossBatches",
+        "TestEngineStarterWordSentenceRest",
+        "TestFormatSpecifierRunsRefused",
+        "TestJavaCastExplanationsThroughEngine",
         "TestJobAdSentencesBlockCommandsInEveryPlacement",
-        "TestJobAdTimeFragmentsStayRefused",
-        "TestManagedBodyWaitBoundedOnHTTP2Streams",
-        "TestManagedBodyWaitShareReleasedAfterBodyRead",
-        "TestManagedBusyAndTargetedExclusions",
-        "TestManagedEngineScalingEndToEnd",
-        "TestManagedRequestBodyReservationReleasedAfterForwarding",
-        "TestMarkupConfirmationRepeatedValuesStayLinear",
-        "TestPolicyRuleSetCuratedNeedsReview",
-        "TestProtectionFixActions",
+        "TestJobAdWordSentencesMatchMainSecondHalf",
+        "TestNumberStatementHeldOutSet",
+        "TestSAMLValuesBeyondTheBounds",
+        "TestXMLJoinedTextEarlyEndPair",
+        "TestXMLJoinedTextRunDenseCutPair",
+        "TestXMLReferenceValuesReadBound",
     ),
     4: (
-        "TestContentTypeAllowlistOption",
-        "TestContractEveryCatalogOperationHasDocumentation",
-        "TestCuratedSignatureSelection",
-        "TestListMarkersHideNothing",
-        "TestManagedBodyWaitBoundedOnHTTP1Bodies",
-        "TestManagedBodyWaitUnreliableProxyIdentityKeepsConnectionBound",
-        "TestMergeQueueSkipSelfTest",
-        "TestPolicyCapacityOverBudgetIsGuidance",
-        "TestPolicyRuleEditPointsAtPolicyRefresh",
-        "TestRunAccessLoggerSpoolOutage",
+        "TestAgentTightenBuiltInPolicySave",
+        "TestArgumentLimitBoundary",
+        "TestArgumentLimitBulkAndTuning",
+        "TestCarriedDocumentReaderMatrix",
+        "TestDecodeInspectionBoundsFailClosed",
+        "TestGranteeStatementsRefused",
+        "TestInstallScriptSelfTest",
+        "TestJavaCastExplanationIdentifiersThroughEngine",
+        "TestPolicyCapacityPreflight",
+        "TestProtectionCreationCapacityRollback",
+        "TestSaveSiteEnableToggleAcceptsNewConfigurations",
+        "TestTextMediaTypes",
+        "TestWebsocketCommandNameRuleDataCoverage",
     ),
 }
 PART_TIMEOUT_MINUTES = 15
+SLOW_WARNING_PERCENT = 80
+TEST_OUTPUT_LIMIT = 64 * 1024
 DISCOVERY_TIMEOUT_SECONDS = 600
 
 
@@ -213,13 +222,214 @@ def pattern(part: int | None = None) -> str:
     return pattern_from_parts(part, parts)
 
 
+def slow_part_seconds() -> float:
+    """Return the elapsed seconds at which a part warns about its limit."""
+    return PART_TIMEOUT_MINUTES * 60 * SLOW_WARNING_PERCENT / 100
+
+
+def format_elapsed(seconds: float) -> str:
+    """Return an elapsed time as a short minutes-and-seconds string."""
+    whole = max(0, int(round(seconds)))
+    minutes, remainder = divmod(whole, 60)
+    if minutes:
+        return f"{minutes}m{remainder:02d}s"
+    return f"{remainder}s"
+
+
+def append_job_summary(line: str) -> None:
+    """Append one line to the GitHub job summary when its path is set."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write(line + "\n")
+    except OSError as error:
+        print(f"could not write the job summary: {error}", file=sys.stderr)
+
+
+def slow_warning_text(number: int, elapsed: float) -> str:
+    """Return the warning text for a part that reached the warning share."""
+    percent = elapsed * 100 / (PART_TIMEOUT_MINUTES * 60)
+    return (
+        f"race test part {number} of {PART_COUNT} reached {format_elapsed(elapsed)} "
+        f"({percent:.0f}% of the {PART_TIMEOUT_MINUTES}-minute limit)"
+    )
+
+
+def announce_slow_part(number: int, elapsed: float) -> None:
+    """Print and record the job-summary warning for one slow part."""
+    message = slow_warning_text(number, elapsed)
+    print(f"::warning::{message}", flush=True)
+    append_job_summary(f"- {message}")
+
+
+def warn_slow_part(
+    number: int, started: float, guard: threading.Lock, state: dict[str, bool]
+) -> None:
+    """Warn once while a running part reaches the warning share."""
+    elapsed = time.monotonic() - started
+    with guard:
+        if state["done"] or state["warned"]:
+            return
+        state["warned"] = True
+    announce_slow_part(number, elapsed)
+
+
+def check_slow_warning(
+    number: int, elapsed: float, guard: threading.Lock, state: dict[str, bool]
+) -> None:
+    """Warn on completion too when the timer did not fire before the part ended."""
+    if elapsed < slow_part_seconds():
+        return
+    with guard:
+        if state["warned"]:
+            return
+        state["warned"] = True
+    announce_slow_part(number, elapsed)
+
+
+def part_time_line(number: int, elapsed: float) -> str:
+    """Return the line that reports how long a part took against its limit."""
+    percent = elapsed * 100 / (PART_TIMEOUT_MINUTES * 60)
+    return (
+        f"race test part {number} of {PART_COUNT} finished in {format_elapsed(elapsed)} "
+        f"({percent:.0f}% of the {PART_TIMEOUT_MINUTES}-minute limit)"
+    )
+
+
+def record_test_output(
+    event: dict,
+    buffers: dict[tuple[str, str], list[str]],
+    sizes: dict[tuple[str, str], int],
+) -> None:
+    """Hold one running test's output up to the buffer limit, or print package text."""
+    text = event.get("Output")
+    if not isinstance(text, str):
+        return
+    test = event.get("Test")
+    if not isinstance(test, str):
+        print(text, end="", flush=True)
+        return
+    key = (str(event.get("Package", "")), test)
+    size = sizes.get(key, 0)
+    if size >= TEST_OUTPUT_LIMIT:
+        return
+    piece = text[: TEST_OUTPUT_LIMIT - size]
+    buffers.setdefault(key, []).append(piece)
+    sizes[key] = size + len(piece)
+
+
+def flush_test_buffer(
+    buffers: dict[tuple[str, str], list[str]],
+    sizes: dict[tuple[str, str], int],
+    key: tuple[str, str],
+) -> None:
+    """Print and clear the buffered output of one test."""
+    chunks = buffers.pop(key, [])
+    size = sizes.pop(key, 0)
+    if not chunks:
+        return
+    package, test = key
+    print(f"--- output of {test} ({package}) ---", flush=True)
+    text = "".join(chunks)
+    print(text, end="", flush=True)
+    if not text.endswith("\n"):
+        print("", flush=True)
+    if size >= TEST_OUTPUT_LIMIT:
+        print(f"[output of {test} truncated at {TEST_OUTPUT_LIMIT} bytes]", flush=True)
+
+
+def drop_test_buffers(
+    buffers: dict[tuple[str, str], list[str]],
+    sizes: dict[tuple[str, str], int],
+    package: str,
+    test: str,
+) -> None:
+    """Discard the buffers of a finished test and its subtests."""
+    for key in list(buffers):
+        if key[0] == package and (key[1] == test or key[1].startswith(test + "/")):
+            buffers.pop(key, None)
+            sizes.pop(key, None)
+
+
+def finish_test_event(
+    event: dict,
+    buffers: dict[tuple[str, str], list[str]],
+    sizes: dict[tuple[str, str], int],
+) -> None:
+    """Print a finished test's result line and its output when it failed."""
+    action = str(event.get("Action"))
+    test = event.get("Test")
+    if not isinstance(test, str):
+        return
+    package = str(event.get("Package", ""))
+    key = (package, test)
+    if action == "fail":
+        flush_test_buffer(buffers, sizes, key)
+    else:
+        buffers.pop(key, None)
+        sizes.pop(key, None)
+    if "/" in test:
+        return
+    try:
+        seconds = float(event.get("Elapsed", 0.0))
+    except (TypeError, ValueError):
+        seconds = 0.0
+    print(f"race test {test} {action} {seconds:.2f}s", flush=True)
+    drop_test_buffers(buffers, sizes, package, test)
+
+
+def print_run_output(output: str) -> None:
+    """Print per-test times and failure output from go test -json lines."""
+    buffers: dict[tuple[str, str], list[str]] = {}
+    sizes: dict[tuple[str, str], int] = {}
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            print(line, flush=True)
+            continue
+        if not isinstance(event, dict):
+            print(line, flush=True)
+            continue
+        action = event.get("Action")
+        if action == "output":
+            record_test_output(event, buffers, sizes)
+        elif action in ("build-output", "build-fail"):
+            print(event.get("Output", ""), end="", flush=True)
+        elif action in ("pass", "fail", "skip") and event.get("Test") is not None:
+            finish_test_event(event, buffers, sizes)
+    for key in list(buffers):
+        flush_test_buffer(buffers, sizes, key)
+
+
+def stop_part_timer(
+    timer: threading.Timer,
+    guard: threading.Lock,
+    state: dict[str, bool],
+    started: float,
+) -> float:
+    """Stop the warning timer and return how long the part took."""
+    elapsed = time.monotonic() - started
+    with guard:
+        state["done"] = True
+    timer.cancel()
+    return elapsed
+
+
 def run_part(number: int, parts: dict[int, list[tuple[str, str]]]) -> int:
     """Run one race test part with the part timeout and return its exit code."""
+    if not 1 <= number <= PART_COUNT:
+        raise SystemExit(f"race test part {number} is not between 1 and {PART_COUNT}")
     command = [
         "go",
         "test",
         "-race",
         "-count=1",
+        "-json",
         "-timeout",
         f"{PART_TIMEOUT_MINUTES}m",
         *PACKAGES,
@@ -227,19 +437,38 @@ def run_part(number: int, parts: dict[int, list[tuple[str, str]]]) -> int:
         pattern_from_parts(number, parts),
     ]
     print(f"race tests part {number} of {PART_COUNT}", flush=True)
+    started = time.monotonic()
+    state = {"done": False, "warned": False}
+    guard = threading.Lock()
+    timer = threading.Timer(
+        slow_part_seconds(), warn_slow_part, args=(number, started, guard, state)
+    )
+    timer.daemon = True
+    timer.start()
     try:
         result = subprocess.run(
             command,
             cwd=ROOT,
             check=False,
+            stdout=subprocess.PIPE,
+            text=True,
             timeout=(PART_TIMEOUT_MINUTES + 1) * 60,
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        elapsed = stop_part_timer(timer, guard, state, started)
+        check_slow_warning(number, elapsed, guard, state)
+        output = getattr(error, "stdout", None) or getattr(error, "output", None)
+        print_run_output(output if isinstance(output, str) else "")
+        print(part_time_line(number, elapsed), flush=True)
         print(
             f"race test part {number} did not finish within {PART_TIMEOUT_MINUTES + 1} minutes",
             file=sys.stderr,
         )
         return 1
+    elapsed = stop_part_timer(timer, guard, state, started)
+    check_slow_warning(number, elapsed, guard, state)
+    print_run_output(result.stdout if isinstance(result.stdout, str) else "")
+    print(part_time_line(number, elapsed), flush=True)
     return result.returncode
 
 

@@ -458,7 +458,24 @@ func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot)
 		return e
 	}
 	next.policyBindings = map[int64][]compiledPolicyBinding{}
-	total := 0
+	// The workspace bound counts distinct rule snapshots before anything
+	// compiles, so an over-limit configuration is refused without doing the
+	// compile work.
+	capacity := newAssignedRuleCapacity(maxDistinctAssignedRules)
+	for _, siteScopes := range scopes {
+		for n := range siteScopes {
+			for _, member := range siteScopes[n].Members {
+				for _, group := range effectivePolicyGroups(member.Spec) {
+					for _, rule := range group.Rules {
+						if e := capacity.add(rule.Spec); e != nil {
+							return e
+						}
+					}
+				}
+			}
+		}
+	}
+	pool := next.compilePool()
 	for site, siteScopes := range scopes {
 		assignments := 0
 		defaults := 0
@@ -472,7 +489,7 @@ func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot)
 			if len(scope.Members) > policyCompositionLimit {
 				return fmt.Errorf("application %d stacks at most %d policies in one client scope", site, policyCompositionLimit)
 			}
-			binding, e := compileScopeBinding(site, scope, catalog, next.protection[site], &total)
+			binding, e := compileScopeBinding(site, scope, catalog, next.protection[site], pool)
 			if e != nil {
 				return e
 			}
@@ -490,95 +507,94 @@ func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot)
 // compileScopeBinding builds the ONE compiled binding a scope serves — for a
 // stacked scope, the union-at-compile merge of its members. Rules keep their
 // contributing policy's identity (compiled.PolicyID) and mode context; a rule
-// selected by several members composes once, first member wins.
-func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog, base *protectionPolicy, total *int) (*compiledPolicyBinding, error) {
+// selected by several members composes once, first member wins. Distinct rule
+// snapshots are compiled once through the build's pool and shared; each
+// application carries only its own small entry (application, policy, action,
+// group) pointing at the shared compiled body.
+func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog, base *protectionPolicy, pool *ruleCompilePool) (*compiledPolicyBinding, error) {
+	binding := newScopeBinding(scope)
+	if e := fillScopeBindingCIDRs(binding, scope.CIDRs); e != nil {
+		return nil, e
+	}
+	spec, e := scopeBindingSpec(scope, catalog)
+	if e != nil {
+		return nil, e
+	}
+	if e := fillScopeBindingOptions(binding, spec, base); e != nil {
+		return nil, e
+	}
+	compile := &scopeRuleCompile{binding: binding, scope: scope, pool: pool, site: site}
+	for _, member := range scope.Members {
+		if e := compile.appendMember(member); e != nil {
+			return nil, e
+		}
+	}
+	return binding, nil
+}
+
+// newScopeBinding fills the binding fields every assignment takes from its
+// scope members before options and rules compile.
+func newScopeBinding(scope *policyScope) *compiledPolicyBinding {
 	lead := &scope.Members[0]
 	binding := &compiledPolicyBinding{ID: lead.ID, Revision: lead.Revision, Name: lead.Name, Priority: lead.Priority, Contributors: make([]composedPolicyRef, 0, len(scope.Members))}
 	for _, member := range scope.Members {
 		binding.Contributors = append(binding.Contributors, composedPolicyRef{ID: member.ID, Revision: member.Revision, Name: member.Name, Priority: member.Priority})
 	}
-	for _, cidr := range scope.CIDRs {
+	return binding
+}
+
+func fillScopeBindingCIDRs(binding *compiledPolicyBinding, cidrs []string) error {
+	for _, cidr := range cidrs {
 		prefix, e := netip.ParsePrefix(cidr)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		binding.CIDRs = append(binding.CIDRs, prefix)
 	}
-	spec := lead.Spec
-	var e error
-	if len(scope.Members) == 1 {
-		if e = validatePolicySpec(spec); e != nil {
-			return nil, e
-		}
-		spec.NetworkAccess, e = catalog.network(spec.NetworkAccess)
-		if e != nil {
-			return nil, e
-		}
-	} else {
+	return nil
+}
+
+// scopeBindingSpec returns the policy spec the scope serves: the single
+// member's validated spec with resolved networks, or the composition of its
+// stacked members.
+func scopeBindingSpec(scope *policyScope, catalog addressCatalog) (policySpec, error) {
+	if len(scope.Members) > 1 {
 		if e := expandScopeNetworks(scope, catalog); e != nil {
-			return nil, e
+			return policySpec{}, e
 		}
-		composed, e := composePolicySpecs(scope.Members)
-		if e != nil {
-			return nil, e
-		}
-		spec = composed
+		return composePolicySpecs(scope.Members)
 	}
-	binding.ManagedOptions, e = normalizeManagedSignatures(spec.ManagedSignatures)
+	spec := scope.Members[0].Spec
+	if e := validatePolicySpec(spec); e != nil {
+		return policySpec{}, e
+	}
+	network, e := catalog.network(spec.NetworkAccess)
 	if e != nil {
-		return nil, e
+		return policySpec{}, e
 	}
-	binding.ManagedOptions = effectiveManagedOptions(binding.ManagedOptions, spec.Mode)
+	spec.NetworkAccess = network
+	return spec, nil
+}
+
+func fillScopeBindingOptions(binding *compiledPolicyBinding, spec policySpec, base *protectionPolicy) error {
+	managed, e := normalizeManagedSignatures(spec.ManagedSignatures)
+	if e != nil {
+		return e
+	}
+	binding.ManagedOptions = effectiveManagedOptions(managed, spec.Mode)
 	if settings := normalizeDeceptionActions(spec.DeceptionActions); settings != nil {
 		target, e := divertTargetFor(settings.DivertUpstream)
 		if e != nil {
-			return nil, e
+			return e
 		}
 		binding.DeceptionActions = &compiledDeceptionActions{Settings: *settings, DivertTarget: target}
 	}
-	binding.Protection, e = policyProtection(base, spec, binding.ID)
+	protection, e := policyProtection(base, spec, binding.ID)
 	if e != nil {
-		return nil, e
+		return e
 	}
-	seen := map[int64]bool{}
-	for _, member := range scope.Members {
-		for _, group := range effectivePolicyGroups(member.Spec) {
-			for _, rule := range group.Rules {
-				*total++
-				if *total > maxAssignedRuleInstances {
-					return nil, errors.New("stored policy rule capacity exceeded")
-				}
-				if member.Spec.Mode == "off" {
-					continue
-				}
-				if seen[rule.RuleID] {
-					continue
-				}
-				seen[rule.RuleID] = true
-				rule.Spec.Scope.SiteID = site
-				rule.Spec.Action = effectivePolicyRuleActionForSite(member.Spec, rule, scope.Technologies)
-				// A deception action that lost its settings — the rule
-				// was edited after the policy was saved — degrades to a
-				// plain block rather than failing the snapshot: the
-				// client still never reaches the real upstream.
-				if deceptionAction(rule.Spec.Action) && !binding.deceptionReadyFor(rule.Spec.Action) {
-					rule.Spec.Action = "block"
-				}
-				compiled, e := compileRule(rule.Spec)
-				if e != nil {
-					return nil, e
-				}
-				compiled.ID = rule.RuleID
-				compiled.PolicyID = member.ID
-				compiled.PolicyRevision = member.Revision
-				compiled.GroupName = group.Name
-				compiled.GroupPrefix = group.PathPrefix
-				compiled.GroupMethods = group.Methods
-				binding.Rules = append(binding.Rules, compiled)
-			}
-		}
-	}
-	return binding, nil
+	binding.Protection = protection
+	return nil
 }
 
 func policyAPI(a *App, m *http.ServeMux) {

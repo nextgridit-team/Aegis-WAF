@@ -1,7 +1,9 @@
 package app
 
 import (
+	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"testing"
@@ -293,6 +295,149 @@ func TestHomoglyphHostPatternCoversEveryIDNAFoldedCodePoint(t *testing.T) {
 	}
 }
 
+// nonFoldedHomoglyphCodePoints returns every code point between the first
+// and the last of the derived and gap-filler lists that is outside them,
+// skipping surrogates that do not form a rune.
+func nonFoldedHomoglyphCodePoints() []rune {
+	excluded := map[rune]bool{0xFF0E: true} // fullwidth full stop, read beside the mapped dots
+	addRanges := func(ranges [][2]rune) {
+		for _, rg := range ranges {
+			for cp := rg[0]; cp <= rg[1]; cp++ {
+				excluded[cp] = true
+			}
+		}
+	}
+	addRanges(homoglyphFoldedLetterRanges)
+	addRanges(homoglyphFoldedDigitRanges)
+	for _, cp := range homoglyphFoldedDots {
+		excluded[cp] = true
+	}
+	for _, cp := range homoglyphFoldedColons {
+		excluded[cp] = true
+	}
+	for _, cp := range homoglyphFoldedSlashes {
+		excluded[cp] = true
+	}
+	upper := rune(0)
+	for cp := range excluded {
+		if cp > upper {
+			upper = cp
+		}
+	}
+	for _, cp := range homoglyphHostUnassignedGapFillers {
+		excluded[cp] = true
+		if cp > upper {
+			upper = cp
+		}
+	}
+	var candidates []rune
+	for cp := rune(0xAA); cp <= upper; cp++ {
+		if excluded[cp] || (cp >= 0xD800 && cp <= 0xDFFF) {
+			continue
+		}
+		candidates = append(candidates, cp)
+	}
+	return candidates
+}
+
+// nonFoldedEvidenceShapes are every shape the rule reads around one code
+// point in an evidence role: behind the standard scheme, behind a widened
+// spelling, behind a label dot and as a bare dotted host, letter-led or
+// digit-led.
+func nonFoldedEvidenceShapes(cp rune) []string {
+	ch := string(cp)
+	return []string{
+		"http://x" + ch + "y.example.com/f",
+		"//" + ch + ".example.com/f",
+		"http://x." + ch + "y.example.com/f",
+		ch + "ample.example.com",
+		ch + ".example.com",
+	}
+}
+
+// nonASCIIPatternRunes returns every non-ASCII rune the rule can match as
+// homoglyph evidence: runes of pure non-ASCII character classes and non-ASCII
+// literals. Classes that also contain ASCII are either label fillers or negated
+// boundary classes and cannot supply the evidence a host needs.
+func nonASCIIPatternRunes(pattern *regexp.Regexp) (map[rune]bool, error) {
+	parsed, err := syntax.Parse(pattern.String(), syntax.Perl)
+	if err != nil {
+		return nil, fmt.Errorf("parse pattern for the evidence prefilter: %w", err)
+	}
+	runes := map[rune]bool{}
+	stack := []*syntax.Regexp{parsed}
+	for len(stack) > 0 {
+		node := stack[len(stack)-1]
+		stack = append(stack[:len(stack)-1], node.Sub...)
+		if node.Op == syntax.OpLiteral {
+			for _, r := range node.Rune {
+				if r > 0x7F {
+					runes[r] = true
+				}
+			}
+			continue
+		}
+		if node.Op != syntax.OpCharClass {
+			continue
+		}
+		if classHasASCII(node.Rune) {
+			continue
+		}
+		for i := 0; i+1 < len(node.Rune); i += 2 {
+			for r := node.Rune[i]; r <= node.Rune[i+1]; r++ {
+				if r > 0x7F {
+					runes[r] = true
+				}
+			}
+		}
+	}
+	return runes, nil
+}
+
+// classHasASCII reports whether a parsed character class accepts any ASCII rune.
+func classHasASCII(ranges []rune) bool {
+	for i := 0; i+1 < len(ranges); i += 2 {
+		if ranges[i] <= 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+// loweredRuneIn returns whether any rune of a lowered value may be homoglyph
+// evidence for the pattern.
+func loweredRuneIn(lowered string, runes map[rune]bool) bool {
+	for _, r := range lowered {
+		if runes[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// nonFoldedHomoglyphMismatches checks every code point outside the derived
+// and gap-filler lists. A code point the rule's evidence classes and literals
+// cannot match is clean in every shape; each candidate that can match is then
+// checked one by one in every shape and named.
+func nonFoldedHomoglyphMismatches(pattern *regexp.Regexp) ([]string, error) {
+	evidence, err := nonASCIIPatternRunes(pattern)
+	if err != nil {
+		return nil, err
+	}
+	var mismatches []string
+	for _, cp := range nonFoldedHomoglyphCodePoints() {
+		if !loweredRuneIn(strings.ToLower(string(cp)), evidence) {
+			continue
+		}
+		for _, value := range nonFoldedEvidenceShapes(cp) {
+			if pattern.MatchString(strings.ToLower(value)) {
+				mismatches = append(mismatches, fmt.Sprintf("code point U+%04X outside the derived list matches: %q", cp, value))
+			}
+		}
+	}
+	return mismatches, nil
+}
+
 // TestHomoglyphHostPatternMatchesNoAssignedNonFoldedCodePoint: every
 // code point between the first and the last of the derived lists that
 // is outside them — an assigned character a URL client does not fold
@@ -305,60 +450,40 @@ func TestHomoglyphHostPatternCoversEveryIDNAFoldedCodePoint(t *testing.T) {
 func TestHomoglyphHostPatternMatchesNoAssignedNonFoldedCodePoint(t *testing.T) {
 	t.Parallel()
 	pattern := bundledHomoglyphHostPattern(t)
-	derived := map[rune]bool{}
-	for _, rg := range homoglyphFoldedLetterRanges {
-		for cp := rg[0]; cp <= rg[1]; cp++ {
-			derived[cp] = true
-		}
+	mismatches, err := nonFoldedHomoglyphMismatches(pattern)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, rg := range homoglyphFoldedDigitRanges {
-		for cp := rg[0]; cp <= rg[1]; cp++ {
-			derived[cp] = true
-		}
+	for _, mismatch := range mismatches {
+		t.Error(mismatch)
 	}
-	for _, cp := range homoglyphFoldedDots {
-		derived[cp] = true
+}
+
+// TestHomoglyphHostNonFoldedCheckFindsOneWrongCodePoint proves the prefiltered
+// check still catches and names a single wrong code point: inserting the
+// Planck constant into the rule's first evidence class lets that code point
+// past the evidence prefilter, and the one-by-one pass names it and its value.
+func TestHomoglyphHostNonFoldedCheckFindsOneWrongCodePoint(t *testing.T) {
+	t.Parallel()
+	pattern := bundledHomoglyphHostPattern(t)
+	brokenSource := strings.Replace(pattern.String(), "\u00aa-\u00aa", "\u210f\u00aa-\u00aa", 1)
+	if brokenSource == pattern.String() {
+		t.Fatal("could not insert the wrong code point into the rule pattern")
 	}
-	derived[0xFF0E] = true // fullwidth full stop, read beside the mapped dots
-	for _, cp := range homoglyphFoldedColons {
-		derived[cp] = true
+	broken, err := regexp.Compile(brokenSource)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, cp := range homoglyphFoldedSlashes {
-		derived[cp] = true
+	mismatches, err := nonFoldedHomoglyphMismatches(broken)
+	if err != nil {
+		t.Fatal(err)
 	}
-	filler := map[rune]bool{}
-	for _, cp := range homoglyphHostUnassignedGapFillers {
-		filler[cp] = true
+	if len(mismatches) == 0 {
+		t.Fatal("broken pattern with a wrong code point produced no mismatch")
 	}
-	upper := rune(0)
-	for cp := range derived {
-		if cp > upper {
-			upper = cp
-		}
-	}
-	for _, cp := range homoglyphHostUnassignedGapFillers {
-		if cp > upper {
-			upper = cp
-		}
-	}
-	for cp := rune(0xAA); cp <= upper; cp++ {
-		if derived[cp] || filler[cp] {
-			continue
-		}
-		if cp >= 0xD800 && cp <= 0xDFFF {
-			continue // surrogates do not form a rune
-		}
-		ch := string(cp)
-		for _, value := range []string{
-			"http://x" + ch + "y.example.com/f",
-			"//" + ch + ".example.com/f",
-			"http://x." + ch + "y.example.com/f",
-			ch + "ample.example.com",
-			ch + ".example.com",
-		} {
-			if pattern.MatchString(strings.ToLower(value)) {
-				t.Errorf("code point U+%04X outside the derived list matches: %q", cp, value)
-			}
+	for _, mismatch := range mismatches {
+		if !strings.Contains(mismatch, "U+210F") || !strings.Contains(mismatch, "http://x") {
+			t.Errorf("mismatch does not name the code point and value: %q", mismatch)
 		}
 	}
 }

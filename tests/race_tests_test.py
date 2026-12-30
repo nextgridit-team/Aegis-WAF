@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for the race test part split in tests/race_tests.py."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -294,6 +297,7 @@ class PartitionTests(unittest.TestCase):
             command = call.args[0]
             self.assertEqual(command[:2], ["go", "test"])
             self.assertIn("-race", command)
+            self.assertIn("-json", command)
             self.assertEqual(
                 command[command.index("-timeout") + 1],
                 f"{race_tests.PART_TIMEOUT_MINUTES}m",
@@ -320,6 +324,144 @@ class PartitionTests(unittest.TestCase):
         ) as run:
             self.assertEqual(race_tests.run(1), 1)
         self.assertEqual(run.call_count, 1)
+
+
+class PartTimingTests(unittest.TestCase):
+    """A part reports its time, per-test times and warns near its limit."""
+
+    def sample_parts(self) -> dict[int, list[tuple[str, str]]]:
+        complete = sample_tests()
+        with mock.patch.object(race_tests, "PINNED_TESTS", {}):
+            return race_tests.build_parts(complete)
+
+    def test_warning_starts_at_eighty_percent_of_the_limit(self) -> None:
+        with mock.patch.object(race_tests, "PART_TIMEOUT_MINUTES", 10):
+            self.assertEqual(race_tests.slow_part_seconds(), 480.0)
+            warning = race_tests.slow_warning_text(2, 480)
+            self.assertIn("part 2 of 4", warning)
+            self.assertIn("8m00s", warning)
+            self.assertIn("80%", warning)
+            self.assertIn("10-minute limit", warning)
+            elapsed = race_tests.part_time_line(3, 500)
+            self.assertIn("part 3 of 4 finished in 8m20s", elapsed)
+            self.assertIn("83%", elapsed)
+
+    def test_print_run_output_keeps_per_test_times_and_only_failure_output(self) -> None:
+        events = [
+            {"Action": "output", "Package": "pkg/app", "Test": "TestPass", "Output": "hidden log\n"},
+            {"Action": "pass", "Package": "pkg/app", "Test": "TestPass", "Elapsed": 1.5},
+            {"Action": "output", "Package": "pkg/app", "Test": "TestFail", "Output": "failure detail\n"},
+            {"Action": "fail", "Package": "pkg/app", "Test": "TestFail", "Elapsed": 2.25},
+            {"Action": "output", "Package": "pkg/app", "Output": "ok  \tpkg/app\t4.00s\n"},
+            {"Action": "build-output", "Package": "pkg/other", "Output": "compile note\n"},
+        ]
+        text = "\n".join(json.dumps(event) for event in events) + "\nstray line\n"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            race_tests.print_run_output(text)
+        printed = output.getvalue()
+        self.assertIn("race test TestPass pass 1.50s", printed)
+        self.assertIn("race test TestFail fail 2.25s", printed)
+        self.assertIn("--- output of TestFail (pkg/app) ---", printed)
+        self.assertIn("failure detail", printed)
+        self.assertNotIn("hidden log", printed)
+        self.assertIn("ok  \tpkg/app\t4.00s", printed)
+        self.assertIn("compile note", printed)
+        self.assertIn("stray line", printed)
+
+    def test_print_run_output_bounds_a_failing_test_output(self) -> None:
+        events = [
+            {
+                "Action": "output",
+                "Package": "pkg/app",
+                "Test": "TestNoisy",
+                "Output": "x" * (race_tests.TEST_OUTPUT_LIMIT + 100),
+            },
+            {"Action": "fail", "Package": "pkg/app", "Test": "TestNoisy", "Elapsed": 3.0},
+        ]
+        text = "\n".join(json.dumps(event) for event in events)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            race_tests.print_run_output(text)
+        printed = output.getvalue()
+        self.assertIn("truncated at", printed)
+        self.assertLessEqual(printed.count("x"), race_tests.TEST_OUTPUT_LIMIT)
+
+    def test_run_part_warns_in_the_job_summary_from_the_warning_share(self) -> None:
+        parts = self.sample_parts()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary.md"
+            result = mock.Mock(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "Action": "pass",
+                        "Package": "example/app",
+                        "Test": "TestCase001",
+                        "Elapsed": 1.25,
+                    }
+                )
+                + "\n",
+            )
+
+            def slow_run(*_args: object, **_kwargs: object) -> mock.Mock:
+                time.sleep(0.3)
+                return result
+
+            output = io.StringIO()
+            with mock.patch.object(
+                race_tests, "slow_part_seconds", return_value=0.05
+            ), mock.patch.object(
+                race_tests.subprocess, "run", side_effect=slow_run
+            ), mock.patch.dict(
+                os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}
+            ), contextlib.redirect_stdout(output):
+                code = race_tests.run_part(1, parts)
+            printed = output.getvalue()
+            self.assertEqual(code, 0)
+            self.assertIn("::warning::race test part 1 of 4 reached", printed)
+            self.assertIn("race test TestCase001 pass 1.25s", printed)
+            self.assertIn("race test part 1 of 4 finished in", printed)
+            summary_text = summary.read_text(encoding="utf-8")
+            self.assertIn("- race test part 1 of 4 reached", summary_text)
+
+    def test_check_slow_warning_warns_on_completion_when_due(self) -> None:
+        state = {"done": True, "warned": False}
+        guard = race_tests.threading.Lock()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary.md"
+            output = io.StringIO()
+            with mock.patch.object(
+                race_tests, "slow_part_seconds", return_value=0.5
+            ), mock.patch.dict(
+                os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}
+            ), contextlib.redirect_stdout(output):
+                race_tests.check_slow_warning(4, 0.5, guard, state)
+                race_tests.check_slow_warning(4, 0.6, guard, state)
+            self.assertEqual(output.getvalue().count("::warning::"), 1)
+            self.assertEqual(summary.read_text(encoding="utf-8").count("part 4"), 1)
+            self.assertTrue(state["warned"])
+
+    def test_run_part_does_not_warn_before_the_warning_share(self) -> None:
+        parts = self.sample_parts()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary.md"
+            output = io.StringIO()
+            with mock.patch.object(
+                race_tests, "slow_part_seconds", return_value=30
+            ), mock.patch.object(
+                race_tests.subprocess,
+                "run",
+                return_value=mock.Mock(returncode=0, stdout=""),
+            ), mock.patch.dict(
+                os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}
+            ), contextlib.redirect_stdout(output):
+                code = race_tests.run_part(2, parts)
+            printed = output.getvalue()
+            self.assertEqual(code, 0)
+            self.assertNotIn("::warning::", printed)
+            self.assertIn("race test part 2 of 4 finished in", printed)
+            self.assertFalse(summary.exists())
 
 
 class DiscoveryTests(unittest.TestCase):
