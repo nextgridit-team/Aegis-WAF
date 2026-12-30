@@ -39,6 +39,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Bot-challenge submission body | 4 KiB | fixed |
 | Application-access (OIDC/LDAP) callback bodies | 16 KiB and 4 KiB | fixed |
 | Forwarded identity headers | at most 100 groups; 8 KiB per field value and 8 KiB combined groups; custom header names at most 128 bytes; over a limit the request is refused with 403 | fixed |
+| Signed identity token | lifetime 15–300 s (default 60); ES256 signing key rotated every 24 h and retained in the JWKS for at least 2 h after rotation; 8 KiB each for subject, user name and email, 100 groups and 8 KiB of JSON groups, 16 KiB per serialized token; over a limit the request is refused with 403 | `identity_token.ttl_seconds`; key lifetimes fixed |
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 

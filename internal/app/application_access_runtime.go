@@ -266,26 +266,46 @@ func (a *App) validApplicationSession(ctx context.Context, r *http.Request, acce
 }
 
 // forwardApplicationIdentity prepares the signed-in visitor's identity headers
-// and audits a limit refusal.
+// and signed identity token, and audits a limit or signing refusal.
 func (a *App) forwardApplicationIdentity(ctx context.Context, access applicationAccess, provider storedIdentityProvider, identity applicationIdentity, state *applicationIdentityHeaderState) error {
 	settings := access.Settings.IdentityHeaders
-	if !settings.Enabled {
+	tokenSettings := access.Settings.IdentityToken
+	if !settings.Enabled && !tokenSettings.Enabled {
 		return nil
 	}
-	outgoing, e := identityForwardHeaders(identity, settings)
-	if e != nil {
-		if auditErr := a.applicationAuthAudit(ctx, access.SiteID, provider.ID, "application_auth.denied", identity.Subject); auditErr != nil {
-			return auditErr
+	outgoing := map[string]string{}
+	if settings.Enabled {
+		built, e := identityForwardHeaders(identity, settings)
+		if e != nil {
+			return a.refuseApplicationIdentityForwarding(ctx, access, provider, identity, e)
 		}
-		return e
+		outgoing = built
+	}
+	if tokenSettings.Enabled {
+		raw, e := a.signApplicationIdentityToken(access, identity, time.Now())
+		if e != nil {
+			return a.refuseApplicationIdentityForwarding(ctx, access, provider, identity, e)
+		}
+		outgoing[http.CanonicalHeaderKey(identityTokenEffectiveHeader(tokenSettings))] = raw
 	}
 	state.Outgoing = outgoing
 	return nil
 }
 
+func (a *App) refuseApplicationIdentityForwarding(ctx context.Context, access applicationAccess, provider storedIdentityProvider, identity applicationIdentity, cause error) error {
+	if auditErr := a.applicationAuthAudit(ctx, access.SiteID, provider.ID, "application_auth.denied", identity.Subject); auditErr != nil {
+		return auditErr
+	}
+	return cause
+}
+
 func writeApplicationIdentityHeaderError(w http.ResponseWriter, e error) {
 	if errors.Is(e, errIdentityHeaderLimit) {
 		http.Error(w, "identity headers exceed forwarding limits", http.StatusForbidden)
+		return
+	}
+	if errors.Is(e, errIdentityTokenLimit) {
+		http.Error(w, "identity token exceeds forwarding limits", http.StatusForbidden)
 		return
 	}
 	http.Error(w, "application authentication unavailable; retry shortly", http.StatusServiceUnavailable)
@@ -342,7 +362,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		handled = false
 		return false
 	}
-	identityState.Configured = identityHeaderNames(access.Settings.IdentityHeaders)
+	identityState.Configured = applicationIdentityHeaderNames(access.Settings)
 	if r.URL.Path == applicationAuthPrefix+"callback" {
 		expected, err := url.Parse(access.Settings.PublicOrigin)
 		if err != nil || !secure || r.Host != expected.Host || r.URL.EscapedPath() != applicationAuthPrefix+"callback" {

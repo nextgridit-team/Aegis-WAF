@@ -25,7 +25,7 @@ Provider configuration is separate from application authorization. A provider ha
 
 A configuration-bundle restore does not carry identity-provider or application-access settings, except open-path exceptions carried by version 3 bundles. A site header operation in a bundle that names a header the application's stored identity settings configure is refused on the dry run and the apply, with the same conflict message the dashboard save gives, and the whole import is rolled back. Version 3 bundles carry each application's open-path exceptions (`access_exceptions`); an import applies them only when the bundle says the source required access and the target already has an enabled access gate, and it never opens more than the bundle described. An application that required access is restored disabled with an access-gate recovery dependency until an enabled provider and access gate are configured again on this deployment, or until an administrator explicitly waives the dependency with a reason (see [restored applications in recovery](deployment.md#restored-applications-in-recovery)).
 
-Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, `exceptions`, `identity_headers` and `revision`. An enabled restriction must explicitly select groups or allow all authenticated identities. `public_origin` must be HTTPS and match an application hostname. Group values are exact OIDC claim values or LDAP distinguished names. Custom OIDC group claims can use `roles` for Entra application roles. Google login does not supply Workspace group membership; use a group-capable broker or explicitly allow authenticated identities from a configured provider.
+Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, `exceptions`, `identity_headers`, `identity_token` and `revision`. An enabled restriction must explicitly select groups or allow all authenticated identities. `public_origin` must be HTTPS and match an application hostname. Group values are exact OIDC claim values or LDAP distinguished names. Custom OIDC group claims can use `roles` for Entra application roles. Google login does not supply Workspace group membership; use a group-capable broker or explicitly allow authenticated identities from a configured provider.
 
 `identity_headers` is off by default and has this shape:
 
@@ -41,13 +41,44 @@ Application settings include `enabled`, `provider_id`, `public_origin`, `allowed
 
 The fixed names are `X-Aegis-Identity-Subject`, `X-Aegis-Identity-User`, `X-Aegis-Identity-Email` and `X-Aegis-Identity-Groups`; each field can name one custom header instead. Header names are case-insensitive and limited to 128 bytes. `Host`, `Cookie`, `Authorization`, `Forwarded`, `X-Forwarded-*`, hop-by-hop headers, another gateway-managed name and any header already used by the application's header settings are rejected. Forwarding requires sign-in to be enabled and at least one selected field.
 
+`identity_token` is a separate opt-in block and is off by default:
+
+```json
+{"enabled": true, "header": "X-Aegis-Identity-Token", "ttl_seconds": 60}
+```
+
+The header defaults to `X-Aegis-Identity-Token` and follows the same header-name rules as a field above, including collision checks with identity field names and the application's header settings. `ttl_seconds` accepts 15–300 seconds (default 60). Enabling it requires sign-in, and it can be used alone or alongside the plain identity headers. An access settings update that omits the `identity_token` block keeps the stored block; send `enabled: false` explicitly to turn it off. A token is issued only to an allowed signed-in visitor's upstream request and WebSocket opening request; a request over the token limit is refused with 403. Incoming identity token headers are stripped in every spelling, repeated form, underscore variant and trailer, exactly like the plain identity headers.
+
+## Verifying a signed identity token
+
+When `identity_token` is enabled, Aegis adds one compact JWT in the configured header. The token is signed with ES256 (ECDSA P-256) and is bound to the application's configured `public_origin`:
+
+- `iss` and `aud` are both the application's `public_origin`, for example `https://finance.example.com`.
+- `sub` is the signed-in subject (the OIDC subject or LDAP distinguished name).
+- `preferred_username` is the user name, and `email` is the email address when present.
+- `groups` is the array of group or role values from the sign-in session, possibly empty.
+- `iat` and `exp` are the issue and expiry times as NumericDate seconds; `exp - iat` equals `ttl_seconds`.
+- The protected JWS header carries `alg: ES256`, `typ: JWT` and the signing key identifier `kid`.
+
+The public key set is published without sign-in at `https://<public_origin>/__aegis/auth/jwks` (GET or HEAD, JSON Web Key Set, five-minute cache lifetime). Signing keys use an explicit 24-hour lifetime; a newly created key takes over signing and the retired key stays in the key set for at least two hours before removal, so tokens issued before a rotation remain verifiable during the overlap. Fetch the key set over HTTPS, select the key whose `kid` matches the token header, and refetch on an unknown `kid`.
+
+To verify a token, an application should:
+
+1. Read the compact JWT from the configured header and reject an empty or oversized value.
+2. Parse it allowing only `ES256`, find the matching `kid` in the cached key set, and verify the signature; reject unknown algorithms and unknown key identifiers.
+3. Require `iss` and `aud` to equal the application's exact `public_origin`, and reject a token issued for another application.
+4. Require `exp` to be in the future with at most a small clock-skew allowance (30–60 seconds is enough), and reject an `iat` in the future.
+5. Map `sub`, `preferred_username`, `email` and `groups` into the application's account or authorization model. Treat `groups` as an untrusted list supplied by the identity provider until the application's own authorization rules accept it.
+
+The token is a bearer credential until it expires: send it only over HTTPS, do not log it, and keep the application reachable only through Aegis where plain identity headers are also enabled. A signature proves the identity came from Aegis; it does not create an application-local session, so the application still enforces its own authorization. Verification limits: `sub`, `preferred_username` and `email` are each limited to 8 KiB, `groups` to 100 entries and 8 KiB of JSON, and the serialized token header value to 16 KiB; over a limit Aegis refuses the request instead of issuing a shortened token. Tokens are regenerated per request, so the actual expiry is `ttl_seconds` from that upstream request, and a client cannot refresh or replay a token after the configured expiry.
+
 ## Enforcement and operations
 
 Sessions are host- and application-bound, stored as token hashes in PostgreSQL, and validated against current provider/access revisions on each protected request. Cookies are Secure, HttpOnly, SameSite=Lax and host-only. Database failure denies protected requests. Provider failure never grants access. Group membership is evaluated at sign-in and remains valid only for the configured session lifetime (also capped by OIDC token expiry); revoke sessions to require earlier reevaluation. Revocation applies to new requests; already authorized requests and open WebSocket/streaming connections may finish. No user password is stored.
 
 OIDC callback URLs are the configured application origin plus `/__aegis/auth/callback`. LDAP login and logout use the same reserved `/__aegis/auth/` namespace. Browser navigation can redirect to login; API requests receive an authentication-required response. Login routes have bounded bodies, concurrency and attempt limits and bypass traffic-body capture. Application session cookies are removed before forwarding.
 
-Incoming identity headers are removed from every request before inspection and forwarding, on every path and for signed-out visitors: all configured names, every `X-Aegis-Identity-*` name, mixed-case and repeated spellings, `_` in place of `-`, trailer declarations and trailer values. Only after that strip does Aegis set the selected headers on a signed-in visitor's upstream request. A field with no value is omitted. Values are encoded as ASCII: `%` and every byte outside U+0020–U+007E are percent-encoded from UTF-8 (`%XX`, uppercase), and a comma inside a group name is encoded as `%2C`; groups are comma-separated. Each value is limited to 8 KiB, and at most 100 groups (8 KiB combined) are forwarded. Over a limit, Aegis refuses the request with 403 instead of sending a shortened group list. WebSocket upgrade requests carry the same headers. Authentication does not automatically log a user into an upstream application's own account system, and an application must be reachable only through Aegis: anyone who can reach it directly can send these headers themselves. Forwarding is not part of the signed-token option, which is tracked separately.
+Incoming identity headers and identity token headers are removed from every request before inspection and forwarding, on every path and for signed-out visitors: all configured names, every `X-Aegis-Identity-*` name, mixed-case and repeated spellings, `_` in place of `-`, trailer declarations and trailer values. Only after that strip does Aegis set the selected headers on a signed-in visitor's upstream request. A field with no value is omitted. Values are encoded as ASCII: `%` and every byte outside U+0020–U+007E are percent-encoded from UTF-8 (`%XX`, uppercase), and a comma inside a group name is encoded as `%2C`; groups are comma-separated. Each value is limited to 8 KiB, and at most 100 groups (8 KiB combined) are forwarded. Over a limit, Aegis refuses the request with 403 instead of sending a shortened group list. WebSocket upgrade requests carry the same headers. Authentication does not automatically log a user into an upstream application's own account system, and an application must be reachable only through Aegis: anyone who can reach it directly can send these headers themselves. The optional `identity_token` adds a signed JWT described below.
 
 Only expose upstream applications through Aegis. TLS verification is mandatory for providers; an internal CA can be supplied. LDAP accepts `ldaps://` or mandatory StartTLS on `ldap://`. Private directory and identity-provider hosts are supported through explicitly configured destinations; discovery endpoints cannot silently send client secrets to a different origin.
 

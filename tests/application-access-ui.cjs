@@ -203,6 +203,13 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("User name", { exact: true }).check();
     await page.getByLabel("User name header name").fill("Remote-User");
     await page.getByLabel("Subject", { exact: true }).check();
+    assert.equal(await page.locator("#access-token-fields").isVisible(), false);
+    await page.getByLabel("Send signed identity token").check();
+    assert.equal(await page.locator("#access-token-fields").isVisible(), true);
+    await page
+      .getByLabel("Identity token header name")
+      .fill("X-Aegis-Signed-Identity");
+    await page.getByLabel("Token lifetime (seconds)").fill("120");
     const openPaths = page.getByLabel("Open paths (sign-in skipped)");
     await openPaths.fill("prefix / GET");
     assert.match(
@@ -231,6 +238,12 @@ const assert = require("node:assert/strict"),
       applications[0].settings.identity_headers.subject.enabled,
       true,
     );
+    assert.equal(applications[0].settings.identity_token.enabled, true);
+    assert.equal(
+      applications[0].settings.identity_token.header,
+      "X-Aegis-Signed-Identity",
+    );
+    assert.equal(applications[0].settings.identity_token.ttl_seconds, 120);
     assert.deepEqual(
       applications[0].settings.exceptions.map((e) => [e.match, e.path, e.methods]),
       [
