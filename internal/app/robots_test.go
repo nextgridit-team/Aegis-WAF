@@ -110,7 +110,7 @@ func TestRobotsTxtSettingsValidation(t *testing.T) {
 	if e := rejectUnknownDeceptionKeys([]byte(`{"spec":{"deception":{"robots_txt":{"enabled":true,"surprise":1}}}}`)); e == nil || !strings.Contains(e.Error(), `unknown key "surprise"`) {
 		t.Fatalf("unknown robots_txt key must be named: %v", e)
 	}
-	if _, _, _, e := compileDeception(&deceptionSettings{DecoyResponse: decoyModeNotFound}); e == nil {
+	if _, _, _, _, e := compileDeception(&deceptionSettings{DecoyResponse: decoyModeNotFound}); e == nil {
 		t.Fatal("stored deception with neither traps nor robots_txt must fail compile")
 	}
 	fullTraps := make([]trapRuleInput, maxTrapRules)
@@ -120,7 +120,7 @@ func TestRobotsTxtSettingsValidation(t *testing.T) {
 	if _, e := normalizeDeception(&deceptionSettingsInput{Traps: fullTraps, RobotsTxt: &robotsTxtSettings{Enabled: true}}); e == nil {
 		t.Fatal("enabling robots_txt with a full 32-trap hand-picked list must be refused at save time")
 	}
-	traps, decoy, robots, e := compileDeception(&deceptionSettings{DecoyResponse: decoyModeNotFound, RobotsTxt: &robotsTxtSettings{Enabled: true, RefreshSeconds: 60}})
+	traps, decoy, robots, _, e := compileDeception(&deceptionSettings{DecoyResponse: decoyModeNotFound, RobotsTxt: &robotsTxtSettings{Enabled: true, RefreshSeconds: 60}})
 	if e != nil || len(traps) != 0 || decoy.Status != http.StatusNotFound || robots == nil || robots.Refresh != time.Minute {
 		t.Fatalf("robots-only deception did not compile: traps=%v decoy=%+v robots=%+v err=%v", traps, decoy, robots, e)
 	}
