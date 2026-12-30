@@ -261,8 +261,9 @@ type requestFlow struct {
 	// the request for a violation not covered by an exception.
 	contractBlocked bool
 
-	trapHit   bool
-	trapDecoy compiledDecoy
+	trapHit    bool
+	trapDecoy  compiledDecoy
+	trapSignal string
 
 	websocket             *websocketSession
 	websocketRelease      func()

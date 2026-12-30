@@ -417,3 +417,7 @@ func normalizeDeclarationOptions(o *managedSignatureOptions) error {
 }
 
 func init() { registerOptionNormaliser(normalizeDeclarationOptions) }
+
+func init() {
+	registerSnapshotSection(170, "application declarations", appSnapshotSection(loadApplicationDeclarations))
+}

@@ -470,3 +470,7 @@ func (a *App) serveApplicationLogout(w http.ResponseWriter, r *http.Request, acc
 	applicationPage(w, 200, "Signed out", "Your application session has ended.", "", "", "", "", false)
 	return nil
 }
+
+func init() {
+	registerSnapshotSection(160, "application access", appSnapshotSection(loadApplicationAccess))
+}

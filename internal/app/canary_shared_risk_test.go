@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The shared risk script carries the seven contribution signals across the
+// The shared risk script carries every contribution signal across the
 // Lua boundary. A canary trip must land in the canary_trips slot: its default
 // weight, its counter and its points, with no points leaked into the other
 // slots by the widened counter and point field layout.

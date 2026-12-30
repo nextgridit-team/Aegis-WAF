@@ -425,3 +425,5 @@ end
 redis.call('PEXPIRE',registry,2000060000)
 return results
 `)
+
+func init() { registerSnapshotSection(30, "rate state", (*App).loadRateState) }

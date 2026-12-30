@@ -45,6 +45,12 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: listApplicationsSchema(), optional: true}
 	case "list_rules":
 		return agentInputSpec{schema: listDetailSchema("rule definitions (the present full list)"), optional: true}
+	case "get_api_contract_inventory":
+		return agentInputSpec{schema: contractInventoryInputSchema(), optional: true}
+	case "get_api_contract_violations":
+		return agentInputSpec{schema: contractViolationsInputSchema(), optional: true}
+	case "list_undeclared_endpoints":
+		return agentInputSpec{schema: contractUndeclaredInputSchema(), optional: true}
 	}
 	return agentInputSpec{schema: map[string]any{"type": "object"}}
 }

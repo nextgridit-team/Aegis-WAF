@@ -173,3 +173,5 @@ func (a *App) localGatewayLocation(ctx context.Context) (map[string]string, erro
 	}
 	return map[string]string{"public_ip": public, "country": country, "region": region}, nil
 }
+
+func init() { registerSnapshotSection(150, "local geo", (*App).loadLocalGeo) }

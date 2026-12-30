@@ -48,33 +48,43 @@ func TestEngineStarterWordCommandNames(t *testing.T) {
 
 	a, runtime, options := packRuntime(t)
 	for name, text := range map[string]string{
-		"shell":              "time sh",
-		"shell capital":      "Time sh",
-		"shell upper":        "TIME SH",
-		"another shell":      "time bash",
-		"connect command":    "time nc example.com 443",
-		"interpreter":        "time ruby x",
-		"behind a pipe":      "echo hi | time sh",
-		"behind a semicolon": "x; time sh",
-		"behind a clause":    "join us; time sh",
-		"behind quotes":      "He said \"\"hi\"\"; time sh",
-		"quoted starter":     "x; \"time\" sh",
-		"on a new line":      "x\ntime sh",
-		"watch starter":      "watch sh",
-		"command starter":    "command sh",
-		"eval starter":       "eval sh",
+		"shell":               "time sh",
+		"shell capital":       "Time sh",
+		"shell upper":         "TIME SH",
+		"another shell":       "time bash",
+		"connect command":     "time nc example.com 443",
+		"interpreter":         "time ruby x",
+		"behind a pipe":       "echo hi | time sh",
+		"behind a semicolon":  "x; time sh",
+		"behind a clause":     "join us; time sh",
+		"behind quotes":       "He said \"\"hi\"\"; time sh",
+		"quoted starter":      "x; \"time\" sh",
+		"on a new line":       "x\ntime sh",
+		"watch starter":       "watch sh",
+		"command starter":     "command sh",
+		"eval starter":        "eval sh",
+		"name and separator":  "time sh;id",
+		"name and colon":      "time sh:",
+		"name and assignment": "time sh=x",
+		"name and question":   "time sh?x",
+		"name and path":       "time sh/x",
+		"name and at":         "time sh@x",
+		"quoted name":         `time "sh"`,
+		"single-quoted name":  "time 'sh'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			requireStarterWordCommandsBlocked(t, a, runtime, options, starterWordFormRequest(text))
 		})
 	}
 	for name, text := range map[string]string{
-		"prose with time":    "Part time, free tools, work outdoors.",
-		"time flies":         "Time flies when you work here",
-		"time off":           "Time off in lieu, tools provided",
-		"read-only name":     "Time look at the plan, free tools provided.",
-		"watch prose":        "Watch the team grow with us",
-		"time behind clause": "We had lunch; time off would help",
+		"prose with time":        "Part time, free tools, work outdoors.",
+		"time flies":             "Time flies when you work here",
+		"time off":               "Time off in lieu, tools provided",
+		"read-only name":         "Time look at the plan, free tools provided.",
+		"watch prose":            "Watch the team grow with us",
+		"time behind clause":     "We had lunch; time off would help",
+		"quoted ordinary word":   "It was time \"we\" reviewed the rota",
+		"quoted ordinary phrase": "Every time \"later\" was the answer, we adapted",
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked, _ := a.inspectManaged(runtime, options, starterWordFormRequest(text), netip.MustParseAddr("203.0.113.4"))

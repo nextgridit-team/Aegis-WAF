@@ -86,6 +86,7 @@ const path = require("node:path");
           challenge_failure: 9,
           rate_denial: 3,
           trap_path: 6,
+          robots_ignored: 4,
           canary_trip: 95,
         },
         half_life_s: 3600,
@@ -524,14 +525,19 @@ const path = require("node:path");
       "saved trap-path weight must be restored",
     );
     assert.equal(
+      await form().locator("[name=client_risk_weight_robots_ignored]").inputValue(),
+      "4",
+      "saved robots-ignored weight must be restored",
+    );
+    assert.equal(
       await form().locator("[name=client_risk_weight_canary_trip]").inputValue(),
       "95",
       "saved canary-trip weight must be restored",
     );
     assert.equal(
       await form().locator("[data-client-risk] input[type=number]").count(),
-      7,
-      "the scorer accumulates seven signals, so seven weight fields are offered",
+      8,
+      "the scorer accumulates eight signals, so eight weight fields are offered",
     );
     for (const name of [
       "client_risk_weight_trap_path",
@@ -551,8 +557,8 @@ const path = require("node:path");
         })
         .locator("p.muted")
         .innerText(),
-      /trap paths and canary-credential trips/,
-      "help text must name all seven signal classes",
+      /robots\.txt-disallowed paths and canary-credential trips/,
+      "help text must name all eight signal classes",
     );
     assert.equal(
       await form().locator("[name=client_risk_threshold_log]").inputValue(),
@@ -731,6 +737,91 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove trap" })
       .click();
     assert.equal(await form().locator(".policy-deception-trap-row").count(), 10);
+    // Application robots.txt controls: on, a non-default interval in both
+    // directions, then off. The rebuild stays quiet and the JSON omits robots_txt.
+    const robotsEnabled = form().locator("[data-robots-enabled]");
+    const robotsRefresh = form().locator("[data-robots-refresh]");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    await robotsEnabled.selectOption("true");
+    assert.equal(await robotsRefresh.isDisabled(), false);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 3600,
+    });
+    await robotsRefresh.fill("7200");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    await robotsRefresh.fill("1800");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 1800,
+    });
+    await robotsEnabled.selectOption("false");
+    assert.equal(
+      await page.evaluate(() => 1),
+      1,
+      "the editor still answers after turning robots.txt off with a custom interval",
+    );
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    assert.equal(
+      await form().locator(".policy-deception-trap-row").count(),
+      10,
+      "turning robots.txt off keeps the trap rows",
+    );
+    // Raw JSON paste path: an external change carrying robots_txt must leave
+    // the structured controls and the serialized JSON in agreement, and later
+    // change events must not flip the toggle against the saved value.
+    await expand("Edit deception as JSON");
+    await trapsJSON.fill(
+      JSON.stringify({
+        traps: [{ path_pattern: "/probe-a" }, { path_pattern: "/probe-b" }],
+        robots_txt: { enabled: true, refresh_seconds: 7200 },
+      }),
+    );
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 2);
+    assert.equal(await robotsEnabled.inputValue(), "true");
+    assert.equal(await robotsRefresh.inputValue(), "7200");
+    assert.equal(await robotsRefresh.isDisabled(), false);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    await trapsJSON.blur();
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "true");
+    assert.equal(await robotsRefresh.inputValue(), "7200");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).robots_txt, {
+      enabled: true,
+      refresh_seconds: 7200,
+    });
+    // A paste that omits robots.txt turns the controls off and keeps the JSON
+    // free of robots_txt across later change events, despite a non-default
+    // interval left in the refresh input.
+    await trapsJSON.fill(
+      JSON.stringify({ traps: [{ path_pattern: "/probe-a" }] }),
+    );
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(await robotsRefresh.isDisabled(), true);
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    await trapsJSON.blur();
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await robotsEnabled.inputValue(), "false");
+    assert.equal(
+      "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
     await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
