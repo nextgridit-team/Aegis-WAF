@@ -6,6 +6,7 @@ import {
   dateTime,
   esc,
   icon,
+  requestCell,
   table,
 } from "./ui";
 import { pageHeader, viewTabs, type ViewTab } from "./page-header";
@@ -367,15 +368,24 @@ export function makeApplications(c: Context) {
             shown.map((s) => {
               const tls = certificateStatus(s, certFor(s)),
                 attention = issues(s);
-              return [
-                `<a class="application-name" href="#applications/${s.id}">${esc(s.name)}</a><small class="domain">${s.hostnames.map(esc).join(", ")}</small><small>${s.traffic_profile === "api" ? "API" : s.traffic_profile === "streaming" ? "SSE / streaming" : "Website"}</small>`,
-                `${badge(s.enabled ? "Enabled" : "Paused", s.enabled ? "info" : "neutral")}<small>${badge(tls.label, tls.tone)}</small>${s.upstream_problem ? `<small>${badge("Upstream problem", "danger")}</small>` : ""}`,
-                `<div class="application-protection-cell">${protectionStatusBadge(s.protection_status)}<small>${esc(s.protection_status?.reason || "Status unavailable")}</small>${protectionFixButtons(s.id, s.protection_status, c.canManage())}</div>`,
-                attention.length
-                  ? `<span class="application-attention-label">${esc(attention[0].title)}</span>${attention.length > 1 ? `<small>+${attention.length - 1} more to review</small>` : ""}`
-                  : '<span class="muted">No attention items</span>',
-                `<div class="row-actions">${link(`#applications/${s.id}`, "Open")}${button("edit-site", "Edit", "secondary compact", s.id)}</div>`,
-              ];
+              return {
+                cells: [
+                  `<a class="application-name" href="#applications/${s.id}">${esc(s.name)}</a><small class="domain">${s.hostnames.map(esc).join(", ")}</small><small>${s.traffic_profile === "api" ? "API" : s.traffic_profile === "streaming" ? "SSE / streaming" : "Website"}</small>`,
+                  `${badge(s.enabled ? "Enabled" : "Paused", s.enabled ? "info" : "neutral")}<small>${badge(tls.label, tls.tone)}</small>${s.upstream_problem ? `<small>${badge("Upstream problem", "danger")}</small>` : ""}`,
+                  `<div class="application-protection-cell">${protectionStatusBadge(s.protection_status)}<small>${esc(s.protection_status?.reason || "Status unavailable")}</small>${protectionFixButtons(s.id, s.protection_status, c.canManage())}</div>`,
+                  attention.length
+                    ? `<span class="application-attention-label">${esc(attention[0].title)}</span>${attention.length > 1 ? `<small>+${attention.length - 1} more to review</small>` : ""}`
+                    : '<span class="muted">No attention items</span>',
+                ],
+                actions: [
+                  {
+                    label: "Open",
+                    href: `#applications/${s.id}`,
+                    visible: true,
+                  },
+                  { label: "Edit", action: "edit-site", id: s.id },
+                ],
+              };
             }),
             "Applications",
           )
@@ -475,19 +485,17 @@ async function loadApplicationTraffic(
         ${
           report.recent.length
             ? table(
-                ["Time", "Client / method", "Response", "Outcome", ""],
-                report.recent.map((event) => [
-                  esc(dateTime(event.at)),
-                  `${esc(event.peer)}<small>${esc(event.method)}</small>`,
-                  `HTTP ${event.status}`,
-                  outcomeBadge(event),
-                  button(
-                    "request-details",
-                    "View details",
-                    "secondary compact",
-                    event.id,
-                  ),
-                ]),
+                ["Time", "Client", "Request", "Response", "Outcome"],
+                report.recent.map((event) => ({
+                  cells: [
+                    esc(dateTime(event.at)),
+                    esc(event.peer),
+                    requestCell(event.method, event.path_class),
+                    `HTTP ${event.status}`,
+                    outcomeBadge(event),
+                  ],
+                  open: { action: "request-details", id: event.id },
+                })),
                 "Application recent requests",
               )
             : emptyState({
