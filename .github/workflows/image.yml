@@ -316,7 +316,7 @@ jobs:
     needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The race suite runs as four parts of at most 12 minutes each, followed
+    # The race suite runs as four parts of at most 15 minutes each, followed
     # by the dashboard build, image checks and registry upload, inside this
     # 60-minute limit.
     timeout-minutes: 60
