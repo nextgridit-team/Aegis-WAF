@@ -41,7 +41,7 @@ type Detail = {
 type Context = {
   api: <T>(p: string) => Promise<T>;
   esc: (v: unknown) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openPolicy: (id: number, draft?: ExceptionDraft) => Promise<void>;
   back: (fallback?: string) => void;
   handleError: (error: unknown) => Promise<void>;

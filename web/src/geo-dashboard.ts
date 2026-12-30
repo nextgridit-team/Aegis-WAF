@@ -1,6 +1,7 @@
 import { clientAddress } from "./response-status";
 import { usStates } from "./us-states";
 import { outcomeBadge } from "./status";
+import { requestCell, table } from "./ui";
 import { emptyState } from "./empty-state";
 import { geoSourceStatusLabel } from "./plain-labels";
 export type GeoSource = {
@@ -25,6 +26,7 @@ export type RegionReport = {
     id: number;
     at: string;
     method: string;
+    path_class?: string;
     status: number;
     peer: string;
     client_objects?: string[];
@@ -94,7 +96,34 @@ export function regionPanels(
     });
   const mapPanel = `<div class="section-heading"><h2 id="region-title" tabindex="-1">${esc(countryName)} · regions</h2><button type="button" class="text-button" data-map-back>Back to world</button></div>${map}<p class="muted">IP location is approximate. Older country-only logs and unresolved regions remain unknown. Enable regional data to record state detail on future requests.</p>`;
   const recent = report.region
-    ? `<section class="dashboard-panel"><div class="section-heading"><h2>${esc(report.region === "unknown" ? "Unknown region" : usStates.find((state) => report.country === "US" && state.code === report.region)?.name || report.region)} · recent requests</h2><button type="button" class="text-button" data-map-clear-region>All regions</button></div>${report.recent.length ? `<div class="table-wrap" role="region" aria-label="Regional requests"><table><thead><tr><th>Time</th><th>Client</th><th>Request</th><th>Outcome</th><th></th></tr></thead><tbody>${report.recent.map((event) => `<tr><td>${esc(new Date(event.at).toLocaleTimeString())}</td><td>${clientAddress(event.peer, event.client_objects)}</td><td>${esc(event.method)} · ${event.status}</td><td>${outcomeBadge(event)}</td><td><button type="button" class="secondary compact" data-action="request-details" data-id="${event.id}">View details</button></td></tr>`).join("")}</tbody></table></div>` : emptyState({ filtered: true, description: "Adjust the application or time range to see requests for this region." })}</section>`
+    ? `<section class="dashboard-panel"><div class="section-heading"><h2>${esc(report.region === "unknown" ? "Unknown region" : usStates.find((state) => report.country === "US" && state.code === report.region)?.name || report.region)} · recent requests</h2><button type="button" class="text-button" data-map-clear-region>All regions</button></div>${
+      report.recent.length
+        ? table(
+            [
+              "Time",
+              "Client",
+              "Request",
+              { label: "Status", align: "right" },
+              "Outcome",
+            ],
+            report.recent.map((event) => ({
+              cells: [
+                esc(new Date(event.at).toLocaleTimeString()),
+                clientAddress(event.peer, event.client_objects),
+                requestCell(event.method, event.path_class),
+                String(event.status),
+                outcomeBadge(event),
+              ],
+              open: { action: "request-details", id: event.id },
+            })),
+            "Regional requests",
+          )
+        : emptyState({
+            filtered: true,
+            description:
+              "Adjust the application or time range to see requests for this region.",
+          })
+    }</section>`
     : "";
   return { mapPanel, counts, recent };
 }

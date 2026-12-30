@@ -89,7 +89,7 @@ func TestWebsocketOSSegmentScan(t *testing.T) {
 		}
 	}
 	clean := []string{
-		"hello everyone, how are you today", "cd /var/www", "systemctl status nginx",
+		"hello everyone, how are you today", "cd /var/www", "kubectl get pods",
 		"catalogue of records", "concatenate the values",
 	}
 	for _, message := range clean {
