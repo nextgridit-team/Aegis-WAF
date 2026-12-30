@@ -393,7 +393,10 @@ def check_image_present(image: str) -> None:
     """Raise a clear error when the Aegis image is missing and --no-build is used."""
     result = try_command(["docker", "image", "inspect", image], timeout=60)
     if result.returncode:
-        raise RuntimeError(f"image {image} is not present; build it or omit --no-build")
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        tail = " | ".join(lines[-2:])
+        detail = f": {tail}" if tail else ""
+        raise RuntimeError(f"image {image} is not present; build it or omit --no-build{detail}")
 
 
 def build_image(image: str, root: Path) -> None:

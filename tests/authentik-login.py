@@ -96,17 +96,18 @@ def run_phases(project: str, override: str, out_dir: Path,
 
 def run_harness(args: argparse.Namespace, report: dict[str, object]) -> int:
     """Run one complete harness invocation and return its exit code."""
-    require_tools()
-    root = Path(__file__).resolve().parents[1]
-    if args.no_build:
-        lib.check_image_present(args.image)
-    else:
-        lib.build_image(args.image, root)
     project = "aegis-authentik-" + secrets.token_hex(4)
-    temp = Path(tempfile.mkdtemp(prefix="aegis-authentik-"))
-    temp.chmod(0o755)
+    temp: Path | None = None
     override = ""
     try:
+        require_tools()
+        temp = Path(tempfile.mkdtemp(prefix="aegis-authentik-"))
+        temp.chmod(0o755)
+        root = Path(__file__).resolve().parents[1]
+        if args.no_build:
+            lib.check_image_present(args.image)
+        else:
+            lib.build_image(args.image, root)
         override, out_dir = lib.prepare_runtime(temp, args.image)
         run_phases(project, override, out_dir, report)
         return 0
@@ -116,7 +117,8 @@ def run_harness(args: argparse.Namespace, report: dict[str, object]) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     finally:
-        lib.cleanup_project(project, override, temp)
+        if temp is not None:
+            lib.cleanup_project(project, override, temp)
 
 
 def main(argv: list[str] | None = None) -> int:
