@@ -3,6 +3,8 @@
 import importlib.util
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +19,13 @@ assert _SPEC is not None and _SPEC.loader is not None
 browser_suites = importlib.util.module_from_spec(_SPEC)
 sys.modules["browser_suites"] = browser_suites
 _SPEC.loader.exec_module(browser_suites)
+NODE = shutil.which("node")
+STUB_FIXTURE = """module.exports = {
+  async openFixture() {
+    return { state: {}, async close() {} };
+  },
+};
+"""
 
 OLD_SUITES = {
     "onboarding",
@@ -245,6 +254,96 @@ class RunTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 status = browser_suites.run_suite(self.suites[0], self.root)
         self.assertEqual(status, 1)
+
+
+def stage_suite(root: Path, folder_name: str, features: dict[str, str]) -> Path:
+    """Copy one suite loader beside a stub fixture and the given feature files."""
+    folder = root / folder_name
+    features_dir = folder / "features"
+    features_dir.mkdir(parents=True)
+    shutil.copy(_ROOT / "tests" / folder_name / "suite.cjs", folder / "suite.cjs")
+    write(folder / "fixture.cjs", STUB_FIXTURE)
+    for name, text in features.items():
+        write(features_dir / name, text)
+    return folder / "suite.cjs"
+
+
+def run_suite(path: Path) -> subprocess.CompletedProcess:
+    """Run one staged suite loader with node and return its result."""
+    return subprocess.run(
+        [str(NODE), str(path)],
+        cwd=path.parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+class FeatureLoaderTests(unittest.TestCase):
+    """Each split suite loader refuses bad feature folders and runs good ones."""
+
+    SUITE_FOLDERS = ("policy-editor-ui", "investigation-ui")
+
+    def setUp(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not available")
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_unexpected_feature_entry_is_refused(self) -> None:
+        for folder_name in self.SUITE_FOLDERS:
+            with self.subTest(suite=folder_name):
+                suite = stage_suite(
+                    self.root,
+                    folder_name,
+                    {"010-good.cjs": "module.exports = async () => {};\n", "notes.txt": "x\n"},
+                )
+                result = run_suite(suite)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"unexpected file in {folder_name}/features: notes.txt", result.stderr
+                )
+
+    def test_empty_features_folder_is_refused(self) -> None:
+        for folder_name in self.SUITE_FOLDERS:
+            with self.subTest(suite=folder_name):
+                suite = stage_suite(self.root, folder_name, {})
+                result = run_suite(suite)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"no {folder_name} feature files found", result.stderr)
+
+    def test_non_function_feature_export_is_refused(self) -> None:
+        for folder_name in self.SUITE_FOLDERS:
+            with self.subTest(suite=folder_name):
+                suite = stage_suite(
+                    self.root,
+                    folder_name,
+                    {"010-bad.cjs": "module.exports = { notAFunction: true };\n"},
+                )
+                result = run_suite(suite)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("010-bad.cjs must export a function", result.stderr)
+
+    def test_valid_feature_runs_and_prints_the_suite_pass(self) -> None:
+        for folder_name in self.SUITE_FOLDERS:
+            with self.subTest(suite=folder_name):
+                suite = stage_suite(
+                    self.root,
+                    folder_name,
+                    {
+                        "010-good.cjs": (
+                            'module.exports = async () => { console.log("feature ran"); };\n'
+                        )
+                    },
+                )
+                result = run_suite(suite)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("feature ran", result.stdout)
+                self.assertIn("PASS", result.stdout)
 
 
 class RepositoryWiringTests(unittest.TestCase):

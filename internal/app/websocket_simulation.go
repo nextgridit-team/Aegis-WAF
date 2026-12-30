@@ -104,8 +104,8 @@ func (b *decisionBuilder) applyWebsocketMessage(settings *compiledWebsocket, req
 		return
 	}
 	payload := []byte(message)
-	if !websocketMessageSuspicious(payload) {
-		b.addLayer(explainLayer{Layer: "websocket_message", Outcome: "allow", Mode: settings.Mode, Reason: "clean_first_check"})
+	if websocketMessagePlain(payload) {
+		b.addLayer(explainLayer{Layer: "websocket_message", Outcome: "allow", Mode: settings.Mode, Reason: "plain_first_check"})
 		return
 	}
 	inspector := b.websocketMessageInspector(request, ip)

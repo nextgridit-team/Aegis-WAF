@@ -328,7 +328,11 @@ type simulationSummary struct {
 	// outcomes for every application the simulation evaluated or the
 	// candidate changed, so a multi-application change shows each one.
 	Applications []simulationApplicationTraffic `json:"applications,omitempty"`
-	Warnings     []string                       `json:"warnings"`
+	// FloodLimitEffects reports each new policy assignment that replaces an
+	// application's own saved flood limits, saying whether those limits stay,
+	// change or stop blocking.
+	FloodLimitEffects []simulationFloodLimitEffect `json:"flood_limit_effects,omitempty"`
+	Warnings          []string                     `json:"warnings"`
 }
 
 // simulationUnknownReason counts the sampled requests one reason left
@@ -512,7 +516,7 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
 	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": maxSimulationTestPayloads, "description": fmt.Sprintf("Up to %d synthetic requests evaluated against the candidate", maxSimulationTestPayloads), "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Test payloads may also carry websocket_message (one client-to-server WebSocket text message) to evaluate the candidate WebSocket control and message check with the same allow or block decision those layers give live traffic; the handshake's other request layers are not re-evaluated. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Test payloads may also carry websocket_message (one client-to-server WebSocket text message) to evaluate the candidate WebSocket control and message check with the same allow or block decision those layers give live traffic; the handshake's other request layers are not re-evaluated. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; a new policy assignment over an application's saved flood limits reports flood_limit_effects (stay, change or stop_blocking); without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil
@@ -715,6 +719,12 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
+	floodEffects, floodWarnings, e := simulationFloodLimitEffects(before, after, candidate)
+	if e != nil {
+		return result, e
+	}
+	result.FloodLimitEffects = floodEffects
+	result.Warnings = append(result.Warnings, floodWarnings...)
 	// A key with an application scope samples its own applications only:
 	// the counts and verdicts the receipt rests on never cover another
 	// application's traffic.
