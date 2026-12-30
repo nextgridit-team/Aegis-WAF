@@ -67,7 +67,8 @@ type policyRuleSetRollback struct {
 }
 
 type policyExclusionDrop struct {
-	RuleID      int      `json:"rule_id"`
+	RuleID      int      `json:"rule_id,omitempty"`
+	Category    string   `json:"category,omitempty"`
 	PathPrefix  string   `json:"path_prefix,omitempty"`
 	Parameters  []string `json:"parameters,omitempty"`
 	ClientCIDRs []string `json:"client_cidrs,omitempty"`
@@ -315,7 +316,9 @@ func policyRuleSetCandidate(spec policySpec, target signatureSet) (policySpec, [
 		for _, category := range exception.RuleCategories {
 			if _, ok := categories.byCategory[normalizeRuleCategoryKey(category)]; ok {
 				filtered.RuleCategories = append(filtered.RuleCategories, category)
+				continue
 			}
+			dropped = append(dropped, policyExclusionDrop{Category: category, PathPrefix: exception.PathPrefix, Parameters: exception.Parameters, ClientCIDRs: exception.ClientCIDRs})
 		}
 		if len(filtered.RuleIDs) > 0 || len(filtered.RuleCategories) > 0 {
 			keptScopes = append(keptScopes, filtered)
