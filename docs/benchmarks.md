@@ -32,6 +32,40 @@ Measured on main at commit `f91dabb` with the bundled baseline policy (CRS paran
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [How these runs work](#platform-hardening-verification-2026-10-25) · [Comparison with other proxies](proxy-comparison.md).
 
+## Normal request speed test (2026-12-30)
+
+The earlier speed-test numbers above used one tiny `GET /healthy` from a Python client. Normal requests cost more to inspect, so the speed test now measures four request shapes: the tiny GET, a page GET with desktop browser headers and three query values, a login form post, and an order JSON post of about 0.3 KB with browser headers. The shapes live in `internal/loadtest` and are used by both the Go benchmark and the container fixture.
+
+`go test ./internal/app -run '^$' -bench '^BenchmarkNormalRequests$' -benchmem -count=5` measures the bundled rule set in Observe through `inspectManaged` alone, with no network or logging. Each workload warms up once and closes its request body so all 64 inspection reservations are released; the benchmark reports one-core requests per second (`req/s`), bytes allocated per request (`B/op`) and allocations per request (`allocs/op`). `python3 tests/compare-speed.py --base origin/main` runs five interleaved 500 ms rounds of that benchmark on the same runner; the head medians at commit `3e620fd1` on a shared AMD Ryzen 9 7950X3D host were:
+
+| Workload | One-core req/s | Allocated per request | Allocations per request |
+| --- | ---: | ---: | ---: |
+| Tiny GET | 3,184 | 101 KiB (103,510 B) | 1,811 |
+| Page GET | 1,290 | 224 KiB (229,033 B) | 3,161 |
+| Login form | 911 | 290 KiB (297,082 B) | 3,565 |
+| JSON order | 345 | 642 KiB (657,751 B) | 4,952 |
+
+The container speed test uses the same four shapes through a Go load generator (`tests/loadgen`) that is faster than Aegis, and attaches the direct-upstream result for each shape next to every gateway result as the client limit. Build an image and run:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-normal-speed.json python3 tests/container-smoke.py <image>
+```
+
+Each phase records `requests_per_second`, `p50_ms`, `p95_ms`, `p99_ms` and `client_limit_requests_per_second` for all four shapes, and prints a table before writing the JSON report. The CRS baseline phase uses the application without a contract; the contract Observe and Enforce phases use a second application with the contract imported, so the three phases can run in any order: `AEGIS_BENCHMARK_PHASE_ORDER` takes a comma list of `gateway_crs_baseline`, `gateway_contract_observe` and `gateway_contract_enforce`, and `AEGIS_BENCHMARK_REPEATS` repeats the sequence (`AEGIS_BENCHMARK_REPEATS=3` interleaves them). The fixture stops and removes only its own Compose stack.
+
+One container run at commit `3e620fd1` on the same host, 16,000 requests per shape at concurrency 16, measured the CRS baseline and the direct-upstream client limit as follows; PostgreSQL access logging was active:
+
+| Workload | Client limit req/s | CRS baseline req/s | p50 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny GET | 39,352 | 7,731 | 1.98 | 3.87 |
+| Page GET | 41,723 | 5,885 | 2.42 | 5.80 |
+| Login form | 39,468 | 4,672 | 3.09 | 7.03 |
+| JSON order | 40,046 | 2,482 | 5.76 | 10.69 |
+
+The client limit is 5 to 16 times the gateway rate, so these gateway figures are not limited by the load generator.
+
+`python3 tests/compare-speed.py --base origin/main --out /tmp/speed` extracts the merge base and changed tree, copies the head benchmark definitions into the base tree, runs the benchmark in alternating base/head and head/base rounds on the same runner, and fails on a clear slowdown: allocation bytes and counts may grow by at most 5% and wall-clock time by at most 50%. The `Normal request speed comparison` workflow runs it for pull requests and merge-queue entries; `--allocation-growth-percent` and `--time-growth-percent` change the margins for a one-off run.
+
 ### Earlier accuracy run, 2026-12-25
 
 **Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
