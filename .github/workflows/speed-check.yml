@@ -1,0 +1,42 @@
+name: Performance comparison against the base
+# Compares the normal-request Go benchmarks of a pull request or merge-queue
+# entry with its base on the same runner (issue #1240). Allocations use a
+# narrow margin and wall-clock time a wide margin; tests/compare-speed.py
+# holds the thresholds, copies the head benchmark definitions into the base
+# tree and reports the per-workload medians.
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+concurrency:
+  group: speed-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
+  speed:
+    name: Normal request speed comparison
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Compare normal-request benchmarks with the base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: python3 tests/compare-speed.py --base "$BASE_SHA" --out "$RUNNER_TEMP/speed"
+      - name: Add the comparison to the job summary
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/speed/speed-comparison.md" ]; then
+            cat "$RUNNER_TEMP/speed/speed-comparison.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
