@@ -172,6 +172,10 @@ Schema 73 adds the `application_identity_signing_keys` table for the optional si
 
 Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
 
+## Deception honeypot field option (cache format 22)
+
+Adding `deception.honeypot_field` moves the sealed recovery cache to format 22 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `honeypot_field` routes turns it on). A stored `client_risk.weights` object without `honeypot_field` compiles with weight 8 until saved with an explicit value.
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.

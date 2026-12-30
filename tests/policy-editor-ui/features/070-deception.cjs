@@ -83,6 +83,13 @@ module.exports = async function (fixture) {
   assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).hidden_link, {
     routes: [{ path_pattern: "/docs/", match: "prefix" }],
   });
+  const honeypotEnabled = form().locator("[data-honeypot-enabled]");
+  const honeypotRoutes = form().locator(".policy-honeypot-field-row");
+  assert.equal(await honeypotEnabled.inputValue(), "true");
+  assert.equal(await honeypotRoutes.count(), 1);
+  assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).honeypot_field, {
+    routes: [{ path_pattern: "/contact", match: "exact" }],
+  });
   await form().getByRole("button", { name: "Add hidden link route", exact: true }).click();
   const hiddenRow = hiddenRoutes.last();
   await hiddenRow.getByLabel("Path pattern", { exact: true }).fill("/blog");
@@ -121,6 +128,52 @@ module.exports = async function (fixture) {
     .fill("/docs/");
   assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).hidden_link, {
     routes: [{ path_pattern: "/docs/", match: "prefix" }],
+  });
+  // Honeypot field routes: add one, reject an all-pages prefix, remove the
+  // last route to turn the option off, and toggle it back on.
+  await form()
+    .getByRole("button", { name: "Add honeypot field route", exact: true })
+    .click();
+  const honeypotRow = honeypotRoutes.last();
+  await honeypotRow.getByLabel("Path pattern", { exact: true }).fill("/support");
+  await honeypotRow.getByLabel("Match", { exact: true }).selectOption("prefix");
+  assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).honeypot_field, {
+    routes: [
+      { path_pattern: "/contact", match: "exact" },
+      { path_pattern: "/support", match: "prefix" },
+    ],
+  });
+  await honeypotRow.getByLabel("Path pattern", { exact: true }).fill("/");
+  assert.equal(
+    await honeypotRow
+      .getByLabel("Path pattern", { exact: true })
+      .evaluate((el) => el.validity.valid),
+    false,
+    "a prefix honeypot route of / must not match every page",
+  );
+  await honeypotRow.getByLabel("Path pattern", { exact: true }).fill("/support");
+  await honeypotRow
+    .getByRole("button", { name: /Remove honeypot field route 2/ })
+    .click();
+  assert.equal(await honeypotRoutes.count(), 1);
+  await honeypotRoutes
+    .first()
+    .getByRole("button", { name: /Remove honeypot field route 1/ })
+    .click();
+  assert.equal(await honeypotEnabled.inputValue(), "false");
+  assert.equal("honeypot_field" in JSON.parse(await trapsJSON.inputValue()), false);
+  await honeypotEnabled.selectOption("true");
+  assert.equal(await honeypotRoutes.count(), 1);
+  await honeypotRoutes
+    .first()
+    .getByLabel("Path pattern", { exact: true })
+    .fill("/checkout");
+  await honeypotRoutes
+    .first()
+    .getByLabel("Match", { exact: true })
+    .selectOption("exact");
+  assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).honeypot_field, {
+    routes: [{ path_pattern: "/checkout", match: "exact" }],
   });
   // Raw JSON paste path: an external change carrying robots_txt must leave
   // the structured controls and the serialized JSON in agreement, and later
@@ -188,7 +241,21 @@ module.exports = async function (fixture) {
   await trapsJSON.dispatchEvent("change");
   assert.equal(await hiddenEnabled.inputValue(), "false");
   assert.equal("hidden_link" in JSON.parse(await trapsJSON.inputValue()), false);
+  assert.equal(await honeypotEnabled.inputValue(), "false");
+  assert.equal("honeypot_field" in JSON.parse(await trapsJSON.inputValue()), false);
   assert.equal(await form().locator(".policy-deception-trap-row").count(), 1);
+  await trapsJSON.fill(
+    JSON.stringify({
+      traps: [{ path_pattern: "/probe-a" }],
+      honeypot_field: { routes: [{ path_pattern: "/order", match: "prefix" }] },
+    }),
+  );
+  await trapsJSON.dispatchEvent("change");
+  assert.equal(await honeypotEnabled.inputValue(), "true");
+  assert.equal(await honeypotRoutes.count(), 1);
+  assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).honeypot_field, {
+    routes: [{ path_pattern: "/order", match: "prefix" }],
+  });
   await page.screenshot({ path: path.join(artifacts, "deception.png") });
   await page.screenshot({ path: path.join(artifacts, "traffic.png") });
 };

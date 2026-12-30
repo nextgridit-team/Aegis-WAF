@@ -62,6 +62,9 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 		if plan, ok := response.Request.Context().Value(hiddenLinkContextKey{}).(*hiddenLinkPlan); ok && plan != nil {
 			plan.apply(response)
 		}
+		if plan, ok := response.Request.Context().Value(honeypotContextKey{}).(*honeypotPlan); ok && plan != nil {
+			plan.apply(response)
+		}
 		return nil
 	}, Transport: &http.Transport{Proxy: forwardingProxySetting(), DialContext: forwardingGuardedDialContext(), ForceAttemptHTTP2: true, MaxIdleConns: 200, MaxIdleConnsPerHost: 20, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, e error) {
 		var rejected managedResponseError
@@ -154,6 +157,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.evaluateRequestRules()
 	f.evaluateMethodPolicy()
 	f.evaluateTrapPolicy()
+	f.evaluateHoneypotField()
 	f.validateAPIContract()
 	cleanup, proceed := f.beginManagedInspection(f.r)
 	if cleanup != nil {
@@ -293,6 +297,9 @@ type requestFlow struct {
 	// hiddenLinkUS accumulates the hidden-link injection time so the
 	// forwarding path keeps WAF-added time out of the upstream service time.
 	hiddenLinkUS int64
+	// honeypotUS accumulates the form honeypot injection time for the same
+	// upstream service-time accounting.
+	honeypotUS int64
 }
 
 // resolveRoute loads the active configuration and resolves the request's

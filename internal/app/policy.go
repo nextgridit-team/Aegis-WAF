@@ -68,7 +68,7 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 		}
 		compiled.endpoints, e = compileEndpointRates(s.EndpointRates)
 		if e == nil {
-			compiled.traps, compiled.decoy, compiled.robots, compiled.hiddenLink, e = compileDeception(s.Deception)
+			compiled.traps, compiled.decoy, compiled.robots, compiled.hiddenLink, compiled.honeypotField, e = compileDeception(s.Deception)
 		}
 	}
 	return compiled, e

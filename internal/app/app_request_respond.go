@@ -170,6 +170,12 @@ func (f *requestFlow) forward(r *http.Request) {
 		r = r.WithContext(context.WithValue(ctx, hiddenLinkContextKey{}, plan))
 		defer cancel()
 	}
+	if plan := f.honeypotFieldPlan(); plan != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		plan.cancel = cancel
+		r = r.WithContext(context.WithValue(ctx, honeypotContextKey{}, plan))
+		defer cancel()
+	}
 	f.forwardVia(r, f.rt.proxy, "upstream")
 }
 
@@ -219,5 +225,8 @@ func (f *requestFlow) forwardVia(r *http.Request, proxy *httputil.ReverseProxy, 
 	}
 	if f.hiddenLinkUS > 0 && f.upstreamUS > f.hiddenLinkUS {
 		f.upstreamUS -= f.hiddenLinkUS
+	}
+	if f.honeypotUS > 0 && f.upstreamUS > f.honeypotUS {
+		f.upstreamUS -= f.honeypotUS
 	}
 }

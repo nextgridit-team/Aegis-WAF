@@ -210,6 +210,8 @@ func clientRiskRequestCounts(path string, managedRuleHits int, signals []string)
 			counts[riskSignalTrapPaths]++
 		case "robots_ignored":
 			counts[riskSignalRobotsIgnored]++
+		case "honeypot_field":
+			counts[riskSignalHoneypotField]++
 		}
 		if strings.HasPrefix(signal, canaryTripPrefix) {
 			counts[riskSignalCanaryTrips]++
