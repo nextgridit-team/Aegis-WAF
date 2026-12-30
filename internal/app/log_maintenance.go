@@ -154,6 +154,7 @@ type storedAccessRecord struct {
 	Status         int                    `json:"status"`
 	Duration       int64                  `json:"duration_ms"`
 	Peer           string                 `json:"peer"`
+	PathClass      string                 `json:"path_class"`
 	Results        []RuleResult           `json:"rule_results"`
 	Country        string                 `json:"country"`
 	RegionCode     string                 `json:"region_code"`
@@ -211,7 +212,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 		if requestID == "" {
 			requestID = "access:" + strconv.FormatInt(e.ID, 10)
 		}
-		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, websocket: e.Websocket, violations: e.Violations, responseSource: e.ResponseSource, listener: e.Listener, fingerprint: e.Fingerprint}
+		event := accessEventFromStoredRecord(e, requestID)
 		// Historical exports are metadata only. Never infer past sample consent.
 		if err = emitSecurityEvent(logger, event); err != nil {
 			return 0, err
