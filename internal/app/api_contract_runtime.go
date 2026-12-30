@@ -75,3 +75,5 @@ func (f *requestFlow) validateAPIContract() {
 func (f *requestFlow) skipContractValidation() bool {
 	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.methodBlocked
 }
+
+func init() { registerSnapshotSection(180, "API contracts", appSnapshotSection(loadAPIContracts)) }
