@@ -17,7 +17,15 @@ import (
 // skipping (a run that includes white space a strict JSON parser refuses),
 // one and two percent-decode layers, and every nesting depth up to the
 // bound — crossed with every placement a carried document can arrive in,
-// with one attack document and one ordinary document per cell.
+// with one attack document and one ordinary document per cell. The
+// placements cover every text a request body and a multipart part carry:
+// a form, plain-text, JSON or XML body's names and values, a multipart
+// part's name, file name and content, and an XML body's element text and
+// attribute values. A document nested inside an XML body's text spends one
+// of the shared depth levels on the XML document itself, so those
+// placements sweep one nesting level less; their mark run skips the
+// characters an XML parser refuses, which a body carrying them refuses
+// outright (rule 200002) on both trees.
 //
 // The attack document's innermost member is a command substitution the
 // detection pack's code-span rule (600200) scores as a whole value, so an
@@ -38,28 +46,41 @@ import (
 // matrixPlacements is every placement the channel walks a carried document
 // in. parser is true where a request parser percent-decodes the placement
 // once before the channel reads it, so a channel-level decode layer needs
-// one more layer on the wire.
+// one more layer on the wire. xml marks the placements that read their
+// document through an XML document's text values, which spends one of the
+// shared depth levels on the XML document itself. standing names the rules
+// beyond matrixStandingRefusals that refuse the placement's shape —
+// quoted-string names and file names a document's quotes break (200002,
+// 200003, 922130) and file names a decode reads the quotes of (920120) —
+// on both trees, attack and ordinary documents alike.
 type matrixPlacement struct {
-	name   string
-	parser bool
+	name     string
+	parser   bool
+	xml      bool
+	standing []int
 }
 
 var matrixPlacements = []matrixPlacement{
-	{"query value", true},
-	{"query name", true},
-	{"form value", true},
-	{"form name", true},
-	{"header value", false},
-	{"header name", false},
-	{"cookie value", false},
-	{"cookie name", false},
-	{"path segment", true},
-	{"multipart field content", false},
-	{"json string value", false},
-	{"json body key", false},
-	{"plain-text field value", true},
-	{"plain-text field name", true},
-	{"raw body", false},
+	{"query value", true, false, nil},
+	{"query name", true, false, nil},
+	{"form value", true, false, nil},
+	{"form name", true, false, nil},
+	{"header value", false, false, nil},
+	{"header name", false, false, nil},
+	{"cookie value", false, false, nil},
+	{"cookie name", false, false, nil},
+	{"path segment", true, false, nil},
+	{"multipart field content", false, false, nil},
+	{"multipart field name", false, false, []int{200002, 200003, 922130}},
+	{"multipart file name", false, false, []int{200002, 200003, 922130, 920120}},
+	{"multipart file filename", false, false, []int{200002, 200003, 922130, 920120}},
+	{"json string value", false, false, nil},
+	{"json body key", false, false, nil},
+	{"plain-text field value", true, false, nil},
+	{"plain-text field name", true, false, nil},
+	{"xml element text", false, true, nil},
+	{"xml attribute value", false, true, nil},
+	{"raw body", false, false, nil},
 }
 
 // matrixSteps is every normalisation step: the plain spelling, the mark and
@@ -82,6 +103,12 @@ var matrixSteps = []struct {
 // refused by without the channel having caused it.
 var matrixStandingRefusals = []int{942550, 600201, 920420, 949110}
 
+// matrixStanding returns every rule a document in one placement can be
+// refused by without the channel having caused it.
+func matrixStanding(placement matrixPlacement) []int {
+	return append(slices.Clone(matrixStandingRefusals), placement.standing...)
+}
+
 // matrixDocument returns the document for one cell — a substitution
 // member or identifier-shaped members, its members marked for the
 // member-marks step — nested one document per depth level.
@@ -99,13 +126,25 @@ func matrixDocument(member, value string, step int, depth int) string {
 	return document
 }
 
+// matrixMarks is the mark and white-space run the marks step wraps the
+// carrier with, spelled with white space a strict JSON parser refuses. A
+// placement that reads its document through an XML document's text values
+// wraps with the marks and white space an XML parser accepts instead,
+// because a body carrying the others is refused outright.
+func matrixMarks(placement matrixPlacement) string {
+	if placement.xml {
+		return " \ufeff "
+	}
+	return " \ufeff\v\f "
+}
+
 // matrixWrap applies the carrier-level steps: the mark and white-space run
-// around the carrier, spelled with white space a strict JSON parser refuses.
-func matrixWrap(step int, document string) string {
+// around the carrier.
+func matrixWrap(step int, document string, marks string) string {
 	if step != 1 { // the marks step
 		return document
 	}
-	return " \ufeff\v\f " + document + " \ufeff"
+	return marks + document + " \ufeff"
 }
 
 // matrixEscape renders s as the text of a JSON string member.
@@ -163,6 +202,16 @@ func matrixRequest(placement matrixPlacement, layers int, document string) *http
 		return decodeRequest("GET", "/files/"+url.PathEscape(matrixEncode(document, layers)), "", "", nil)
 	case "multipart field content":
 		return multipartField("b9", `form-data; name="f"`, text)
+	case "multipart field name":
+		return multipartField("b9", `form-data; name="`+text+`"`, "x")
+	case "multipart file name":
+		return multipartField("b9", `form-data; name="`+text+`"; filename="a.txt"`, "x")
+	case "multipart file filename":
+		return multipartField("b9", `form-data; name="f"; filename="`+text+`"`, "x")
+	case "xml element text":
+		return beaconRequest("application/xml", "<r>"+text+"</r>", nil)
+	case "xml attribute value":
+		return beaconRequest("application/xml", `<r a='`+text+`'/>`, nil)
 	case "json string value":
 		return beaconRequest("application/json", `{"a":`+matrixJSONString(text)+`}`, nil)
 	case "json body key":
@@ -197,20 +246,44 @@ func TestCarriedDocumentReaderMatrix(t *testing.T) {
 		return result, blocked
 	}
 	for _, placement := range matrixPlacements {
+		standing := matrixStanding(placement)
+		// A document read through an XML document's text values spends one
+		// of the shared depth levels on the XML document itself.
+		levels := jsonDocumentMaxDepth
+		if placement.xml {
+			levels--
+		}
 		for step, matrixStep := range matrixSteps {
-			for depth := 1; depth <= jsonDocumentMaxDepth; depth++ {
+			for depth := 1; depth <= levels; depth++ {
 				for _, attack := range []bool{true, false} {
 					member, value := "`id`", "x"
 					if !attack {
 						member, value = "userName", "a"
 					}
-					document := matrixWrap(step, matrixDocument(member, value, step, depth))
+					document := matrixWrap(step, matrixDocument(member, value, step, depth), matrixMarks(placement))
 					request := matrixRequest(placement, matrixStep.layers, document)
 					result, blocked := inspect(request)
 					cell := placement.name + " / " + matrixStep.name + " / depth " + strconv.Itoa(depth)
 					if attack {
-						if !blocked || !slices.Contains(result.RuleIDs, 600200) {
+						if !blocked {
 							t.Errorf("%s, attack: blocked=%v rules=%v; want the code-span rule on the read document", cell, blocked, result.RuleIDs)
+							continue
+						}
+						if slices.Contains(result.RuleIDs, 600200) {
+							continue
+						}
+						// A spelling the placement's own shape refuses
+						// without the channel — a quoted name or file name
+						// a document's quotes break — pins that refusal
+						// instead, so the shape losing it fails the cell.
+						refused := true
+						for _, rule := range result.RuleIDs {
+							if !slices.Contains(standing, rule) {
+								refused = false
+							}
+						}
+						if !refused {
+							t.Errorf("%s, attack: blocked=%v rules=%v; want the code-span rule on the read document or the placement's standing refusal", cell, blocked, result.RuleIDs)
 						}
 						continue
 					}
@@ -222,7 +295,7 @@ func TestCarriedDocumentReaderMatrix(t *testing.T) {
 						continue
 					}
 					for _, rule := range result.RuleIDs {
-						if !slices.Contains(matrixStandingRefusals, rule) {
+						if !slices.Contains(standing, rule) {
 							t.Errorf("%s, ordinary: blocked=%v rules=%v; rule %d is not a standing refusal of the shape", cell, blocked, result.RuleIDs, rule)
 						}
 					}
