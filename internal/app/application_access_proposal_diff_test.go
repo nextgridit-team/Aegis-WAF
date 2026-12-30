@@ -44,6 +44,13 @@ func TestAgentProposalApplicationAccessDiffInheritsIdentityToken(t *testing.T) {
 			t.Fatalf("omitted identity_token block shown as changed: %+v", changes)
 		}
 	}
+	body["identity_token"] = nil
+	changes = proposalDiffOf(t, f.a, "PUT /api/application-access/{id}", accessPath, body)
+	for _, change := range changes {
+		if change.Field == "identity_token" || strings.HasPrefix(change.Field, "identity_token.") {
+			t.Fatalf("null identity_token block shown as changed: %+v", changes)
+		}
+	}
 	body["identity_token"] = map[string]any{"enabled": false, "header": "X-Aegis-Signed", "ttl_seconds": 90}
 	changes = proposalDiffOf(t, f.a, "PUT /api/application-access/{id}", accessPath, body)
 	proposalDiffWant(t, changes, "identity_token.ttl_seconds", "120", "90")

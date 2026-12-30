@@ -676,7 +676,7 @@ func (a *App) proposalApplicationAccessDiff(ctx context.Context, _ string, path 
 		return nil, nil, e
 	}
 	delete(after, "revision")
-	if _, ok := after["identity_token"]; !ok {
+	if block, ok := after["identity_token"]; !ok || block == nil {
 		if stored, ok := before["identity_token"]; ok {
 			after["identity_token"] = stored
 		}
