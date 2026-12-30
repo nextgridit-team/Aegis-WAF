@@ -1,7 +1,10 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"testing"
 	"time"
@@ -26,9 +29,12 @@ func cloudflareAutoTestFlow(t *testing.T, mode string) *requestFlow {
 	if e != nil {
 		t.Fatal(e)
 	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://portal.example.com/", nil)
+	req.RemoteAddr = "173.245.48.9:41000"
 	return &requestFlow{
 		s:                &snapshot{edgeBlocks: map[int64]*edgeBlockPolicy{site: edge}},
 		rt:               &route{site: Site{ID: site}},
+		r:                req,
 		policy:           cloudflareAutoTestPolicy(t, []string{"173.245.48.0/20"}, "cf-connecting-ip"),
 		clientIP:         netip.MustParseAddr("203.0.113.50"),
 		reliableIdentity: true,
@@ -99,6 +105,7 @@ func TestCloudflareAutoCandidateSafetyBoundaries(t *testing.T) {
 		{"not behind Cloudflare", func(f *requestFlow) {
 			f.policy = cloudflareAutoTestPolicy(t, []string{"173.245.48.0/20"}, "x-forwarded-for")
 		}},
+		{"direct peer outside the trusted proxies", func(f *requestFlow) { f.r.RemoteAddr = "198.51.100.200:41000" }},
 		{"unreliable identity", func(f *requestFlow) { f.reliableIdentity = false }},
 		{"mode off", func(f *requestFlow) { f.s.edgeBlocks[7].autoMode = cloudflareAutoModeOff }},
 		{"connection allowlist", func(f *requestFlow) { f.clientIP = netip.MustParseAddr("198.51.100.9") }},

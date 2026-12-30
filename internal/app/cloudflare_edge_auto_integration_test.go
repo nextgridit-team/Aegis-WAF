@@ -401,22 +401,35 @@ func TestCloudflareAutoBlocksSimulatedFailuresKeepLocal(t *testing.T) {
 func TestCloudflareAutoBlocksForgedHeaderCannotBlockVictim(t *testing.T) {
 	t.Parallel()
 	f := newCloudflareFixture(t)
+	ctx := context.Background()
 	cloudflareAutoConnect(t, f)
 	cloudflareAutoBe(t, f, f.portal, []string{"173.245.48.0/20"})
 	cloudflareAutoSetMode(t, f.api, "on", 1, 200)
 	cloudflareAutoTemporaryBlock(t, f.api, f.portal, "198.51.100.77")
+	// A peer outside the trusted proxies is the client itself, so its forged
+	// CF-Connecting-IP header names nothing and the direct refusal is never
+	// sent to the edge.
 	if status := cloudflareAutoSend(t, f.a, "198.51.100.77", "203.0.113.77"); status != http.StatusForbidden {
 		t.Fatalf("attacker status = %d", status)
 	}
-	candidate, ok := cloudflareAutoNextCandidate(t, f.a)
-	if !ok || candidate.Address != "198.51.100.77" {
-		t.Fatalf("candidate = %+v ok=%t; a forged header named the victim", candidate, ok)
+	if candidate, ok := cloudflareAutoNextCandidate(t, f.a); ok {
+		t.Fatalf("a request from outside the trusted proxies produced candidate %+v", candidate)
 	}
-	f.a.storeCloudflareAutoCandidate(context.Background(), candidate)
-	if e := f.a.syncCloudflareBlocklist(context.Background(), "admin"); e != nil {
+	// A request through a trusted Cloudflare peer takes its visitor address
+	// from that header, and a refusal of that visitor is recorded and sent.
+	cloudflareAutoTemporaryBlock(t, f.api, f.portal, "203.0.113.78")
+	if status := cloudflareAutoSend(t, f.a, "173.245.48.9", "203.0.113.78"); status != http.StatusForbidden {
+		t.Fatalf("edge visitor status = %d", status)
+	}
+	candidate, ok := cloudflareAutoNextCandidate(t, f.a)
+	if !ok || candidate.Address != "203.0.113.78" {
+		t.Fatalf("candidate = %+v ok=%t", candidate, ok)
+	}
+	f.a.storeCloudflareAutoCandidate(ctx, candidate)
+	if e := f.a.syncCloudflareBlocklist(ctx, "admin"); e != nil {
 		t.Fatal(e)
 	}
-	if cloudflareAutoListed(t, f, "203.0.113.77") || !cloudflareAutoListed(t, f, "198.51.100.77") {
+	if cloudflareAutoListed(t, f, "203.0.113.77") || cloudflareAutoListed(t, f, "198.51.100.77") || !cloudflareAutoListed(t, f, "203.0.113.78") {
 		t.Fatalf("list entries = %v", cloudflareOwnedListItems(t, f.mock))
 	}
 	// Without Cloudflare configured as a trusted proxy nothing is sent.
