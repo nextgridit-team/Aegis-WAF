@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -369,61 +370,47 @@ func TestProtectionCreationDefaults(t *testing.T) {
 func TestProtectionCreationCapacityRollback(t *testing.T) {
 	t.Parallel()
 	f := newProtectionTestFixture(t)
-	var baselineID int64
-	if e := f.a.db.QueryRow(context.Background(), "SELECT policy_id FROM built_in_policies WHERE key=$1", baselinePolicyKey).Scan(&baselineID); e != nil {
+	// Fill the workspace with distinct assigned rules; a new application's
+	// first policy assignment adding one more distinct rule exceeds the
+	// ceiling and must roll the whole creation back.
+	seedDistinctAssignedRules(t, f.a, "creation-cap", maxDistinctAssignedRules)
+	overflow := seedUnassignedRulePolicy(t, f.a, "creation-overflow")
+	before := countRows(t, f.a, "sites")
+	type capacitySite struct {
+		InitialPolicyID int64    `json:"initial_policy_id"`
+		Name            string   `json:"name"`
+		Hostnames       []string `json:"hostnames"`
+		Upstream        string   `json:"upstream"`
+		Enabled         bool     `json:"enabled"`
+		RedirectHTTPS   bool     `json:"redirect_https"`
+	}
+	body, e := json.Marshal(capacitySite{InitialPolicyID: overflow, Name: "Capacity overflow", Hostnames: []string{"capacity-overflow.test"}, Upstream: f.up.URL, Enabled: true})
+	if e != nil {
 		t.Fatal(e)
 	}
-	var baselineRaw []byte
-	if e := f.a.db.QueryRow(context.Background(), "SELECT spec FROM policies WHERE id=$1", baselineID).Scan(&baselineRaw); e != nil {
+	r, e := http.NewRequestWithContext(context.Background(), "POST", f.api.base+"/api/sites", strings.NewReader(string(body)))
+	if e != nil {
 		t.Fatal(e)
 	}
-	var baselineSpec policySpec
-	if e := json.Unmarshal(baselineRaw, &baselineSpec); e != nil {
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Requested-With", "aegis-waf")
+	r.Header.Set("X-CSRF-Token", f.api.csrf)
+	res, e := f.api.client.Do(r)
+	if e != nil {
 		t.Fatal(e)
 	}
-	// maxAssignedRuleInstances is the ceiling; each assignment of the
-	// baseline consumes its rule count, so size the loop from that count.
-	attempts := maxAssignedRuleInstances/max(1, policyRuleCount(baselineSpec)) + 10
-	failed := false
-	for n := 0; n < attempts && !failed; n++ {
-		before := countRows(t, f.a, "sites")
-		type capacitySite struct {
-			InitialPolicyID int64    `json:"initial_policy_id"`
-			Name            string   `json:"name"`
-			Hostnames       []string `json:"hostnames"`
-			Upstream        string   `json:"upstream"`
-			Enabled         bool     `json:"enabled"`
-			RedirectHTTPS   bool     `json:"redirect_https"`
-		}
-		body, e := json.Marshal(capacitySite{InitialPolicyID: baselineID, Name: fmt.Sprintf("Capacity %d", n), Hostnames: []string{fmt.Sprintf("capacity-%d.test", n)}, Upstream: f.up.URL, Enabled: true})
-		if e != nil {
-			t.Fatal(e)
-		}
-		r, e := http.NewRequestWithContext(context.Background(), "POST", f.api.base+"/api/sites", strings.NewReader(string(body)))
-		if e != nil {
-			t.Fatal(e)
-		}
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-Requested-With", "aegis-waf")
-		r.Header.Set("X-CSRF-Token", f.api.csrf)
-		res, e := f.api.client.Do(r)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e := res.Body.Close(); e != nil {
-			t.Fatal(e)
-		}
-		if res.StatusCode == 409 {
-			failed = true
-			if after := countRows(t, f.a, "sites"); after != before {
-				t.Fatalf("capacity failure committed a site: %d -> %d", before, after)
-			}
-		} else if res.StatusCode != 200 {
-			t.Fatalf("unexpected creation status %d", res.StatusCode)
-		}
+	reply := new(strings.Builder)
+	if _, e := io.Copy(reply, res.Body); e != nil {
+		t.Fatal(e)
 	}
-	if !failed {
-		t.Fatal("capacity limit never refused the assignment")
+	if e := res.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if res.StatusCode != 409 || !strings.Contains(reply.String(), "distinct assigned rules") {
+		t.Fatalf("creation above capacity answered %d %s", res.StatusCode, reply.String())
+	}
+	if after := countRows(t, f.a, "sites"); after != before {
+		t.Fatalf("capacity failure committed a site: %d -> %d", before, after)
 	}
 }
 

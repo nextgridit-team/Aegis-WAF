@@ -170,7 +170,7 @@ func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
 func TestPrefixValueSurvivesSealedCacheRestore(t *testing.T) {
 	compiled := mustCompileRule(t, probeRule("path", "", "prefix", "/x/../login"))
 	compiled.ID = 7
-	restored, e := restoreRules(cacheRules([]compiledRule{compiled}))
+	restored, e := restoreRules(cacheRules([]compiledRule{compiled}), newRuleCompilePool())
 	if e != nil {
 		t.Fatal(e)
 	}

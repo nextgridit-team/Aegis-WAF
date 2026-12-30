@@ -1059,7 +1059,7 @@ func simulationRuleMatches(snapshot *snapshot, site int64, rules []compiledRule,
 			// Deception actions answer at the gateway — the simulated
 			// client never reaches the real application — so they carry
 			// the block verdict like a plain blocking rule.
-			if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
+			if rule.Action == "block" || deceptionAction(rule.Action) {
 				return true, ids, emergencyUnknown, ruleUnknown
 			}
 		}

@@ -1,0 +1,8 @@
+---
+category: Changed
+title: Compiled rules are shared across applications and the workspace limit counts distinct rules
+---
+- **Compiled rules are shared across applications.** Each distinct rule snapshot compiles once per configuration build and recovery-cache restore; each application, policy, action and rule group keeps a small entry pointing at the shared compiled body, so applications sharing a policy reuse its compiled rules. A rule edit, a policy mode change or a rule expiry in one application never changes another application's compiled rules or action.
+- **The workspace ceiling counts distinct rules.** Policy saves and configuration loads allow up to 10,000 distinct assigned rules across the workspace instead of counting one instance per application; the save refusal names the distinct-rule limit. A workspace with 100 applications on the standard 100-rule policy uses 100 distinct rules and keeps loading as more applications share the policy. Each policy still holds at most 100 rules.
+- **Measured at the change.** 10,000 assigned entries over 100 distinct compiled rules loaded in 149 ms with a 4.5 MiB sealed recovery cache against the 64 MiB limit (measured on a shared host; the recovery cache format is unchanged).
+- **Upgrade note.** Older releases count assigned rule instances, not distinct rules. A workspace holding more than an older release's instance ceiling — for example more than 100 applications on a 100-rule policy — still loads here but the older release refuses it with `stored policy rule capacity exceeded` until assignments are reduced to its ceiling. [Update guide](docs/updating.md#assigned-rule-instances-10000).
