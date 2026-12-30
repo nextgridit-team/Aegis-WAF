@@ -1252,6 +1252,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("certificates-current.png");
     await go("signature-sets", "#view table");
     await shot("signature-sets.png");
+    await page.locator('tr:has([data-action="view-signature-set"]) [data-row-menu]').first().click();
     await page.locator('[data-action="view-signature-set"]').first().click();
     await page.locator("#editor[open] [data-signature-search]").waitFor({ timeout: 8000 });
     await page.locator("#editor[open] tbody tr").first().waitFor({ timeout: 8000 });
@@ -1264,7 +1265,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await closeDialog();
 
     // Community rule catalogue review.
-    await go("rule-feeds", '[data-action="review-feed"]');
+    await go("rule-feeds", "#view table");
+    await page.locator('tr:has([data-action="review-feed"]) [data-row-menu]').first().click();
     await page.locator('[data-action="review-feed"]').first().click();
     await page.locator("#editor[open] .feed-candidate").first().waitFor({ timeout: 8000 });
     await shot("rule-catalogue.png");

@@ -367,7 +367,9 @@ const fixtures = {
         assert.equal((await badge.innerText()).trim(), shown, `${name} status is labelled in plain words`);
         assert.equal(await badge.getAttribute("title"), raw, `${name} keeps the raw status value in its title`);
       }
-      await rulesTable.locator("tbody tr").filter({ hasText: "Draft rule" }).getByRole("button", { name: "Details", exact: true }).click();
+      const draftRuleRow = rulesTable.locator("tbody tr").filter({ hasText: "Draft rule" });
+      await draftRuleRow.locator("[data-row-menu]").click();
+      await draftRuleRow.locator('.row-menu [data-action="view-rule"]').click();
       const detailBadge = page.locator("dialog[open] .detail-status .badge").first();
       await detailBadge.waitFor();
       assert.equal((await detailBadge.innerText()).trim(), "Draft", "rule details badge is labelled in plain words");

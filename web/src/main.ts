@@ -19,6 +19,8 @@ import {
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
 import { certificateValidityLabel } from "./plain-labels";
+import { installRowMenus } from "./row-menu";
+import { installTableScrollCues } from "./table-scroll";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
 import type {
@@ -512,15 +514,36 @@ function certificateList() {
     ["Certificate", "Status", "Expires", "Renewal", ""],
     state.certs.map((c) => {
       const job = newestJob(c.id);
-      return [
-        `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "application" : "applications"}</small>` : ""}</div></div>`,
-        `${certStatus(c)}${job?.status === "retry" ? `<small class="error-text">${esc(job.error)}</small>` : ""}`,
-        `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${esc(certificateExpiry(c))}</small>` : ""}`,
-        c.origin === "acme"
-          ? `<span class="renewal">${icon("refresh")}Automatic</span><small>${c.renewal_due_at ? `Planned ${esc(date(c.renewal_due_at))} · ${renewalSourceLabel(c)}` : c.renew_before_days == null ? "Default window" : `${c.renew_before_days} days before expiry`}</small>`
-          : "<span>Manual</span><small>Uploaded PEM</small>",
-        `<div class="row-actions">${c.validity === "valid" && !c.assigned_sites.length ? button("connect", "Connect application", "secondary compact", c.id) : ""}${job?.status === "retry" ? button("retry", "Retry", "secondary compact", job.id) : ""}${button("view-cert", "Details", "subtle compact", c.id)}</div>`,
-      ];
+      const connect =
+        c.validity === "valid" && !c.assigned_sites.length
+          ? { label: "Connect application", action: "connect", id: c.id }
+          : null;
+      const retry =
+        job?.status === "retry"
+          ? { label: "Retry", action: "retry", id: job.id }
+          : null;
+      const visible = connect || retry;
+      const menu: {
+        label: string;
+        action: string;
+        id: number;
+        danger?: boolean;
+      }[] = [{ label: "Details", action: "view-cert", id: c.id }];
+      if (connect && visible !== connect) menu.unshift(connect);
+      if (retry && visible !== retry) menu.unshift(retry);
+      return {
+        cells: [
+          `<div class="resource"><span class="resource-icon">${icon("certificate")}</span><div><button class="text-button" data-action="view-cert" data-id="${c.id}">${esc(c.name)}</button><small class="domain">${c.domains.map(esc).join(", ")}</small>${c.assigned_sites.length ? `<small>${c.assigned_sites.length} connected ${c.assigned_sites.length === 1 ? "application" : "applications"}</small>` : ""}</div></div>`,
+          `${certStatus(c)}${job?.status === "retry" ? `<small class="error-text">${esc(job.error)}</small>` : ""}`,
+          `<span>${esc(date(c.not_after))}</span>${c.not_after ? `<small>${esc(certificateExpiry(c))}</small>` : ""}`,
+          c.origin === "acme"
+            ? `<span class="renewal">${icon("refresh")}Automatic</span><small>${c.renewal_due_at ? `Planned ${esc(date(c.renewal_due_at))} · ${renewalSourceLabel(c)}` : c.renew_before_days == null ? "Default window" : `${c.renew_before_days} days before expiry`}</small>`
+            : "<span>Manual</span><small>Uploaded PEM</small>",
+        ],
+        actions: visible
+          ? [{ ...visible, visible: true }, ...menu]
+          : menu,
+      };
     }),
     "Certificates",
   );
@@ -643,11 +666,23 @@ async function render() {
         state.dns.length
           ? table(
               ["Name", "Provider", ""],
-              state.dns.map((d) => [
-                esc(d.name),
-                "Cloudflare",
-                `<div class="row-actions">${button("edit-dns", "Edit", "secondary compact", d.id)}${button("delete-dns", "Delete", "danger compact", d.id)}</div>`,
-              ]),
+              state.dns.map((d) => ({
+                cells: [esc(d.name), "Cloudflare"],
+                actions: [
+                  {
+                    label: "Edit",
+                    action: "edit-dns",
+                    id: d.id,
+                    visible: true,
+                  },
+                  {
+                    label: "Delete",
+                    action: "delete-dns",
+                    id: d.id,
+                    danger: true,
+                  },
+                ],
+              })),
               "DNS providers",
             )
           : emptyState({
@@ -734,6 +769,7 @@ async function poll() {
     !username ||
     document.hidden ||
     (document.getElementById("editor") as HTMLDialogElement | null)?.open ||
+    document.querySelector("[data-row-menu][aria-expanded='true']") ||
     page === "applications" ||
     page === "activity" ||
     page === "traffic" ||
@@ -782,7 +818,7 @@ async function poll() {
       await render();
       if (focusAction) {
         const target = document.querySelector<HTMLElement>(
-          `button[data-action="${CSS.escape(focusAction)}"]${focusID ? `[data-id="${CSS.escape(focusID)}"]` : ""}`,
+          `[data-action="${CSS.escape(focusAction)}"]${focusID ? `[data-id="${CSS.escape(focusID)}"]` : ""}`,
         );
         target?.focus();
       }
@@ -906,16 +942,22 @@ async function protectionFix(
 root.addEventListener(
   "click",
   (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("button,a");
+    const el = (e.target as HTMLElement).closest<HTMLElement>(
+      "button,a,tr[data-action]",
+    );
     if (el) lastClick = { el, at: Date.now() };
   },
   true,
 );
 root.addEventListener("click", async (e) => {
-  if ((e.target as HTMLElement).closest("a")) closeSidebarMenu();
-  const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
-    "button[data-action]",
-  );
+  const clicked = e.target as HTMLElement;
+  if (clicked.closest("a")) {
+    closeSidebarMenu();
+    return;
+  }
+  if (clicked.closest("button") && !clicked.closest("button[data-action]"))
+    return;
+  const b = clicked.closest<HTMLElement>("button[data-action], tr[data-action]");
   if (!b) return;
   const action = b.dataset.action,
     id = Number(b.dataset.id);
@@ -1043,7 +1085,7 @@ root.addEventListener("click", async (e) => {
         break;
       }
       case "renew-cert":
-        b.disabled = true;
+        if (b instanceof HTMLButtonElement) b.disabled = true;
         await api(`/certificates/${id}/renew`, "POST", {});
         closeEditor();
         await refresh();
@@ -1052,7 +1094,7 @@ root.addEventListener("click", async (e) => {
         );
         break;
       case "retry":
-        b.disabled = true;
+        if (b instanceof HTMLButtonElement) b.disabled = true;
         await api(`/acme/jobs/${id}/retry`, "POST", {});
         closeEditor();
         await refresh();
@@ -1097,7 +1139,7 @@ root.addEventListener("click", async (e) => {
   } catch (error) {
     await handleError(error);
   } finally {
-    b.disabled = false;
+    if (b instanceof HTMLButtonElement) b.disabled = false;
   }
 });
 const {
@@ -1389,4 +1431,6 @@ const addressUI = makeAddressObjects({
 });
 installFieldLayout(root);
 installContextHelp(root);
+installRowMenus();
+installTableScrollCues();
 void start();

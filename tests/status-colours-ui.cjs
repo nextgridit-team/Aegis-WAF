@@ -287,9 +287,8 @@ const assert = require("node:assert/strict"),
     const rowBadge = async (scope, id) =>
       readStatus(() =>
         page
-          .locator(`${scope} button[data-action="request-details"][data-id="${id}"]`)
+          .locator(`${scope} tr[data-action="request-details"][data-id="${id}"]`)
           .first()
-          .locator("xpath=ancestor::tr")
           .locator(".status--outcome"),
       );
     // The shell polls every four seconds and re-renders the table, which can
@@ -545,7 +544,7 @@ const assert = require("node:assert/strict"),
     await page.getByRole("region", { name: "Recent requests", exact: true }).waitFor();
     for (const id of ["201", "202", "204", "205", "207"]) {
       const exp = expected[id];
-      await page.locator(`#view button[data-action="request-details"][data-id="${id}"]`).first().click();
+      await page.locator(`#view tr[data-action="request-details"][data-id="${id}"]`).first().click();
       await page.waitForFunction((expected) => location.hash === `#requests/${expected}`, id);
       const detail = page.locator("#view");
       await detail.getByRole("heading", { name: `Request #${id}`, exact: true }).waitFor();

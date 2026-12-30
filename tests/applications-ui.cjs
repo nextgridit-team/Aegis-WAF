@@ -669,7 +669,8 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     });
     await page.getByRole("link", { name: "Recent traffic", exact: true }).click();
     await page
-      .getByRole("button", { name: "View details", exact: true })
+      .locator('#application-traffic tr[data-action="request-details"]')
+      .first()
       .click();
     await page.waitForFunction(() => location.hash === "#requests/51");
     await page
@@ -813,7 +814,8 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
     await page
-      .getByRole("button", { name: "View details", exact: true })
+      .locator('#application-traffic tr[data-action="request-details"]')
+      .first()
       .click();
     await page.waitForFunction(() => location.hash === "#requests/51");
     await page
