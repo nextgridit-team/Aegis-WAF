@@ -383,7 +383,7 @@ const consoleErrors = [];
     await shot("12-address-objects");
 
     // Job 5: agent changes: audit + history + agent access
-    await goto("activity", "job5-audit");
+    await goto("activity/audit", "job5-audit");
     await shot("13-audit-agent-changes");
     await goto("policies", "job5-list");
     try {

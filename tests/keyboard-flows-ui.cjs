@@ -436,6 +436,11 @@ async function startAt(page, base, route) {
       info.tag === "A" && info.href === "#activity" && info.text === "Audit & requests",
     );
     await page.waitForFunction(() => location.hash === "#activity");
+    await page.getByRole("region", { name: "Application requests", exact: true }).waitFor();
+    await activate(page, "Audit trail view tab", (info) =>
+      info.tag === "A" && info.href === "#activity/audit" && info.text === "Audit trail",
+    );
+    await page.waitForFunction(() => location.hash === "#activity/audit");
     await page.getByRole("region", { name: "Administrative audit", exact: true }).waitFor();
     const auditText = await page
       .getByRole("region", { name: "Administrative audit", exact: true })

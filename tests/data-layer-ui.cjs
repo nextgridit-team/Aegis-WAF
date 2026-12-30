@@ -261,11 +261,31 @@ const sharedReads = [
         );
       assert.equal(
         count("GET /api/audit"),
-        1,
-        "Audit & requests reads its own audit list",
+        0,
+        "the request search does not read the audit trail",
       );
       assert.equal(count("GET /api/access-logs"), 1);
       assert.equal(count("GET /api/saved-searches"), 1);
+
+      await navigate(page, "#activity/audit");
+      await page
+        .getByRole("heading", { name: "Administrative audit", exact: true })
+        .waitFor();
+      assert.equal(
+        count("GET /api/audit"),
+        1,
+        "the audit trail reads its own audit list",
+      );
+      assert.equal(
+        count("GET /api/access-logs"),
+        1,
+        "the audit trail does not read the request list",
+      );
+      assert.equal(
+        count("GET /api/saved-searches"),
+        1,
+        "the audit trail does not read saved searches",
+      );
 
       await navigate(page, "#dashboard");
       await page
