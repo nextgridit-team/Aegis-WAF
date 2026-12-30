@@ -172,6 +172,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/agent-access` | agent_admin |
 | `PUT /api/ai/provider` | configuration |
 | `PUT /api/cloudflare` | configuration |
+| `PUT /api/cloudflare/auto-blocks` | configuration |
 | `PUT /api/cloudflare/blocklist` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |

@@ -217,6 +217,7 @@ func agentOperations() []agentOperation {
 		"PUT /api/agent-access",
 		"PUT /api/ai/provider",
 		"PUT /api/cloudflare",
+		"PUT /api/cloudflare/auto-blocks",
 		"PUT /api/cloudflare/blocklist",
 		"PUT /api/certificates/{id}",
 		"PUT /api/certificates/{id}/renewal",

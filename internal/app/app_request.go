@@ -240,6 +240,7 @@ type requestFlow struct {
 	// temporaryBlocked is set when the application's temporary block overlay
 	// matched this request; it is answered before any policy protection.
 	temporaryBlocked bool
+	temporaryBlock   *compiledTemporaryBlock
 
 	path    string
 	results []RuleResult

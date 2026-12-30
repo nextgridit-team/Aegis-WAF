@@ -64,6 +64,13 @@ export type CloudflareBlocklistPreview = {
   removed_count: number;
   warning?: string;
 };
+export type CloudflareAutoBlock = {
+  address: string;
+  reason: string;
+  sent: boolean;
+  expires_at: string;
+  created_at: string;
+};
 export type CloudflareView = {
   configured: boolean;
   account_id?: string;
@@ -83,6 +90,13 @@ export type CloudflareView = {
   blocklist_synced_at?: string | null;
   blocklist_sync_error?: string;
   address_groups?: CloudflareGroupChoice[];
+  auto_block_mode?: string;
+  auto_blocks?: CloudflareAutoBlock[];
+  auto_block_active_count?: number;
+  auto_block_hourly_count?: number;
+  auto_block_max_active?: number;
+  auto_block_max_per_hour?: number;
+  auto_block_warning?: string;
 };
 
 type Context = {
@@ -264,6 +278,31 @@ function blocklistPreviewPanel(preview: CloudflareBlocklistPreview | null, previ
   return `${warning}${changes}`;
 }
 
+const autoBlockReason: Record<string, string> = {
+  flood: "Flood",
+  temporary_block: "Temporary block",
+  client_risk: "Client risk",
+};
+
+function automaticBlocksTable(blocks: CloudflareAutoBlock[]) {
+  if (!blocks.length) {
+    return emptyState({
+      description:
+        "Automatic blocks appear here while Aegis refuses requests in Block mode.",
+    });
+  }
+  return table(
+    ["Address", "Reason", "Ends", "State"],
+    blocks.map((block) => [
+      `<strong>${esc(block.address)}</strong>`,
+      esc(autoBlockReason[block.reason] || block.reason),
+      esc(dateTime(block.expires_at)),
+      badge(block.sent ? "Sent" : "Not sent", block.sent ? "success" : "neutral"),
+    ]),
+    "Automatic Cloudflare blocks",
+  );
+}
+
 export function makeCloudflarePage(c: Context) {
   let root: HTMLElement | null = null;
   let state: CloudflareView | null = null;
@@ -345,8 +384,28 @@ export function makeCloudflarePage(c: Context) {
       `<section class="dashboard-panel"><h2>Connection</h2><dl class="details"><dt>Account</dt><dd>${esc(account)}</dd><dt>API token</dt><dd>${badge(state.token_status || "unchecked", status)}${state.token_expires_on ? `<small>Expires ${esc(dateTime(state.token_expires_on))}</small>` : ""}</dd><dt>Last verified</dt><dd>${esc(dateTime(state.verified_at))}</dd></dl>${replaceToken}</section>` +
       permissions +
       applicationPanel +
-      blocklistPanel()
+      blocklistPanel() +
+      automaticBlocksPanel()
     );
+  }
+
+  function automaticBlocksPanel() {
+    if (!state) return "";
+    const canManage = c.canManage();
+    const mode = state.auto_block_mode || "off";
+    const modeBadge = mode === "on" ? badge("On", "success") : mode === "watch" ? badge("Watch only", "warning") : badge("Off", "neutral");
+    const counts = `<dl class="details"><dt>Active</dt><dd>${state.auto_block_active_count ?? 0} of ${state.auto_block_max_active ?? 1000}</dd><dt>Added last hour</dt><dd>${state.auto_block_hourly_count ?? 0} of ${state.auto_block_max_per_hour ?? 60}</dd><dt>Mode</dt><dd>${modeBadge}</dd></dl>`;
+    const warning = `<p class="muted"><strong>Warning:</strong> ${esc(state.auto_block_warning || "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.")}</p>`;
+    const intro =
+      "Send the blocks Aegis already makes during an attack (floods, temporary blocks and high client risk) to Cloudflare, each with an end time. Off by default; watch mode records what would be sent and sends nothing.";
+    const entries = automaticBlocksTable(state.auto_blocks ?? []);
+    if (!canManage) {
+      return `<section class="dashboard-panel"><h2>Automatic blocks</h2><p>${intro}</p>${counts}${warning}${entries}<p class="muted">An operator or administrator can change automatic blocks.</p></section>`;
+    }
+    const option = (value: string, label: string) =>
+      `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`;
+    const form = `<form id="cloudflare-auto-blocks-form"><label class="field">Automatic block mode<select name="auto_block_mode" aria-label="Automatic block mode">${option("off", "Off")}${option("watch", "Watch only")}${option("on", "Send to Cloudflare")}</select></label><div class="form-actions"><button type="submit" class="secondary" data-label="Save automatic blocks">Save automatic blocks${icon("arrow")}</button></div></form>`;
+    return `<section class="dashboard-panel"><h2>Automatic blocks</h2><p>${intro}</p>${counts}${warning}${form}${entries}</section>`;
   }
 
   function blocklistPanel() {
@@ -436,6 +495,19 @@ export function makeCloudflarePage(c: Context) {
         saved.blocklist_sync_error
           ? "Blocklist saved. Aegis is enforcing it; the Cloudflare list could not be updated."
           : "Blocklist saved. Aegis is enforcing it and the Cloudflare list was updated.",
+      );
+    });
+    c.formHandler("cloudflare-auto-blocks-form", async (form) => {
+      const mode = String(form.get("auto_block_mode") || "off");
+      const saved = await c.api<CloudflareView>("/cloudflare/auto-blocks", "PUT", {
+        mode,
+        revision: state?.revision ?? 0,
+      });
+      await c.refresh();
+      c.notice(
+        saved.blocklist_sync_error
+          ? "Automatic blocks saved; the Cloudflare list could not be updated."
+          : "Automatic blocks saved.",
       );
     });
   }

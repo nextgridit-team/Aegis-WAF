@@ -304,6 +304,8 @@ func (f *requestFlow) evaluateTemporaryBlock() {
 	for _, block := range blocks {
 		if matched, _ := block.matches(f.clientIP, path, now); matched {
 			f.temporaryBlocked = true
+			matchedBlock := block
+			f.temporaryBlock = &matchedBlock
 			f.signals = append(f.signals, "temporary_block")
 			return
 		}

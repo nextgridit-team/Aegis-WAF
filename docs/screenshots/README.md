@@ -116,7 +116,7 @@ Update the source revision/date above when refreshing them. Older screenshots in
 
 ## Guided policy editor — 2026-10-26
 
-`policy-editor-traffic.png` is the unedited desktop capture from `tests/policy-editor-ui.cjs`, using the policy editor changes on base `7c07c36`. It uses synthetic policies, address objects and assignments; no production traffic or credentials. The fixture checks exact untouched saves (including custom thresholds and fractional KiB), keyboard-operated mode choices/scales, scoped-exception validation and rule selection limits, country/address/method choices, failed-save recovery, 320–1440px layouts, dark mode and 200% zoom. Run `BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run policies` after building the dashboard. This fixture verifies UI behavior; real API/proxy enforcement is covered separately by the isolated two-replica acceptance suite.
+`policy-editor-traffic.png` is the unedited desktop capture from `tests/policy-editor-ui/`, using the policy editor changes on base `7c07c36`. It uses synthetic policies, address objects and assignments; no production traffic or credentials. The fixture checks exact untouched saves (including custom thresholds and fractional KiB), keyboard-operated mode choices/scales, scoped-exception validation and rule selection limits, country/address/method choices, failed-save recovery, 320–1440px layouts, dark mode and 200% zoom. Run `BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run policies` after building the dashboard. This fixture verifies UI behavior; real API/proxy enforcement is covered separately by the isolated two-replica acceptance suite.
 
 ## Contextual help and local glossary — 2026-10-26
 
