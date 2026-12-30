@@ -69,6 +69,9 @@ const path = require("node:path");
         ],
         decoy_response: "content",
         decoy_content: "<!doctype html><html><body>gone</body></html>",
+        hidden_link: {
+          routes: [{ path_pattern: "/docs/", match: "prefix" }],
+        },
       },
       bot_challenge: {
         enabled: false,
@@ -505,6 +508,9 @@ const path = require("node:path");
       ],
       decoy_response: "content",
       decoy_content: "<!doctype html><html><body>gone</body></html>",
+      hidden_link: {
+        routes: [{ path_pattern: "/docs/", match: "prefix" }],
+      },
     };
     expected.groups = original.groups.map(({ rules, ...g }) => ({
       ...g,
@@ -785,6 +791,55 @@ const path = require("node:path");
       10,
       "turning robots.txt off keeps the trap rows",
     );
+    // Hidden link injection: on by default from the saved fixture, route rows
+    // drive hidden_link.routes, removing the last route turns the option off,
+    // and a raw JSON paste restores both the toggle and the rows.
+    const hiddenEnabled = form().locator("[data-hidden-link-enabled]");
+    const hiddenRoutes = form().locator(".policy-hidden-link-row");
+    assert.equal(await hiddenEnabled.inputValue(), "true");
+    assert.equal(await hiddenRoutes.count(), 1);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).hidden_link, {
+      routes: [{ path_pattern: "/docs/", match: "prefix" }],
+    });
+    await form().getByRole("button", { name: "Add hidden link route", exact: true }).click();
+    const hiddenRow = hiddenRoutes.last();
+    await hiddenRow.getByLabel("Path pattern", { exact: true }).fill("/blog");
+    await hiddenRow.getByLabel("Match", { exact: true }).selectOption("exact");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).hidden_link, {
+      routes: [
+        { path_pattern: "/docs/", match: "prefix" },
+        { path_pattern: "/blog", match: "exact" },
+      ],
+    });
+    await hiddenRow.getByLabel("Match", { exact: true }).selectOption("prefix");
+    await hiddenRow.getByLabel("Path pattern", { exact: true }).fill("/");
+    assert.equal(
+      await hiddenRow
+        .getByLabel("Path pattern", { exact: true })
+        .evaluate((el) => el.validity.valid),
+      false,
+      "a prefix route of / must not match every page",
+    );
+    await hiddenRow.getByLabel("Path pattern", { exact: true }).fill("/blog");
+    await hiddenRow
+      .getByRole("button", { name: /Remove hidden link route 2/ })
+      .click();
+    assert.equal(await hiddenRoutes.count(), 1);
+    await hiddenRoutes
+      .first()
+      .getByRole("button", { name: /Remove hidden link route 1/ })
+      .click();
+    assert.equal(await hiddenEnabled.inputValue(), "false");
+    assert.equal("hidden_link" in JSON.parse(await trapsJSON.inputValue()), false);
+    await hiddenEnabled.selectOption("true");
+    assert.equal(await hiddenRoutes.count(), 1);
+    await hiddenRoutes
+      .first()
+      .getByLabel("Path pattern", { exact: true })
+      .fill("/docs/");
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).hidden_link, {
+      routes: [{ path_pattern: "/docs/", match: "prefix" }],
+    });
     // Raw JSON paste path: an external change carrying robots_txt must leave
     // the structured controls and the serialized JSON in agreement, and later
     // change events must not flip the toggle against the saved value.
@@ -832,6 +887,26 @@ const path = require("node:path");
       "robots_txt" in JSON.parse(await trapsJSON.inputValue()),
       false,
     );
+    // A raw JSON paste carrying hidden_link restores the toggle and routes,
+    // and one without it clears both without touching the trap rows.
+    await trapsJSON.fill(
+      JSON.stringify({
+        traps: [{ path_pattern: "/probe-a" }],
+        hidden_link: { routes: [{ path_pattern: "/landing", match: "exact" }] },
+      }),
+    );
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await hiddenEnabled.inputValue(), "true");
+    assert.equal(await hiddenRoutes.count(), 1);
+    assert.deepEqual(
+      JSON.parse(await trapsJSON.inputValue()).hidden_link,
+      { routes: [{ path_pattern: "/landing", match: "exact" }] },
+    );
+    await trapsJSON.fill(JSON.stringify({ traps: [{ path_pattern: "/probe-a" }] }));
+    await trapsJSON.dispatchEvent("change");
+    assert.equal(await hiddenEnabled.inputValue(), "false");
+    assert.equal("hidden_link" in JSON.parse(await trapsJSON.inputValue()), false);
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 1);
     await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");

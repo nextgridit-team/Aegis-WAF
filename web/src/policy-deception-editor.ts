@@ -14,6 +14,26 @@ type Context = {
 // unknown keys by name; the editor mirrors the same contract so the JSON
 // never leaves the form with a misspelled field.
 const allowedTrapKeys = new Set(["method", "path_pattern", "match"]);
+const hiddenRouteKeys = new Set(["path_pattern", "match"]);
+type HiddenRouteValue = { path_pattern: string; match: string };
+// parsedHiddenRoutes extracts the well-formed hidden_link route list from a
+// parsed JSON value, mirroring the server's key allowlist.
+function parsedHiddenRoutes(raw: unknown): HiddenRouteValue[] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const routes = (raw as { routes?: unknown }).routes;
+  if (!Array.isArray(routes)) return [];
+  const out: HiddenRouteValue[] = [];
+  for (const entry of routes) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (!Object.keys(record).every((key) => hiddenRouteKeys.has(key))) continue;
+    out.push({
+      path_pattern: String(record.path_pattern ?? ""),
+      match: record.match === "exact" ? "exact" : "prefix",
+    });
+  }
+  return out;
+}
 const trapMethods = [
   "ANY",
   "GET",
@@ -35,7 +55,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   const root = document.createElement("section");
   root.className = "policy-deception-editor";
   root.innerHTML =
-    '<h4>Deception traps</h4><p class="muted">Decoy routes the gateway answers itself, so the upstream never sees the probe. Every hit records the trap_path client-risk signal (weight 8 by default) and the answer is a decoy, not a block.</p><div data-trap-rows></div><div class="button-row"><button type="button" class="secondary compact" data-add-trap>Add trap</button><button type="button" class="secondary compact" data-load-suggested-traps>Load suggested starter list</button></div><p data-trap-status role="status"></p><h4>Decoy response</h4><label class="field" for="deception-decoy-response">Answer a matched trap with</label><select id="deception-decoy-response" data-decoy-response><option value="not_found">Not found · a standard 404 page</option><option value="ok">Empty page · an empty 200 response</option><option value="content">Static page · serve the decoy content below</option></select><label class="field" for="deception-decoy-content" data-decoy-content-label>Decoy page (HTML, up to 4096 bytes)</label><textarea id="deception-decoy-content" data-decoy-content class="mono" rows="4" maxlength="4096" placeholder="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;"></textarea><small data-decoy-note>Sticky content invites repeat probing; a plain 404 is the default because it ends scans quickly.</small><h4>Application robots.txt</h4><div class="form-grid"><label class="field">Honor robots.txt<select data-robots-enabled aria-label="Honor the application robots.txt"><option value="false">Off · ignore the application robots.txt</option><option value="true">On · Disallow paths become decoy traps</option></select></label><label class="field">Refresh interval (seconds)<input type="number" data-robots-refresh min="60" max="86400" value="3600"></label></div><small>Off by default. Paths the application robots.txt disallows are answered with this decoy, never forwarded upstream, and record the robots_ignored client-risk signal (weight 4 by default). Up to 32 entries merge with the traps above: hand-picked traps win and identical rules are deduplicated.</small>';
+    '<h4>Deception traps</h4><p class="muted">Decoy routes the gateway answers itself, so the upstream never sees the probe. Every hit records the trap_path client-risk signal (weight 8 by default) and the answer is a decoy, not a block.</p><div data-trap-rows></div><div class="button-row"><button type="button" class="secondary compact" data-add-trap>Add trap</button><button type="button" class="secondary compact" data-load-suggested-traps>Load suggested starter list</button></div><p data-trap-status role="status"></p><h4>Decoy response</h4><label class="field" for="deception-decoy-response">Answer a matched trap with</label><select id="deception-decoy-response" data-decoy-response><option value="not_found">Not found · a standard 404 page</option><option value="ok">Empty page · an empty 200 response</option><option value="content">Static page · serve the decoy content below</option></select><label class="field" for="deception-decoy-content" data-decoy-content-label>Decoy page (HTML, up to 4096 bytes)</label><textarea id="deception-decoy-content" data-decoy-content class="mono" rows="4" maxlength="4096" placeholder="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;"></textarea><small data-decoy-note>Sticky content invites repeat probing; a plain 404 is the default because it ends scans quickly.</small><h4>Application robots.txt</h4><div class="form-grid"><label class="field">Honor robots.txt<select data-robots-enabled aria-label="Honor the application robots.txt"><option value="false">Off · ignore the application robots.txt</option><option value="true">On · Disallow paths become decoy traps</option></select></label><label class="field">Refresh interval (seconds)<input type="number" data-robots-refresh min="60" max="86400" value="3600"></label></div><small>Off by default. Paths the application robots.txt disallows are answered with this decoy, never forwarded upstream, and record the robots_ignored client-risk signal (weight 4 by default). Up to 32 entries merge with the traps above: hand-picked traps win and identical rules are deduplicated.</small><h4>Hidden link injection</h4><label class="field">Hidden link injection<select data-hidden-link-enabled aria-label="Hidden link injection"><option value="false">Off · pages unchanged</option><option value="true">On · add one hidden link</option></select></label><small>Changes pages: adds one hidden link to a trap path before the closing body tag on the chosen GET routes.</small><div data-hidden-link-routes></div><div class="button-row"><button type="button" class="secondary compact" data-add-hidden-link-route>Add hidden link route</button></div><p data-hidden-link-status role="status"></p>';
   upgradeFields(root);
   const exact = document.createElement("details");
   exact.className = "advanced";
@@ -67,10 +87,28 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   const robotsRefresh = root.querySelector<HTMLInputElement>(
     "[data-robots-refresh]",
   )!;
+  const hiddenEnabled = root.querySelector<HTMLSelectElement>(
+    "[data-hidden-link-enabled]",
+  )!;
+  const hiddenRowsEl = root.querySelector<HTMLElement>(
+    "[data-hidden-link-routes]",
+  )!;
+  const hiddenStatus = root.querySelector<HTMLElement>(
+    "[data-hidden-link-status]",
+  )!;
+  const addHidden = root.querySelector<HTMLButtonElement>(
+    "[data-add-hidden-link-route]",
+  )!;
   type Row = { value: Trap; node: HTMLFieldSetElement };
+  type HiddenRoute = {
+    value: { path_pattern: string; match: string };
+    node: HTMLFieldSetElement;
+  };
   let state: Row[] = [];
+  let hiddenRows: HiddenRoute[] = [];
   let selfChange = false;
   const robotsOn = () => robotsEnabled.value === "true";
+  const hiddenOn = () => hiddenEnabled.value === "true";
   const serialize = () => {
     const decoy: Record<string, unknown> = {};
     if (state.length) {
@@ -82,7 +120,15 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
         refresh_seconds: Number(robotsRefresh.value || 3600),
       };
     }
-    if (state.length || robotsOn()) {
+    if (hiddenOn() && hiddenRows.length) {
+      decoy.hidden_link = {
+        routes: hiddenRows.map((row) => ({
+          path_pattern: row.value.path_pattern,
+          match: row.value.match,
+        })),
+      };
+    }
+    if (state.length || robotsOn() || (hiddenOn() && hiddenRows.length)) {
       if (decoyResponse.value !== "not_found") {
         decoy.decoy_response = decoyResponse.value;
       }
@@ -110,6 +156,76 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     });
     add.disabled = state.length >= 32;
     status.textContent = `${state.length} / 32 traps${robotsOn() ? " · robots.txt traps on" : ""}. The first matching trap answers; changes apply when the policy is saved.`;
+  };
+  const updateHiddenCount = () => {
+    hiddenRows.forEach((row, i) => {
+      row.node.querySelector("legend")!.textContent =
+        "Hidden link route " + (i + 1);
+      row.node
+        .querySelector("[data-hidden-link-remove]")!
+        .setAttribute("aria-label", "Remove hidden link route " + (i + 1));
+    });
+    addHidden.disabled = !hiddenOn() || hiddenRows.length >= 16;
+    hiddenStatus.textContent = `${hiddenRows.length} / 16 routes${hiddenOn() ? " · hidden link on" : ""}.`;
+  };
+  const syncHiddenFields = () => {
+    const on = hiddenOn();
+    hiddenRowsEl.hidden = !on;
+    addHidden.hidden = !on;
+    hiddenStatus.hidden = !on;
+  };
+  const addHiddenRow = (value: HiddenRouteValue) => {
+    const node = document.createElement("fieldset");
+    node.className = "policy-hidden-link-row";
+    node.innerHTML = `<legend>Hidden link route</legend><div class="policy-exception-grid"><label class="field">Path pattern<input data-hidden-link-path required maxlength="1024" placeholder="/docs"></label><label class="field">Match<select data-hidden-link-match aria-label="Match"><option value="prefix">Prefix · /docs also covers /docs/page</option><option value="exact">Exact · only this path</option></select></label></div><div class="row-actions"><button type="button" class="subtle compact" data-hidden-link-remove>Remove route</button></div>`;
+    const path = node.querySelector<HTMLInputElement>("[data-hidden-link-path]")!,
+      match = node.querySelector<HTMLSelectElement>("[data-hidden-link-match]")!;
+    path.value = value.path_pattern;
+    match.value = value.match === "exact" ? "exact" : "prefix";
+    const row: HiddenRoute = {
+      value: { path_pattern: path.value, match: match.value },
+      node,
+    };
+    hiddenRows.push(row);
+    hiddenRowsEl.append(node);
+    const validate = () => {
+      const pattern = path.value.trim();
+      if (!pattern.startsWith("/") || pattern.length > 1024) {
+        return "Path patterns must start with / and fit 1024 bytes.";
+      }
+      if (match.value !== "exact" && (pattern === "/" || pattern === "//")) {
+        return "A prefix route must not match every path.";
+      }
+      return "";
+    };
+    const sync = () => {
+      path.setCustomValidity(validate());
+      row.value = {
+        path_pattern: path.value.trim(),
+        match: match.value === "exact" ? "exact" : "prefix",
+      };
+      updateHiddenCount();
+      serialize();
+    };
+    path.addEventListener("input", sync);
+    match.addEventListener("change", sync);
+    node
+      .querySelector<HTMLButtonElement>("[data-hidden-link-remove]")!
+      .addEventListener("click", () => {
+        hiddenRows = hiddenRows.filter((candidate) => candidate !== row);
+        node.remove();
+        if (!hiddenRows.length) {
+          hiddenEnabled.value = "false";
+          syncHiddenFields();
+        }
+        updateHiddenCount();
+        serialize();
+      });
+    sync();
+  };
+  const clearHiddenRows = () => {
+    hiddenRows.forEach((row) => row.node.remove());
+    hiddenRows = [];
   };
   const addRow = (value: Trap) => {
     const node = document.createElement("fieldset");
@@ -191,6 +307,24 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     serialize();
   });
   robotsRefresh.addEventListener("input", serialize);
+  hiddenEnabled.addEventListener("change", () => {
+    if (hiddenOn() && !hiddenRows.length) {
+      addHiddenRow({ path_pattern: "", match: "prefix" });
+    }
+    syncHiddenFields();
+    updateHiddenCount();
+    serialize();
+  });
+  addHidden.addEventListener("click", () => {
+    addHiddenRow({ path_pattern: "", match: "prefix" });
+    updateHiddenCount();
+    serialize();
+    hiddenRowsEl
+      .querySelector<HTMLElement>(
+        ".policy-hidden-link-row:last-child [data-hidden-link-path]",
+      )
+      ?.focus();
+  });
   add.addEventListener("click", () => {
     addRow({ path_pattern: "", match: "prefix" });
     updateCount();
@@ -221,6 +355,8 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     const robots = parsed.robots_txt as
       | { enabled?: boolean; refresh_seconds?: number }
       | undefined;
+    const incomingHidden = parsedHiddenRoutes(parsed.hidden_link);
+    const incomingHiddenOn = incomingHidden.length > 0;
     const same =
       traps.length === state.length &&
       traps.every((entry, i) =>
@@ -235,7 +371,15 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       !!robots?.enabled === robotsOn() &&
       (!robotsOn() ||
         Number(robots?.refresh_seconds || 3600) ===
-          Number(robotsRefresh.value || 3600));
+          Number(robotsRefresh.value || 3600)) &&
+      hiddenOn() === incomingHiddenOn &&
+      (!incomingHiddenOn ||
+        (hiddenRows.length === incomingHidden.length &&
+          hiddenRows.every(
+            (row, i) =>
+              row.value.path_pattern === incomingHidden[i].path_pattern &&
+              row.value.match === incomingHidden[i].match,
+          )));
     if (same) return;
     clearRows();
     for (const entry of traps) {
@@ -258,8 +402,15 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
         ? Number(robots.refresh_seconds)
         : 3600,
     );
+    clearHiddenRows();
+    hiddenEnabled.value = incomingHiddenOn ? "true" : "false";
+    for (const entry of incomingHidden) {
+      addHiddenRow(entry);
+    }
     syncRobotsFields();
+    syncHiddenFields();
     updateCount();
+    updateHiddenCount();
     serialize();
   });
   const initial = (() => {
@@ -295,8 +446,17 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       robotsRefresh.value = String(initialRobots.refresh_seconds);
     }
   }
+  const initialHidden = parsedHiddenRoutes(initial.hidden_link);
+  if (initialHidden.length) {
+    hiddenEnabled.value = "true";
+    for (const entry of initialHidden) {
+      addHiddenRow(entry);
+    }
+  }
   syncDecoyFields();
   syncRobotsFields();
+  syncHiddenFields();
   updateCount();
+  updateHiddenCount();
   serialize();
 }
