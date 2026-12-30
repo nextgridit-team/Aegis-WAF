@@ -17,7 +17,9 @@ import (
 // chat, dashboard, home-automation and web terminal messages. The terminal
 // cases carry shell commands as normal traffic and are expected to show the
 // false-alarm cost of command rules; the command-name check sends them to the
-// full engine because their leading word is a rule-set command name.
+// full engine because their leading word is a rule-set command name, and the
+// bare-name cases cover plain, case-folded, version-numbered and
+// JSON-embedded spellings.
 var websocketAttackMessages = []string{
 	`1' OR '1'='1' --`,
 	`1 UNION SELECT username, password FROM users--`,
@@ -55,6 +57,7 @@ var websocketAttackMessages = []string{
 	`uname -a`,
 	`netstat -ant`,
 	`printenv`,
+	`python3.11`,
 	`gzip -d`,
 	`readelf /bin/ls`,
 	`Netstat -ant`,
@@ -132,7 +135,7 @@ func TestWebsocketCheapCheckMissMeasurement(t *testing.T) {
 	}
 	t.Logf("MEASURE attacks=%d engine_matched=%d cheap_flagged=%d cheap_missed=%d missed=%q", len(websocketAttackMessages), attackEngineMatched, attackSuspicious, len(attackMissed), attackMissed)
 	t.Logf("MEASURE benign=%d cheap_flagged=%d engine_matched=%d matched=%q", len(websocketBenignMessages), benignSuspicious, len(benignMatched), benignMatched)
-	if len(websocketAttackMessages) != 42 || attackEngineMatched != 38 || attackSuspicious != 41 || len(attackMissed) != 0 {
+	if len(websocketAttackMessages) != 43 || attackEngineMatched != 39 || attackSuspicious != 42 || len(attackMissed) != 0 {
 		t.Fatalf("attack measurement changed: attacks=%d engine_matched=%d cheap_flagged=%d missed=%v", len(websocketAttackMessages), attackEngineMatched, attackSuspicious, attackMissed)
 	}
 	if len(websocketBenignMessages) != 15 || benignSuspicious != 8 || len(benignMatched) != 3 {

@@ -11,9 +11,10 @@ import (
 // vocabulary and cannot drift apart when the rule set is updated. A name
 // sends the message to the full engine when it stands at a command position:
 // the start of the message, behind a shell command separator, or at the start
-// of a quoted string value. A name that is also an everyday word is flagged
-// only with command syntax beside it, so a chat message that merely begins
-// with the word stays cheap.
+// of a quoted string value. A version-numbered spelling of a name — the
+// shape of python3.11 or gcc-12 — counts as the name. A name that is also an
+// everyday word is flagged only with command syntax beside it, so a chat
+// message that merely begins with the word stays cheap.
 
 // websocketCommandSeparators are the shell command separators that put a
 // following word at command position.
@@ -165,20 +166,25 @@ func websocketScanCommandNames(payload []byte) bool {
 }
 
 // websocketCommandName is a rule-set command name found in a token: the
-// name, and whether the whole token is that name rather than a hyphenated
-// spelling that begins with it.
+// name, and whether the whole token is that name rather than a spelling
+// that begins with it.
 type websocketCommandName struct {
 	name  string
 	whole bool
 }
 
 // websocketFindCommandName reports the rule-set command name a token
-// carries: the whole token, or the name a hyphenated spelling begins with
-// (docker-compose begins with docker). length is the full token length, so a
-// whole-token match is only possible for a token within the bound.
+// carries: the whole token, the name a version-numbered spelling begins
+// with (python3.11 begins with python), or the name a hyphenated spelling
+// begins with (docker-compose begins with docker). length is the full token
+// length, so a whole-token match is only possible for a token within the
+// bound.
 func websocketFindCommandName(token []byte, length int, names map[string]bool) websocketCommandName {
 	if length <= len(token) && names[string(token)] {
 		return websocketCommandName{name: string(token), whole: true}
+	}
+	if versioned := websocketFindVersionedName(token, names); versioned.name != "" {
+		return versioned
 	}
 	for position := len(token) - 1; position > 0; position-- {
 		if token[position] == '-' && names[string(token[:position])] {
@@ -186,6 +192,54 @@ func websocketFindCommandName(token []byte, length int, names map[string]bool) w
 		}
 	}
 	return websocketCommandName{}
+}
+
+// websocketFindVersionedName reports the rule-set command name a
+// version-numbered spelling begins with: python3, perl5.38 and gcc-12 begin
+// with python, perl and gcc. The version tail is digits with dots and
+// hyphens as separators and at least one digit; a tail without a digit —
+// letters, or a bare dot — names no program and does not count as the name.
+// The split is searched longest name first, so a name that extends past a
+// shorter everyday word wins. A version-numbered spelling counts as the
+// name itself, so an everyday word with a version tail still needs command
+// syntax beside it.
+func websocketFindVersionedName(token []byte, names map[string]bool) websocketCommandName {
+	// end is the start of the maximal run of version-tail bytes at the
+	// token's end; a split in front of it would leave letters in the tail.
+	end := len(token)
+	for end > 0 && websocketVersionTailByte(token[end-1]) {
+		end--
+	}
+	if end == len(token) {
+		return websocketCommandName{}
+	}
+	lastDigit := websocketLastVersionDigit(token, end)
+	if lastDigit < 0 {
+		return websocketCommandName{}
+	}
+	for position := lastDigit; position >= end && position > 0; position-- {
+		if names[string(token[:position])] {
+			return websocketCommandName{name: string(token[:position]), whole: true}
+		}
+	}
+	return websocketCommandName{}
+}
+
+// websocketLastVersionDigit reports the index of the last digit at or after
+// end, or -1 when the tail's bytes carry no digit.
+func websocketLastVersionDigit(token []byte, end int) int {
+	for index := len(token) - 1; index >= end; index-- {
+		if token[index] >= '0' && token[index] <= '9' {
+			return index
+		}
+	}
+	return -1
+}
+
+// websocketVersionTailByte reports whether b can occur in a version-numbered
+// tail: a digit, or a dot or hyphen separating its parts.
+func websocketVersionTailByte(b byte) bool {
+	return b >= '0' && b <= '9' || b == '.' || b == '-'
 }
 
 // websocketCommandSyntaxBeside reports whether command syntax stands beside
