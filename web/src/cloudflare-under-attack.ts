@@ -1,4 +1,4 @@
-import { badge, esc, icon } from "./ui";
+import { badge, esc, icon, table } from "./ui";
 
 export type CloudflareUnderAttack = {
   zone_id: string;
@@ -56,21 +56,28 @@ function zoneChoices(applications: { zone_id?: string; zone_name?: string }[]) {
 
 function switchesTable(rows: CloudflareUnderAttack[], canManage: boolean) {
   if (!rows.length) return "";
-  const body = rows
-    .map((row, index) => {
-      const state = row.error
-        ? badge("Failed", "danger")
-        : row.confirmed
-          ? badge("On", "success")
-          : badge("Pending", "warning");
-      const detail = row.error ? `<small>${esc(row.error)}</small>` : "";
-      const restore = canManage
-        ? `<button type="button" class="subtle compact row-action" data-action="cloudflare-under-attack-cancel" data-id="${index}">Restore now</button>`
-        : "";
-      return `<tr><td><strong>${esc(row.zone_name || row.zone_id)}</strong></td><td>${esc(underAttackLevelLabel(row.previous_level))}</td><td>${esc(dateTime(row.expires_at))}</td><td>${state}${detail}${restore}</td></tr>`;
-    })
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Under Attack mode switches"><table><thead><tr><th scope="col">Zone</th><th scope="col">Previous setting</th><th scope="col">Ends</th><th scope="col">State</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  const cells = rows.map((row, index) => {
+    const state = row.error
+      ? badge("Failed", "danger")
+      : row.confirmed
+        ? badge("On", "success")
+        : badge("Pending", "warning");
+    const detail = row.error ? `<small>${esc(row.error)}</small>` : "";
+    const restore = canManage
+      ? `<button type="button" class="subtle compact row-action" data-action="cloudflare-under-attack-cancel" data-id="${index}">Restore now</button>`
+      : "";
+    return [
+      `<strong>${esc(row.zone_name || row.zone_id)}</strong>`,
+      esc(underAttackLevelLabel(row.previous_level)),
+      esc(dateTime(row.expires_at)),
+      `${state}${detail}${restore}`,
+    ];
+  });
+  return table(
+    ["Zone", "Previous setting", "Ends", "State"],
+    cells,
+    "Under Attack mode switches",
+  );
 }
 
 export function underAttackPanel(
