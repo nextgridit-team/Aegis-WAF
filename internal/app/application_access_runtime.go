@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -108,7 +109,7 @@ func stripApplicationCredentials(r *http.Request, configured []string) {
 	cookies := r.Cookies()
 	owned := false
 	for _, cookie := range cookies {
-		if cookie.Name == applicationSessionCookie || cookie.Name == applicationFlowCookie {
+		if cookie.Name == applicationSessionCookie || isApplicationFlowCookieName(cookie.Name) {
 			owned = true
 			break
 		}
@@ -118,7 +119,7 @@ func stripApplicationCredentials(r *http.Request, configured []string) {
 	}
 	r.Header.Del("Cookie")
 	for _, cookie := range cookies {
-		if cookie.Name != applicationSessionCookie && cookie.Name != applicationFlowCookie {
+		if cookie.Name != applicationSessionCookie && !isApplicationFlowCookieName(cookie.Name) {
 			r.AddCookie(cookie)
 		}
 	}
@@ -134,7 +135,7 @@ func applicationAuthHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Frame-Options", "DENY")
 }
 
-var applicationLoginTemplate = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Aegis</title><style>body{font:16px system-ui;background:#101827;color:#edf2fa;display:grid;place-items:center;min-height:90vh;margin:0;padding:1rem}main{width:min(100%,26rem)}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;padding:.8rem;border-radius:.5rem;border:1px solid #607086;font:inherit}button{background:#d8edff;color:#152437;cursor:pointer}p{line-height:1.5;color:#becbdd}h1{font-size:1.8rem}a{color:#a9d5ff}</style></head><body><main><p>Aegis · Application access</p><h1>{{.Title}}</h1><p>{{.Message}}</p>{{if .Action}}<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="return" value="{{.Return}}">{{if .Login}}<label>Username<input name="username" required maxlength="256" autocomplete="username" autofocus></label><label>Password<input name="password" type="password" required maxlength="4096" autocomplete="current-password"></label>{{end}}<button type="submit">{{.Button}}</button></form>{{end}}</main></body></html>`))
+var applicationLoginTemplate = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Aegis</title><style>body{font:16px system-ui;background:#101827;color:#edf2fa;display:grid;place-items:center;min-height:90vh;margin:0;padding:1rem}main{width:min(100%,26rem)}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;padding:.8rem;border-radius:.5rem;border:1px solid #607086;font:inherit}button{background:#d8edff;color:#152437;cursor:pointer}p{line-height:1.5;color:#becbdd}h1{font-size:1.8rem}a{color:#a9d5ff}</style></head><body><main><p>Aegis · Application access</p><h1>{{.Title}}</h1><p>{{.Message}}</p>{{if .Action}}<form method="{{if .Retry}}get{{else}}post{{end}}" action="{{.Action}}">{{if not .Retry}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}<input type="hidden" name="return" value="{{.Return}}">{{if .Login}}<label>Username<input name="username" required maxlength="256" autocomplete="username" autofocus></label><label>Password<input name="password" type="password" required maxlength="4096" autocomplete="current-password"></label>{{end}}<button type="submit">{{.Button}}</button></form>{{end}}</main></body></html>`))
 
 func applicationPage(w http.ResponseWriter, status int, title, message, action, csrf, returnTo, button string, login bool) {
 	applicationAuthHeaders(w)
@@ -404,6 +405,10 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	}
 	switch r.URL.Path {
 	case applicationAuthPrefix + "login":
+		if classifyApplicationRequest(r) == applicationRequestSubresource {
+			respond(rec, 401, map[string]string{"error": "authentication_required", "login_url": access.Settings.PublicOrigin + applicationAuthPrefix + "login"})
+			return true
+		}
 		if provider.Settings.Type == "oidc" {
 			if r.Method != "GET" {
 				http.Error(rec, "method not allowed", 405)
@@ -439,7 +444,8 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		}
 		if e == nil {
 			applicationCookie(rec, applicationSessionCookie, "", -1)
-			if !site.machineEndpoint() && (r.Method == "GET" || r.Method == "HEAD") && !strings.Contains(r.Header.Get("Accept"), "application/json") {
+			kind := classifyApplicationRequest(r)
+			if kind != applicationRequestSubresource && !site.machineEndpoint() && (r.Method == "GET" || r.Method == "HEAD") && !strings.Contains(r.Header.Get("Accept"), "application/json") {
 				http.Redirect(rec, r, applicationAuthPrefix+"login?return="+url.QueryEscape(safeApplicationReturn(r.URL.RequestURI())), http.StatusFound)
 			} else {
 				respond(rec, 401, map[string]string{"error": "authentication_required", "login_url": access.Settings.PublicOrigin + applicationAuthPrefix + "login"})
@@ -448,6 +454,19 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		}
 	}
 	if e != nil {
+		var limited throttleError
+		if errors.As(e, &limited) {
+			seconds := int((limited.retryAfter + time.Second - 1) / time.Second)
+			if seconds < 1 {
+				seconds = 1
+			}
+			rec.Header().Set("Retry-After", strconv.Itoa(seconds))
+			if auditErr := a.applicationAuthAudit(ctx, site.ID, provider.ID, "application_auth.denied", ""); auditErr != nil {
+				slog.Warn("application auth audit failed", "error", auditErr)
+			}
+			applicationRetryPage(rec, applicationReturnCandidate(r), seconds)
+			return true
+		}
 		status, message := 503, "application authentication unavailable; retry shortly"
 		var api apiError
 		if errors.As(e, &api) {
@@ -464,7 +483,7 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 			return e
 		}
 		browser := token()
-		applicationCookie(w, applicationFlowCookie, browser, 600)
+		setApplicationFlowCookies(w, applicationFlowKey(browser), browser)
 		applicationPage(w, 200, "Sign in", p.Settings.Name, applicationAuthPrefix+"login", hash(browser), safeApplicationReturn(r.URL.Query().Get("return")), "Sign in", true)
 		return nil
 	}
@@ -475,12 +494,12 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 	if e := r.ParseForm(); e != nil {
 		return apiError{400, "invalid login form"}
 	}
-	cookie, e := r.Cookie(applicationFlowCookie)
-	if e != nil || len(cookie.Value) > 128 || r.Header.Get("Origin") != access.Settings.PublicOrigin || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(hash(cookie.Value))) != 1 {
+	cookie, ok := applicationFlowCookieMatching(r, r.PostForm.Get("csrf"))
+	if !ok || r.Header.Get("Origin") != access.Settings.PublicOrigin {
 		return apiError{403, "login request expired; reload the sign-in page"}
 	}
 	username, password := r.PostForm.Get("username"), r.PostForm.Get("password")
-	if e = a.applicationLoginLimit(r, p.ID, username); e != nil {
+	if e := a.applicationLoginLimit(r, p.ID, username); e != nil {
 		return e
 	}
 	release, e := a.identityWork(r)
@@ -499,7 +518,7 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 		return e
 	}
 	applicationCookie(w, applicationSessionCookie, session, access.Settings.SessionMinutes*60)
-	applicationCookie(w, applicationFlowCookie, "", -1)
+	applicationCookie(w, cookie.Name, "", -1)
 	http.Redirect(w, r, access.Settings.PublicOrigin+safeApplicationReturn(r.PostForm.Get("return")), http.StatusSeeOther)
 	return nil
 }

@@ -189,6 +189,11 @@ Discovery endpoints must share the issuer origin, except Google's documented tok
 Custom CA roots and explicitly configured private hosts are supported.
 Limits: 20 providers, 8 concurrent provider operations per replica, 1 MiB OIDC responses, 2 MiB directory read budget, 1024 pending OIDC flows and 10000 active sessions.
 Authentication attempts have shared database rate limits.
+Only a top-level page navigation redirects to sign-in; image, script, style, media, font, frame and data requests receive `401` without starting a sign-in or consuming that limit.
+`Sec-Fetch-Mode` and `Sec-Fetch-Dest` decide first, with `Accept` as the fallback for clients that omit them; unclear requests keep the previous behaviour.
+Each sign-in flow binds its own browser cookie, so concurrent browser tabs all complete sign-in.
+A limited visitor receives `429` with `Retry-After`, the wait time and a **Try again** button.
+The peer, password and callback limits are unchanged and forged request headers do not raise them or grant access.
 
 Before `PUT /application-access/{id}` through MCP, run `simulate_rule_impact` for the exact input.
 Synthetic requests accept optional `identity:{subject,username?,email?,groups:[...]}`.
