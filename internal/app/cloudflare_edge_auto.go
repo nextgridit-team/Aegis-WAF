@@ -103,25 +103,34 @@ func (f *requestFlow) cloudflareAutoRefusal(now time.Time) (string, time.Time, b
 	return "", time.Time{}, false
 }
 
+// cloudflareAutoVisitor reports the visitor address of a request that
+// arrived through a configured trusted Cloudflare proxy with a reliable
+// identity. An edge block only affects traffic that arrives through
+// Cloudflare, so a request that reached Aegis from outside the trusted
+// proxies came directly and names no visitor.
+func (f *requestFlow) cloudflareAutoVisitor() (netip.Addr, bool) {
+	if f.policy == nil || !f.policy.behindCloudflare() || !f.reliableIdentity || !f.clientIP.IsValid() {
+		return netip.Addr{}, false
+	}
+	if f.r == nil || !f.policy.trusts(transportPeer(f.r)) {
+		return netip.Addr{}, false
+	}
+	return f.clientIP.Unmap(), true
+}
+
 // cloudflareAutoTarget reports whether this request's resolved visitor
 // address may become an automatic edge block for its application: arrived
 // through a configured trusted Cloudflare proxy, with a reliable identity, an
 // enabled automatic mode, a public address and no shared-allowlist match.
 func (f *requestFlow) cloudflareAutoTarget() (netip.Addr, bool) {
-	if f.policy == nil || !f.policy.behindCloudflare() || !f.reliableIdentity || !f.clientIP.IsValid() {
-		return netip.Addr{}, false
-	}
-	// An edge block only affects traffic that arrives through Cloudflare. A
-	// request that reached Aegis from outside the trusted proxies came
-	// directly, so its address is never sent to the shared list.
-	if f.r == nil || !f.policy.trusts(transportPeer(f.r)) {
+	addr, ok := f.cloudflareAutoVisitor()
+	if !ok {
 		return netip.Addr{}, false
 	}
 	edge := f.s.edgeBlocks[f.rt.site.ID]
 	if edge == nil || edge.autoMode == "" || edge.autoMode == cloudflareAutoModeOff {
 		return netip.Addr{}, false
 	}
-	addr := f.clientIP.Unmap()
 	if !suggestionAddressEligible(addr) || edge.allows(addr) {
 		return netip.Addr{}, false
 	}
