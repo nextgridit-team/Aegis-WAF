@@ -3,7 +3,7 @@
 These routes manage the connection Aegis uses to enforce its own blocks at Cloudflare's edge and the blocklist and allowlist shared with Cloudflare.
 Session/CSRF or the matching MCP scope applies; the test route, preview, writes and sync require Configuration, and reads require Read.
 They do not require rule simulation.
-The connection test and the connection save call Cloudflare read endpoints only; saving the blocklist, syncing it and disconnecting call the Cloudflare lists and custom-rules endpoints to create, update or remove only the IP list and per-zone custom rule Aegis created.
+The connection test and the connection save call Cloudflare read endpoints only; saving or syncing the blocklist, changing the automatic block mode and disconnecting call the Cloudflare lists and custom-rules endpoints to create, update or remove only the IP list and per-zone custom rule Aegis created.
 Aegis also enforces the saved blocklist itself for the chosen applications, so blocking continues when Cloudflare cannot be reached.
 The stored token, the selected applications and the blocklist state belong to this deployment and are not part of the configuration export bundle.
 
@@ -11,11 +11,12 @@ Required token permissions, shown in the dashboard with a link to create the tok
 Zone → Zone → Read (find the zones that hold the applications), Zone → DNS → Read (tell whether a hostname is proxied), Zone → Zone WAF → Edit (write the block rule when blocks are sent) and Account → Account Filter Lists → Edit (create and maintain the Aegis blocklist).
 A certificate DNS-01 token is separate and is never reused as the connection token; the owner pastes a token created with these permissions.
 
-- `GET /api/cloudflare`: returns `{configured, account_id, account_name, token_status, token_expires_on, verified_at, revision, application_ids, applications, required_permissions, create_token_url, block_group_ids, allow_group_ids, allowlist_only, blocklist_entry_count, blocklist_synced_at, blocklist_sync_error, address_groups}`.
+- `GET /api/cloudflare`: returns `{configured, account_id, account_name, token_status, token_expires_on, verified_at, revision, application_ids, applications, required_permissions, create_token_url, block_group_ids, allow_group_ids, allowlist_only, blocklist_entry_count, blocklist_synced_at, blocklist_sync_error, address_groups, auto_block_mode, auto_blocks, auto_block_active_count, auto_block_hourly_count, auto_block_max_active, auto_block_max_per_hour, auto_block_warning}`.
   An unconfigured installation returns `configured:false`, revision `0` and empty lists.
   Each application object is `{site_id, name, hostnames, proxied, zone_id, zone_name}` and records the last verified proxied state.
   Each address group choice is `{id, name, description, object_count}`.
   `blocklist_entry_count` is the number of entries Aegis last pushed to the Cloudflare list; `blocklist_sync_error` explains a failed sync while Aegis keeps blocking locally.
+  `auto_block_mode` is `off`, `watch` or `on`; `auto_blocks` lists up to 100 active automatic entries as `{address, reason, sent, expires_at, created_at}` where `sent` is false in watch mode or when an entry was recorded in watch mode; `auto_block_active_count` and `auto_block_hourly_count` count active entries and entries added in the last hour against the fixed `auto_block_max_active` and `auto_block_max_per_hour` limits, and `auto_block_warning` carries the shared-address warning.
   The API token is never returned and has no read-back field.
 - `POST /api/cloudflare/test`: `{api_token}` tests a pasted token, or an empty or omitted `api_token` retests the stored connection token.
   It calls Cloudflare read-only: verifies the token, lists accessible zones and probes the required permissions on the zones and account those applications use, then reads DNS records to classify each application.
@@ -51,6 +52,14 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
   Missing permissions, an invalid token, a rate limit or an outage returns 502 and records the reason in `blocklist_sync_error` while Aegis keeps blocking locally; a concurrent operation returns 409.
   Audits `cloudflare.blocklist.synced` or `cloudflare.blocklist.sync_failed` and returns the read view.
   The background repair worker calls the same operation periodically without an audit row on each attempt.
+- `PUT /api/cloudflare/auto-blocks`: `{mode, revision}` sets the automatic edge block mode to `off`, `watch` or `on`.
+  `revision` must equal the current connection revision (`0` for the first change after connecting) or the request returns 409, and a missing connection returns 409.
+  An unknown mode returns 400.
+  `off` is the default and records and sends nothing; `watch` records what would have been sent without sending it; `on` adds active automatic entries to the Aegis Cloudflare list and removes them when they end.
+  Only real Block-mode refusals from a per-client or per-endpoint flood block, a temporary block with source addresses and the client-risk block tier become entries; each entry carries an end time and is filtered against private and Cloudflare addresses, the owner's addresses, trusted proxies and exemptions, policy allowlists and the shared allowlist, and nothing is recorded unless the application resolves the visitor from a configured trusted proxy with the `CF-Connecting-IP` header.
+  At most 60 new entries are added per hour and 1000 are kept at once, and manual list entries take precedence when the shared list is near its 10000-entry limit.
+  Switching to `off` deletes the recorded entries; switching to `watch` stops sending and removes sent entries from the Cloudflare list; `on` also creates or repairs the Aegis list and rule even without a manual blocklist, and a Cloudflare failure records `blocklist_sync_error` while the local entries stay.
+  Audits `cloudflare.auto_blocks.saved` and returns the saved read view.
 - `DELETE /api/cloudflare`: `{revision}` disconnects.
   Deletes only the stored connection when the revision matches, otherwise returns 409 when the connection changed or was already removed.
   When Aegis created a list or custom rules, it first removes those resources at Cloudflare (matching only resources it stored or marked as its own) and keeps the connection if that cleanup fails so it can be retried; otherwise it makes no Cloudflare request.

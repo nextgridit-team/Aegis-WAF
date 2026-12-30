@@ -154,6 +154,10 @@ Schema 70 adds the `api_contract_enforcement` table for optional per-application
 
 Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudflare_blocklist_entries` and `cloudflare_zone_rules` tables for the shared Cloudflare blocklist and allowlist; it is additive and existing connections keep no blocklist configured, so they change no traffic until an operator saves one. Sealed recovery caches move to format 18 (Cloudflare edge blocklists): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Cloudflare automatic edge blocks (schema 72)
+
+Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default `off`) and the `cloudflare_auto_blocks` table for automatic edge blocks; it is additive and existing connections keep automatic blocks off, so they record and send nothing until an operator chooses watch or on. Sealed recovery caches move to format 19 (Cloudflare automatic edge block mode): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.

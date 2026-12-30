@@ -856,7 +856,9 @@
     "summary": "The Live page answers whether everything is all right, where traffic comes from, what it reaches and what happened, and one filter narrows every part together.",
     "detail": "Status and figures come from the server's live traffic summary. Selecting a country, your network, an application, an address, a kind, a rule or a result filters the map, applications, trend chart, ranked lists and request log together; Escape clears the filters and / moves to the search field. Moving dots are a sample of recent requests. Observed requests are let in but would have been blocked by a policy in Observe. The log shows the newest requests from the last minute with a bounded path class and no query string; open a row for details and the link to retained request evidence. Pause freezes the page and counts waiting requests; Wall view fills the screen and Escape leaves it.",
     "guide": "dashboard.md",
-    "labels":["How to read this"]
+    "labels": [
+      "How to read this"
+    ]
   },
   {
     "id": "change-proposals",
@@ -874,7 +876,7 @@
     "id": "cloudflare-edge",
     "title": "Cloudflare edge connection",
     "summary": "Connect a Cloudflare API token so Aegis enforces its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted, lets you choose proxied applications and keeps one blocklist and allowlist for both.",
-    "detail": "Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Choose address groups to block or allow; an allowlist address wins over a block and is never sent to Cloudflare, and preview changes before saving. Only these addresses may enter is a separate choice that blocks every other visitor and needs its own warning. Aegis creates and repairs only its own IP list and per-zone custom rule, refuses when the account list is already in use, and keeps blocking locally when Cloudflare cannot be reached. Disconnect removes what Aegis created. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.",
+    "detail": "Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Choose address groups to block or allow; an allowlist address wins over a block and is never sent to Cloudflare, and preview changes before saving. Only these addresses may enter is a separate choice that blocks every other visitor and needs its own warning. Aegis creates and repairs only its own IP list and per-zone custom rule, refuses when the account list is already in use, and keeps blocking locally when Cloudflare cannot be reached. Disconnect removes what Aegis created. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused. Automatic blocks during an attack are off by default: watch mode records what would be sent without sending it, and on mode sends each bounded flood, temporary block or client-risk block with an end time, never private, Cloudflare, trusted proxy, owner or allowlisted addresses. One address can be shared by many people, for example on a mobile network.",
     "guide": "cloudflare-edge.md",
     "labels": [
       "Cloudflare edge connection",
@@ -890,7 +892,11 @@
       "Only these addresses may enter",
       "Preview changes",
       "Save blocklist",
-      "Sync now"
+      "Sync now",
+      "Automatic blocks during an attack",
+      "Automatic block mode",
+      "Save automatic blocks",
+      "Automatic Cloudflare blocks"
     ]
   },
   {

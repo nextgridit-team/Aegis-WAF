@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,7 @@ type cloudflareSyncState struct {
 	BlockGroupIDs []int64
 	AllowGroupIDs []int64
 	AllowlistOnly bool
+	AutoBlockMode string
 	Apps          []cloudflareSyncApp
 }
 
@@ -84,8 +86,8 @@ func (a *App) readCloudflareSyncState(ctx context.Context) (cloudflareSyncState,
 	var state cloudflareSyncState
 	var cipher []byte
 	var keyID string
-	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,list_id,block_group_ids,allow_group_ids,allowlist_only FROM cloudflare_connections WHERE id").
-		Scan(&cipher, &keyID, &state.AccountID, &state.ListID, &state.BlockGroupIDs, &state.AllowGroupIDs, &state.AllowlistOnly)
+	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,list_id,block_group_ids,allow_group_ids,allowlist_only,auto_block_mode FROM cloudflare_connections WHERE id").
+		Scan(&cipher, &keyID, &state.AccountID, &state.ListID, &state.BlockGroupIDs, &state.AllowGroupIDs, &state.AllowlistOnly, &state.AutoBlockMode)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return state, refusedAt(409, "connect Cloudflare first", refusalProblem{Code: codePrecondition, Field: "connection", Hint: "connect Cloudflare before syncing a blocklist"})
 	}
@@ -247,7 +249,79 @@ func (a *App) cloudflareSyncDesiredEntries(ctx context.Context, state cloudflare
 		return nil, e
 	}
 	defer rollbackCloudflareTx(ctx, tx)
-	return cloudflareBlocklistDesiredEntries(ctx, tx, cloudflareBlocklistSettings{BlockGroupIDs: state.BlockGroupIDs, AllowGroupIDs: state.AllowGroupIDs, AllowlistOnly: state.AllowlistOnly})
+	settings := cloudflareBlocklistSettings{BlockGroupIDs: state.BlockGroupIDs, AllowGroupIDs: state.AllowGroupIDs, AllowlistOnly: state.AllowlistOnly}
+	static, e := cloudflareBlocklistDesiredEntries(ctx, tx, settings)
+	if e != nil {
+		return nil, e
+	}
+	if state.AutoBlockMode != cloudflareAutoModeOn || settings.AllowlistOnly {
+		return static, nil
+	}
+	auto, e := cloudflareAutoSyncEntries(ctx, tx, settings)
+	if e != nil {
+		return nil, e
+	}
+	return cloudflareMergeDesiredEntries(static, auto), nil
+}
+
+// cloudflareAutoSyncEntries returns the active, sent automatic entries a
+// Cloudflare list may carry, excluding any address the shared allowlist
+// covers and keeping the longest-lived entries when the list is near its
+// entry limit.
+func cloudflareAutoSyncEntries(ctx context.Context, tx pgx.Tx, settings cloudflareBlocklistSettings) ([]string, error) {
+	var allowed []netip.Prefix
+	if len(settings.AllowGroupIDs) > 0 {
+		catalog, e := loadAddressCatalog(ctx, tx)
+		if e != nil {
+			return nil, e
+		}
+		if allowed, e = cloudflareSelectionPrefixes(catalog, addressSelection{GroupIDs: settings.AllowGroupIDs}, "allow_group_ids"); e != nil {
+			return nil, e
+		}
+	}
+	rows, e := tx.Query(ctx, "SELECT address FROM cloudflare_auto_blocks WHERE connection_id AND sent AND expires_at>now() ORDER BY expires_at DESC,address")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var address string
+		if e = rows.Scan(&address); e != nil {
+			return nil, e
+		}
+		addr, ok := cloudflareAutoParseAddress(address)
+		if !ok || matchesCIDRs(allowed, addr) {
+			continue
+		}
+		out = append(out, addr.String())
+	}
+	return out, rows.Err()
+}
+
+func cloudflareMergeDesiredEntries(static, auto []string) []string {
+	seen := make(map[string]bool, len(static)+len(auto))
+	out := make([]string, 0, len(static)+len(auto))
+	for _, entry := range static {
+		if !seen[entry] {
+			seen[entry] = true
+			out = append(out, entry)
+		}
+	}
+	room := cloudflareMaxEntries - len(out)
+	for _, entry := range auto {
+		if room <= 0 {
+			break
+		}
+		if seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		out = append(out, entry)
+		room--
+	}
+	sort.Strings(out)
+	return out
 }
 
 func ownedCloudflareListID(lists []cloudflareIPList, storedID string) (string, bool) {
@@ -575,14 +649,15 @@ func (a *App) clearCloudflareBlocklistResources(ctx context.Context, state cloud
 func (a *App) syncCloudflareBlocklistIfConfigured(ctx context.Context, actor string) error {
 	var blocks, allows []int64
 	var allowlistOnly bool
-	e := a.db.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids,allowlist_only FROM cloudflare_connections WHERE id").Scan(&blocks, &allows, &allowlistOnly)
+	var autoMode, listID string
+	e := a.db.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids,allowlist_only,auto_block_mode,list_id FROM cloudflare_connections WHERE id").Scan(&blocks, &allows, &allowlistOnly, &autoMode, &listID)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
 	if e != nil {
 		return e
 	}
-	if len(blocks) == 0 && !allowlistOnly {
+	if len(blocks) == 0 && !allowlistOnly && autoMode != cloudflareAutoModeOn && listID == "" {
 		return nil
 	}
 	return a.syncCloudflareBlocklist(ctx, actor)
@@ -679,6 +754,7 @@ func (a *App) CloudflareSyncWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.cloudflareSyncKick:
 		case <-ticker.C:
 		}
 	}

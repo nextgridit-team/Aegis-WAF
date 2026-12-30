@@ -6,6 +6,7 @@ import "time"
 // inspection results, connection limits) onto the request's signal list and
 // enqueues the access row once the response is complete. Public defers it.
 func (f *requestFlow) recordAccessEvent() {
+	f.recordCloudflareAutoBlock(time.Now())
 	// Bot intelligence stage 2 runs first: its signals are computed once the
 	// response status is known, and the client risk update below reads them
 	// on the same request.

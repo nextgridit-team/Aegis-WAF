@@ -61,7 +61,9 @@ const snapshotCacheLimit = 64 << 20
 // Format 18 added Cloudflare edge blocklists (#907): an older cache would drop
 // the local blocklist Aegis enforces for a connected application, so it is
 // rejected and rebuilt from the database.
-const snapshotCacheFormat = 18
+// Format 19 added the Cloudflare automatic edge block mode (#907 stage 3): an
+// older cache would read the mode as off, so it is rejected and rebuilt.
+const snapshotCacheFormat = 19
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -176,6 +178,7 @@ type cachedEdgeBlock struct {
 	Blocked       []string
 	Allowed       []string
 	AllowlistOnly bool
+	AutoMode      string
 }
 type cachedSnapshot struct {
 	EdgeBlocks      map[int64]cachedEdgeBlock
@@ -347,7 +350,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 		cache.Protection[id] = p.ProtectionSettings
 	}
 	for site, policy := range s.edgeBlocks {
-		cachedPolicy := cachedEdgeBlock{AllowlistOnly: policy.allowlistOnly}
+		cachedPolicy := cachedEdgeBlock{AllowlistOnly: policy.allowlistOnly, AutoMode: policy.autoMode}
 		for _, prefix := range policy.blocked {
 			cachedPolicy.Blocked = append(cachedPolicy.Blocked, cloudflarePrefixEntry(prefix))
 		}
