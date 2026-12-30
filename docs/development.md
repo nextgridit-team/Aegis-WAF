@@ -75,6 +75,10 @@ Keep implemented behavior separate from proposals, verify setup commands against
 
 Security regression and fuzz targets are documented in [inspection and telemetry](security-tuning.md). Run `go test ./internal/app -run '^$' -fuzz '^FuzzRequestBodyReplay$' -fuzztime=20s -parallel=2` for the bounded local fuzz check. MCP integration uses a real official-SDK client over TLS against an isolated database, without an external model.
 
+## Application access with a real Authentik
+
+`python3 tests/authentik-login.py --no-build` runs the [Authentik login guide](authentik.md) against the official Authentik 2026.11.1 server, worker and proxy outpost images on a private internal Docker network. It starts Aegis, PostgreSQL, Redis and two fixture applications, creates synthetic accounts and secrets, proves both setups and removes every container, network, volume and temporary file it creates. Build the image first (`docker build -t aegis-waf:authentik-verification .`, or pass `--image`), and expect the first run to pull about 2.3 GiB of Authentik images. The suite is manual or nightly and not a required merge check; `.github/workflows/nightly-authentik.yml` runs it every night.
+
 ## Shared counters, simulation and streaming regressions
 
 ```sh
