@@ -1375,6 +1375,7 @@ dialog > #form-message:not(:empty) {
   max-width: 40rem;
   margin: 0;
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .field-group[hidden] {
   display: none;
