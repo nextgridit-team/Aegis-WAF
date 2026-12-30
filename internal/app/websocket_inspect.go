@@ -271,10 +271,7 @@ func (in *websocketInspector) checkCustomRules(payload []byte) ([]RuleResult, bo
 	if len(in.rules) == 0 {
 		return nil, false
 	}
-	request := in.messageRequest(payload)
-	facts := newRequestFacts(request)
-	facts.facts[factKey("client_ip", "")] = Fact{State: "present", Values: []string{in.ip.String()}}
-	facts.facts[factKey("websocket_message", "")] = Fact{State: "present", Values: []string{string(payload)}}
+	facts := in.messageFacts(payload)
 	results, _ := evaluateRulesWith(in.rules, facts.get, time.Now())
 	matched := false
 	filtered := results[:0]
@@ -288,6 +285,17 @@ func (in *websocketInspector) checkCustomRules(payload []byte) ([]RuleResult, bo
 		}
 	}
 	return filtered, matched
+}
+
+// messageFacts builds the request-shaped fact source for one message: the
+// handshake's method, path, host and headers, plus the message as a JSON body
+// when it is JSON so json_body selectors read it through the given bounds.
+func (in *websocketInspector) messageFacts(payload []byte) *requestFacts {
+	request := in.messageRequest(payload)
+	facts := newRequestFacts(request)
+	facts.facts[factKey("client_ip", "")] = Fact{State: "present", Values: []string{in.ip.String()}}
+	facts.facts[factKey("websocket_message", "")] = Fact{State: "present", Values: []string{string(payload)}}
+	return facts
 }
 
 // messageRequest builds the request-shaped fact source for one message: the

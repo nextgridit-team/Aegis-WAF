@@ -50,6 +50,14 @@ type simulationPayload struct {
 	Body     string               `json:"body,omitempty"`
 	Response *simulationResponse  `json:"response,omitempty"`
 	Expected string               `json:"expected,omitempty"`
+	// WebsocketMessage makes this payload one client-to-server WebSocket text
+	// message test against the candidate policy's WebSocket control and message
+	// inspection. An empty string is still a message.
+	WebsocketMessage *string `json:"websocket_message,omitempty"`
+	// Scheme states the connection scheme a WebSocket handshake test models:
+	// "http" or "https" (default), matching the scheme the live listener
+	// derives for the same-origin origin rule.
+	Scheme string `json:"scheme,omitempty"`
 }
 type simulationInput struct {
 	Method          string                `json:"method"`
@@ -70,7 +78,7 @@ type simulationPayloadList []simulationPayload
 // reported by name with the field path they should have used (#873).
 var (
 	simulationInputFields    = []string{"method", "path", "input", "lookback_minutes", "max_events", "test_payloads"}
-	simulationPayloadFields  = []string{"name", "identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected"}
+	simulationPayloadFields  = []string{"name", "identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected", "websocket_message", "scheme"}
 	simulationResponseFields = []string{"status", "headers", "body"}
 	simulationIdentityFields = []string{"subject", "username", "email", "groups"}
 )
@@ -495,7 +503,7 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
 	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "description": "Up to 20 synthetic requests evaluated against the candidate", "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Test payloads may also carry websocket_message (one client-to-server WebSocket text message) to evaluate the candidate WebSocket control and message check with the same allow or block decision those layers give live traffic; the handshake's other request layers are not re-evaluated. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil

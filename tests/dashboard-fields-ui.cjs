@@ -58,6 +58,11 @@ const protection = {
   mode: "block", requests_per_second: 20, burst: 60, site_requests_per_second: 200, site_burst: 600,
   bot_mode: "observe", bot_challenge: { enabled: true, score_threshold: 65, clearance_minutes: 30, risk_requests_per_second: 30, risk_burst: 90 },
 };
+const defaultSettings = {
+  mode: "off", requests_per_second: 20, burst: 60, site_requests_per_second: 1000, site_burst: 2000,
+  bot_mode: "off", block_empty_user_agent: false, trusted_proxies: [], flood_exempt_cidrs: [], bot_exempt_cidrs: [],
+  client_ip_header: "x-forwarded-for",
+};
 const sites = [
   { id: 2, name: "Portal", hostnames: ["portal.example.com"], upstream: "http://10.0.0.10:8080", enabled: true, redirect_https: true, preserve_host: true, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
   { id: 3, name: "Admin", hostnames: ["admin.example.com"], upstream: "http://10.0.0.11:8080", enabled: true, redirect_https: true, preserve_host: false, protection, policies: [sitePolicySummary], headers: { response_set: {}, response_remove: [], request_set: {} } },
@@ -189,7 +194,7 @@ const fixtures = {
     unexported_access_logs: 0, unexported_audit_events: 0,
     log_storage_bytes: 629145600, dropped_stdout_logs: 0, dropped_database_logs: 0,
   },
-  "/api/protection-settings": sites.map((s) => ({ site_id: s.id, settings: protection })),
+  "/api/protection-settings": sites.map((s, i) => ({ site_id: s.id, name: s.name, settings: i === sites.length - 1 ? defaultSettings : protection, default: i === sites.length - 1 })),
   "/api/traffic-settings": [],
   "/api/endpoint-costs": {
     site_id: 2, hours: 1,
