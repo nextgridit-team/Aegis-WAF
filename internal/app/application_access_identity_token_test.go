@@ -558,3 +558,48 @@ func TestIdentityTokenJWKSMethodsAndHosts(t *testing.T) {
 		t.Fatalf("jwks HEAD = %d body=%d", recorder.Code, recorder.Body.Len())
 	}
 }
+
+// TestIdentityTokenSigningKeySkippedWhenUnused proves the background check
+// creates no signing key while no application enables tokens, and stops
+// rotating one after every application turns tokens off.
+func TestIdentityTokenSigningKeySkippedWhenUnused(t *testing.T) {
+	t.Parallel()
+	f := newIdentityHeadersFixture(t)
+	if _, e := f.app.db.Exec(context.Background(), "DELETE FROM application_identity_signing_keys"); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.app.ensureApplicationIdentitySigningKey(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	var count int
+	if e := f.app.db.QueryRow(context.Background(), "SELECT count(*) FROM application_identity_signing_keys").Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 0 {
+		t.Fatalf("signing keys with no token-enabled application = %d, want 0", count)
+	}
+	configureIdentityToken(t, f, identityTokenSettings{Enabled: true, Header: identityTokenHeaderDefault, TTLSeconds: 60}, identityHeaderSettings{})
+	var kid string
+	if e := f.app.db.QueryRow(context.Background(), "SELECT kid FROM application_identity_signing_keys WHERE retired_at IS NULL").Scan(&kid); e != nil {
+		t.Fatal(e)
+	}
+	configureIdentityToken(t, f, identityTokenSettings{Enabled: false, Header: identityTokenHeaderDefault, TTLSeconds: 60}, identityHeaderSettings{})
+	if _, e := f.app.db.Exec(context.Background(), "UPDATE application_identity_signing_keys SET expires_at=now()-interval '1 minute'"); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.app.ensureApplicationIdentitySigningKey(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.app.db.QueryRow(context.Background(), "SELECT count(*) FROM application_identity_signing_keys WHERE kid=$1 AND retired_at IS NULL", kid).Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 1 {
+		t.Fatalf("expired key rotated with no token-enabled application: active rows = %d, want 1", count)
+	}
+	if e := f.app.db.QueryRow(context.Background(), "SELECT count(*) FROM application_identity_signing_keys").Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 1 {
+		t.Fatalf("signing keys after disabled-app check = %d, want 1", count)
+	}
+}

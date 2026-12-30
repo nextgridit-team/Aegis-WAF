@@ -303,7 +303,7 @@ func init() {
 // application enables tokens. The fast path is a read-only check.
 func (a *App) ensureApplicationIdentitySigningKey(ctx context.Context) error {
 	var ready bool
-	e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM application_access WHERE coalesce((settings->'identity_token'->>'enabled')::bool,false)) AND EXISTS(SELECT 1 FROM application_identity_signing_keys WHERE retired_at IS NULL AND expires_at>now())").Scan(&ready)
+	e := a.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT 1 FROM application_access WHERE coalesce((settings->'identity_token'->>'enabled')::bool,false)) OR EXISTS(SELECT 1 FROM application_identity_signing_keys WHERE retired_at IS NULL AND expires_at>now())").Scan(&ready)
 	if e != nil || ready {
 		return e
 	}
