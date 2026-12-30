@@ -246,11 +246,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             if os.environ.get("AEGIS_COMPARE_PROXIES") == "1":
                 dc("up", "--no-build", "-d", "reference_haproxy", "reference_nginx")
                 for service in ("reference_haproxy", "reference_nginx"):
-                    warm_config = benchmark.MeasureConfig(loadgen, port(service, 8080), "container.example.com",
-                        ("tiny_get",), 16, 1)
-                    warm = benchmark.measure_phase(warm_config)
-                    if not warm.status:
-                        raise RuntimeError(warm.error)
+                    def warm_proxy(service=service):
+                        warm_config = benchmark.MeasureConfig(loadgen, port(service, 8080), "container.example.com",
+                            ("tiny_get",), 16, 1)
+                        warm = benchmark.measure_phase(warm_config)
+                        if not warm.status:
+                            raise RuntimeError(warm.error)
+                    eventually(warm_proxy)
                     measure_phase(service, service, 8080)
                     info = json.loads(run("docker", "inspect", container(service)).stdout)[0]
                     report.setdefault("reference_images", {})[service] = {"tag": info["Config"]["Image"], "image_id": info["Image"]}
