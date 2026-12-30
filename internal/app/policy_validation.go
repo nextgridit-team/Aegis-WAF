@@ -110,14 +110,14 @@ func normalizeAssignments(assignments []policyAssignment) ([]policyAssignment, e
 // check their change before saving.
 func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int64, replacement *policySpec) error {
 	capacity := newAssignedRuleCapacity(maxDistinctAssignedRules)
-	assigned, e := tx.Query(ctx, "SELECT p.id,p.spec,count(*) FROM policy_assignments b JOIN policies p ON p.id=b.policy_id GROUP BY p.id")
+	assigned, e := tx.Query(ctx, "SELECT DISTINCT p.id,p.spec FROM policy_assignments b JOIN policies p ON p.id=b.policy_id")
 	if e != nil {
 		return e
 	}
 	for assigned.Next() {
-		var id, instances int64
+		var id int64
 		var raw []byte
-		if e = assigned.Scan(&id, &raw, &instances); e != nil {
+		if e = assigned.Scan(&id, &raw); e != nil {
 			assigned.Close()
 			return e
 		}
