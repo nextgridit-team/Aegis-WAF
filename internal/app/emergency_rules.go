@@ -788,3 +788,5 @@ func restoreEmergencyRule(c cachedEmergencyRule) (compiledEmergencyRule, error) 
 	}
 	return entry, nil
 }
+
+func init() { registerSnapshotSection(90, "emergency rules", appSnapshotSection(loadEmergencyRules)) }

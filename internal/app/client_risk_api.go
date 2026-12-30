@@ -109,6 +109,8 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 			counts[riskSignalRateDenials]++
 		case "trap_path":
 			counts[riskSignalTrapPaths]++
+		case "robots_ignored":
+			counts[riskSignalRobotsIgnored]++
 		}
 		if strings.HasPrefix(signal, canaryTripPrefix) {
 			counts[riskSignalCanaryTrips]++

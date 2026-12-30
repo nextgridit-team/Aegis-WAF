@@ -410,3 +410,5 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 }
 
 func init() { registerRoutes(dashboardAPI) }
+
+func init() { registerSnapshotSection(140, "geo", (*App).loadGeo) }

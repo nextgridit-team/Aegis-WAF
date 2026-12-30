@@ -97,6 +97,7 @@ is in [body inspection controls](body-inspection.md).
 | Endpoint rate overrides per policy | 32 | fixed |
 | Canary credentials per policy | 20 live credentials; 256 candidates, 512-byte value, 256 KiB body, 512 fields, depth 8 | fixed |
 | Deception traps / decoy content | 32 traps, 1,024-byte pattern, 4,096-byte decoy content; 512-byte decoy path | policy deception settings |
+| Deception robots.txt traps | 256 cached sites, 32 Disallow and 32 Allow entries per file, 64 KiB file, no redirects, refresh 60–86,400 s (default 3,600); merged Disallow rules share the 32-trap cap | policy `deception.robots_txt` |
 | Tarpit concurrency | 64 concurrent, 4 per client, 8,192 diverted clients | policy `deception_actions` |
 
 ## Flood, bot and connection controls
@@ -135,6 +136,7 @@ with attacker-chosen cardinality.
 | Address objects and groups | 1,024 objects, 128 groups, 128 members per group | fixed |
 | OpenAPI contract store | 2,000 paths, 16,000 endpoints, 64 parameters, 32 content types, 32 reference depth, 10,000 reference resolutions, 1,024-byte path, 16 MiB stored | fixed |
 | API contract enforcement | 64 endpoint-scoped exceptions per application, 32 rule names per exception, 1,024-byte path or prefix, 32-byte method; each class `observe` (default) or `block` | `PUT /api/sites/{id}/api-contract/enforcement` |
+| API contract agent reads | violations window 1–1,440 minutes (default 60), 1–50 endpoints per read (default 10), 8 top rule/field counts per endpoint; undeclared 1–256 rows per read (default 50); summary is fixed-size | fixed |
 | Access-log pages and exports | 200 rows per page, 10,000-row export cap, 512-byte filter text, 256-byte cursor | fixed |
 | Alert notification channels | 32 destinations | fixed |
 

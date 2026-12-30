@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -169,12 +170,56 @@ func TestJSONDocumentFeederWalksMembers(t *testing.T) {
 			want:  []string{"first name"},
 		},
 		"marks interleaved with white space": {
-			value: " \ufeff \t\ufeff{\"first name\":\"a\"}",
+			value: " \ufeff 	\ufeff{\"first name\":\"a\"}",
 			want:  []string{"first name"},
+		},
+		"white space a strict parser refuses before the document": {
+			value: "\v\f\u00a0{\"first name\":\"a\"}",
+			want:  []string{"first name"},
+		},
+		"mark after the document": {
+			value: "{\"first name\":\"a\"}\u00a0\ufeff",
+			want:  []string{"first name"},
+		},
+		"member key behind a mark is added beside its trim": {
+			value: "{\"\ufeff`id`\":\"x\"}",
+			want:  []string{"\ufeff`id`", "`id`"},
+		},
+		"member value behind a mark is added beside its trim": {
+			value: "{\"a\":\"\ufeff`id`\"}",
+			want:  []string{"\ufeff`id`", "`id`"},
+		},
+		"member key and value behind marks and white space": {
+			value: "{\" \ufeff\\tfirst name \":\" \ufeff b c \"}",
+			want:  []string{" \ufeff\tfirst name ", "first name", " \ufeff b c ", "b c"},
+		},
+		"percent-encoded document": {
+			value: url.QueryEscape("\ufeff{\"first name\":\"a\"}"),
+			want:  []string{"first name"},
+		},
+		"twice-percent-encoded document": {
+			value: url.QueryEscape(url.QueryEscape("{\"first name\":\"a\"}")),
+			want:  []string{"first name"},
+		},
+		"thrice-percent-encoded document is left to the raw pass": {
+			value: url.QueryEscape(url.QueryEscape(url.QueryEscape("{\"first name\":\"a\"}"))),
+			want:  nil,
+		},
+		"document nested behind a percent layer in a member": {
+			value: `{"a":"` + url.QueryEscape(`{"first name":"x"}`) + `"}`,
+			// The member's encoded reading is added beside the members of
+			// the document its decoded reading unwraps to.
+			want: []string{"%7B%22first+name%22%3A%22x%22%7D", "first name"},
+		},
+		"percent-encoded member value beside its raw reading": {
+			value: `{"note":"` + url.QueryEscape("run the b c step") + `"}`,
+			// The carrier itself decodes to a second document, so the
+			// decoded member is added once per document that holds it.
+			want: []string{"run+the+b+c+step", "run the b c step", "run the b c step"},
 		},
 	} {
 		feeder, added := newFeeder(1000)
-		feeder.value(c.value)
+		feeder.carrier(c.value)
 		if got := feederValues(added); !slices.Equal(got, c.want) {
 			t.Errorf("%s: added %q, want %q", name, got, c.want)
 		}
@@ -199,12 +244,12 @@ func TestJSONDocumentFeederBounds(t *testing.T) {
 		return body.String()
 	}
 	feeder, added := newFeeder(1000)
-	feeder.value(document(jsonDocumentMaxValues + 1))
+	feeder.carrier(document(jsonDocumentMaxValues + 1))
 	if !feeder.limit || len(added.values) != jsonDocumentMaxValues {
 		t.Fatalf("count bound: limit=%v added=%d, want %d within the bound", feeder.limit, len(added.values), jsonDocumentMaxValues)
 	}
 	feeder, added = newFeeder(1000)
-	feeder.value(document(1))
+	feeder.carrier(document(1))
 	if feeder.limit || len(added.values) != 2 {
 		t.Fatalf("a document inside the bounds: limit=%v added=%v", feeder.limit, added.values)
 	}
@@ -215,7 +260,7 @@ func TestJSONDocumentFeederFeedsPayloadValues(t *testing.T) {
 	// A text value that carries syntax is fed even when the key beside it
 	// is identifier-shaped: the value is what the application receives.
 	feeder, added := newFeeder(1000)
-	feeder.value(`{"cmd":"` + "`id`" + `"}`)
+	feeder.carrier(`{"cmd":"` + "`id`" + `"}`)
 	if got := feederValues(added); !slices.Equal(got, []string{"`id`"}) {
 		t.Fatalf("payload value: added %q, want the code-span value", got)
 	}
@@ -227,14 +272,14 @@ func TestJSONDocumentFeederRespectsArgumentBudget(t *testing.T) {
 	// engine refuses a request whose argument count reaches the limit, and
 	// this channel must not put one there.
 	feeder, added := newFeeder(1)
-	feeder.value(`{"first name":"a"}`)
+	feeder.carrier(`{"first name":"a"}`)
 	if len(added.values) != 1 {
 		t.Fatalf("budget of one: added %v, want one member", added.values)
 	}
 	feeder, added = newFeeder(1)
 	feeder.tx.AddGetRequestArgument("q", "value")
 	feeder.recount()
-	feeder.value(`{"first name":"a"}`)
+	feeder.carrier(`{"first name":"a"}`)
 	if len(added.values) != 1 {
 		t.Fatalf("full budget: added %v, want only the request's own argument", added.values)
 	}
@@ -244,8 +289,8 @@ func TestJSONDocumentFeederWalksEachCarrierOnce(t *testing.T) {
 	t.Parallel()
 	feeder, added := newFeeder(1000)
 	document := `{"first name":"a"}`
-	feeder.value(document)
-	feeder.value(document)
+	feeder.carrier(document)
+	feeder.carrier(document)
 	if len(added.values) != 1 {
 		t.Fatalf("same document twice: added %v, want the members once", added.values)
 	}

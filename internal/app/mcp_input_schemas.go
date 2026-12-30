@@ -45,6 +45,12 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: listApplicationsSchema(), optional: true}
 	case "list_rules":
 		return agentInputSpec{schema: listDetailSchema("rule definitions (the present full list)"), optional: true}
+	case "get_api_contract_inventory":
+		return agentInputSpec{schema: contractInventoryInputSchema(), optional: true}
+	case "get_api_contract_violations":
+		return agentInputSpec{schema: contractViolationsInputSchema(), optional: true}
+	case "list_undeclared_endpoints":
+		return agentInputSpec{schema: contractUndeclaredInputSchema(), optional: true}
 	}
 	return agentInputSpec{schema: map[string]any{"type": "object"}}
 }
@@ -369,7 +375,9 @@ func simulationTestPayloadSchema() map[string]any {
 				},
 				"required": []string{"subject"},
 			},
-			"expected": map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"expected":          map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"websocket_message": map[string]any{"type": "string", "maxLength": maxInspectionBytes, "description": "One client-to-server WebSocket text message to check against the candidate WebSocket control and message inspection; omit body with it"},
+			"scheme":            map[string]any{"type": "string", "enum": []string{"http", "https"}, "description": "Connection scheme a websocket_message handshake models; defaults to https"},
 		},
 	}
 }
