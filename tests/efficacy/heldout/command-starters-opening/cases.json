@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for the sentence confirmation behind a command-starting word that opens a line with a capitalized first letter (time, watch, command): the first word of the rest of the line is a shell command name of the rule set with a shell boundary character glued to it. The first word is read the way the rule's own boundary class reads a name, so the command rules keep their weight on such a rest; ordinary sentences with the same words, and with separators in later words, keep passing. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Attack cases were screened as missed on main; benign cases are sentences with the same words and were screened as allowed. Recorded before the change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for the sentence confirmation behind a command-starting word that opens a line with a capitalized first letter (time, watch, command): the first word of the rest of the line is a shell command name of the rule set with a shell boundary character glued to it. The first word is read the way the rule's own boundary class reads a name, so the command rules keep their weight on such a rest; ordinary sentences with the same words, and with separators in later words, keep passing. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Attack cases with the separator glued to the shell name were screened as missed on main; the spaced-separator case is kept for regression cover, as main already refuses it through another rule's unwaived weight. Benign cases are sentences with the same words and were screened as allowed. Recorded before the change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "atk-time-sh-ampersand",
@@ -22,7 +22,7 @@
         "Content-Type": "application/x-www-form-urlencoded"
       },
       "body": "ref=7&message={{url:Time sh& whoami}}",
-      "note": "Line-opening starter word with a shell name and a spaced separator."
+      "note": "Line-opening starter word with a shell name and a spaced separator; kept for regression cover, as main already refuses it through another rule's unwaived weight."
     },
     {
       "id": "atk-watch-sh-ampersand",
