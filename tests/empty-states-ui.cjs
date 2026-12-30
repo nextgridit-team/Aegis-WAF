@@ -704,7 +704,11 @@ const EMPTY_ROUTES = [
 
     rules = [emptyRule];
     await open("rules", 1440, "light");
-    await page.locator('button[data-action="test-rule"]').first().click();
+    const ruleRow = page
+      .locator('#view [aria-label="Rules"] tbody tr')
+      .filter({ hasText: "Empty replay rule" });
+    await ruleRow.locator("[data-row-menu]").click();
+    await ruleRow.getByRole("menuitem", { name: "Test", exact: true }).click();
     const replayDialog = page.getByRole("dialog");
     await replayDialog
       .getByRole("heading", { name: "Test a rule against evidence", exact: true })
@@ -740,7 +744,10 @@ const EMPTY_ROUTES = [
       ["Workspace catalogue", "No candidates available."],
     ]) {
       const sourceRow = page.locator("#view tr").filter({ hasText: name });
-      await sourceRow.getByRole("button", { name: "Review", exact: true }).click();
+      await sourceRow.locator("[data-row-menu]").click();
+      await sourceRow
+        .getByRole("menuitem", { name: "Review", exact: true })
+        .click();
       const feedDialog = page.getByRole("dialog");
       await feedDialog.getByRole("heading", { name, exact: true }).waitFor();
       await assertSharedEmpty(
