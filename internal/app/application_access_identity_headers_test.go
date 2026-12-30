@@ -190,7 +190,7 @@ func TestIdentityHeaderSettingsNormalization(t *testing.T) {
 	if e != nil || normalized.IdentityHeaders.Username.Header != "Remote-User" || normalized.IdentityHeaders.Subject.Header != identityHeaderSubject {
 		t.Fatal("custom header names rejected", normalized.IdentityHeaders, e)
 	}
-	for _, name := range []string{"Host", "Cookie", "Authorization", "Forwarded", "X-Forwarded-For", "Connection", "Transfer-Encoding", "Upgrade", "Sec-WebSocket-Key", "X-Aegis-Identity-Email", "Remote User", "Remote_User:bad", strings.Repeat("X-", 70)} {
+	for _, name := range []string{"Host", "Cookie", "Authorization", "Forwarded", "X-Forwarded-For", "X_Forwarded_For", "Transfer_Encoding", "Connection", "Transfer-Encoding", "Upgrade", "Sec-WebSocket-Key", "X-Aegis-Identity-Email", "Remote User", "Remote_User:bad", strings.Repeat("X-", 70)} {
 		candidate := allIdentityFields()
 		candidate.Username.Header = name
 		input := validAccess
@@ -206,6 +206,13 @@ func TestIdentityHeaderSettingsNormalization(t *testing.T) {
 	input.IdentityHeaders = duplicate
 	if _, e = normalizeApplicationAccess(input); e == nil {
 		t.Fatal("duplicate identity header names accepted")
+	}
+	underscoreDuplicate := allIdentityFields()
+	underscoreDuplicate.Username.Header = "X-Remote"
+	underscoreDuplicate.Email.Header = "X_Remote"
+	input.IdentityHeaders = underscoreDuplicate
+	if _, e = normalizeApplicationAccess(input); e == nil {
+		t.Fatal("duplicate identity header names differing only by underscore accepted")
 	}
 	siteHeaders := HeaderSettings{RequestSet: map[string]string{"Remote-User": "fixed"}}
 	if e = validateIdentityHeaderConflicts(normalized.IdentityHeaders, siteHeaders); e == nil {
@@ -250,6 +257,22 @@ func TestIdentityHeaderConflictCoversEveryConfiguredName(t *testing.T) {
 	if e := validateIdentityHeaderSiteSettings(settings, collide); e == nil {
 		t.Fatal("site header setting colliding while forwarding is off accepted")
 	}
+	underscore := HeaderSettings{RequestSet: map[string]string{"Remote_User": "fixed"}}
+	if e := validateIdentityHeaderConflicts(settings, underscore); e == nil {
+		t.Fatal("underscore spelling of a configured identity header accepted")
+	}
+	if e := validateIdentityHeaderSiteSettings(settings, underscore); e == nil {
+		t.Fatal("site header setting naming an underscore spelling of a configured identity header accepted")
+	}
+	mirrored := allIdentityFields()
+	mirrored.Username.Header = "Remote_User"
+	hyphen := HeaderSettings{RequestSet: map[string]string{"Remote-User": "fixed"}}
+	if e := validateIdentityHeaderConflicts(mirrored, hyphen); e == nil {
+		t.Fatal("hyphen spelling of an underscore identity header accepted")
+	}
+	if e := validateIdentityHeaderSiteSettings(mirrored, hyphen); e == nil {
+		t.Fatal("site header setting naming a hyphen spelling of an underscore identity header accepted")
+	}
 }
 
 // TestIdentityHeaderConflictRefusedOnSave covers both save paths through the
@@ -271,13 +294,29 @@ func TestIdentityHeaderConflictRefusedOnSave(t *testing.T) {
 	settings.Username.Enabled = false
 	settings.Username.Header = "Remote-User"
 	accessPath := fmt.Sprintf("/api/application-access/%d", f.site)
+	f.api.call("PUT", sitePath, body(collide), 200)
 	if resp := string(f.api.call("PUT", accessPath, f.accessInput(settings), 400)); !strings.Contains(resp, "already used by another header setting") {
 		t.Fatalf("access save refusal = %s", resp)
+	}
+	f.api.call("PUT", sitePath, body(HeaderSettings{}), 200)
+	underscore := HeaderSettings{RequestSet: map[string]string{"Remote_User": "fixed"}}
+	f.api.call("PUT", sitePath, body(underscore), 200)
+	if resp := string(f.api.call("PUT", accessPath, f.accessInput(settings), 400)); !strings.Contains(resp, "already used by another header setting") {
+		t.Fatalf("underscore access save refusal = %s", resp)
 	}
 	f.api.call("PUT", sitePath, body(HeaderSettings{}), 200)
 	f.configure(settings)
 	if resp := string(f.api.call("PUT", sitePath, body(collide), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
 		t.Fatalf("site header save refusal = %s", resp)
+	}
+	if resp := string(f.api.call("PUT", sitePath, body(underscore), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
+		t.Fatalf("underscore site header save refusal = %s", resp)
+	}
+	mirrored := settings
+	mirrored.Username.Header = "Remote_User"
+	f.configure(mirrored)
+	if resp := string(f.api.call("PUT", sitePath, body(collide), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
+		t.Fatalf("mirrored site header save refusal = %s", resp)
 	}
 }
 

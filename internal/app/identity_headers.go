@@ -89,10 +89,11 @@ func normalizeIdentityHeaderSettings(s identityHeaderSettings) (identityHeaderSe
 			return s, e
 		}
 		f.Header = name
-		if owner, ok := used[strings.ToLower(name)]; ok {
+		normalized := normalizeIdentityHeaderName(name)
+		if owner, ok := used[normalized]; ok {
 			return s, refused("identity header names must be distinct", refusalProblem{Code: codeDuplicate, Field: "identity_headers." + item.key + ".header", Received: name, Hint: "choose a header name different from the one used by identity_headers." + owner})
 		}
-		used[strings.ToLower(name)] = item.key
+		used[normalized] = item.key
 		if f.Enabled {
 			selected++
 		}
@@ -118,11 +119,11 @@ func validateIdentityHeaderName(raw, ownDefault, field string) (string, error) {
 }
 
 func identityHeaderForbidden(name string) bool {
-	lower := strings.ToLower(name)
-	if reservedHeader(name) {
+	normalized := normalizeIdentityHeaderName(name)
+	if reservedHeader(normalized) {
 		return true
 	}
-	switch lower {
+	switch normalized {
 	case "cookie", "authorization", "set-cookie", "www-authenticate":
 		return true
 	}
@@ -164,7 +165,7 @@ func validateIdentityHeaderConflicts(s identityHeaderSettings, h HeaderSettings)
 	used := headerSettingNames(h)
 	for _, item := range identityHeaderFieldSettings(s) {
 		name := identityHeaderEffectiveName(item.field, item.fallback)
-		if side, ok := used[strings.ToLower(name)]; ok {
+		if side, ok := used[normalizeIdentityHeaderName(name)]; ok {
 			return refused("an identity header name is already used by another header setting", refusalProblem{Code: codeConflict, Field: "identity_headers." + item.key + ".header", Received: name, Hint: "remove " + name + " from headers." + side + " or choose another header name"})
 		}
 	}
@@ -176,16 +177,16 @@ func validateIdentityHeaderConflicts(s identityHeaderSettings, h HeaderSettings)
 func headerSettingNames(h HeaderSettings) map[string]string {
 	used := map[string]string{}
 	for name := range h.RequestSet {
-		used[strings.ToLower(name)] = "request_set"
+		used[normalizeIdentityHeaderName(name)] = "request_set"
 	}
 	for _, name := range h.RequestRemove {
-		used[strings.ToLower(name)] = "request_remove"
+		used[normalizeIdentityHeaderName(name)] = "request_remove"
 	}
 	for name := range h.ResponseSet {
-		used[strings.ToLower(name)] = "response_set"
+		used[normalizeIdentityHeaderName(name)] = "response_set"
 	}
 	for _, name := range h.ResponseRemove {
-		used[strings.ToLower(name)] = "response_remove"
+		used[normalizeIdentityHeaderName(name)] = "response_remove"
 	}
 	return used
 }
@@ -197,7 +198,7 @@ func validateIdentityHeaderSiteSettings(s identityHeaderSettings, h HeaderSettin
 	used := headerSettingNames(h)
 	for _, item := range identityHeaderFieldSettings(s) {
 		name := http.CanonicalHeaderKey(identityHeaderEffectiveName(item.field, item.fallback))
-		if side, ok := used[strings.ToLower(name)]; ok {
+		if side, ok := used[normalizeIdentityHeaderName(name)]; ok {
 			return refused("a header operation conflicts with an identity header name", refusalProblem{Code: codeConflict, Field: "headers." + side, Received: name, Hint: "remove " + name + " from headers." + side + " or change the application's identity header name"})
 		}
 	}
