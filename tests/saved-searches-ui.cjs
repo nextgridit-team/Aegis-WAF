@@ -114,8 +114,22 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.locator("#access-filters [name=from]").fill("2026-11-17T11:00");
+    await page.evaluate(() => {
+      window.__preFilterSavedForm = document.querySelector("#saved-search-form");
+    });
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("blocked=true"));
+    // The filter submit re-enters the activity view: wait for the reloaded
+    // composition so the form filled below is the new one, not a node the
+    // in-flight render is about to replace.
+    await page.waitForFunction(() => {
+      const form = document.querySelector("#saved-search-form");
+      return (
+        form &&
+        form !== window.__preFilterSavedForm &&
+        !document.querySelector("#view .loading")
+      );
+    });
     await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     // Saving captures exactly the filters in the URL, timestamps included.
     await page.locator("#saved-search-form input[name=name]").fill("Blocked POSTs");

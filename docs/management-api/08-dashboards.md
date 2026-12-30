@@ -62,7 +62,7 @@ This makes the route and the agent access documentation agree.
 ## Dashboards and live traffic (earlier fields)
 
 - `GET /dashboard` and MCP `get_dashboard`: existing fields are preserved; the response adds `protection_totals` (`protected`, `watching`, `partial`, `unprotected`, `off`) and `application_statuses` (`site_id`, `name`, `protection_status`) scoped to applications the caller may read.
-  MCP `list_applications` returns each application's server-computed `protection_status` alongside existing fields, including an `untrusted_proxy` notice when the newest traffic sample shows traffic arriving through a few untrusted addresses that send a client address header.
+  MCP `list_applications` returns each application's server-computed `protection_status` alongside existing fields, including an `untrusted_proxy` notice when the newest traffic sample shows traffic arriving through a few addresses whose client address header is not read as the visitor identity.
   State definitions and per-scope contents are in [application protection](../applications.md#understand-protection).
   Dashboard adds `response_statuses` (up to 100 groups): `site_id`, current `site_name`/`hostnames`, `response_source`, `status`, `requests`.
   The existing aggregate `statuses` remains compatible.

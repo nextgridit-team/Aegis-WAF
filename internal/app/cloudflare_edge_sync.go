@@ -684,15 +684,22 @@ func cloudflareCleanupZones(refs map[string]cloudflareZoneRuleRef, apps []cloudf
 	return zones
 }
 
-func (a *App) cleanupCloudflareConnection(ctx context.Context, state cloudflareSyncState) error {
+func (a *App) cleanupCloudflareConnection(ctx context.Context, state cloudflareSyncState, actor string) error {
 	refs, e := a.readCloudflareZoneRuleRefs(ctx)
 	if e != nil {
 		return e
 	}
-	if state.ListID == "" && len(refs) == 0 {
+	switches, e := a.readCloudflareUnderAttackAllRows(ctx)
+	if e != nil {
+		return e
+	}
+	if state.ListID == "" && len(refs) == 0 && len(switches) == 0 {
 		return nil
 	}
 	client := a.cloudflareClient()
+	if e = a.restoreCloudflareUnderAttackForDisconnect(ctx, client, state.Token, actor, switches); e != nil {
+		return e
+	}
 	for _, zoneID := range cloudflareCleanupZones(refs, state.Apps) {
 		if e = a.deleteCloudflareZoneRulesIn(ctx, client, state.Token, zoneID, refs[zoneID]); e != nil {
 			return e
@@ -765,7 +772,12 @@ var (
 	_ cloudflareRuleAPI = (*cloudflareAPIClient)(nil)
 )
 
-func (a *App) disconnectCloudflareResources(ctx context.Context) error {
+// disconnectCloudflareResources removes the Cloudflare resources and Under
+// Attack switches of the connection. The caller holds the Under Attack
+// operation lock across this cleanup and the connection row delete that
+// follows, so no switch operation can start in between; enable, cancel and the
+// worker never take the sync lock taken here, so the lock order cannot cycle.
+func (a *App) disconnectCloudflareResources(ctx context.Context, actor string) error {
 	workCtx, cancel := context.WithTimeout(ctx, cloudflareBlocklistSyncTimeout)
 	defer cancel()
 	conn, e := a.db.Acquire(workCtx)
@@ -782,15 +794,16 @@ func (a *App) disconnectCloudflareResources(ctx context.Context) error {
 		return e
 	}
 	var listID string
-	if e = a.db.QueryRow(workCtx, "SELECT list_id FROM cloudflare_connections WHERE id").Scan(&listID); e != nil {
+	var switches bool
+	if e = a.db.QueryRow(workCtx, "SELECT list_id,EXISTS(SELECT 1 FROM cloudflare_under_attack WHERE connection_id) FROM cloudflare_connections WHERE id").Scan(&listID, &switches); e != nil {
 		return e
 	}
-	if listID == "" && len(refs) == 0 {
+	if listID == "" && len(refs) == 0 && !switches {
 		return nil
 	}
 	state, e := a.readCloudflareSyncState(workCtx)
 	if e != nil {
 		return e
 	}
-	return a.cleanupCloudflareConnection(workCtx, state)
+	return a.cleanupCloudflareConnection(workCtx, state, actor)
 }

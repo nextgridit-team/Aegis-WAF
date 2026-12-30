@@ -168,6 +168,10 @@ Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default
 
 Schema 73 adds the `application_identity_signing_keys` table for the optional signed identity token; it is additive and the option is off by default, so existing applications are unchanged and require no operator action. Sealed recovery caches move to format 20 (application identity token signing keys): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Cloudflare Under Attack switch (schema 74)
+
+Schema 74 adds the `cloudflare_under_attack` table for the manual emergency Under Attack switch; it is additive and existing connections have no switch, so they change no traffic until an operator turns one on. The sealed recovery cache format is unchanged and no operator action is required.
+
 ## Deception hidden link option (cache format 21)
 
 Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
