@@ -43,11 +43,12 @@ type stackedExceptionCheck struct {
 // siteScopeCheck carries the per-application inputs the stacked warning walk
 // reads.
 type siteScopeCheck struct {
-	policyID int64
-	siteID   int64
-	siteName string
-	added    []signatureException
-	now      time.Time
+	policyID   int64
+	siteID     int64
+	siteName   string
+	added      []signatureException
+	now        time.Time
+	categories *ruleCategoryIndex
 }
 
 // stackedExceptionWarnings reports rules named by scoped exceptions this save
@@ -66,6 +67,7 @@ func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	if len(sites) == 0 {
 		return nil, nil
 	}
+	index := policyExceptionCategoryIndex(ctx, tx, check.spec.ManagedSignatures)
 	scopes, e := loadPolicyScopes(ctx, tx, check.policyID, &check.spec)
 	if e != nil {
 		return nil, e
@@ -77,7 +79,7 @@ func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	now := time.Now()
 	var warnings []stackedExceptionWarning
 	for _, site := range sites {
-		scope := siteScopeCheck{policyID: check.policyID, siteID: site, siteName: names[site], added: added, now: now}
+		scope := siteScopeCheck{policyID: check.policyID, siteID: site, siteName: names[site], added: added, now: now, categories: index}
 		warnings = append(warnings, siteStackedWarnings(scopes[site], scope)...)
 	}
 	sort.Slice(warnings, func(i, j int) bool {
@@ -107,7 +109,7 @@ func siteStackedWarnings(siteScopes []policyScope, check siteScopeCheck) []stack
 		if n == saved || !reachable[n] {
 			continue
 		}
-		ruleIDs := composedScopeCollisionRules(siteScopes[n].Members, check.added, check.now)
+		ruleIDs := composedScopeCollisionRules(siteScopes[n].Members, check.added, check.now, check.categories)
 		if len(ruleIDs) == 0 {
 			continue
 		}
@@ -129,7 +131,7 @@ func siteStackedWarnings(siteScopes []policyScope, check siteScopeCheck) []stack
 // every enforcing member's exclusions and scoped exclusions) and lists the
 // saved rules that composed binding leaves unexcluded. A scope that cannot
 // compose produces no composed binding, so it reports nothing.
-func composedScopeCollisionRules(members []scopeMember, added []signatureException, now time.Time) []int {
+func composedScopeCollisionRules(members []scopeMember, added []signatureException, now time.Time, index *ruleCategoryIndex) []int {
 	if len(members) == 0 {
 		return nil
 	}
@@ -137,7 +139,7 @@ func composedScopeCollisionRules(members []scopeMember, added []signatureExcepti
 	if e != nil {
 		return nil
 	}
-	return optionsCollisionRules(options, added, now)
+	return optionsCollisionRules(options, added, now, index)
 }
 
 // savedScopeIndex finds the client scope a policy's assignment occupies.
@@ -161,7 +163,7 @@ func addedScopedExclusions(next []signatureException, prior policySavePrior) []s
 	}
 	out := []signatureException{}
 	for _, entry := range next {
-		if len(entry.RuleIDs) == 0 {
+		if len(entry.RuleIDs) == 0 && len(entry.RuleCategories) == 0 {
 			continue
 		}
 		if carriedExclusion(stored, entry) || carriedExclusion(out, entry) {
@@ -194,14 +196,14 @@ func loadPolicySiteNames(ctx context.Context, tx pgx.Tx, sites []int64) (map[int
 // optionsCollisionRules lists the rules the saved exceptions name that one
 // composed binding's managed signature options leave unexcluded for the same
 // scope.
-func optionsCollisionRules(options managedSignatureOptions, added []signatureException, now time.Time) []int {
+func optionsCollisionRules(options managedSignatureOptions, added []signatureException, now time.Time, index *ruleCategoryIndex) []int {
 	if options.Mode == "off" {
 		return nil
 	}
 	found := map[int]bool{}
 	for _, exception := range added {
-		for _, id := range exception.RuleIDs {
-			if !otherPolicyExemptsRule(options, id, exception, now) {
+		for id := range exceptionRuleIDSet(exception, index) {
+			if !otherPolicyExemptsRule(options, id, exception, now, index) {
 				found[id] = true
 			}
 		}
@@ -220,7 +222,11 @@ func optionsCollisionRules(options managedSignatureOptions, added []signatureExc
 // otherPolicyExemptsRule reports whether one other policy's options exempt a
 // rule for the saved exception's scope through a policy-wide exclusion or an
 // active scoped exclusion covering the same path, parameters and clients.
-func otherPolicyExemptsRule(options managedSignatureOptions, ruleID int, saved signatureException, now time.Time) bool {
+func otherPolicyExemptsRule(options managedSignatureOptions, ruleID int, saved signatureException, now time.Time, categoryIndex ...*ruleCategoryIndex) bool {
+	var index *ruleCategoryIndex
+	if len(categoryIndex) > 0 {
+		index = categoryIndex[0]
+	}
 	if containsInt(options.Exclusions, ruleID) {
 		return true
 	}
@@ -228,7 +234,7 @@ func otherPolicyExemptsRule(options managedSignatureOptions, ruleID int, saved s
 		if candidate.ExpiresAt != nil && !now.Before(*candidate.ExpiresAt) {
 			continue
 		}
-		if !containsInt(candidate.RuleIDs, ruleID) {
+		if !containsInt(candidate.RuleIDs, ruleID) && !exceptionCarriesCategory(candidate, ruleID, index) {
 			continue
 		}
 		if exclusionScopeCovers(candidate, saved) {
