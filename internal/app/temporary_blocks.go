@@ -583,3 +583,5 @@ func restoreTemporaryBlock(c cachedTemporaryBlock) (compiledTemporaryBlock, erro
 	}
 	return compileTemporaryBlock(c.ID, c.SiteID, c.SourceCIDRs, c.PathPrefix, c.ExpiresAt)
 }
+
+func init() { registerSnapshotSection(80, "temporary blocks", appSnapshotSection(loadTemporaryBlocks)) }

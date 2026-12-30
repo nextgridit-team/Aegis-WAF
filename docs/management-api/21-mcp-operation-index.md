@@ -93,6 +93,9 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/sites` | read |
 | `GET /api/sites/{id}/api-contract` | read |
 | `GET /api/sites/{id}/api-contract/endpoints` | read |
+| `GET /api/sites/{id}/api-contract/summary` | read |
+| `GET /api/sites/{id}/api-contract/violations` | read |
+| `GET /api/sites/{id}/api-contract/undeclared` | read |
 | `GET /api/sites/{id}/api-contract/enforcement` | read |
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |

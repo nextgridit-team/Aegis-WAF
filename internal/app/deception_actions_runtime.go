@@ -269,3 +269,7 @@ func deceptionReady(actions *compiledDeceptionActions, action string) bool {
 func (b *compiledPolicyBinding) deceptionReadyFor(action string) bool {
 	return deceptionReady(b.DeceptionActions, action)
 }
+
+func init() {
+	registerSnapshotSection(120, "deception actions", snapshotWiringSection(wireDeceptionActions))
+}

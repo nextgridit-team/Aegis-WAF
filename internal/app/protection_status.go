@@ -103,6 +103,20 @@ func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64, techno
 			slog.Warn("protection status rollback failed", "error", rollbackErr)
 		}
 	}()
+	out, totals, e := protectionStatusesTx(ctx, tx, scope, technology)
+	if e != nil {
+		return nil, protectionTotals{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return nil, protectionTotals{}, e
+	}
+	return out, totals, nil
+}
+
+// protectionStatusesTx computes the protection statuses inside the caller's
+// transaction, so a policy save can answer with the result its own uncommitted
+// change produces.
+func protectionStatusesTx(ctx context.Context, tx pgx.Tx, scope []int64, technology string) ([]protectionApplication, protectionTotals, error) {
 	sites, e := loadStatusSites(ctx, tx, scope, technology)
 	if e != nil {
 		return nil, protectionTotals{}, e
@@ -126,9 +140,6 @@ func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64, techno
 		status := evaluator.application(site, inputs[site.id], local[site.id])
 		out = append(out, protectionApplication{SiteID: site.id, Name: site.name, ProtectionStatus: status})
 		totals.add(status.State)
-	}
-	if e = tx.Commit(ctx); e != nil {
-		return nil, protectionTotals{}, e
 	}
 	return out, totals, nil
 }
