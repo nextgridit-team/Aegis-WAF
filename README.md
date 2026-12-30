@@ -208,14 +208,14 @@ We publish our test results, including where we fall short.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/results-dark.png">
-  <img src="docs/graphics/results-light.png" alt="What gets stopped, and what gets stopped by mistake. Attacks stopped: 674 of 675, 99.9%, goal 90% or more. Harmless tests stopped: 7 of 141, 5.0%, goal 5% or less. Everyday requests stopped: 41 of 1,247, 3.3%, goal 3% or less, not met yet. Default protection, tested December 28, 2026 with GoTestWAF and our own set of everyday requests." width="100%">
+  <img src="docs/graphics/results-light.png" alt="What gets stopped, and what gets stopped by mistake. Attacks stopped: 674 of 675, 99.9%, goal 90% or more. Harmless tests stopped: 7 of 141, 5.0%, goal 5% or less. Everyday requests stopped: 41 of 1,247, 3.3%, goal 3% or less, not met yet. Default protection, tested December 30, 2026 with GoTestWAF and our own set of everyday requests." width="100%">
 </picture>
 
 About 3 in 100 everyday requests in our test were stopped by mistake. That is why new apps start by watching: you see the false alarms first and can allow them before anything is blocked.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/speed-dark.png">
-  <img src="docs/graphics/speed-light.png" alt="Time for one small request, shorter is better. Straight to the app without Aegis: 1.03 milliseconds, 15,450 requests a second. Through Aegis with no attack rules: 1.22 milliseconds, 13,029 requests a second. Through Aegis with attack rules on: 1.47 milliseconds, 10,808 requests a second. One test on one PC, October 25, 2026." width="100%">
+  <img src="docs/graphics/speed-light.png" alt="Time for one small request, shorter is better. Straight to the app without Aegis: 0.83 milliseconds, 19,207 requests a second. Through Aegis with no attack rules: 1.76 milliseconds, 9,087 requests a second. Through Aegis with attack rules on: 1.76 milliseconds, 9,043 requests a second. One test on one PC, December 30, 2026." width="100%">
 </picture>
 
 These are results from a lab, not a promise. We also use these tests to improve Aegis, so expect real attackers to be harder to stop. [The exact numbers and how to repeat the tests](docs/benchmarks.md#readme-results) · [Compared with other tools](docs/proxy-comparison.md)

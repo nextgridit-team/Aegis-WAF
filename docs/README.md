@@ -54,7 +54,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Inspect an individual request                   | [Request investigation](request-investigation.md)                                       |
 | Collect structured security events              | [Logging and SIEM integration](logging.md) · [JSON Schema](security-events.schema.json) |
 | Control request-content retention and redaction | [Evidence privacy](evidence-privacy.md)                                                 |
-| Evaluate performance                            | [Benchmarks](benchmarks.md) · [Proxy comparison and its limits](proxy-comparison.md)    |
+| Evaluate performance and review current scorecard measurements | [Benchmarks](benchmarks.md) · [Scorecard measurements](scorecard.md) · [Proxy comparison and its limits](proxy-comparison.md) |
 
 ## Security, automation and development
 
