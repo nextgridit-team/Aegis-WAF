@@ -265,8 +265,8 @@ const fixtures = () => ({
     await goto("applications");
     await page.reload();
     await waitFor(
-      page.locator("#view [data-empty-state]"),
-      "the shared applications empty state",
+      page.locator("#view .application-start"),
+      "the first-application guide",
     );
     {
       const primaries = await page.locator("#view button.primary").evaluateAll((btns) =>
@@ -274,9 +274,9 @@ const fixtures = () => ({
       );
       assert.deepEqual(primaries, ["Add application"], "the empty applications view holds one primary action");
       assert.equal(
-        await page.locator("#view [data-empty-state] button").count(),
+        await page.locator("#view .application-start button.primary").count(),
         0,
-        "the empty state does not repeat the main button",
+        "the first-application guide does not repeat the main button",
       );
     }
 
