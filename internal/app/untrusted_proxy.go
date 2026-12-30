@@ -15,10 +15,17 @@ import (
 // load balancer that hides every visitor behind its own address.
 const signalClientHeaderUntrusted = "client_header_untrusted"
 
+// signalClientHeaderMismatched marks a request from a trusted proxy that
+// carried a supported client address header other than the configured
+// client_ip_header and still resolved to the proxy's own address, so the
+// header was not read as the client identity.
+const signalClientHeaderMismatched = "client_header_mismatched"
+
 // The untrusted-proxy notice reads the newest bounded sample of each
 // application's traffic in the last 15 minutes. It appears when the sample
-// holds at least 20 requests from at most five source addresses, and more
-// than half of them carried an untrusted client address header.
+// holds at least 20 requests, more than half of them carried a client
+// address header that was not read as the visitor identity, and those
+// requests came from at most five source addresses.
 const (
 	untrustedProxyWindowMinutes = 15
 	untrustedProxySampleLimit   = 1000
@@ -27,9 +34,9 @@ const (
 )
 
 // protectionUntrustedProxy is the protection-status notice for an
-// application whose recent traffic arrives through a few addresses that send
-// a client address header their own address is not trusted to supply. It
-// carries counts only, never the addresses.
+// application whose recent traffic arrives through a few addresses whose
+// client address header is not read as the visitor identity. It carries
+// counts only, never the addresses.
 type protectionUntrustedProxy struct {
 	Reason               string `json:"reason"`
 	Hint                 string `json:"hint"`
@@ -42,13 +49,15 @@ type protectionUntrustedProxy struct {
 // protectionClientIdentitySQL reads one bounded sample per application: the
 // newest untrustedProxySampleLimit access rows of the notice window. The
 // lateral join keeps the rows read for each application independent of how
-// busy the others are.
-const protectionClientIdentitySQL = `SELECT s.id, traffic.requests, traffic.addresses, traffic.client_header_requests
+// busy the others are. The address cap counts the distinct peers of the rows
+// whose client address header was not read as the visitor identity, so
+// direct visitors that send no such header do not affect it.
+const protectionClientIdentitySQL = `SELECT s.id, traffic.requests, traffic.header_addresses, traffic.client_header_requests
 FROM sites s
 JOIN LATERAL (
 	SELECT count(*) AS requests,
-	       count(DISTINCT peer) AS addresses,
-	       count(*) FILTER (WHERE signals ? 'client_header_untrusted') AS client_header_requests
+	       count(DISTINCT peer) FILTER (WHERE signals ? 'client_header_untrusted' OR signals ? 'client_header_mismatched') AS header_addresses,
+	       count(*) FILTER (WHERE signals ? 'client_header_untrusted' OR signals ? 'client_header_mismatched') AS client_header_requests
 	FROM (
 		SELECT peer, signals
 		FROM access_logs
@@ -60,24 +69,57 @@ JOIN LATERAL (
 WHERE s.id = ANY($1)`
 
 // appendClientHeaderUntrustedSignal records the access-row signal when this
-// request carried a client address header and its transport peer is not a
-// trusted proxy of the effective protection policy, so the header was not
-// read as the client identity.
+// request carried a client address header that was not read as the client
+// identity: either the transport peer is not a trusted proxy of the
+// effective protection policy, or the peer is trusted but the request also
+// carried a supported header other than the configured one and the client
+// resolved to the peer itself.
 func (f *requestFlow) appendClientHeaderUntrustedSignal() {
 	if !requestCarriesClientAddressHeader(f.r) {
 		return
 	}
-	if f.policy.trusts(transportPeer(f.r)) {
+	peer := transportPeer(f.r)
+	if !f.policy.trusts(peer) {
+		f.signals = append(f.signals, signalClientHeaderUntrusted)
 		return
 	}
-	f.signals = append(f.signals, signalClientHeaderUntrusted)
+	if !carriesClientAddressHeaderOtherThan(f.r, f.policy.clientHeader()) {
+		return
+	}
+	if client, _ := f.policy.resolveClientIP(f.r); client == peer {
+		f.signals = append(f.signals, signalClientHeaderMismatched)
+	}
 }
+
+// clientAddressHeaders lists every header Aegis can read as an identity
+// source behind a trusted proxy.
+var clientAddressHeaders = []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"}
 
 // requestCarriesClientAddressHeader reports whether the request holds a
 // non-empty value for any client address header Aegis can read as an identity
 // source.
 func requestCarriesClientAddressHeader(r *http.Request) bool {
-	return hasHeaderValue(r, "X-Forwarded-For") || hasHeaderValue(r, "X-Real-IP") || hasHeaderValue(r, "CF-Connecting-IP")
+	for _, name := range clientAddressHeaders {
+		if hasHeaderValue(r, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// carriesClientAddressHeaderOtherThan reports whether the request holds a
+// non-empty value for a client address header whose name differs from the
+// configured one.
+func carriesClientAddressHeaderOtherThan(r *http.Request, configured string) bool {
+	for _, name := range clientAddressHeaders {
+		if strings.EqualFold(name, configured) {
+			continue
+		}
+		if hasHeaderValue(r, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasHeaderValue(r *http.Request, name string) bool {
@@ -85,28 +127,31 @@ func hasHeaderValue(r *http.Request, name string) bool {
 }
 
 // protectionTrafficSample is the bounded traffic sample one application's
-// untrusted-proxy notice is decided from.
+// untrusted-proxy notice is decided from. headerAddresses counts the
+// distinct peers of the requests whose client address header was not read
+// as the visitor identity; requests that send no such header do not affect
+// it.
 type protectionTrafficSample struct {
 	requests             int64
-	addresses            int
+	headerAddresses      int
 	clientHeaderRequests int64
 }
 
 // untrustedProxyNotice applies the notice thresholds to one sample and returns
 // the notice, or nil when the traffic does not show an untrusted proxy.
 func untrustedProxyNotice(sample protectionTrafficSample) *protectionUntrustedProxy {
-	if sample.requests < untrustedProxyMinRequests || sample.addresses > untrustedProxyMaxAddresses {
+	if sample.requests < untrustedProxyMinRequests || sample.headerAddresses > untrustedProxyMaxAddresses {
 		return nil
 	}
 	if sample.clientHeaderRequests*2 <= sample.requests {
 		return nil
 	}
 	return &protectionUntrustedProxy{
-		Reason:               "Most recent requests came from a few addresses that sent a client address header which is not trusted, so logs, country rules and flood limits see the proxy address, not the visitor.",
+		Reason:               "Most recent requests came from a few addresses whose client address header was not read as the visitor identity, so logs, country rules and flood limits see the proxy address, not the visitor.",
 		Hint:                 "if those addresses are your proxy or load balancer, add them to trusted_proxies and choose the client_ip_header it sets",
 		WindowMinutes:        untrustedProxyWindowMinutes,
 		Requests:             sample.requests,
-		SourceAddresses:      sample.addresses,
+		SourceAddresses:      sample.headerAddresses,
 		ClientHeaderRequests: sample.clientHeaderRequests,
 	}
 }
@@ -131,7 +176,7 @@ func loadProtectionClientIdentities(ctx context.Context, tx pgx.Tx, sites []stat
 	for rows.Next() {
 		var id int64
 		var sample protectionTrafficSample
-		if e = rows.Scan(&id, &sample.requests, &sample.addresses, &sample.clientHeaderRequests); e != nil {
+		if e = rows.Scan(&id, &sample.requests, &sample.headerAddresses, &sample.clientHeaderRequests); e != nil {
 			return nil, e
 		}
 		if notice := untrustedProxyNotice(sample); notice != nil {

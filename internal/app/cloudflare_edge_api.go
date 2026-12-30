@@ -48,6 +48,8 @@ type cloudflareConnectionView struct {
 	AutoBlockMaxActive  int                             `json:"auto_block_max_active"`
 	AutoBlockMaxPerHour int                             `json:"auto_block_max_per_hour"`
 	AutoBlockWarning    string                          `json:"auto_block_warning"`
+	UnderAttack         []cloudflareUnderAttackView     `json:"under_attack"`
+	UnderAttackWarning  string                          `json:"under_attack_warning"`
 }
 
 type cloudflareStoredConnection struct {
@@ -90,6 +92,7 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 		AddressGroups:       []cloudflareGroupChoice{},
 	}}
 	cloudflareAutoDefaults(&stored.view)
+	cloudflareUnderAttackDefaults(&stored.view)
 	var verified time.Time
 	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,account_name,token_status,token_expires_on,verified_at,revision,block_group_ids,allow_group_ids,allowlist_only,blocklist_synced_at,blocklist_error,auto_block_mode FROM cloudflare_connections WHERE id").
 		Scan(&stored.cipher, &stored.keyID, &stored.view.AccountID, &stored.view.AccountName, &stored.view.TokenStatus, &stored.view.TokenExpiresOn, &verified, &stored.view.Revision, &stored.view.BlockGroupIDs, &stored.view.AllowGroupIDs, &stored.view.AllowlistOnly, &stored.view.BlocklistSyncedAt, &stored.view.BlocklistSyncError, &stored.view.AutoBlockMode)
@@ -108,6 +111,9 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 		return stored, e
 	}
 	if e = a.readCloudflareAutoBlocks(ctx, &stored.view); e != nil {
+		return stored, e
+	}
+	if e = a.readCloudflareUnderAttack(ctx, &stored.view); e != nil {
 		return stored, e
 	}
 	groups, e := a.readCloudflareGroupChoices(ctx)
@@ -471,7 +477,15 @@ func (a *App) deleteCloudflareConnection(w http.ResponseWriter, r *http.Request,
 	if revision != body.Revision {
 		return apiError{409, "Cloudflare connection changed or was already removed; reload settings"}
 	}
-	if e = a.disconnectCloudflareResources(ctx); e != nil {
+	lockConn, locked, e := a.tryCloudflareUnderAttackLock(ctx)
+	if e != nil {
+		return e
+	}
+	if !locked {
+		return cloudflareUnderAttackBusyError()
+	}
+	defer a.releaseCloudflareUnderAttackLock(ctx, lockConn)
+	if e = a.disconnectCloudflareResources(ctx, actor.Username); e != nil {
 		return e
 	}
 	e = a.change(ctx, func(tx pgx.Tx) error {

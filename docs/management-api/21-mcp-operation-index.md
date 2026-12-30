@@ -11,6 +11,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `DELETE /api/agent-keys/{id}` | agent_admin |
 | `DELETE /api/ai/provider` | configuration |
 | `DELETE /api/cloudflare` | configuration |
+| `DELETE /api/cloudflare/under-attack` | configuration |
 | `DELETE /api/alert-rules/{id}` | configuration |
 | `DELETE /api/application-sessions/{id}` | enforce |
 | `DELETE /api/certificates/{id}` | certificates |
@@ -148,6 +149,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/switch` | enforce |
 | `POST /api/protection-check` | read |
+| `POST /api/protection-settings/batch` | configuration |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |
@@ -174,6 +176,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/cloudflare` | configuration |
 | `PUT /api/cloudflare/auto-blocks` | configuration |
 | `PUT /api/cloudflare/blocklist` | configuration |
+| `PUT /api/cloudflare/under-attack` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |
 | `PUT /api/application-declarations/{id}` | enforce |

@@ -932,6 +932,11 @@ func validateManagedOptions(set signatureSet, options managedSignatureOptions) (
 			}
 		}
 	}
+	resolved, e := expandScopedExclusionCategories(set, options)
+	if e != nil {
+		return options, e
+	}
+	options = resolved
 	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
 	return options, nil
 }

@@ -54,6 +54,47 @@ func TestRuleSetReleaseMetadata(t *testing.T) {
 	}
 }
 
+// TestPolicyRuleSetCandidateRecordsDroppedCategories pins that a rule set
+// switch plan reports a category the target set no longer carries beside the
+// dropped rule ids, and keeps a category the target set still carries.
+func TestPolicyRuleSetCandidateRecordsDroppedCategories(t *testing.T) {
+	target, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	spec := policySpec{ManagedSignatures: managedSignatureOptions{
+		SetID: "owasp-crs-v4.30.0-old",
+		ScopedExclusions: []signatureException{
+			{RuleIDs: []int{942999}, PathPrefix: "/old", Parameters: []string{"q"}},
+			{RuleCategories: []string{"OLD TEST"}, PathPrefix: "/old", Parameters: []string{"q"}},
+			{RuleCategories: []string{"application attack sqli"}, PathPrefix: "/search"},
+		},
+	}}
+	next, dropped := policyRuleSetCandidate(spec, target)
+	if next.ManagedSignatures.SetID != target.ID {
+		t.Fatalf("candidate kept set id %q", next.ManagedSignatures.SetID)
+	}
+	if len(next.ManagedSignatures.ScopedExclusions) != 1 || len(next.ManagedSignatures.ScopedExclusions[0].RuleCategories) != 1 || next.ManagedSignatures.ScopedExclusions[0].RuleCategories[0] != "application attack sqli" {
+		t.Fatalf("candidate scoped exclusions = %+v", next.ManagedSignatures.ScopedExclusions)
+	}
+	if len(dropped) != 2 {
+		t.Fatalf("dropped = %+v, want the rule id and the unknown category", dropped)
+	}
+	if dropped[0].RuleID != 942999 || dropped[0].Category != "" || dropped[0].PathPrefix != "/old" || len(dropped[0].Parameters) != 1 || dropped[0].Parameters[0] != "q" {
+		t.Fatalf("dropped rule id entry = %+v", dropped[0])
+	}
+	if dropped[1].RuleID != 0 || dropped[1].Category != "OLD TEST" || dropped[1].PathPrefix != "/old" || len(dropped[1].Parameters) != 1 || dropped[1].Parameters[0] != "q" {
+		t.Fatalf("dropped category entry = %+v", dropped[1])
+	}
+	raw, e := json.Marshal(dropped)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(string(raw), `"category":""`) || strings.Contains(string(raw), `"rule_id":0`) || !strings.Contains(string(raw), `"category":"OLD TEST"`) {
+		t.Fatalf("dropped entries JSON = %s", raw)
+	}
+}
+
 func TestListPoliciesRuleSetNoticeMCP(t *testing.T) {
 	a, _, owner, site, _ := captchaFixture(t)
 	oldSet := testPolicyRuleSet(t, a, "mcp-old", "REQUEST-999-MCP-OLD.conf", "SecRuleRemoveById 942100\n")
@@ -273,6 +314,51 @@ SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',seve
 	}
 	if n := adminAuditCount(t, a, "policy.rule_set_rolled_back"); n != 1 {
 		t.Fatalf("policy.rule_set_rolled_back audit rows = %d, want 1", n)
+	}
+}
+
+// TestPolicyRuleSetSwitchPreviewDroppedCategory pins that a category-scoped
+// exception the target set no longer carries is reported in the switch
+// preview and the switch answer, not dropped silently.
+func TestPolicyRuleSetSwitchPreviewDroppedCategory(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "category", "REQUEST-999-OLD-CATEGORY.conf", `SecRule REQUEST_URI "@contains /old-category" "id:942999,phase:1,pass,msg:'Old category rule',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"`)
+	input := policyInput{Spec: policySpecInput{
+		Name: "Old category policy", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{},
+		ManagedSignatures: managedSignatureOptions{
+			SetID: oldSet.ID, Mode: "block", Paranoia: 2, Threshold: 5, BodyLimit: 1 << 20,
+			ResponseMode: "observe", ResponseBodyLimit: 262144, OutboundThreshold: 4,
+			ScopedExclusions: []signatureException{{RuleCategories: []string{"OLD CATEGORY"}, PathPrefix: "/search", Parameters: []string{"q"}}},
+		},
+	}, Applications: []policyAssignment{{SiteID: site}}}
+	id := mustID(t, api.call("POST", "/api/policies", input, 200))
+
+	var preview policyRuleSetPreview
+	if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/policies/%d/rule-set-update", id), nil, 200), &preview); e != nil {
+		t.Fatal(e)
+	}
+	if !preview.SwitchAvailable || len(preview.IncompatibleExclusions) != 1 {
+		t.Fatalf("preview switch or dropped categories wrong: %+v", preview)
+	}
+	dropped := preview.IncompatibleExclusions[0]
+	if dropped.RuleID != 0 || dropped.Category != "OLD CATEGORY" || dropped.PathPrefix != "/search" || len(dropped.Parameters) != 1 || dropped.Parameters[0] != "q" {
+		t.Fatalf("preview dropped category entry = %+v", dropped)
+	}
+
+	before := readRuleSetPolicy(t, api, id)
+	var switched struct {
+		Switched bool                  `json:"switched"`
+		Dropped  []policyExclusionDrop `json:"dropped_exclusions"`
+	}
+	if e := json.Unmarshal(api.call("POST", fmt.Sprintf("/api/policies/%d/rule-set/switch", id), map[string]any{"revision": before.Revision}, 200), &switched); e != nil {
+		t.Fatal(e)
+	}
+	if !switched.Switched || len(switched.Dropped) != 1 || switched.Dropped[0].RuleID != 0 || switched.Dropped[0].Category != "OLD CATEGORY" {
+		t.Fatalf("switch dropped categories wrong: %+v", switched)
+	}
+	after := readRuleSetPolicy(t, api, id)
+	if len(after.Spec.ManagedSignatures.ScopedExclusions) != 0 {
+		t.Fatalf("switch kept a category the new set does not carry: %+v", after.Spec.ManagedSignatures.ScopedExclusions)
 	}
 }
 

@@ -186,6 +186,10 @@ const auditActions: Labels = {
   "cloudflare.connection.saved": "Cloudflare connection saved",
   "cloudflare.connection.test_failed": "Cloudflare connection test failed",
   "cloudflare.connection.tested": "Cloudflare connection tested",
+  "cloudflare.under_attack.cancelled":
+    "Cloudflare Under Attack mode turned off",
+  "cloudflare.under_attack.enabled": "Cloudflare Under Attack mode turned on",
+  "cloudflare.under_attack.restored": "Cloudflare security level restored",
   "config.imported": "Configuration imported",
   "dns.credential.deleted": "DNS credential deleted",
   "dns.credential.saved": "DNS credential saved",
