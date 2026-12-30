@@ -41,6 +41,13 @@ type cloudflareConnectionView struct {
 	BlocklistSyncedAt   *time.Time                      `json:"blocklist_synced_at"`
 	BlocklistSyncError  string                          `json:"blocklist_sync_error"`
 	AddressGroups       []cloudflareGroupChoice         `json:"address_groups"`
+	AutoBlockMode       string                          `json:"auto_block_mode"`
+	AutoBlocks          []cloudflareAutoBlockView       `json:"auto_blocks"`
+	AutoBlockActive     int                             `json:"auto_block_active_count"`
+	AutoBlockHourly     int                             `json:"auto_block_hourly_count"`
+	AutoBlockMaxActive  int                             `json:"auto_block_max_active"`
+	AutoBlockMaxPerHour int                             `json:"auto_block_max_per_hour"`
+	AutoBlockWarning    string                          `json:"auto_block_warning"`
 }
 
 type cloudflareStoredConnection struct {
@@ -82,9 +89,10 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 		AllowGroupIDs:       []int64{},
 		AddressGroups:       []cloudflareGroupChoice{},
 	}}
+	cloudflareAutoDefaults(&stored.view)
 	var verified time.Time
-	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,account_name,token_status,token_expires_on,verified_at,revision,block_group_ids,allow_group_ids,allowlist_only,blocklist_synced_at,blocklist_error FROM cloudflare_connections WHERE id").
-		Scan(&stored.cipher, &stored.keyID, &stored.view.AccountID, &stored.view.AccountName, &stored.view.TokenStatus, &stored.view.TokenExpiresOn, &verified, &stored.view.Revision, &stored.view.BlockGroupIDs, &stored.view.AllowGroupIDs, &stored.view.AllowlistOnly, &stored.view.BlocklistSyncedAt, &stored.view.BlocklistSyncError)
+	e := a.db.QueryRow(ctx, "SELECT token_cipher,key_id,account_id,account_name,token_status,token_expires_on,verified_at,revision,block_group_ids,allow_group_ids,allowlist_only,blocklist_synced_at,blocklist_error,auto_block_mode FROM cloudflare_connections WHERE id").
+		Scan(&stored.cipher, &stored.keyID, &stored.view.AccountID, &stored.view.AccountName, &stored.view.TokenStatus, &stored.view.TokenExpiresOn, &verified, &stored.view.Revision, &stored.view.BlockGroupIDs, &stored.view.AllowGroupIDs, &stored.view.AllowlistOnly, &stored.view.BlocklistSyncedAt, &stored.view.BlocklistSyncError, &stored.view.AutoBlockMode)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return stored, nil
 	}
@@ -97,6 +105,9 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 		return stored, e
 	}
 	if e = a.db.QueryRow(ctx, "SELECT count(*) FROM cloudflare_blocklist_entries WHERE connection_id").Scan(&stored.view.BlocklistEntryCount); e != nil {
+		return stored, e
+	}
+	if e = a.readCloudflareAutoBlocks(ctx, &stored.view); e != nil {
 		return stored, e
 	}
 	groups, e := a.readCloudflareGroupChoices(ctx)

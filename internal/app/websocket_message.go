@@ -152,29 +152,8 @@ var websocketSuspiciousOSSegments = []string{
 	"windows/", "win.ini", ".bash_",
 }
 
-const (
-	websocketTextMarkBytes = "<>'\"`;%\\|$()[]{}=&"
-	websocketJSONMarkBytes = "<>';%\\|$`()=&"
-)
-
-// websocketMessageSuspicious is the cheap single-pass text-message check: a
-// suspicious mark byte, a suspicious word, an attack-shaped sequence, a
-// rule-set command name at a command position, an OS file path segment or a
-// non-whitespace control byte sends the message to the full engine. It never
-// decides that a message is safe; a clean answer only skips the full pass.
-func websocketMessageSuspicious(payload []byte) bool {
-	if len(payload) == 0 {
-		return false
-	}
-	if websocketScanMarkBytes(payload) || websocketScanWords(payload) {
-		return true
-	}
-	if websocketScanCommandNames(payload) {
-		return true
-	}
-	return websocketScanSequences(payload) || websocketScanOSSegments(payload)
-}
-
+// websocketLooksJSON reports whether the payload starts like a JSON
+// document: its first non-whitespace byte opens an object or an array.
 func websocketLooksJSON(payload []byte) bool {
 	for _, b := range payload {
 		if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
@@ -185,22 +164,8 @@ func websocketLooksJSON(payload []byte) bool {
 	return false
 }
 
-func websocketScanMarkBytes(payload []byte) bool {
-	marks := websocketTextMarkBytes
-	if websocketLooksJSON(payload) {
-		marks = websocketJSONMarkBytes
-	}
-	for _, b := range payload {
-		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
-			return true
-		}
-		if b < 0x80 && strings.IndexByte(marks, b) >= 0 {
-			return true
-		}
-	}
-	return false
-}
-
+// websocketWordByte reports whether b can occur in a word the word scan
+// reads.
 func websocketWordByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
 }

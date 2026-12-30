@@ -1079,11 +1079,35 @@ CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
 );
 INSERT INTO schema_version VALUES (71) ON CONFLICT DO NOTHING;
 
--- Version 72: signed identity token for application access (#1168). Each row
+-- Version 72: automatic Cloudflare edge blocks during an attack (#907, stage
+-- 3). The connection stores the automatic block mode (off, watch or on, off
+-- by default), and cloudflare_auto_blocks records each bounded automatic
+-- entry with its reason and end time. Only rows marked sent are included in
+-- the Cloudflare list while the mode is on; watch mode records what would
+-- have been sent without sending it. Deleting the connection cascades.
+-- Numbered 72 because the Cloudflare edge blocklist migration (#907) claimed
+-- 71 on the default branch.
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS auto_block_mode text NOT NULL DEFAULT 'off' CHECK(auto_block_mode IN ('off','watch','on'));
+CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  address text NOT NULL,
+  site_id bigint NOT NULL DEFAULT 0,
+  reason text NOT NULL CHECK(reason IN ('flood','temporary_block','client_risk')),
+  sent boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY(connection_id, address)
+);
+CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
+INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
+
+-- Version 73: signed identity token for application access (#1168). Each row
 -- is one ES256 signing key; private_key_cipher is sealed with the deployment
 -- encryption key named by key_id. expires_at begins rotation and verify_until
--- ends publication in the application JWKS endpoint. Numbered 72 because the
--- Cloudflare edge blocklist migration (#907) claimed 71 on the default branch.
+-- ends publication in the application JWKS endpoint. Numbered 73 because the
+-- automatic Cloudflare edge blocks migration (#907 stage 3) claimed 72 on the
+-- default branch.
 CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
   kid text PRIMARY KEY,
   private_key_cipher bytea NOT NULL,
@@ -1093,4 +1117,4 @@ CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
   verify_until timestamptz NOT NULL,
   retired_at timestamptz
 );
-INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
