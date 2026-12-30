@@ -9,8 +9,8 @@ import (
 )
 
 // stackedWarningPolicyInput is one minimal managed-signature policy assigned
-// to site at the default scope.
-func stackedWarningPolicyInput(setID string, site int64, name string, exclusions []signatureException, global []int) policyInput {
+// to the application at the given client scope.
+func stackedWarningPolicyInput(setID string, assignment policyAssignment, name string, exclusions []signatureException, global []int) policyInput {
 	if global == nil {
 		global = []int{}
 	}
@@ -24,8 +24,16 @@ func stackedWarningPolicyInput(setID string, site int64, name string, exclusions
 				Exclusions: global, ScopedExclusions: exclusions,
 			},
 		},
-		Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}, Priority: 10000}},
+		Applications: []policyAssignment{assignment},
 	}
+}
+
+func defaultStackedAssignment(site int64) policyAssignment {
+	return policyAssignment{SiteID: site, SourceCIDRs: []string{}, Priority: 10000}
+}
+
+func scopedStackedAssignment(site int64, cidr string, priority int) policyAssignment {
+	return policyAssignment{SiteID: site, SourceCIDRs: []string{cidr}, Priority: priority}
 }
 
 func decodePolicyWarnings(t *testing.T, raw json.RawMessage) ([]string, bool) {
@@ -49,23 +57,25 @@ func TestStackedExceptionWarningsOnPolicySaveAndEdit(t *testing.T) {
 	t.Parallel()
 	f := newProtectionTestFixture(t)
 	site := f.site(t, "Stacked warnings")
-	other := stackedWarningPolicyInput(f.setID, site, "Other policy", nil, nil)
+	defaultPolicy := stackedWarningPolicyInput(f.setID, defaultStackedAssignment(site), "Default excluder", nil, []int{942100})
+	f.api.call("POST", "/api/policies", defaultPolicy, 200)
+	other := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "198.51.100.0/24", 200), "Other policy", nil, nil)
 	f.api.call("POST", "/api/policies", other, 200)
-	excluded := stackedWarningPolicyInput(f.setID, site, "Global excluder", nil, []int{942100})
-	f.api.call("POST", "/api/policies", excluded, 200)
+	same := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "203.0.113.0/24", 150), "Same scope policy", nil, nil)
+	f.api.call("POST", "/api/policies", same, 200)
 
 	exception := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}}}
-	saved := stackedWarningPolicyInput(f.setID, site, "Exception policy", exception, nil)
+	saved := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "203.0.113.0/24", 100), "Exception policy", exception, nil)
 	raw := f.api.call("POST", "/api/policies", saved, 200)
 	warnings, ok := decodePolicyWarnings(t, raw)
-	if !ok || len(warnings) == 0 {
-		t.Fatalf("save answer has no warnings: %s", raw)
+	if !ok || len(warnings) != 1 {
+		t.Fatalf("save answer should warn once about the other client scope: %s", raw)
 	}
-	if !strings.Contains(warnings[0], `"Other policy"`) || !strings.Contains(warnings[0], `"Stacked warnings"`) || !strings.Contains(warnings[0], "rule 942100") {
-		t.Fatalf("warning does not name the collision: %v", warnings)
+	if !strings.Contains(warnings[0], `"Other policy"`) || !strings.Contains(warnings[0], `"Stacked warnings"`) || !strings.Contains(warnings[0], "rule 942100") || !strings.Contains(warnings[0], "198.51.100.0/24") {
+		t.Fatalf("warning does not name the other policy, application, rule and client scope: %v", warnings)
 	}
-	if strings.Contains(strings.Join(warnings, " "), "Global excluder") {
-		t.Fatalf("warning names a policy that excludes the rule: %v", warnings)
+	if strings.Contains(warnings[0], "Same scope policy") || strings.Contains(warnings[0], "Default excluder") {
+		t.Fatalf("warning names a same-scope or rule-excluding policy: %v", warnings)
 	}
 
 	// Saving the same exception again adds no new collision warning.
@@ -83,7 +93,7 @@ func TestStackedExceptionWarningsOnPolicySaveAndEdit(t *testing.T) {
 	}
 
 	// A named edit that adds an exception warns the same way.
-	target := stackedWarningPolicyInput(f.setID, site, "Edit target", nil, nil)
+	target := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "203.0.113.0/24", 160), "Edit target", nil, nil)
 	targetRaw := f.api.call("POST", "/api/policies", target, 200)
 	var targetPolicy struct {
 		ID       int64 `json:"id"`
@@ -103,8 +113,39 @@ func TestStackedExceptionWarningsOnPolicySaveAndEdit(t *testing.T) {
 	}
 	raw = f.api.call("POST", fmt.Sprintf("/api/policies/%d/edits", targetPolicy.ID), edit, 200)
 	warnings, ok = decodePolicyWarnings(t, raw)
-	if !ok || len(warnings) == 0 || !strings.Contains(strings.Join(warnings, " "), `"Other policy"`) {
-		t.Fatalf("edit answer does not warn: %s", raw)
+	if !ok || len(warnings) != 1 || !strings.Contains(warnings[0], `"Other policy"`) {
+		t.Fatalf("edit answer should warn once about the other client scope: %s", raw)
+	}
+	if strings.Contains(warnings[0], "Same scope policy") || strings.Contains(warnings[0], "Default excluder") {
+		t.Fatalf("edit warning names a same-scope or rule-excluding policy: %v", warnings)
+	}
+}
+
+func TestStackedExceptionWarningSameClientScope(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	site := f.site(t, "Same client scope")
+	f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, defaultStackedAssignment(site), "Companion policy", nil, nil), 200)
+	exception := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}}}
+	raw := f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, defaultStackedAssignment(site), "Exception policy", exception, nil), 200)
+	if warnings, ok := decodePolicyWarnings(t, raw); ok {
+		t.Fatalf("same-scope policies compose and must not warn: %v", warnings)
+	}
+}
+
+func TestStackedExceptionWarningShadowedScope(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	site := f.site(t, "Shadowed scope")
+	defaultPolicy := stackedWarningPolicyInput(f.setID, defaultStackedAssignment(site), "Default excluder", nil, []int{942100})
+	f.api.call("POST", "/api/policies", defaultPolicy, 200)
+	shadowed := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "10.1.0.0/16", 200), "Shadowed policy", nil, nil)
+	f.api.call("POST", "/api/policies", shadowed, 200)
+	exception := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}}}
+	saved := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "10.0.0.0/8", 100), "Exception policy", exception, nil)
+	raw := f.api.call("POST", "/api/policies", saved, 200)
+	if warnings, ok := decodePolicyWarnings(t, raw); ok {
+		t.Fatalf("a scope shadowed by a higher-precedence scope must not warn: %v", warnings)
 	}
 }
 
@@ -113,9 +154,9 @@ func TestStackedExceptionWarningDifferentApplication(t *testing.T) {
 	f := newProtectionTestFixture(t)
 	first := f.site(t, "First application")
 	second := f.site(t, "Second application")
-	f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, first, "First policy", nil, nil), 200)
+	f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, defaultStackedAssignment(first), "First policy", nil, nil), 200)
 	exception := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search"}}
-	raw := f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, second, "Second policy", exception, nil), 200)
+	raw := f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, defaultStackedAssignment(second), "Second policy", exception, nil), 200)
 	if warnings, ok := decodePolicyWarnings(t, raw); ok {
 		t.Fatalf("unrelated application produced warnings: %v", warnings)
 	}
@@ -150,5 +191,122 @@ func TestOtherPolicyExemptionScopeMatching(t *testing.T) {
 	}
 	if otherPolicyExemptsRule(expired, 942100, covered, now) {
 		t.Fatal("an expired exception must not exempt the rule")
+	}
+	clientScoped := managedSignatureOptions{
+		Mode: "block",
+		ScopedExclusions: []signatureException{
+			{RuleIDs: []int{942100}, PathPrefix: "/app", ClientCIDRs: []string{"10.0.0.0/8", "192.0.2.0/24"}},
+		},
+	}
+	insideClients := signatureException{RuleIDs: []int{942100}, PathPrefix: "/app/docs", ClientCIDRs: []string{"10.1.0.0/16"}}
+	if !otherPolicyExemptsRule(clientScoped, 942100, insideClients, now) {
+		t.Fatal("a client CIDR contained in another policy's CIDR must count as covered")
+	}
+	spreadClients := signatureException{RuleIDs: []int{942100}, PathPrefix: "/app/docs", ClientCIDRs: []string{"10.1.0.0/16", "192.0.2.5/32"}}
+	if !otherPolicyExemptsRule(clientScoped, 942100, spreadClients, now) {
+		t.Fatal("each saved client CIDR contained in some other CIDR must count as covered")
+	}
+	outsideClients := signatureException{RuleIDs: []int{942100}, PathPrefix: "/app/docs", ClientCIDRs: []string{"10.1.0.0/16", "198.51.100.0/24"}}
+	if otherPolicyExemptsRule(clientScoped, 942100, outsideClients, now) {
+		t.Fatal("a client CIDR outside the other policy's CIDRs must not count as covered")
+	}
+	allClients := signatureException{RuleIDs: []int{942100}, PathPrefix: "/app/docs"}
+	if otherPolicyExemptsRule(clientScoped, 942100, allClients, now) {
+		t.Fatal("a saved exception with no client CIDRs applies to all clients and is not covered")
+	}
+	allParams := managedSignatureOptions{
+		Mode: "block",
+		ScopedExclusions: []signatureException{
+			{RuleIDs: []int{942100}, PathPrefix: "/app"},
+		},
+	}
+	if !otherPolicyExemptsRule(allParams, 942100, insideClients, now) {
+		t.Fatal("an other policy with no parameter or client scope covers the saved exception")
+	}
+	if otherPolicyExemptsRule(options, 942100, insideClients, now) {
+		t.Fatal("a parameter-restricted policy does not cover an exception with no parameters")
+	}
+	ipv6Scoped := managedSignatureOptions{
+		Mode: "block",
+		ScopedExclusions: []signatureException{
+			{RuleIDs: []int{942100}, PathPrefix: "/app", ClientCIDRs: []string{"2001:db8::/32"}},
+		},
+	}
+	ipv6Saved := signatureException{RuleIDs: []int{942100}, PathPrefix: "/app/docs", ClientCIDRs: []string{"2001:db8:abcd::/48"}}
+	if !otherPolicyExemptsRule(ipv6Scoped, 942100, ipv6Saved, now) {
+		t.Fatal("an IPv6 client CIDR contained in another policy's prefix must count as covered")
+	}
+}
+
+func TestAddedScopedExclusionsRenewedExpiryCountsAsAdded(t *testing.T) {
+	t.Parallel()
+	expired := time.Now().Add(-time.Hour)
+	later := time.Now().Add(time.Hour)
+	entry := signatureException{RuleIDs: []int{942100}, PathPrefix: "/search", ExpiresAt: &expired}
+	prior := policySavePrior{hasPrior: true}
+	prior.spec.ManagedSignatures.ScopedExclusions = []signatureException{entry}
+	renewed := entry
+	renewed.ExpiresAt = &later
+	if got := addedScopedExclusions([]signatureException{renewed}, prior); len(got) != 1 {
+		t.Fatalf("renewing an expired exception must count as added, got %d entries", len(got))
+	}
+	if got := addedScopedExclusions([]signatureException{entry}, prior); len(got) != 0 {
+		t.Fatalf("an unchanged expired entry must not count as added, got %d entries", len(got))
+	}
+}
+
+func stackedWarningList(count int) []stackedExceptionWarning {
+	warnings := make([]stackedExceptionWarning, 0, count)
+	for n := 0; n < count; n++ {
+		warnings = append(warnings, stackedExceptionWarning{
+			siteID: 1, siteName: "App", policyID: int64(n + 1), policyName: fmt.Sprintf("Policy %d", n+1),
+			ruleIDs: []int{942100}, clientScope: "all clients",
+		})
+	}
+	return warnings
+}
+
+func TestStackedExceptionWarningsTruncation(t *testing.T) {
+	t.Parallel()
+	atBound := formatStackedExceptionWarnings(stackedWarningList(20))
+	if len(atBound) != 20 {
+		t.Fatalf("20 warnings should format as 20 sentences, got %d", len(atBound))
+	}
+	if strings.Contains(strings.Join(atBound, " "), "more policy and application pairs") {
+		t.Fatalf("no summary is expected at the bound: %v", atBound)
+	}
+	over := formatStackedExceptionWarnings(stackedWarningList(22))
+	if len(over) != 21 {
+		t.Fatalf("22 warnings should format as 20 sentences and one summary, got %d", len(over))
+	}
+	if !strings.Contains(over[20], "2 more policy and application pairs") {
+		t.Fatalf("summary does not count the truncated pairs: %q", over[20])
+	}
+	if !strings.Contains(over[0], `Policy "Policy 1" also covers application "App" for all clients`) {
+		t.Fatalf("warning sentence lost its shape: %q", over[0])
+	}
+}
+
+func TestScopeReachability(t *testing.T) {
+	t.Parallel()
+	scopes := []policyScope{
+		{CIDRs: []string{"10.0.0.0/8"}},
+		{CIDRs: []string{"10.1.0.0/16"}},
+		{CIDRs: []string{"192.0.2.0/24"}},
+		{CIDRs: []string{}},
+	}
+	want := []bool{true, false, true, true}
+	got := scopeReachability(scopes)
+	for n := range want {
+		if got[n] != want[n] {
+			t.Fatalf("scope %d reachable=%v, want %v", n, got[n], want[n])
+		}
+	}
+	defaultFirst := []policyScope{
+		{CIDRs: []string{}},
+		{CIDRs: []string{"10.0.0.0/8"}},
+	}
+	if got := scopeReachability(defaultFirst); got[0] != true || got[1] != false {
+		t.Fatalf("a default scope shadows every later scope: %v", got)
 	}
 }

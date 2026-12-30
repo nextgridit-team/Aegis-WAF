@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,22 +16,16 @@ import (
 // one policy save reports; the rest are summarized in a final warning.
 const maxStackedExceptionWarnings = 20
 
-// otherSitePolicy is one other policy assigned to an application this save
-// assigned too.
-type otherSitePolicy struct {
-	id   int64
-	name string
-	spec []byte
-}
-
 // stackedExceptionWarning groups the rules one saved exception leaves
-// unexcluded in another policy covering the same application.
+// unexcluded in another policy whose client scope policy selection can choose
+// on the same application.
 type stackedExceptionWarning struct {
-	siteID     int64
-	siteName   string
-	policyID   int64
-	policyName string
-	ruleIDs    []int
+	siteID      int64
+	siteName    string
+	policyID    int64
+	policyName  string
+	ruleIDs     []int
+	clientScope string
 }
 
 // stackedExceptionCheck carries the saved policy state one collision check
@@ -45,11 +39,22 @@ type stackedExceptionCheck struct {
 	assignments []policyAssignment
 }
 
+// siteScopeCheck carries the per-application inputs the stacked warning walk
+// reads.
+type siteScopeCheck struct {
+	policyID int64
+	siteID   int64
+	siteName string
+	added    []signatureException
+	now      time.Time
+}
+
 // stackedExceptionWarnings reports rules named by scoped exceptions this save
-// added or changed while another policy covering the same application still
-// leaves those rules unexcluded under its managed signatures (#873, item 5).
-// An exception in one policy does not stop another policy on the same
-// application from applying the same rule, so the save names the collisions.
+// added or changed while another policy in a different client scope that
+// policy selection can choose on the same application still leaves those
+// rules unexcluded under its managed signatures (#873, item 5). Policies in
+// the saved policy's own client scope compose into one binding whose scoped
+// exclusions union, so they are not named.
 func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	ctx, tx := check.ctx, check.tx
 	added := addedScopedExclusions(check.spec.ManagedSignatures.ScopedExclusions, check.prior)
@@ -60,33 +65,19 @@ func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	if len(sites) == 0 {
 		return nil, nil
 	}
-	names, e := loadPolicySiteNames(ctx, tx, sites)
+	scopes, e := loadPolicyScopes(ctx, tx, check.policyID, &check.spec)
 	if e != nil {
 		return nil, e
 	}
-	others, e := loadOtherSitePolicies(ctx, tx, sites, check.policyID)
+	names, e := loadPolicySiteNames(ctx, tx, sites)
 	if e != nil {
 		return nil, e
 	}
 	now := time.Now()
 	var warnings []stackedExceptionWarning
 	for _, site := range sites {
-		for _, other := range others[site] {
-			ruleIDs, e := otherPolicyUnexcludedRules(other, added, now)
-			if e != nil {
-				return nil, e
-			}
-			if len(ruleIDs) == 0 {
-				continue
-			}
-			warnings = append(warnings, stackedExceptionWarning{
-				siteID:     site,
-				siteName:   names[site],
-				policyID:   other.id,
-				policyName: other.name,
-				ruleIDs:    ruleIDs,
-			})
-		}
+		scope := siteScopeCheck{policyID: check.policyID, siteID: site, siteName: names[site], added: added, now: now}
+		warnings = append(warnings, siteStackedWarnings(scopes[site], scope)...)
 	}
 	sort.Slice(warnings, func(i, j int) bool {
 		if warnings[i].siteID != warnings[j].siteID {
@@ -97,25 +88,67 @@ func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	return formatStackedExceptionWarnings(warnings), nil
 }
 
-// addedScopedExclusions returns the entries whose scope key is absent from
-// the stored policy (all entries on create).
-func addedScopedExclusions(next []signatureException, prior policySavePrior) []signatureException {
-	seen := map[string]bool{}
-	if prior.hasPrior {
-		for _, entry := range prior.spec.ManagedSignatures.ScopedExclusions {
-			seen[exclusionKey(entry)] = true
+// siteStackedWarnings reports the other policies on one application whose
+// client scope policy selection can still choose and whose managed signatures
+// leave a saved exception's rules unexcluded. Policies sharing the saved
+// policy's client scope compose with it, so they are skipped.
+func siteStackedWarnings(siteScopes []policyScope, check siteScopeCheck) []stackedExceptionWarning {
+	saved := savedScopeIndex(siteScopes, check.policyID)
+	if saved < 0 {
+		return nil
+	}
+	reachable := scopeReachability(siteScopes)
+	out := []stackedExceptionWarning{}
+	for n := range siteScopes {
+		if n == saved || !reachable[n] {
+			continue
 		}
+		clients := scopeClientText(siteScopes[n].CIDRs)
+		for _, member := range siteScopes[n].Members {
+			ruleIDs := memberCollisionRules(member.managed, check.added, check.now)
+			if len(ruleIDs) == 0 {
+				continue
+			}
+			out = append(out, stackedExceptionWarning{
+				siteID:      check.siteID,
+				siteName:    check.siteName,
+				policyID:    member.ID,
+				policyName:  member.Name,
+				ruleIDs:     ruleIDs,
+				clientScope: clients,
+			})
+		}
+	}
+	return out
+}
+
+// savedScopeIndex finds the client scope a policy's assignment occupies.
+func savedScopeIndex(siteScopes []policyScope, policyID int64) int {
+	for n := range siteScopes {
+		for _, member := range siteScopes[n].Members {
+			if member.ID == policyID {
+				return n
+			}
+		}
+	}
+	return -1
+}
+
+// addedScopedExclusions returns the entries the stored policy does not carry
+// unchanged, comparing both scope key and expiry end (all entries on create).
+func addedScopedExclusions(next []signatureException, prior policySavePrior) []signatureException {
+	stored := []signatureException{}
+	if prior.hasPrior {
+		stored = prior.spec.ManagedSignatures.ScopedExclusions
 	}
 	out := []signatureException{}
 	for _, entry := range next {
 		if len(entry.RuleIDs) == 0 {
 			continue
 		}
-		key := exclusionKey(entry)
-		if seen[key] {
+		if carriedExclusion(stored, entry) || carriedExclusion(out, entry) {
 			continue
 		}
-		seen[key] = true
 		out = append(out, entry)
 	}
 	return out
@@ -140,41 +173,12 @@ func loadPolicySiteNames(ctx context.Context, tx pgx.Tx, sites []int64) (map[int
 	return names, rows.Err()
 }
 
-// loadOtherSitePolicies loads every other policy assigned to one of the
-// applications this save covers.
-func loadOtherSitePolicies(ctx context.Context, tx pgx.Tx, sites []int64, policyID int64) (map[int64][]otherSitePolicy, error) {
-	rows, e := tx.Query(ctx, "SELECT b.site_id,p.id,coalesce(p.spec->>'name',''),p.spec FROM policy_assignments b JOIN policies p ON p.id=b.policy_id WHERE b.site_id = ANY($1) AND p.id<>$2 ORDER BY b.site_id,p.id", sites, policyID)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	out := map[int64][]otherSitePolicy{}
-	for rows.Next() {
-		var siteID int64
-		var entry otherSitePolicy
-		if e = rows.Scan(&siteID, &entry.id, &entry.name, &entry.spec); e != nil {
-			return nil, e
-		}
-		out[siteID] = append(out[siteID], entry)
-	}
-	return out, rows.Err()
-}
-
-// otherPolicyUnexcludedRules lists the rules the saved exceptions name that
-// one other policy's managed signatures still leave unexcluded for the same
+// memberCollisionRules lists the rules the saved exceptions name that one
+// other policy's effective managed signatures leave unexcluded for the same
 // scope.
-func otherPolicyUnexcludedRules(other otherSitePolicy, added []signatureException, now time.Time) ([]int, error) {
-	var spec policySpec
-	if e := json.Unmarshal(other.spec, &spec); e != nil {
-		return nil, fmt.Errorf("policy %d spec could not be read for exception warnings: %w", other.id, e)
-	}
-	options, e := normalizeManagedSignatures(spec.ManagedSignatures)
-	if e != nil {
-		return nil, fmt.Errorf("policy %d managed signatures could not be normalized: %w", other.id, e)
-	}
-	options = effectiveManagedOptions(options, spec.Mode)
+func memberCollisionRules(options managedSignatureOptions, added []signatureException, now time.Time) []int {
 	if options.Mode == "off" {
-		return nil, nil
+		return nil
 	}
 	found := map[int]bool{}
 	for _, exception := range added {
@@ -184,12 +188,15 @@ func otherPolicyUnexcludedRules(other otherSitePolicy, added []signatureExceptio
 			}
 		}
 	}
+	if len(found) == 0 {
+		return nil
+	}
 	ids := make([]int, 0, len(found))
 	for id := range found {
 		ids = append(ids, id)
 	}
 	sort.Ints(ids)
-	return ids, nil
+	return ids
 }
 
 // otherPolicyExemptsRule reports whether one other policy's options exempt a
@@ -215,7 +222,7 @@ func otherPolicyExemptsRule(options managedSignatureOptions, ruleID int, saved s
 
 // exclusionScopeCovers reports whether another scoped exclusion covers the
 // whole scope of a saved exception: at least its path prefix, every saved
-// parameter, and the same client range when both restrict clients.
+// parameter, and every saved client CIDR inside another client CIDR.
 func exclusionScopeCovers(other, saved signatureException) bool {
 	if !pathScopeCovers(other.PathPrefix, saved.PathPrefix) {
 		return false
@@ -262,9 +269,33 @@ func cidrScopeCovers(other, saved []string) bool {
 	if len(saved) == 0 {
 		return false
 	}
-	left := canonicalExclusionCIDRs(other)
-	right := canonicalExclusionCIDRs(saved)
-	return strings.Join(left, ",") == strings.Join(right, ",")
+	others := canonicalExclusionPrefixes(other)
+	for _, raw := range canonicalExclusionCIDRs(saved) {
+		prefix, e := netip.ParsePrefix(raw)
+		if e != nil || !containedInAnyPrefix(prefix, others) {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalExclusionPrefixes(values []string) []netip.Prefix {
+	out := make([]netip.Prefix, 0, len(values))
+	for _, raw := range canonicalExclusionCIDRs(values) {
+		if prefix, e := netip.ParsePrefix(raw); e == nil {
+			out = append(out, prefix)
+		}
+	}
+	return out
+}
+
+func containedInAnyPrefix(target netip.Prefix, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Bits() <= target.Bits() && prefix.Contains(target.Addr()) {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicalExclusionCIDRs(values []string) []string {
@@ -273,6 +304,116 @@ func canonicalExclusionCIDRs(values []string) []string {
 		out = append(out, canonicalExclusionCIDR(value))
 	}
 	return uniqueSorted(out)
+}
+
+// scopeClientText names the clients an assignment scope covers for a warning
+// sentence.
+func scopeClientText(cidrs []string) string {
+	if len(cidrs) == 0 {
+		return "all clients"
+	}
+	return "clients in " + strings.Join(canonicalExclusionCIDRs(cidrs), ", ")
+}
+
+// scopeReachability reports, in binding precedence order, whether policy
+// selection can choose each scope for at least one client address. A scope
+// whose client ranges are fully covered by earlier scopes is never selected.
+func scopeReachability(siteScopes []policyScope) []bool {
+	reachable := make([]bool, len(siteScopes))
+	covered := []netip.Prefix{}
+	for n := range siteScopes {
+		prefixes, ok := scopeClientPrefixes(siteScopes[n].CIDRs)
+		if !ok {
+			reachable[n] = true
+			continue
+		}
+		reachable[n] = len(subtractPrefixes(prefixes, covered)) > 0
+		covered = append(covered, prefixes...)
+	}
+	return reachable
+}
+
+// scopeClientPrefixes turns one scope's client ranges into prefixes; a scope
+// with no CIDRs matches every IPv4 and IPv6 client.
+func scopeClientPrefixes(cidrs []string) ([]netip.Prefix, bool) {
+	if len(cidrs) == 0 {
+		return []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, true
+	}
+	out := make([]netip.Prefix, 0, len(cidrs))
+	for _, raw := range cidrs {
+		prefix, e := netip.ParsePrefix(raw)
+		if e != nil {
+			return nil, false
+		}
+		out = append(out, prefix.Masked())
+	}
+	return out, true
+}
+
+// subtractPrefixes returns the prefixes covering bases minus every remove.
+func subtractPrefixes(bases, removes []netip.Prefix) []netip.Prefix {
+	current := append([]netip.Prefix{}, bases...)
+	for _, remove := range removes {
+		if len(current) == 0 {
+			break
+		}
+		next := make([]netip.Prefix, 0, len(current))
+		for _, base := range current {
+			next = append(next, subtractPrefix(base, remove)...)
+		}
+		current = next
+	}
+	return current
+}
+
+// subtractPrefix returns the prefixes covering base minus remove.
+func subtractPrefix(base, remove netip.Prefix) []netip.Prefix {
+	base = base.Masked()
+	remove = remove.Masked()
+	if base.Addr().Is4() != remove.Addr().Is4() {
+		return []netip.Prefix{base}
+	}
+	if remove.Bits() <= base.Bits() {
+		if remove.Contains(base.Addr()) {
+			return nil
+		}
+		return []netip.Prefix{base}
+	}
+	if !base.Contains(remove.Addr()) {
+		return []netip.Prefix{base}
+	}
+	leftovers := []netip.Prefix{}
+	current := base
+	for bits := base.Bits(); bits < remove.Bits(); bits++ {
+		left, right := splitPrefix(current)
+		if right.Contains(remove.Addr()) {
+			leftovers = append(leftovers, left)
+			current = right
+		} else {
+			leftovers = append(leftovers, right)
+			current = left
+		}
+	}
+	return leftovers
+}
+
+// splitPrefix divides a prefix into its two halves.
+func splitPrefix(prefix netip.Prefix) (netip.Prefix, netip.Prefix) {
+	prefix = prefix.Masked()
+	bits := prefix.Bits() + 1
+	addr := prefix.Addr()
+	if addr.Is4() {
+		b := addr.As4()
+		b[(bits-1)/8] |= byte(1 << (7 - uint((bits-1)%8)))
+		left := netip.PrefixFrom(addr, bits).Masked()
+		right := netip.PrefixFrom(netip.AddrFrom4(b), bits).Masked()
+		return left, right
+	}
+	b := addr.As16()
+	b[(bits-1)/8] |= byte(1 << (7 - uint((bits-1)%8)))
+	left := netip.PrefixFrom(addr, bits).Masked()
+	right := netip.PrefixFrom(netip.AddrFrom16(b), bits).Masked()
+	return left, right
 }
 
 func formatStackedExceptionWarnings(warnings []stackedExceptionWarning) []string {
@@ -311,5 +452,9 @@ func formatStackedExceptionWarning(warning stackedExceptionWarning) string {
 	if siteName == "" {
 		siteName = fmt.Sprintf("#%d", warning.siteID)
 	}
-	return fmt.Sprintf("Policy %q also covers application %q and does not exclude %s %s from its managed signatures; an exception saved in this policy does not stop that policy.", policyName, siteName, noun, strings.Join(ids, ", "))
+	clients := warning.clientScope
+	if clients == "" {
+		clients = "all clients"
+	}
+	return fmt.Sprintf("Policy %q also covers application %q for %s and does not exclude %s %s from its managed signatures; an exception saved in this policy does not stop that policy.", policyName, siteName, clients, noun, strings.Join(ids, ", "))
 }
