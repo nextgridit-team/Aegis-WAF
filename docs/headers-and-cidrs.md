@@ -25,6 +25,10 @@ Access rows written before a request matched a protection policy follow the same
 
 Using Cloudflare DNS for ACME is separate from using Cloudflare as a traffic proxy. Trust headers only from the actual proxy addresses on your request path. Aegis cannot reconstruct original clients behind source NAT without a trustworthy identity source.
 
+### Noticing an untrusted proxy
+
+A request that carries `X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP` while its transport peer is not in the application's trusted proxies records the `client_header_untrusted` access-row signal: the header was ignored, so the recorded client address is the peer. When the newest up to 1,000 access rows of the last 15 minutes for an application hold at least 20 requests from at most five source addresses and more than half of them carry that signal, the application's `protection_status` carries an `untrusted_proxy` object with `reason`, `hint`, `window_minutes`, `requests`, `source_addresses` and `client_header_requests`. It names counts only, never the addresses. Until the proxy addresses are added to **Trusted proxy CIDRs** with the header they set, logs, country rules and flood limits see the proxy address, not the visitor.
+
 ### Deployment examples
 
 These examples use documentation ranges; substitute the addresses that actually reach Aegis. Never add visitor ranges to **Trusted proxy CIDRs**: the list authorizes a proxy's identity headers, it does not allowlist its visitors.

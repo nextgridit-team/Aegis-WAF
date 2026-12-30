@@ -109,8 +109,14 @@ func evaluateSiteProtectionTx(ctx context.Context, tx pgx.Tx, site statusSite) (
 	if e != nil {
 		return protectionStatus{}, nil, e
 	}
+	identities, e := loadProtectionClientIdentities(ctx, tx, []statusSite{site})
+	if e != nil {
+		return protectionStatus{}, nil, e
+	}
 	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}, compilePool: newRuleCompilePool()}
-	return evaluator.application(site, inputs[site.id], local[site.id]), inputs, nil
+	status := evaluator.application(site, inputs[site.id], local[site.id])
+	status.UntrustedProxy = identities[site.id]
+	return status, inputs, nil
 }
 
 func (f *protectionFixer) watch() error {

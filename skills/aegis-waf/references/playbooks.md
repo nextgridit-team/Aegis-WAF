@@ -20,7 +20,7 @@ Example: create a reusable subnet object with `POST /api/address-objects` (Confi
 
 ## Network and policy semantics
 
-Each address object stores one IP, CIDR or subnet. Groups collect objects and have no action by themselves. Proxy trust belongs to the proxy host and authorizes sanitized identity headers; it is not a visitor allowlist. Component exemptions bypass only that component.
+Each address object stores one IP, CIDR or subnet. Groups collect objects and have no action by themselves. Proxy trust belongs to the proxy host and authorizes sanitized identity headers; it is not a visitor allowlist. Component exemptions bypass only that component. When an application's `protection_status` on `list_applications` or `GET /api/sites` carries an `untrusted_proxy` notice, the newest requests came from a few addresses that send a client address header their address is not in `trusted_proxies` for; the access rows carry the `client_header_untrusted` signal, and until the proxy addresses are trusted (with the header they set) logs, country rules and flood limits see the proxy, not the visitor.
 
 Policy order is verified identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF checks. Block wins overlaps. CIDR allow behavior is explicitly Geo-only or all-WAF bypass per policy; do not broaden it implicitly. Geo uses local cached databases; region/state telemetry is approximate and old records remain unknown. Flood and bot-frequency budgets use the selected System rate-state backend: Local memory is per replica; optional Redis/Dragonfly coordinates shared counters. Do not switch backends implicitly; enforcing shared-state failures return 503. Backend settings live in PostgreSQL and credentials are write-only.
 
@@ -57,6 +57,7 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 3. Path and client predicates combine; parameter targets exempt only those arguments for those IDs.
 4. For custom rules, replay suspicious and benign retained samples first; missing facts yield unknown. For CRS settings use approved isolated tests; fact replay cannot reconstruct a full CRS transaction.
 5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and current revision; for one scoped exclusion, mode, threshold, paranoia level, body limit and action, flood limits, detection pack or group rule use `edit_policy` with `{revision, edit}`, or `{revision, edits}` for 1–20 changes applied together under one revision and receipt, instead of the full save (`set_enforcement_mode` sets the policy and managed-signature modes together). When the answer carries `warnings` about another client scope on the same application leaving the same rule unexcluded after its policies compose, review whether that scope's policies need the same exception. Verify readback, observe later traffic and retain rollback information.
+6. Compare the before and after with `check_protection` (`{site_id}`): it runs the built-in protection check, evaluating maintained attack samples and ordinary requests offline against the application's effective policy and returning `caught`, `missed` and `false_alarms`; neither side sends traffic to the application.
 
 ## Propose a custom rule from evidence
 

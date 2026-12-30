@@ -143,6 +143,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.evaluateTemporaryBlock()
 	f.runProtection()
 	f.appendCloudflareBypassSignal()
+	f.appendClientHeaderUntrustedSignal()
 	f.checkCanaryCredentials()
 	f.evaluateBotPolicy(f.r)
 	done := a.metrics.begin(f.r, f.rt.site.ID)
