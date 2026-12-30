@@ -6,48 +6,49 @@ import (
 	"testing"
 )
 
-// TestWebsocketCommandNameScan pins the command-name share of the cheap first
-// check: names from the rule set's own lists at command positions send the
-// message to the full engine — including version-numbered spellings of a
-// name — while ordinary chat that merely begins with an everyday word stays
-// cheap.
-func TestWebsocketCommandNameScan(t *testing.T) {
-	suspicious := []string{
+// TestWebsocketCommandWordScan pins the command-word share of the first
+// check: a word from the rule set's own command lists — the word itself, a
+// version-numbered spelling or a hyphenated spelling that begins with it —
+// is not plain wherever it stands, while ordinary chat that carries no such
+// word stays plain, and glued spellings stay plain as the accepted
+// exceptions below record.
+func TestWebsocketCommandWordScan(t *testing.T) {
+	notPlain := []string{
 		"netstat -ant", "printenv", "Netstat -ant", "PrintEnv",
 		"gzip -d", "readelf /bin/ls", "docker-compose up",
 		"status\nnetstat -ant", "x && printenv",
 		`{"msg":"printenv"}`, `{"msg":"netstat -ant"}`, `{"a":"ls"}`,
-		"time -x", "; time ls", `{"msg":"time -x"}`, "diff -u a b",
+		"see netstat output", "he said time flies", "what time is it",
+		"time", "time-slot conflict", "top10 tips",
 		"python3.11", "perl5.38", "gcc-12", `{"msg":"python3.11"}`,
 	}
-	for _, message := range suspicious {
-		if !websocketMessageSuspicious([]byte(message)) {
-			t.Errorf("%q not suspicious", message)
+	for _, message := range notPlain {
+		if websocketMessagePlain([]byte(message)) {
+			t.Errorf("%q unexpectedly plain", message)
 		}
 	}
-	clean := []string{
+	plain := []string{
 		"hello everyone, how are you today",
-		"Yes I did", "Sort of, yes", "Nice one thanks", "Diff the two versions",
-		"time", "time.", "time-slot conflict", "top10 tips",
-		`{"msg":"time to go"}`, `{"status":"done"}`,
-		"see netstat output", "he said time flies", "printenv.",
+		"catalogue of records", "concatenate the values",
+		`{"msg":"gg wp"}`, `{"msg":"room 42"}`,
+		"netstatx", "printenv.", "netstatsuffix", "time.",
 	}
-	for _, message := range clean {
-		if websocketMessageSuspicious([]byte(message)) {
-			t.Errorf("%q unexpectedly suspicious", message)
+	for _, message := range plain {
+		if !websocketMessagePlain([]byte(message)) {
+			t.Errorf("%q not plain", message)
 		}
 	}
 }
 
 // websocketGlueTailExceptions are the rule-set command names whose
-// engine-matched glued spellings stay cheap: the rule set matches the name
+// engine-matched glued spellings stay plain: the rule set matches the name
 // with letters, or a bare dot, glued directly behind it, and a shell finds
 // no program in such a spelling — the letters change the program the shell
 // would look for, and every spelling a shell would still run as the
-// command (quotes, escapes, expansions, a line continuation) carries a mark
-// byte the first check already reacts to, which
+// command (quotes, escapes, expansions, a line continuation) carries a
+// character the plain rule refuses, which
 // TestWebsocketCommandNameSplicedSpellingScan pins. The list is static, so
-// a rule-set update that makes another name glue-match fails
+// a rule-set update that makes another name glue-match
 // TestWebsocketCommandNameRuleDataCoverage and is re-decided here.
 var websocketGlueTailExceptions = map[string]bool{
 	"addgroup": true, "ansible": true, "apparmor_": true, "arjdisp": true,
@@ -56,9 +57,9 @@ var websocketGlueTailExceptions = map[string]bool{
 	"basenc": true, "bsdcat": true, "bsdiff": true, "bsdtar": true,
 	"bunzip2": true, "busybox": true, "bzdiff": true, "bzegrep": true,
 	"bzfgrep": true, "bzgrep": true, "bzip2recover": true, "bzless": true,
-	"bzmore": true, "cargo-audit": true, "cargo-miri": true, "cargo-watch": true,
-	"checkmodule": true, "checkpolicy": true, "chef-": true, "chgpasswd": true,
-	"chpass": true, "clang++": true, "clippy-driver": true, "cobcrun": true,
+	"bzmore":      true,
+	"checkmodule": true, "checkpolicy": true, "chgpasswd": true,
+	"chpass": true, "clippy-driver": true, "cobcrun": true,
 	"coproc": true, "e2fsck": true, "fdmount": true, "fdumount": true,
 	"filetest": true, "findcon": true, "fping6": true, "ftpstats": true,
 	"ftpwho": true, "genhomedircon": true, "getcap": true, "getenforce": true,
@@ -103,8 +104,9 @@ var websocketGlueTailExceptions = map[string]bool{
 // glued-spelling rule: a spelling a shell would still run as the listed
 // command — the name split by a quoted run, an escaped letter, an
 // expansion, a command substitution, a backtick run or a line continuation —
-// always carries one of the mark bytes, so the cheap first check sends
-// every such spelling to the full engine for every name in the rule data.
+// always carries a character the plain rule refuses, so the first check
+// sends every such spelling to the full engine for every name in the rule
+// data.
 func TestWebsocketCommandNameSplicedSpellingScan(t *testing.T) {
 	set, err := bundledSignatureSet()
 	if err != nil {
@@ -127,8 +129,8 @@ func TestWebsocketCommandNameSplicedSpellingScan(t *testing.T) {
 	for name := range names {
 		for _, splice := range splices {
 			message := splice(name)
-			if !websocketMessageSuspicious([]byte(message)) {
-				t.Errorf("spliced spelling of %q not suspicious: %q", name, message)
+			if websocketMessagePlain([]byte(message)) {
+				t.Errorf("spliced spelling of %q stays plain: %q", name, message)
 			}
 		}
 	}
@@ -136,9 +138,9 @@ func TestWebsocketCommandNameSplicedSpellingScan(t *testing.T) {
 
 // TestWebsocketCommandNameRuleDataCoverage compares both sides for every
 // command name in the bundled rule set's own lists: a message the engine
-// matches also passes the first check. The exceptions tables list, by name,
-// the names whose engine-matched shapes stay clean, each with its reason, so
-// a rule-set update that opens a new gap fails this test.
+// matches is not plain, except for the glued spellings the exception table
+// above records with its reason, so a rule-set update that changes the
+// picture fails this test instead of opening a silent gap.
 func TestWebsocketCommandNameRuleDataCoverage(t *testing.T) {
 	inspector := websocketMeasureInspector(t)
 	set, err := bundledSignatureSet()
@@ -148,9 +150,6 @@ func TestWebsocketCommandNameRuleDataCoverage(t *testing.T) {
 	names := sentenceTimeShellNames(set.Files)
 	if len(names) == 0 {
 		t.Fatal("bundled rule set command name lists are empty")
-	}
-	exceptions := map[string]string{
-		"diff": "everyday word: a message that begins with it and continues as prose is ordinary text, so only its option, separator and quoted-value shapes reach the full engine",
 	}
 	ordered := make([]string, 0, len(names))
 	for name := range names {
@@ -185,35 +184,25 @@ func TestWebsocketCommandNameRuleDataCoverage(t *testing.T) {
 			if outcome.unavailable || outcome.limited {
 				t.Fatalf("inspection bound hit on %q: %+v", message, outcome)
 			}
-			flagged := websocketMessageSuspicious([]byte(message))
-			if outcome.matched && flagged {
+			plain := websocketMessagePlain([]byte(message))
+			if outcome.matched && !plain {
 				covered[name] = true
 				continue
 			}
-			if !outcome.matched || flagged {
+			if !outcome.matched || !plain {
 				continue
 			}
+			// The engine matched a message the first check reads as plain:
+			// only the accepted glued spellings may stay plain.
 			if shape.glued && websocketGlueTailExceptions[name] {
 				glueMatched[name] = true
-				continue
-			}
-			if _, ok := exceptions[name]; ok {
 				continue
 			}
 			gaps = append(gaps, fmt.Sprintf("%s (%s shape)", name, shape.label))
 		}
 	}
 	if len(gaps) > 0 {
-		t.Errorf("engine-matched command names the first check passes clean: %v", gaps)
-	}
-	for name := range exceptions {
-		if _, ok := names[name]; !ok {
-			t.Errorf("exception %q is not in the rule data anymore", name)
-			continue
-		}
-		if !covered[name] {
-			t.Errorf("exception %q is stale: no engine-matched shape reaches the full engine", name)
-		}
+		t.Errorf("engine-matched command names the first check reads as plain: %v", gaps)
 	}
 	for name := range websocketGlueTailExceptions {
 		if _, ok := names[name]; !ok {
@@ -224,7 +213,97 @@ func TestWebsocketCommandNameRuleDataCoverage(t *testing.T) {
 			t.Errorf("glued-tail exception %q is stale: no engine-matched shape reaches the full engine", name)
 		}
 		if !glueMatched[name] {
-			t.Errorf("glued-tail exception %q is stale: no engine-matched glued spelling stays clean", name)
+			t.Errorf("glued-tail exception %q is stale: no engine-matched glued spelling stays plain", name)
 		}
 	}
+}
+
+// websocketGlueExceptedText reports whether a plain text carries no
+// rule-data command name except in glued spellings of the accepted
+// exception names: the test-side reader for the exception table.
+func websocketGlueExceptedText(text string) bool {
+	image, plain := websocketFoldedImage(text)
+	if !plain {
+		return false
+	}
+	names := websocketRuleCommandNames()
+	if len(names) == 0 {
+		return false
+	}
+	index := 0
+	for index < len(image) {
+		if !websocketCommandNameByte(image[index]) {
+			index++
+			continue
+		}
+		start := index
+		for index < len(image) && websocketCommandNameByte(image[index]) {
+			index++
+		}
+		token := string(image[start:index])
+		name := ""
+		for size := len(token); size > 0; size-- {
+			if names[token[:size]] {
+				name = token[:size]
+				break
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if len(token) == len(name) || !websocketGlueTailExceptions[name] || !websocketGluedTail(token[len(name):]) {
+			return false
+		}
+	}
+	return true
+}
+
+// websocketGluedTail reports whether tail is a glued spelling's tail:
+// letters or dots directly behind the name, with no digit, separator or
+// other byte.
+func websocketGluedTail(tail string) bool {
+	if tail == "" {
+		return false
+	}
+	for index := 0; index < len(tail); index++ {
+		b := tail[index]
+		if b >= 'a' && b <= 'z' || b == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// websocketMessageGlueExcepted reports whether a message the engine matched
+// may stay plain under the glued-spelling exceptions: every JSON leaf and
+// member name, or the whole text, carries no rule-data command name except
+// in glued spellings of the accepted exception names.
+func websocketMessageGlueExcepted(payload []byte) bool {
+	if websocketLooksJSON(payload) {
+		if value, ok := parseWebsocketJSON(payload); ok {
+			return websocketGlueExceptedJSON(value)
+		}
+	}
+	return websocketGlueExceptedText(string(payload))
+}
+
+func websocketGlueExceptedJSON(value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			if !websocketGlueExceptedText(key) || !websocketGlueExceptedJSON(item) {
+				return false
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if !websocketGlueExceptedJSON(item) {
+				return false
+			}
+		}
+	case string:
+		return websocketGlueExceptedText(typed)
+	}
+	return true
 }

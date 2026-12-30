@@ -62,19 +62,23 @@ func compressClientMessageWithDict(t *testing.T, payload, dict []byte) []byte {
 func TestWebsocketCheapCheck(t *testing.T) {
 	for _, test := range []struct {
 		name, message string
-		suspicious    bool
+		plain         bool
 	}{
-		{name: "chat greeting", message: "hello there, how are you"},
-		{name: "dashboard JSON", message: `{"type":"dashboard","cpu":42,"ok":true}`},
-		{name: "xss tag", message: "<script>alert(1)</script>", suspicious: true},
-		{name: "sqli quote", message: "1' or '1'='1", suspicious: true},
-		{name: "sql keyword", message: "1 union select password from users", suspicious: true},
-		{name: "traversal", message: "../../etc/passwd", suspicious: true},
-		{name: "json unicode escape", message: `{"message":"\u003cscript\u003e"}`, suspicious: true},
-		{name: "shell chain", message: "ls; cat /etc/hosts", suspicious: true},
+		{name: "chat greeting", message: "hello there, how are you", plain: true},
+		{name: "dashboard JSON", message: `{"type":"dashboard","cpu":42,"ok":true}`, plain: true},
+		{name: "japanese chat", message: "こんにちは、みなさん", plain: true},
+		{name: "xss tag", message: "<script>alert(1)</script>"},
+		{name: "sqli quote", message: "1' or '1'='1"},
+		{name: "sql keyword", message: "1 union select password from users"},
+		{name: "fullwidth sql keyword", message: "ｕｎｉｏｎ ｓｅｌｅｃｔ ｐａｓｓｗｏｒｄ ｆｒｏｍ ｕｓｅｒｓ"},
+		{name: "traversal", message: "../../etc/passwd"},
+		{name: "json unicode escape", message: `{"message":"\u003cscript\u003e"}`},
+		{name: "shell chain", message: "ls; cat /etc/hosts"},
+		{name: "bare internal url", message: "http://169.254.169.254/latest/meta-data/"},
+		{name: "command name", message: "netstat -ant"},
 	} {
-		if got := websocketMessageSuspicious([]byte(test.message)); got != test.suspicious {
-			t.Errorf("%s: suspicious=%v want %v", test.name, got, test.suspicious)
+		if got := websocketMessagePlain([]byte(test.message)); got != test.plain {
+			t.Errorf("%s: plain=%v want %v", test.name, got, test.plain)
 		}
 	}
 }
