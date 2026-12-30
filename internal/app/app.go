@@ -85,6 +85,8 @@ type snapshot struct {
 	edgeBlocks        map[int64]*edgeBlockPolicy
 	geo               *maxminddb.Reader
 
+	identitySigningKeys []applicationIdentitySigningKey
+
 	contractEnforcement map[int64]contractEnforcementSettings
 }
 type accessEvent struct {
@@ -399,6 +401,9 @@ func (a *App) Background(ctx context.Context) {
 			a.advanceRuleSetWatches(c)
 			if _, certErr := a.ensureManagementAutoCertificate(c); certErr != nil {
 				slog.Warn("automatic management TLS certificate unavailable; retaining the last certificate", "error", certErr)
+			}
+			if keyErr := a.ensureApplicationIdentitySigningKey(c); keyErr != nil {
+				slog.Warn("application identity token signing key unavailable; retaining the last key", "error", keyErr)
 			}
 			if e = a.sweepOverlays(c); e == nil {
 				e = a.refresh(c)

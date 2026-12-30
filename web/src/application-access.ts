@@ -51,6 +51,11 @@ type IdentityHeaders = {
   email?: IdentityHeaderField;
   groups?: IdentityHeaderField;
 };
+type IdentityToken = {
+  enabled: boolean;
+  header?: string;
+  ttl_seconds?: number;
+};
 type AccessException = {
   match: "exact" | "prefix";
   path: string;
@@ -70,6 +75,7 @@ type Access = {
     allow_any_authenticated: boolean;
     session_minutes: number;
     identity_headers?: IdentityHeaders;
+    identity_token?: IdentityToken;
     exceptions?: AccessException[];
   };
 };
@@ -498,6 +504,11 @@ export function makeApplicationAccess(c: Context) {
   function accessForm(application: Access) {
     const s = application.settings;
     const headers = s.identity_headers || { enabled: false };
+    const token = s.identity_token || {
+      enabled: false,
+      header: "X-Aegis-Identity-Token",
+      ttl_seconds: 60,
+    };
     const currentExceptions = s.exceptions || [];
     const sourceRestricted = currentExceptions.some(
       (exception) =>
@@ -510,7 +521,7 @@ export function makeApplicationAccess(c: Context) {
       : "";
     c.openEditor(
       `Access for ${application.name}`,
-      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}${openList}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${textarea("access_exceptions", "Open paths (sign-in skipped)", currentExceptions.map(exceptionLine).join("\n"), 'placeholder="prefix /webhooks POST&#10;exact /healthz GET,HEAD"')}<p class="muted">One per line: prefix or exact, the path, then comma-separated methods. The root path / cannot be skipped. Inspection, rate limits, bot checks and rules still apply.${sourceRestricted ? " Address-limited entries keep their source restriction while path and match stay unchanged." : ""}</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p><div id="access-exception-help" role="alert" class="muted"></div><details class="advanced" id="access-identity" open><summary>Identity headers</summary>${check("identity_headers_enabled", "Forward identity to the application", headers.enabled)}<p class="muted">The application must be reachable only through Aegis, otherwise anyone can send these headers.</p><div id="access-identity-fields" ${headers.enabled ? "" : "hidden"}>${identityField("subject", "Subject", headers.subject, "X-Aegis-Identity-Subject")}${identityField("username", "User name", headers.username, "X-Aegis-Identity-User")}${identityField("email", "Email", headers.email, "X-Aegis-Identity-Email")}${identityField("groups", "Groups", headers.groups, "X-Aegis-Identity-Groups")}<p class="muted">Comma-separated groups and other characters are percent-encoded; at most 100 groups. A value over the limit refuses the request rather than sending fewer groups.</p></div></details>${actions("Save access settings")}</form>`,
+      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}${openList}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${textarea("access_exceptions", "Open paths (sign-in skipped)", currentExceptions.map(exceptionLine).join("\n"), 'placeholder="prefix /webhooks POST&#10;exact /healthz GET,HEAD"')}<p class="muted">One per line: prefix or exact, the path, then comma-separated methods. The root path / cannot be skipped. Inspection, rate limits, bot checks and rules still apply.${sourceRestricted ? " Address-limited entries keep their source restriction while path and match stay unchanged." : ""}</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p><div id="access-exception-help" role="alert" class="muted"></div><details class="advanced" id="access-identity" open><summary>Identity headers</summary>${check("identity_headers_enabled", "Forward identity to the application", headers.enabled)}<p class="muted">The application must be reachable only through Aegis, otherwise anyone can send these headers.</p><div id="access-identity-fields" ${headers.enabled ? "" : "hidden"}>${identityField("subject", "Subject", headers.subject, "X-Aegis-Identity-Subject")}${identityField("username", "User name", headers.username, "X-Aegis-Identity-User")}${identityField("email", "Email", headers.email, "X-Aegis-Identity-Email")}${identityField("groups", "Groups", headers.groups, "X-Aegis-Identity-Groups")}<p class="muted">Comma-separated groups and other characters are percent-encoded; at most 100 groups. A value over the limit refuses the request rather than sending fewer groups.</p></div>${check("identity_token_enabled", "Send signed identity token", token.enabled)}<p class="muted">A short-lived signed token the application verifies with Aegis public keys.</p><div id="access-token-fields" ${token.enabled ? "" : "hidden"}>${field("identity_token_header", "Identity token header name", token.header || "X-Aegis-Identity-Token", "text", 'maxlength="128"')}${field("identity_token_ttl", "Token lifetime (seconds)", String(token.ttl_seconds || 60), "number", 'required min="15" max="300"')}<p class="muted">Keys are published at /__aegis/auth/jwks on this application’s HTTPS origin.</p></div></details>${actions("Save access settings")}</form>`,
     );
     const form = document.getElementById(
       "application-access-form",
@@ -625,6 +636,15 @@ export function makeApplicationAccess(c: Context) {
     headersToggle.addEventListener("change", () => {
       headersFields.hidden = !headersToggle.checked;
     });
+    const tokenToggle = form.elements.namedItem(
+      "identity_token_enabled",
+    ) as HTMLInputElement;
+    const tokenFields = form.querySelector<HTMLElement>(
+      "#access-token-fields",
+    )!;
+    tokenToggle.addEventListener("change", () => {
+      tokenFields.hidden = !tokenToggle.checked;
+    });
     update();
     c.formHandler("application-access-form", async (data) => {
       const identityHeaders = {
@@ -645,6 +665,11 @@ export function makeApplicationAccess(c: Context) {
           enabled: data.has("idh_groups_enabled"),
           header: text(data, "idh_groups_header"),
         },
+      };
+      const identityToken = {
+        enabled: data.has("identity_token_enabled"),
+        header: text(data, "identity_token_header"),
+        ttl_seconds: Number(data.get("identity_token_ttl")),
       };
       const parsedExceptions = exceptionLines(
         text(data, "access_exceptions"),
@@ -683,6 +708,7 @@ export function makeApplicationAccess(c: Context) {
         allow_any_authenticated: data.get("audience") === "any",
         session_minutes: Number(data.get("session_minutes")),
         identity_headers: identityHeaders,
+        identity_token: identityToken,
         exceptions: nextExceptions,
       });
       c.closeEditor();

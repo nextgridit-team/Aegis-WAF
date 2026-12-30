@@ -164,9 +164,13 @@ Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudf
 
 Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default `off`) and the `cloudflare_auto_blocks` table for automatic edge blocks; it is additive and existing connections keep automatic blocks off, so they record and send nothing until an operator chooses watch or on. Sealed recovery caches move to format 19 (Cloudflare automatic edge block mode): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
-## Deception hidden link option (cache format 20)
+## Application access signed identity token (schema 73)
 
-Adding `deception.hidden_link` moves the sealed recovery cache to format 20 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
+Schema 73 adds the `application_identity_signing_keys` table for the optional signed identity token; it is additive and the option is off by default, so existing applications are unchanged and require no operator action. Sealed recovery caches move to format 20 (application identity token signing keys): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Deception hidden link option (cache format 21)
+
+Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
 
 ## Application protection status and Observe defaults
 

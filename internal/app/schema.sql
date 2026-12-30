@@ -1101,3 +1101,20 @@ CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
 );
 CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
 INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
+
+-- Version 73: signed identity token for application access (#1168). Each row
+-- is one ES256 signing key; private_key_cipher is sealed with the deployment
+-- encryption key named by key_id. expires_at begins rotation and verify_until
+-- ends publication in the application JWKS endpoint. Numbered 73 because the
+-- automatic Cloudflare edge blocks migration (#907 stage 3) claimed 72 on the
+-- default branch.
+CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
+  kid text PRIMARY KEY,
+  private_key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  verify_until timestamptz NOT NULL,
+  retired_at timestamptz
+);
+INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
