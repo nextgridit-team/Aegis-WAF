@@ -8,18 +8,31 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// signalClientHeaderUntrusted marks a request that carried a client address
-// header (X-Forwarded-For, X-Real-IP or CF-Connecting-IP) while its transport
-// peer is not one of the application's trusted proxies. The header was
-// ignored, so the recorded client address is the peer — usually a proxy or
-// load balancer that hides every visitor behind its own address.
+// signalClientHeaderUntrusted marks a request that carried a header the
+// notice table reads as naming a client address while its transport peer is
+// not one of the application's trusted proxies. The header was ignored, so
+// the recorded client address is the peer — usually a proxy or load
+// balancer that hides every visitor behind its own address.
 const signalClientHeaderUntrusted = "client_header_untrusted"
 
 // signalClientHeaderMismatched marks a request from a trusted proxy that
-// carried a supported client address header other than the configured
-// client_ip_header and still resolved to the proxy's own address, so the
-// header was not read as the client identity.
+// carried a client address header and still resolved to the proxy's own
+// address, so the header did not supply the client identity.
 const signalClientHeaderMismatched = "client_header_mismatched"
+
+// Why a client address header was not read as the visitor identity. The
+// reason and the header name ride on the recorded signal so the notice hint
+// can name them.
+const (
+	clientHeaderReasonPeerUntrusted = "peer_not_trusted"
+	clientHeaderReasonOtherHeader   = "other_header_configured"
+	clientHeaderReasonValueUnusable = "value_unusable"
+	clientHeaderReasonUnsupported   = "header_not_supported"
+)
+
+// defaultUntrustedProxyHint is the standing advice every notice hint ends
+// with.
+const defaultUntrustedProxyHint = "If those addresses are your proxy or load balancer, add them to trusted_proxies and choose the client_ip_header it sets."
 
 // The untrusted-proxy notice reads the newest bounded sample of each
 // application's traffic in the last 15 minutes. It appears when the sample
@@ -51,75 +64,131 @@ type protectionUntrustedProxy struct {
 // lateral join keeps the rows read for each application independent of how
 // busy the others are. The address cap counts the distinct peers of the rows
 // whose client address header was not read as the visitor identity, so
-// direct visitors that send no such header do not affect it.
-const protectionClientIdentitySQL = `SELECT s.id, traffic.requests, traffic.header_addresses, traffic.client_header_requests
+// direct visitors that send no such header do not affect it. The most
+// frequent marked signal of the sample rides along for the notice hint; a
+// signal recorded before the header and reason were part of it still counts.
+const protectionClientIdentitySQL = `SELECT s.id, traffic.requests, traffic.header_addresses, traffic.client_header_requests, traffic.hint
 FROM sites s
 JOIN LATERAL (
-	SELECT count(*) AS requests,
-	       count(DISTINCT peer) FILTER (WHERE signals ? 'client_header_untrusted' OR signals ? 'client_header_mismatched') AS header_addresses,
-	       count(*) FILTER (WHERE signals ? 'client_header_untrusted' OR signals ? 'client_header_mismatched') AS client_header_requests
-	FROM (
+	WITH recent AS (
 		SELECT peer, signals
 		FROM access_logs
 		WHERE site_id = s.id AND at > now() - ($2::int * interval '1 minute')
 		ORDER BY at DESC, id DESC
 		LIMIT $3::int
-	) recent
+	), marked AS (
+		SELECT peer, (SELECT e.value FROM jsonb_array_elements_text(signals) AS e WHERE e.value LIKE 'client_header_untrusted%' OR e.value LIKE 'client_header_mismatched%' LIMIT 1) AS signal
+		FROM recent
+	)
+	SELECT count(*) AS requests,
+	       count(DISTINCT peer) FILTER (WHERE signal IS NOT NULL) AS header_addresses,
+	       count(*) FILTER (WHERE signal IS NOT NULL) AS client_header_requests,
+	       coalesce((SELECT signal FROM marked WHERE signal IS NOT NULL GROUP BY signal ORDER BY count(*) DESC, signal LIMIT 1), '') AS hint
+	FROM marked
 ) traffic ON true
 WHERE s.id = ANY($1)`
 
 // appendClientHeaderUntrustedSignal records the access-row signal when this
-// request carried a client address header that was not read as the client
-// identity: either the transport peer is not a trusted proxy of the
-// effective protection policy, or the peer is trusted but the request also
-// carried a supported header other than the configured one and the client
-// resolved to the peer itself.
+// request carried a header that names a client address and Aegis still
+// resolved the visitor to the transport peer: the peer is not a trusted
+// proxy of the effective protection policy, or the peer is trusted but the
+// header did not supply the client identity. The signal names the header it
+// saw and why it was not read, so the notice can name them.
 func (f *requestFlow) appendClientHeaderUntrustedSignal() {
 	if !requestCarriesClientAddressHeader(f.r) {
 		return
 	}
 	peer := transportPeer(f.r)
 	if !f.policy.trusts(peer) {
-		f.signals = append(f.signals, signalClientHeaderUntrusted)
+		f.signals = append(f.signals, clientHeaderSignal(signalClientHeaderUntrusted, firstClientAddressHeader(f.r), clientHeaderReasonPeerUntrusted))
 		return
 	}
-	if !carriesClientAddressHeaderOtherThan(f.r, f.policy.clientHeader()) {
+	client, _ := f.policy.resolveClientIP(f.r)
+	if client != peer {
 		return
 	}
-	if client, _ := f.policy.resolveClientIP(f.r); client == peer {
-		f.signals = append(f.signals, signalClientHeaderMismatched)
+	reason, header := clientHeaderMismatchReason(f.r, f.policy.clientHeader())
+	if header == "" {
+		return
 	}
+	f.signals = append(f.signals, clientHeaderSignal(signalClientHeaderMismatched, header, reason))
 }
 
 // clientAddressHeaders lists every header Aegis can read as an identity
 // source behind a trusted proxy.
 var clientAddressHeaders = []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"}
 
+// noticeOnlyClientAddressHeaders names headers a proxy may set that Aegis
+// never reads as an identity source. The untrusted-proxy notice watches them
+// so a proxy whose only client address header is one of them is still
+// named; none of them becomes a client identity source.
+var noticeOnlyClientAddressHeaders = []string{"Forwarded", "True-Client-IP", "X-Client-IP"}
+
 // requestCarriesClientAddressHeader reports whether the request holds a
-// non-empty value for any client address header Aegis can read as an identity
-// source.
+// non-empty value for any header the untrusted-proxy notice reads as naming
+// a client address.
 func requestCarriesClientAddressHeader(r *http.Request) bool {
-	for _, name := range clientAddressHeaders {
-		if hasHeaderValue(r, name) {
-			return true
-		}
-	}
-	return false
+	return firstClientAddressHeader(r) != ""
 }
 
-// carriesClientAddressHeaderOtherThan reports whether the request holds a
-// non-empty value for a client address header whose name differs from the
-// configured one.
-func carriesClientAddressHeaderOtherThan(r *http.Request, configured string) bool {
+// firstClientAddressHeader returns the first notice-table header the request
+// holds a non-empty value for, or the empty string.
+func firstClientAddressHeader(r *http.Request) string {
+	for _, name := range clientAddressHeaders {
+		if hasHeaderValue(r, name) {
+			return name
+		}
+	}
+	for _, name := range noticeOnlyClientAddressHeaders {
+		if hasHeaderValue(r, name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// clientHeaderMismatchReason explains why a request from a trusted proxy that
+// carries a client address header still resolved to the proxy's own address,
+// and names the header that best explains it: the configured header when its
+// value was not usable, another readable header when only that was sent,
+// otherwise a header outside the readable vocabulary.
+func clientHeaderMismatchReason(r *http.Request, configured string) (string, string) {
+	if hasHeaderValue(r, configured) {
+		return clientHeaderReasonValueUnusable, configured
+	}
 	for _, name := range clientAddressHeaders {
 		if strings.EqualFold(name, configured) {
 			continue
 		}
 		if hasHeaderValue(r, name) {
-			return true
+			return clientHeaderReasonOtherHeader, name
 		}
 	}
-	return false
+	for _, name := range noticeOnlyClientAddressHeaders {
+		if hasHeaderValue(r, name) {
+			return clientHeaderReasonUnsupported, name
+		}
+	}
+	return "", ""
+}
+
+// clientHeaderSignal formats one access-row client-header signal: the
+// marker, the header that was seen and the reason it was not read.
+func clientHeaderSignal(marker, header, reason string) string {
+	return marker + ":" + clientAddressHeaderSpelling(header) + ":" + reason
+}
+
+// clientAddressHeaderSpelling returns the notice-table spelling of a header
+// name, so a configured lowercase name and the table agree on one form.
+func clientAddressHeaderSpelling(name string) string {
+	for _, list := range [][]string{clientAddressHeaders, noticeOnlyClientAddressHeaders} {
+		for _, candidate := range list {
+			if strings.EqualFold(candidate, name) {
+				return candidate
+			}
+		}
+	}
+	return http.CanonicalHeaderKey(name)
 }
 
 func hasHeaderValue(r *http.Request, name string) bool {
@@ -128,13 +197,15 @@ func hasHeaderValue(r *http.Request, name string) bool {
 
 // protectionTrafficSample is the bounded traffic sample one application's
 // untrusted-proxy notice is decided from. headerAddresses counts the
-// distinct peers of the requests whose client address header was not read
-// as the visitor identity; requests that send no such header do not affect
-// it.
+// distinct peers of the requests whose client address header was not read as
+// the visitor identity; requests that send no such header do not affect
+// it. hint is the most frequent marked signal of the sample, empty when no
+// marked signal carries the header and reason.
 type protectionTrafficSample struct {
 	requests             int64
 	headerAddresses      int
 	clientHeaderRequests int64
+	hint                 string
 }
 
 // untrustedProxyNotice applies the notice thresholds to one sample and returns
@@ -148,12 +219,38 @@ func untrustedProxyNotice(sample protectionTrafficSample) *protectionUntrustedPr
 	}
 	return &protectionUntrustedProxy{
 		Reason:               "Most recent requests came from a few addresses whose client address header was not read as the visitor identity, so logs, country rules and flood limits see the proxy address, not the visitor.",
-		Hint:                 "if those addresses are your proxy or load balancer, add them to trusted_proxies and choose the client_ip_header it sets",
+		Hint:                 clientHeaderNoticeHint(sample.hint),
 		WindowMinutes:        untrustedProxyWindowMinutes,
 		Requests:             sample.requests,
 		SourceAddresses:      sample.headerAddresses,
 		ClientHeaderRequests: sample.clientHeaderRequests,
 	}
+}
+
+// clientHeaderNoticeHint names the header the sample most often saw and why
+// it was not read, in front of the standing advice. A signal recorded before
+// the header and reason were part of it, or one that cannot be read, keeps
+// the standing advice alone.
+func clientHeaderNoticeHint(mostFrequent string) string {
+	parts := strings.Split(mostFrequent, ":")
+	if len(parts) != 3 {
+		return defaultUntrustedProxyHint
+	}
+	header, reason := parts[1], parts[2]
+	var seen string
+	switch reason {
+	case clientHeaderReasonPeerUntrusted:
+		seen = header + " arrived from an address outside trusted_proxies"
+	case clientHeaderReasonOtherHeader:
+		seen = header + " is not the selected client_ip_header"
+	case clientHeaderReasonValueUnusable:
+		seen = header + " carried a value that does not resolve to a client address"
+	case clientHeaderReasonUnsupported:
+		seen = header + " is not a header Aegis reads as a client identity"
+	default:
+		return defaultUntrustedProxyHint
+	}
+	return "Most of these requests carried " + seen + ". " + defaultUntrustedProxyHint
 }
 
 // loadProtectionClientIdentities reads the bounded traffic sample of each
@@ -176,7 +273,7 @@ func loadProtectionClientIdentities(ctx context.Context, tx pgx.Tx, sites []stat
 	for rows.Next() {
 		var id int64
 		var sample protectionTrafficSample
-		if e = rows.Scan(&id, &sample.requests, &sample.headerAddresses, &sample.clientHeaderRequests); e != nil {
+		if e = rows.Scan(&id, &sample.requests, &sample.headerAddresses, &sample.clientHeaderRequests, &sample.hint); e != nil {
 			return nil, e
 		}
 		if notice := untrustedProxyNotice(sample); notice != nil {

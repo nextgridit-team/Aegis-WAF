@@ -20,6 +20,9 @@ func TestRequestCarriesClientAddressHeader(t *testing.T) {
 		{"forwarded chain", map[string]string{"X-Forwarded-For": "198.51.100.4, 203.0.113.9"}, true},
 		{"real ip", map[string]string{"X-Real-IP": "203.0.113.9"}, true},
 		{"cloudflare connecting ip", map[string]string{"CF-Connecting-IP": "203.0.113.9"}, true},
+		{"rfc forwarded", map[string]string{"Forwarded": "for=203.0.113.9"}, true},
+		{"true client ip", map[string]string{"True-Client-IP": "203.0.113.9"}, true},
+		{"x client ip", map[string]string{"X-Client-IP": "203.0.113.9"}, true},
 		{"blank value", map[string]string{"X-Forwarded-For": "   "}, false},
 		{"other header", map[string]string{"X-Custom-Address": "203.0.113.9"}, false},
 	}
@@ -36,7 +39,7 @@ func TestRequestCarriesClientAddressHeader(t *testing.T) {
 	}
 }
 
-func clientHeaderSignals(t *testing.T, settings *ProtectionSettings, remote string, headers map[string]string) []string {
+func clientHeaderSignals(t *testing.T, settings *ProtectionSettings, remote string, headers map[string][]string) []string {
 	t.Helper()
 	var policy *protectionPolicy
 	if settings != nil {
@@ -48,46 +51,30 @@ func clientHeaderSignals(t *testing.T, settings *ProtectionSettings, remote stri
 	}
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://untrusted.test/", nil)
 	r.RemoteAddr = remote
-	for key, value := range headers {
-		r.Header.Set(key, value)
+	for key, values := range headers {
+		for _, value := range values {
+			r.Header.Add(key, value)
+		}
 	}
 	f := &requestFlow{r: r, policy: policy, signals: []string{}}
 	f.appendClientHeaderUntrustedSignal()
 	return f.signals
 }
 
-func TestAppendClientHeaderUntrustedSignal(t *testing.T) {
-	t.Parallel()
-	direct := defaultProtection()
-	trusting := defaultProtection()
-	trusting.TrustedProxies = []string{"198.51.100.0/24"}
-	cases := []struct {
-		name     string
-		settings *ProtectionSettings
-		remote   string
-		headers  map[string]string
-		want     bool
-	}{
-		{"header from untrusted peer", &direct, "198.51.100.7:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, true},
-		{"plain request from untrusted peer", &direct, "198.51.100.7:41000", nil, false},
-		{"cloudflare header from untrusted peer", &direct, "203.0.113.20:41000", map[string]string{"CF-Connecting-IP": "203.0.113.9"}, true},
-		{"header from trusted proxy", &trusting, "198.51.100.7:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, false},
-		{"header from peer outside the trusted ranges", &trusting, "203.0.113.20:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, true},
-		{"no protection policy defaults to an untrusted peer", nil, "198.51.100.7:41000", map[string]string{"X-Real-IP": "203.0.113.9"}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			signals := clientHeaderSignals(t, tc.settings, tc.remote, tc.headers)
-			got := containsSignal(signals, signalClientHeaderUntrusted)
-			if got != tc.want {
-				t.Fatalf("signals %v: want %s present = %v", signals, signalClientHeaderUntrusted, tc.want)
-			}
-		})
-	}
+// longForwardedChain builds a comma-joined chain one address longer than the
+// resolution limit.
+func longForwardedChain() string {
+	return strings.Repeat("198.51.100.7, ", 39) + "198.51.100.7"
 }
 
-func TestAppendClientHeaderMismatchedSignal(t *testing.T) {
+// TestAppendClientHeaderSignal walks the notice table: every header that names
+// a client address, crossed with peer trust and the form the header arrived
+// in. A request counts when the visitor resolved to the transport peer and
+// the request carried one of those headers; the recorded signal names the
+// header it saw and why it was not read.
+func TestAppendClientHeaderSignal(t *testing.T) {
 	t.Parallel()
+	direct := defaultProtection()
 	realIP := defaultProtection()
 	realIP.TrustedProxies = []string{"198.51.100.0/24"}
 	realIP.ClientIPHeader = "x-real-ip"
@@ -97,26 +84,48 @@ func TestAppendClientHeaderMismatchedSignal(t *testing.T) {
 		name     string
 		settings *ProtectionSettings
 		remote   string
-		headers  map[string]string
-		want     bool
-		trusted  bool
+		headers  map[string][]string
+		want     string
 	}{
-		{"header other than the configured one from a trusted proxy", &realIP, "198.51.100.7:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, true, true},
-		{"configured header from a trusted proxy", &realIP, "198.51.100.7:41000", map[string]string{"X-Real-IP": "203.0.113.9"}, false, true},
-		{"configured and other header from a trusted proxy", &realIP, "198.51.100.7:41000", map[string]string{"X-Real-IP": "203.0.113.9", "X-Forwarded-For": "198.51.100.9"}, false, true},
-		{"other header with the default header choice", &forwarded, "198.51.100.7:41000", map[string]string{"X-Real-IP": "203.0.113.9"}, true, true},
-		{"no client address header from a trusted proxy", &realIP, "198.51.100.7:41000", nil, false, true},
-		{"other header from a peer outside the trusted ranges", &realIP, "203.0.113.20:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, false, false},
-		{"no protection policy", nil, "198.51.100.7:41000", map[string]string{"X-Forwarded-For": "203.0.113.9"}, false, false},
+		// Any table header from a peer outside the trusted ranges.
+		{"forwarded for from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"203.0.113.9"}}, "client_header_untrusted:X-Forwarded-For:peer_not_trusted"},
+		{"real ip from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"203.0.113.9"}}, "client_header_untrusted:X-Real-IP:peer_not_trusted"},
+		{"cloudflare header from untrusted peer", &direct, "203.0.113.20:41000", map[string][]string{"CF-Connecting-IP": {"203.0.113.9"}}, "client_header_untrusted:CF-Connecting-IP:peer_not_trusted"},
+		{"rfc forwarded from untrusted peer", &direct, "203.0.113.20:41000", map[string][]string{"Forwarded": {"for=203.0.113.9"}}, "client_header_untrusted:Forwarded:peer_not_trusted"},
+		{"true client ip from untrusted peer", &direct, "203.0.113.20:41000", map[string][]string{"True-Client-IP": {"203.0.113.9"}}, "client_header_untrusted:True-Client-IP:peer_not_trusted"},
+		{"x client ip from untrusted peer", &direct, "203.0.113.20:41000", map[string][]string{"X-Client-IP": {"203.0.113.9"}}, "client_header_untrusted:X-Client-IP:peer_not_trusted"},
+		{"no policy defaults to an untrusted peer", nil, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"203.0.113.9"}}, "client_header_untrusted:X-Real-IP:peer_not_trusted"},
+		// A trusted proxy whose header supplied the visitor identity.
+		{"configured header from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"203.0.113.9"}}, ""},
+		{"configured chain from a trusted proxy", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"198.51.100.9, 203.0.113.9"}}, ""},
+		{"cloudflare header configured and trusted", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"203.0.113.9"}, "CF-Connecting-IP": {"203.0.113.9"}}, ""},
+		// A trusted proxy whose header did not supply the identity.
+		{"other supported header from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"203.0.113.9"}}, "client_header_mismatched:X-Forwarded-For:other_header_configured"},
+		{"other header with the default header choice", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"203.0.113.9"}}, "client_header_mismatched:X-Real-IP:other_header_configured"},
+		{"configured header unusable from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"not-an-ip"}}, "client_header_mismatched:X-Real-IP:value_unusable"},
+		{"configured header repeated from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-Ip": {"203.0.113.9", "203.0.113.10"}}, "client_header_mismatched:X-Real-IP:value_unusable"},
+		{"configured chain too long from a trusted proxy", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {longForwardedChain()}}, "client_header_mismatched:X-Forwarded-For:value_unusable"},
+		{"configured unusable beside another header", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"not-an-ip"}, "X-Forwarded-For": {"203.0.113.9"}}, "client_header_mismatched:X-Real-IP:value_unusable"},
+		{"rfc forwarded only from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"Forwarded": {"for=203.0.113.9"}}, "client_header_mismatched:Forwarded:header_not_supported"},
+		{"true client ip only from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"True-Client-IP": {"203.0.113.9"}}, "client_header_mismatched:True-Client-IP:header_not_supported"},
+		{"x client ip only from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Client-IP": {"203.0.113.9"}}, "client_header_mismatched:X-Client-IP:header_not_supported"},
+		// Direct visitors without such a header never count.
+		{"plain request from untrusted peer", &direct, "198.51.100.7:41000", nil, ""},
+		{"no header from a trusted proxy", &realIP, "198.51.100.7:41000", nil, ""},
+		{"blank header from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"   "}}, ""},
+		{"unrelated header from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Custom-Address": {"203.0.113.9"}}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			signals := clientHeaderSignals(t, tc.settings, tc.remote, tc.headers)
-			if got := containsSignal(signals, signalClientHeaderMismatched); got != tc.want {
-				t.Fatalf("signals %v: want %s present = %v", signals, signalClientHeaderMismatched, tc.want)
+			if tc.want == "" {
+				if len(signals) != 0 {
+					t.Fatalf("signals %v: want none", signals)
+				}
+				return
 			}
-			if tc.trusted && containsSignal(signals, signalClientHeaderUntrusted) {
-				t.Fatalf("signals %v: %s recorded for a trusted proxy", signals, signalClientHeaderUntrusted)
+			if len(signals) != 1 || signals[0] != tc.want {
+				t.Fatalf("signals %v: want [%s]", signals, tc.want)
 			}
 		})
 	}
@@ -152,6 +161,38 @@ func TestUntrustedProxyNoticeThresholds(t *testing.T) {
 			}
 			if !strings.Contains(notice.Reason, "client address header") || !strings.Contains(notice.Hint, "trusted_proxies") {
 				t.Fatalf("notice text = %+v", notice)
+			}
+		})
+	}
+}
+
+func TestUntrustedProxyNoticeHint(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		hint string
+		want string
+	}{
+		{"untrusted peer", "client_header_untrusted:X-Real-IP:peer_not_trusted", "X-Real-IP arrived from an address outside trusted_proxies"},
+		{"other header configured", "client_header_mismatched:X-Forwarded-For:other_header_configured", "X-Forwarded-For is not the selected client_ip_header"},
+		{"value unusable", "client_header_mismatched:X-Real-IP:value_unusable", "X-Real-IP carried a value that does not resolve to a client address"},
+		{"header not supported", "client_header_mismatched:Forwarded:header_not_supported", "Forwarded is not a header Aegis reads as a client identity"},
+		{"empty hint", "", ""},
+		{"signal recorded before the detail", "client_header_untrusted", ""},
+		{"unknown reason", "client_header_mismatched:X-Real-IP:unexpected", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sample := protectionTrafficSample{requests: 20, headerAddresses: 2, clientHeaderRequests: 20, hint: tc.hint}
+			notice := untrustedProxyNotice(sample)
+			if notice == nil {
+				t.Fatal("notice missing")
+			}
+			if !strings.Contains(notice.Hint, tc.want) {
+				t.Fatalf("hint %q does not name %q", notice.Hint, tc.want)
+			}
+			if !strings.HasSuffix(notice.Hint, defaultUntrustedProxyHint) {
+				t.Fatalf("hint %q does not end with the standing advice", notice.Hint)
 			}
 		})
 	}
