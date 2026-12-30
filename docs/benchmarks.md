@@ -224,3 +224,14 @@ Allocations scale with the body length (2.1× the bytes and 2× the allocations 
 | Parse and plan 1,024 entries | 0.59–0.68 ms | 302 KiB | 1,066 |
 
 A full apply of 1,024 new entries through the HTTP handler against a throwaway PostgreSQL 18 instance (the 1,024-object, 8-group request `TestAddressObjectsImportMaximumList` covers) measured 98 ms from request to commit on the same host, including the inserts, consumer validation, audit row and configuration version bump; the response carried 92,903 bytes. The largest documented call therefore stays around a tenth of a second end to end; a dry run does no writes and an invalid line refuses before any insert.
+
+## Hidden link injection page latency (2026-12-30)
+
+Hidden link injection (#247) rewrites eligible HTML responses after response inspection. `BenchmarkHiddenLinkPageLatency` measures one complete gateway round trip for a 3,507-byte `text/html` page, with the option off and on. Run with `go test ./internal/app -run '^$' -bench '^BenchmarkHiddenLinkPageLatency$' -benchmem -benchtime=2s -count=5` at commit `f076d5903c875850e5b4de1ededa4a0166d05371` (Linux/amd64, AMD Ryzen 9 7950X3D). Five runs measured:
+
+| Workload | Median cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Option off (page unchanged) | 62,121 ns/op | 33,932–33,958 B/op | 201 |
+| Option on (link injected) | 71,502 ns/op | 49,446–49,536 B/op | 255 |
+
+The before-and-after difference on that page is a median 9.4 µs/op (about 15% of the round trip in this fixture) and about 54 allocations, covering the bounded body read, the HTML scan and the rebuilt response body for the 3,507-byte page. The measurement uses a local `httptest` upstream and the task's request-path fixture, not a production deployment.

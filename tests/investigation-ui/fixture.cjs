@@ -195,12 +195,13 @@ async function openFixture() {
     }
     await route.fulfill({ json });
   });
-  await page.goto(`http://127.0.0.1:${server.address().port}/#activity`);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  await page.goto(`${base}/#activity`);
   async function close() {
     await browser?.close();
     server.close();
   }
-  return { page, state, errors, close };
+  return { page, state, errors, base, close };
 }
 
 module.exports = { openFixture };

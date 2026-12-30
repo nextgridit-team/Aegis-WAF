@@ -164,6 +164,12 @@ func (f *requestFlow) redirectToHTTPS() bool {
 // limits, stamps the proxy identity and serves the reverse proxy, recording
 // the upstream service time on the flow.
 func (f *requestFlow) forward(r *http.Request) {
+	if plan := f.hiddenLinkPlan(); plan != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		plan.cancel = cancel
+		r = r.WithContext(context.WithValue(ctx, hiddenLinkContextKey{}, plan))
+		defer cancel()
+	}
 	f.forwardVia(r, f.rt.proxy, "upstream")
 }
 
@@ -210,5 +216,8 @@ func (f *requestFlow) forwardVia(r *http.Request, proxy *httputil.ReverseProxy, 
 		if v := state.inspectionUS.Load(); v > 0 && f.upstreamUS > v {
 			f.upstreamUS -= v
 		}
+	}
+	if f.hiddenLinkUS > 0 && f.upstreamUS > f.hiddenLinkUS {
+		f.upstreamUS -= f.hiddenLinkUS
 	}
 }
