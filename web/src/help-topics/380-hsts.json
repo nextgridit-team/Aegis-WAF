@@ -1,0 +1,12 @@
+{
+  "id": "hsts",
+  "title": "HSTS browser protection",
+  "summary": "HSTS tells browsers to use HTTPS for this hostname for a set time. Enable it only after HTTPS works reliably for that hostname.",
+  "detail": "It does not trust upstream self-signed certificates or configure upstream TLS. Include subdomains only when all of them support HTTPS. Turning the switch off does not remove a policy already cached by browsers; a max age of zero clears this host’s policy when received over trusted HTTPS. No preload directive is added.",
+  "guide": "headers-and-cidrs.md",
+  "labels": [
+    "Enforce HSTS",
+    "HSTS max age (seconds)",
+    "Include subdomains in HSTS"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "rule-groups",
+  "title": "Rule groups",
+  "summary": "A rule group collects selected custom rules inside a policy. You can narrow the group to a path or HTTP methods so it protects only the relevant part of an application.",
+  "detail": "Group path and method conditions combine with each rule’s conditions. Native rules and pinned catalogue selections retain their saved copies until explicitly refreshed. Official rules in a following policy can update automatically while keeping group scopes. Common method chips retain custom methods entered in the exact list.",
+  "guide": "policies.md",
+  "labels": [
+    "Rule groups",
+    "Group signatures",
+    "Group name",
+    "Path prefix",
+    "Methods",
+    "Refresh selected rule snapshots from the library"
+  ]
+}

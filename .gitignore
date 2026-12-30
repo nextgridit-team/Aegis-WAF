@@ -18,3 +18,4 @@ __pycache__/
 /internal/app/assets/help.html
 /internal/app/assets/index.html
 /internal/app/assets/style.css
+/web/src/help-topics.json

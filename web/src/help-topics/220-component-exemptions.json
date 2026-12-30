@@ -1,0 +1,14 @@
+{
+  "id": "component-exemptions",
+  "title": "Bypass list",
+  "summary": "Bypass list entries apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.",
+  "detail": "IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. Bypass list entries do not grant Geo-only or full WAF allow-list bypass.",
+  "guide": "headers-and-cidrs.md",
+  "labels": [
+    "Bypass list",
+    "HTTP flood exempt IPs / CIDRs",
+    "Anti-bot exempt IPs / CIDRs",
+    "Flood exempt objects / groups",
+    "Anti-bot exempt objects / groups"
+  ]
+}

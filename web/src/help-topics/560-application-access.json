@@ -1,0 +1,23 @@
+{
+  "id": "application-access",
+  "title": "Application sign-in and groups",
+  "summary": "Require an external identity before visitors reach an application. OIDC redirects to a sign-in provider; LDAP checks directory credentials over TLS.",
+  "detail": "Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled. Open-path exceptions skip only the login for listed methods, paths and optional source addresses; inspection, rate limits, bot checks and rules still apply, and the root path / cannot be an exception. Identity headers are off by default; when enabled, the signed-in subject, user name, email and groups can be sent to the application with fixed or custom header names, and the application must be reachable only through Aegis. A signed identity token is a separate opt-in: Aegis sends a short-lived ES256 JWT in one header, and the application verifies its signature, issuer, audience and expiry against the public key set at /__aegis/auth/jwks on the application origin.",
+  "guide": "application-access.md",
+  "labels": [
+    "Application access",
+    "Require sign-in for this application",
+    "Identity provider",
+    "Group / role claim",
+    "Allowed groups / roles (one per line)",
+    "Open paths (sign-in skipped)",
+    "Session lifetime (minutes)",
+    "Service bind DN",
+    "User search base DN",
+    "Group search base DN",
+    "Forward identity to the application",
+    "Send signed identity token",
+    "Identity token header name",
+    "Token lifetime (seconds)"
+  ]
+}

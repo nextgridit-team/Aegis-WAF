@@ -1,0 +1,14 @@
+{
+  "id": "evidence",
+  "title": "Request evidence and redaction",
+  "summary": "Evidence is a saved sample used to investigate or replay a request. Redaction tries to remove sensitive values before samples are retained.",
+  "detail": "Capture is explicitly configured, sampled, capped and subject to retention. Not every request has a body sample, and a sample may be truncated or incomplete. Paths, headers and parameters can still contain personal information; review capture allowlists, retention and export settings.",
+  "guide": "request-investigation.md",
+  "labels": [
+    "Retained request evidence",
+    "Request evidence",
+    "Capture settings",
+    "Redacted evidence",
+    "Evidence capture"
+  ]
+}

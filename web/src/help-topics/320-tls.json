@@ -1,0 +1,14 @@
+{
+  "id": "tls",
+  "title": "TLS and HTTPS certificates",
+  "summary": "HTTPS encrypts the connection and uses a certificate to prove which hostname the server represents. A certificate must cover the hostname visitors use and be currently valid.",
+  "detail": "Aegis terminates visitor TLS with its selected certificate. Upstream TLS is separate and should also be verified. Certificates are public identity documents; private keys are secrets stored encrypted using an external encryption key.",
+  "guide": "certificates.md",
+  "labels": [
+    "TLS certificate",
+    "Certificate",
+    "Certificate inventory",
+    "Certificate authority",
+    "HTTPS security"
+  ]
+}

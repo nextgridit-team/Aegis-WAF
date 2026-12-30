@@ -1,0 +1,13 @@
+{
+  "id": "trusted-proxy",
+  "title": "Trusted proxies and client identity",
+  "summary": "If Aegis sits behind another proxy, it needs to know which proxy can report the visitor’s real IP. Trust only the devices that actually connect to Aegis and sanitize those headers.",
+  "detail": "Untrusted connections use their socket IP; they cannot select an internal policy merely by sending a forwarding header. A trusted proxy is allowed to supply identity information, not automatically allowed to bypass protection. Configure trust per application before using client-based policies or Geo decisions.",
+  "guide": "headers-and-cidrs.md",
+  "labels": [
+    "Client identity and trusted proxies",
+    "Client identity, trusted proxies and bypass list",
+    "Trusted proxy CIDRs",
+    "Client IP header"
+  ]
+}
