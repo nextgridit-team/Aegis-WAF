@@ -43,12 +43,15 @@ const (
 	// disallows (#372); appended after the original signals so stored record
 	// counters keep their indices.
 	riskSignalRobotsIgnored
+	// honeypot_field is a submitted value in the installation's injected
+	// honeypot form field (#373); appended last for the same reason.
+	riskSignalHoneypotField
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
 // the same classes).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation", "robots_ignored"}
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation", "robots_ignored", "honeypot_fields"}
 
 // Fixed contribution weights of the bot intelligence classes (#366).
 const (
@@ -61,6 +64,10 @@ const (
 // and a hand-picked trap hit (8): ignoring the site's own robots.txt is more
 // deliberate than a generic scanner path, weaker than a planted decoy route.
 const defaultRobotsIgnoredWeight = 4
+
+// defaultHoneypotFieldWeight matches a deception trap hit: a client that fills
+// a field no human browser renders is a strong single-event indicator.
+const defaultHoneypotFieldWeight = 8
 
 const (
 	riskRecordCap    = 100000
@@ -98,6 +105,7 @@ type clientRiskWeights struct {
 	TrapPath         int  `json:"trap_path"`
 	CanaryTrip       int  `json:"canary_trip"`
 	RobotsIgnored    *int `json:"robots_ignored,omitempty"`
+	HoneypotField    *int `json:"honeypot_field,omitempty"`
 }
 
 func (w *clientRiskWeights) robotsIgnored() int {
@@ -107,10 +115,17 @@ func (w *clientRiskWeights) robotsIgnored() int {
 	return *w.RobotsIgnored
 }
 
+func (w *clientRiskWeights) honeypotField() int {
+	if w == nil || w.HoneypotField == nil {
+		return defaultHoneypotFieldWeight
+	}
+	return *w.HoneypotField
+}
+
 func intPointer(value int) *int { return &value }
 
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight, w.robotsIgnored()}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight, w.robotsIgnored(), w.honeypotField()}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
@@ -138,7 +153,7 @@ type clientRiskSettings struct {
 }
 
 func defaultClientRiskWeights() *clientRiskWeights {
-	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100, RobotsIgnored: intPointer(defaultRobotsIgnoredWeight)}
+	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100, RobotsIgnored: intPointer(defaultRobotsIgnoredWeight), HoneypotField: intPointer(defaultHoneypotFieldWeight)}
 }
 
 func defaultClientRiskThresholds() *clientRiskThresholds {
@@ -194,6 +209,11 @@ func (s *clientRiskSettings) normalizeWeights() error {
 		s.Weights.RobotsIgnored = intPointer(defaultRobotsIgnoredWeight)
 	} else {
 		s.Weights.RobotsIgnored = intPointer(*s.Weights.RobotsIgnored)
+	}
+	if s.Weights.HoneypotField == nil {
+		s.Weights.HoneypotField = intPointer(defaultHoneypotFieldWeight)
+	} else {
+		s.Weights.HoneypotField = intPointer(*s.Weights.HoneypotField)
 	}
 	for _, weight := range s.Weights.array() {
 		if weight < 0 || weight > 100 {

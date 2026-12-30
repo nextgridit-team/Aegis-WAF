@@ -1,0 +1,48 @@
+{
+  "metric": "time_to_protect",
+  "date": "2026-12-30T20:10:37+00:00",
+  "command": "python3 tests/time_to_protect.py",
+  "install_command": "curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh",
+  "total_seconds": 13.98,
+  "total_minutes": 0.23,
+  "steps_count": 6,
+  "steps": [
+    {
+      "name": "run the README install command",
+      "seconds": 12.73
+    },
+    {
+      "name": "open the dashboard and create the administrator",
+      "seconds": 0.38
+    },
+    {
+      "name": "upload the certificate",
+      "seconds": 0.0
+    },
+    {
+      "name": "add the application",
+      "seconds": 0.01
+    },
+    {
+      "name": "choose Start blocking",
+      "seconds": 0.1
+    },
+    {
+      "name": "send the README test request and get the block page",
+      "seconds": 0.76
+    }
+  ],
+  "installed_image": {
+    "reference": "ghcr.io/nextgridit-team/aegis-waf:latest",
+    "image_id": "sha256:cb5663b7d3d57e62e40531a9220ea9a3bfaddb4e67451c54a65a6ed769749f48",
+    "source_revision": "93deb99eb10d00c2350a431f144e9f14c7134b8d"
+  },
+  "fixtures": {
+    "upstream_image": "node:22-alpine",
+    "hostname": "trial.example.com",
+    "certificate": "self-signed, generated before the timer"
+  },
+  "not_exercised": "public DNS delegation and ACME issuance (synthetic local host mapping and uploaded certificate)",
+  "passed": true
+}
+

@@ -442,7 +442,7 @@ func TestHiddenLinkValidationAndComposition(t *testing.T) {
 	if e != nil || settings.HiddenLink == nil || settings.HiddenLink.Routes[0].PathPattern != "/docs/" || settings.HiddenLink.Routes[0].Match != "prefix" {
 		t.Fatalf("hidden_link-only deception did not normalize: %+v %v", settings, e)
 	}
-	if _, _, _, hidden, e := compileDeception(settings); e != nil || hidden == nil || len(hidden.Routes) != 1 {
+	if _, _, _, hidden, _, e := compileDeception(settings); e != nil || hidden == nil || len(hidden.Routes) != 1 {
 		t.Fatalf("hidden_link-only deception did not compile: %+v %v", hidden, e)
 	}
 	if _, e := validateCachedHiddenLink(&compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/", Exact: false}}}); e == nil {
