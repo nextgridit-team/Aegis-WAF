@@ -119,7 +119,7 @@ Draft creation and unused address creation do not require a receipt.
 
 1. Read the current definition, revision and complete intended assignments.
    Choose the exact management method, relative path and input object.
-2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 20 `test_payloads`.
+2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 100 `test_payloads`.
 3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings, test outcomes and, for a multi-application change such as a `site_ids` or `all_applications` temporary block, each entry in `applications`.
    Previously allowed traffic is **not** verified legitimate traffic.
    Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior.
@@ -145,6 +145,7 @@ The result then carries `receipt_withheld` with `code` `no_evaluable_evidence` o
 `expires_at` is omitted when no receipt was issued.
 The result also reports `judged_requests` and `judged_share` (the share of sampled requests it could decide), `unknown_reasons` with counts, and a low-coverage warning when more than half the sample was unknown and no tests were sent.
 Refusals from the simulation, policy save and policy edit endpoints return a stable `code` beside the sentence, the offending `field`, the value `received`, the `limit` or allowed values and a `hint`; several problems arrive together in `problems`, and unknown tool arguments say when a field belongs inside `input`.
+A policy save or named edit that adds a scoped exception returns `warnings` when another client scope on the same application still leaves the same rule unexcluded after that scope's policies compose (rule exclusions and scoped exclusions union across the scope's enforcing policies), naming the clients that scope covers and its lead policy; policies in the same client scope as the saved one compose with it and do not warn, and an exception in one policy does not stop another client scope that leaves the rule unexcluded from applying it.
 A policy stores frozen rule snapshots, so a rule edit alone does not change what a referencing policy enforces: the rule-edit result still shows the policy's earlier outcome and its warnings name the policy and that refresh (or `rule_updates` carried inline in the policy save, which edits the rule and refreshes its snapshot as one candidate).
 
 ```json

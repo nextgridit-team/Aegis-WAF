@@ -25,6 +25,11 @@ import (
 // nothing else changes it.
 const defaultSimulationTimeout = 10 * time.Second
 
+// maxSimulationTestPayloads bounds the synthetic tests one simulation may
+// carry. Each test body is bounded separately (maxInspectionBytes), so the
+// whole run stays bounded while a larger check still fits one receipt.
+const maxSimulationTestPayloads = 100
+
 // simulationDeadline is the limit one simulation runs under.
 func (a *App) simulationDeadline() time.Duration {
 	if a.simulationTimeout <= 0 {
@@ -289,8 +294,8 @@ func simulationLimitProblems(input simulationInput) []refusalProblem {
 	if input.MaxEvents < 1 || input.MaxEvents > 500 {
 		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "max_events", Received: input.MaxEvents, Limit: rangeLimit(1, 500), Hint: "set max_events between 1 and 500"})
 	}
-	if len(input.TestPayloads) > 20 {
-		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "test_payloads", Received: len(input.TestPayloads), Limit: maxLimit(20, "tests"), Hint: "send at most 20 test payloads"})
+	if len(input.TestPayloads) > maxSimulationTestPayloads {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "test_payloads", Received: len(input.TestPayloads), Limit: maxLimit(maxSimulationTestPayloads, "tests"), Hint: fmt.Sprintf("send at most %d test payloads", maxSimulationTestPayloads)})
 	}
 	if len(input.Input) > 1<<20 {
 		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "input", Received: len(input.Input), Limit: maxLimit(1<<20, "bytes"), Hint: "reduce the candidate input to at most 1 MiB"})
@@ -506,7 +511,7 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 	return nil
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
-	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "description": "Up to 20 synthetic requests evaluated against the candidate", "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": maxSimulationTestPayloads, "description": fmt.Sprintf("Up to %d synthetic requests evaluated against the candidate", maxSimulationTestPayloads), "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
 	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Test payloads may also carry websocket_message (one client-to-server WebSocket text message) to evaluate the candidate WebSocket control and message check with the same allow or block decision those layers give live traffic; the handshake's other request layers are not re-evaluated. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
@@ -573,7 +578,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 	}()
 	if problems := simulationLimitProblems(input); len(problems) > 0 {
-		base := "use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input"
+		base := fmt.Sprintf("use lookback 1–1440 minutes, at most 500 log rows, %d tests and 1 MiB input", maxSimulationTestPayloads)
 		return result, refused(refusalDetailMessage(base, problems), problems...)
 	}
 	if problems := simulationPayloadProblemsAcross(input.TestPayloads); len(problems) > 0 {

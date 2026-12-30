@@ -328,13 +328,17 @@ func policySaveAnswer(result policySaveResult) map[string]any {
 	if statuses == nil {
 		statuses = []protectionApplication{}
 	}
-	return map[string]any{
+	answer := map[string]any{
 		"id":                result.ID,
 		"revision":          result.Revision,
 		"applications":      applications,
 		"protection_status": statuses,
 		"rollback_revision": result.PriorRevision,
 	}
+	if len(result.Warnings) > 0 {
+		answer["warnings"] = result.Warnings
+	}
+	return answer
 }
 
 // assignmentSiteIDs lists the distinct application ids one policy assignment
@@ -399,6 +403,11 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e := recordPolicySave(ctx, tx, policySaveRecord{id: id, spec: spec, prior: prior, actor: i.Username}); e != nil {
 		return result, e
 	}
+	warnings, e := stackedExceptionWarnings(stackedExceptionCheck{ctx: ctx, tx: tx, policyID: id, spec: spec, prior: prior, assignments: input.Applications})
+	if e != nil {
+		return result, e
+	}
+	result.Warnings = warnings
 	return result, nil
 }
 
