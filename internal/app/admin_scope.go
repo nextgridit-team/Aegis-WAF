@@ -428,7 +428,9 @@ func scopeFieldLearningRejectBodySite(r *http.Request, _ []int64) ([]int64, bool
 // temporaryBlockScopeTargets resolves the applications a temporary-block body
 // names for a scoped caller: an explicit site_id or site_ids list is returned
 // for the scope check, and all_applications resolves to the caller's own
-// application scope (never another application's).
+// application scope (never another application's). The per-block application
+// cap is left to the handler so an over-long in-scope list gets its structured
+// refusal.
 func temporaryBlockScopeTargets(input temporaryBlockInput, scope []int64) ([]int64, bool) {
 	if input.AllApplications {
 		if len(scope) == 0 {
@@ -440,9 +442,6 @@ func temporaryBlockScopeTargets(input temporaryBlockInput, scope []int64) ([]int
 		return []int64{input.SiteID}, true
 	}
 	if len(input.SiteIDs) > 0 && input.SiteID == 0 {
-		if len(input.SiteIDs) > maxTemporaryBlockSites {
-			return nil, false
-		}
 		for _, id := range input.SiteIDs {
 			if id < 1 {
 				return nil, false
