@@ -224,6 +224,10 @@ type requestFlow struct {
 	// riskEnforced carries the risk ladder's block verdict (the tier's
 	// remaining duration) to the response stage that answers it.
 	riskEnforced riskEnforcement
+	// riskEvaluated records that the request-time risk ladder applied this
+	// request's request-time contributions, so the deferred update carries
+	// only the response-time contributions (never both).
+	riskEvaluated bool
 
 	signals                    []string
 	applicationAccessException bool

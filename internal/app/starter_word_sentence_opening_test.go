@@ -66,9 +66,11 @@ func TestEngineStarterWordSentenceOpening(t *testing.T) {
 }
 
 // TestStarterWordNameAheadReading covers how the first word of the rest is
-// read behind a command-starting word that opens a line: the word ends at
-// white space, at the end of the rest, or at a shell boundary character
-// glued to it, whatever case the line is written in.
+// read behind a command-starting word that opens a line: the word is set
+// aside only where the rest positively reads as the rest of a sentence,
+// so a rest without a word, or a next word that ends at a character of
+// the rule's own boundary class before its end, keeps the weight, whatever
+// case the line is written in.
 func TestStarterWordNameAheadReading(t *testing.T) {
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -99,12 +101,14 @@ func TestStarterWordNameAheadReading(t *testing.T) {
 		// rest does not read as sentence continuation then. Prose of this
 		// shape is pinned at the engine level, where no rule reads it.
 		{"Time", " R&D reviews", true},
-		{"Time", " sh'x", false},
+		{"Time", " sh'x", true},
 		{"Time", " sh.x", false},
 		{"Watch", " the team grow", false},
 		{"Command", " your day & own it", false},
 		{"Find", " sh;id", false},
-		{"Time", "", false},
+		// A rest without a word keeps the weight: the next word then
+		// stands behind a line break.
+		{"Time", "", true},
 	} {
 		if got := sentenceStarterNameAhead(set.Files, c.word, c.rest); got != c.want {
 			t.Errorf("sentenceStarterNameAhead(%q, %q) = %v, want %v", c.word, c.rest, got, c.want)
