@@ -50,16 +50,35 @@ Cloudflare is the copy: Aegis holds the truth and repairs the copy when it diffe
 
 **Disconnect** removes the stored token, application selection and blocklist settings from Aegis, and removes only the list and custom rules Aegis created at Cloudflare. If that cleanup fails the connection is kept so it can be retried.
 
+## Automatic blocks during an attack
+
+Aegis can also send its own automatic blocks to the same Cloudflare list while an attack is running. **Automatic blocks** on the Cloudflare page has three modes and is **off by default**:
+
+- **Off** — nothing is recorded or sent; Aegis keeps refusing the blocked request itself.
+- **Watch** — Aegis records what it would have sent and shows it in the list below the setting, and sends nothing to Cloudflare.
+- **On** — active automatic entries are added to the Aegis list and removed again when their end time passes.
+
+Only real refusals from **Block** mode are used: a per-client or per-endpoint flood block, a temporary block with source addresses, and the client-risk block tier. Observe-only matches, challenge tiers and the application-wide rate limit never create an automatic entry.
+
+Every automatic entry has an end time: a temporary block ends with its own expiry, a client-risk block ends with its block duration and a flood block ends after ten minutes. At most 60 new entries are added per hour and 1000 are kept at once; an address already in the list is extended rather than counted again. Manual blocklist entries come first when the shared list has less room than the automatic entries need.
+
+Automatic entries are filtered before they are stored. Aegis never sends private, loopback, link-local, multicast, special-purpose or Cloudflare addresses, the owner's own addresses, the application's trusted proxies and exemptions, policy allowlists, or any address on the shared allowlist. Nothing is recorded for an application unless its requests reach Aegis from a configured trusted proxy and resolve the visitor from the `CF-Connecting-IP` header, so a forged client address header cannot get someone else blocked, a request that reaches Aegis directly is not sent, and a deployment where Cloudflare is not a trusted proxy sends nothing.
+
+**One address can be shared by many people, for example on a mobile network.** An automatic block at Cloudflare refuses everyone using that address until it ends. Review the list in watch mode first.
+
+Switching the mode to Off removes the recorded automatic entries and removes them from the Cloudflare list; switching from On to Watch stops sending new automatic entries and takes the sent ones off the Cloudflare list. Disconnecting removes them with the connection. Cloudflare outages, rate limits or a full list leave the local entries in place and are shown on the page; a later sync or the periodic repair sends them once Cloudflare answers.
+
 ## Token storage and limits
 
 The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry. The stored token, the selected applications and the blocklist state belong to this deployment and are not part of the configuration export bundle.
 
 - The token must reach exactly one Cloudflare account and at most 500 zones. Scope the token to the account and zones Aegis protects.
 - One connection holds at most 512 selected applications, 128 blocked address groups, 128 allowlist address groups and 10000 list entries.
+- Automatic blocks keep at most 1000 active entries and add at most 60 new entries per hour; a manual selection plus active automatic entries never exceeds the 10000 list entries.
 - A per-zone block rule covers at most 128 hostnames.
 - A check is bounded to 15 seconds; a sync is bounded to 45 seconds; each Cloudflare response is limited to 2 MiB and redirects are refused. Cloudflare rate limits and outages return a clear error while Aegis keeps blocking locally.
 - Saving and disconnecting use a revision check; a stale save or disconnect returns 409.
 
 ## Management API and MCP
 
-The same operations are available through the management API and MCP with the usual Configuration scope and audit entries; see [Cloudflare edge connection](management-api/31-cloudflare-edge.md). The test, preview and writes do not require a rule-simulation receipt. Tighten-only agent keys cannot change the connection or the blocklist.
+The same operations are available through the management API and MCP with the usual Configuration scope and audit entries; see [Cloudflare edge connection](management-api/31-cloudflare-edge.md). The test, preview and writes do not require a rule-simulation receipt. Tighten-only agent keys cannot change the connection, the blocklist or the automatic block mode.

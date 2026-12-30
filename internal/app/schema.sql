@@ -1078,3 +1078,26 @@ CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
   PRIMARY KEY(connection_id, zone_id)
 );
 INSERT INTO schema_version VALUES (71) ON CONFLICT DO NOTHING;
+
+-- Version 72: automatic Cloudflare edge blocks during an attack (#907, stage
+-- 3). The connection stores the automatic block mode (off, watch or on, off
+-- by default), and cloudflare_auto_blocks records each bounded automatic
+-- entry with its reason and end time. Only rows marked sent are included in
+-- the Cloudflare list while the mode is on; watch mode records what would
+-- have been sent without sending it. Deleting the connection cascades.
+-- Numbered 72 because the Cloudflare edge blocklist migration (#907) claimed
+-- 71 on the default branch.
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS auto_block_mode text NOT NULL DEFAULT 'off' CHECK(auto_block_mode IN ('off','watch','on'));
+CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  address text NOT NULL,
+  site_id bigint NOT NULL DEFAULT 0,
+  reason text NOT NULL CHECK(reason IN ('flood','temporary_block','client_risk')),
+  sent boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY(connection_id, address)
+);
+CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
+INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;

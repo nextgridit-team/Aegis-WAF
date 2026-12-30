@@ -14,13 +14,14 @@ import (
 )
 
 // Per-socket message inspection (issue #900, stage 2 and 3). Every text
-// message passes the cheap first check. Suspicious messages spend one slot of
-// the socket's full-check budget on the policy's managed signatures and custom
-// rules; the message content is never stored or logged. In Observe a match is
-// recorded on the access row and signals without closing the socket; in Block
-// a match, an unavailable or limited inspection and an exhausted budget close
-// the socket with a standard close code. Messages that were not fully checked
-// are counted.
+// message passes the cheap first check, which sends on every message it
+// cannot positively read as plain text; each such message spends one slot of
+// the socket's full-check budget on the policy's managed signatures and
+// custom rules; the message content is never stored or logged. In Observe a
+// match is recorded on the access row and signals without closing the
+// socket; in Block a match, an unavailable or limited inspection and an
+// exhausted budget close the socket with a standard close code. Messages
+// that were not fully checked are counted.
 const (
 	websocketFullChecksPerSecond    = 10
 	websocketMaxSessionDecoded      = 16
@@ -82,7 +83,7 @@ func (s *websocketSession) inspectTextMessage(payload []byte) *wsViolation {
 }
 
 func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) *wsViolation {
-	if !websocketMessageSuspicious(payload) {
+	if websocketMessagePlain(payload) {
 		return nil
 	}
 	if !s.reserveFullCheck(now) {

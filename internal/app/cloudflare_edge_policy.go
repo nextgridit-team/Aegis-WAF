@@ -14,12 +14,18 @@ import (
 type edgeBlockPolicy struct {
 	blocked, allowed []netip.Prefix
 	allowlistOnly    bool
+	// autoMode is the Cloudflare connection's automatic block mode (off,
+	// watch or on); empty means off. It rides on this compiled per-site
+	// policy because the blocklist, the allowlist and automatic blocks share
+	// the same selected applications and connection.
+	autoMode string
 }
 
 type edgeBlockSettings struct {
 	Blocked       []string
 	Allowed       []string
 	AllowlistOnly bool
+	AutoMode      string
 }
 
 func compileEdgeBlockPolicy(settings edgeBlockSettings) (*edgeBlockPolicy, error) {
@@ -37,7 +43,20 @@ func compileEdgeBlockPolicy(settings edgeBlockSettings) (*edgeBlockPolicy, error
 	if settings.AllowlistOnly && len(allowed) == 0 {
 		return nil, refused("allowlist-only mode needs at least one allowlist entry", refusalProblem{Code: codeMissingField, Field: "allow_group_ids", Hint: "select at least one allowlist group"})
 	}
-	return &edgeBlockPolicy{blocked: blocked, allowed: allowed, allowlistOnly: settings.AllowlistOnly}, nil
+	mode, e := normalizeCloudflareAutoBlockMode(settings.AutoMode)
+	if e != nil {
+		return nil, e
+	}
+	return &edgeBlockPolicy{blocked: blocked, allowed: allowed, allowlistOnly: settings.AllowlistOnly, autoMode: mode}, nil
+}
+
+// allows reports whether addr is on the connection's shared allowlist, which
+// always wins over a block and over an automatic edge block.
+func (p *edgeBlockPolicy) allows(ip netip.Addr) bool {
+	if p == nil || !ip.IsValid() {
+		return false
+	}
+	return matchesCIDRs(p.allowed, ip.Unmap())
 }
 
 func edgeBlockPrefixes(values []string) ([]netip.Prefix, error) {
@@ -75,7 +94,8 @@ func (p *edgeBlockPolicy) evaluate(ip netip.Addr) networkAccessResult {
 func (a *App) loadCloudflareEdgePolicy(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	var blocks, allows []int64
 	var allowlistOnly bool
-	e := tx.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids,allowlist_only FROM cloudflare_connections WHERE id").Scan(&blocks, &allows, &allowlistOnly)
+	var autoMode string
+	e := tx.QueryRow(ctx, "SELECT block_group_ids,allow_group_ids,allowlist_only,auto_block_mode FROM cloudflare_connections WHERE id").Scan(&blocks, &allows, &allowlistOnly, &autoMode)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
@@ -86,13 +106,14 @@ func (a *App) loadCloudflareEdgePolicy(ctx context.Context, tx pgx.Tx, next *sna
 	if e != nil {
 		return e
 	}
-	if len(sites) == 0 || (len(blocks) == 0 && !allowlistOnly) {
+	if len(sites) == 0 || !cloudflareEdgePolicyActive(blocks, allowlistOnly, autoMode) {
 		return nil
 	}
 	policy, e := cloudflareEdgePolicyFromGroups(ctx, tx, cloudflareBlocklistSettings{BlockGroupIDs: blocks, AllowGroupIDs: allows, AllowlistOnly: allowlistOnly})
 	if e != nil {
 		return e
 	}
+	policy.autoMode = autoMode
 	if next.edgeBlocks == nil {
 		next.edgeBlocks = map[int64]*edgeBlockPolicy{}
 	}
@@ -100,6 +121,13 @@ func (a *App) loadCloudflareEdgePolicy(ctx context.Context, tx pgx.Tx, next *sna
 		next.edgeBlocks[site] = policy
 	}
 	return nil
+}
+
+// cloudflareEdgePolicyActive reports whether the connection needs one compiled
+// per-site edge policy: a static blocklist, allowlist-only mode or an enabled
+// automatic block mode.
+func cloudflareEdgePolicyActive(blocks []int64, allowlistOnly bool, autoMode string) bool {
+	return len(blocks) > 0 || allowlistOnly || autoMode != cloudflareAutoModeOff
 }
 
 func cloudflarePolicySites(ctx context.Context, tx pgx.Tx) ([]int64, error) {

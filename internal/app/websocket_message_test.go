@@ -78,23 +78,22 @@ func TestWebsocketParserRejectsRSV1WithoutCompression(t *testing.T) {
 }
 
 func TestWebsocketOSSegmentScan(t *testing.T) {
-	suspicious := []string{
+	notPlain := []string{
 		"cat /etc/hostname", "od /ETC/hosts", "strings /VAR/LOG/auth.log",
 		"type win.ini", "read windows/system.ini", "cat ~x/.bash_history",
 		"cat /boot/grub/grub.cfg", "cat /proc/version",
 	}
-	for _, message := range suspicious {
-		if !websocketMessageSuspicious([]byte(message)) {
-			t.Fatalf("%q not suspicious", message)
+	for _, message := range notPlain {
+		if websocketMessagePlain([]byte(message)) {
+			t.Fatalf("%q unexpectedly plain", message)
 		}
 	}
-	clean := []string{
-		"hello everyone, how are you today", "cd /var/www", "kubectl get pods",
-		"catalogue of records", "concatenate the values",
+	plain := []string{
+		"hello everyone, how are you today", "catalogue of records", "concatenate the values",
 	}
-	for _, message := range clean {
-		if websocketMessageSuspicious([]byte(message)) {
-			t.Fatalf("%q unexpectedly suspicious", message)
+	for _, message := range plain {
+		if !websocketMessagePlain([]byte(message)) {
+			t.Fatalf("%q not plain", message)
 		}
 	}
 }
