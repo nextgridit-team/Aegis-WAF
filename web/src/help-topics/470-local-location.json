@@ -1,0 +1,12 @@
+{
+  "id": "local-location",
+  "title": "Local traffic map location",
+  "summary": "A Local address object marks traffic whose map display should use the gateway’s configured public-IP location. It changes the map, not the actual client IP or access decision.",
+  "detail": "Configure the gateway public IP and load a location database first. Automatic IP detection finds the replica’s outbound public IP, which can differ from the inbound address behind NAT or a VPN. Geo blocking always uses the actual client IP rather than this display location.",
+  "guide": "geolocation.md",
+  "labels": [
+    "Local network location",
+    "Gateway public IP",
+    "Local network · use the gateway public IP location on maps"
+  ]
+}

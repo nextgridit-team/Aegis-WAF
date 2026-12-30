@@ -1,0 +1,11 @@
+{
+  "id": "stream-window",
+  "title": "Streaming inspection window",
+  "summary": "Aegis checks a stream in small, overlapping chunks of text. A larger window sees more text at once and uses more processing and memory.",
+  "detail": "The policy window ranges from 4–64 KiB and is capped by its response-body limit. New policies use an 8 KiB override. Existing policies without an override retain the legacy host window until explicitly changed. Inspection happens after delivery: Block can stop future chunks but cannot recall bytes already sent. Scores reset for each window and this does not understand AI prompts or MCP tool semantics.",
+  "guide": "body-inspection.md",
+  "labels": [
+    "Streaming inspection window (KiB)",
+    "Set the streaming inspection window in this policy"
+  ]
+}

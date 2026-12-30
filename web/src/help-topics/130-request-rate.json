@@ -1,0 +1,14 @@
+{
+  "id": "request-rate",
+  "title": "Requests per second",
+  "summary": "This is the sustained number of requests allowed each second. A client limit applies to one resolved client IP; an application limit combines its clients under the selected policy.",
+  "detail": "The client and application budgets both apply when flood protection is active. Clients sharing one public IP may share the client budget. Start with normal measured traffic and allow room for legitimate bursts. Logarithmic sliders cover small and large budgets; exact fields remain available.",
+  "guide": "shared-rate-state.md",
+  "labels": [
+    "Requests / second per client",
+    "Requests / second per application",
+    "Request-frequency signal rate / second",
+    "Client rate",
+    "Application rate"
+  ]
+}

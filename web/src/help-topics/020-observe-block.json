@@ -1,0 +1,15 @@
+{
+  "id": "observe-block",
+  "title": "Off, Observe and Block",
+  "summary": "Off pauses that protection; Observe records what it would do while allowing traffic; Block enforces it. Start in Observe when tuning a new rule or setting.",
+  "detail": "The overall policy mode limits enforcement: policy Observe cannot become blocking merely because a signature setting says Block. A custom rule saved as Observe also stays Observe inside a Block policy. Other independent controls can still reject a request. Review recorded matches and normal application use before enforcing.",
+  "guide": "policies.md",
+  "labels": [
+    "Signature mode",
+    "Application mode",
+    "Anti-bot protection",
+    "HTTP flood protection",
+    "Mode",
+    "Policy mode"
+  ]
+}

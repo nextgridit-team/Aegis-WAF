@@ -1,0 +1,14 @@
+{
+  "id": "simulation",
+  "title": "Rule simulation and replay",
+  "summary": "Simulation tries a proposed change against available recorded traffic before it goes live. It helps you spot likely false positives, but cannot prove that a rule is safe for every future request.",
+  "detail": "Agent protection mutations require a fresh simulation tied to the exact proposed change. Replay depends on retained, bounded and redacted evidence, so incomplete samples limit what can be evaluated. Review the result and the rule’s scope before applying.",
+  "guide": "agent-access.md",
+  "labels": [
+    "Simulation",
+    "Dry run",
+    "Replay",
+    "Rule simulation",
+    "Offline replay"
+  ]
+}

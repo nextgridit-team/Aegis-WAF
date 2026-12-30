@@ -1,0 +1,12 @@
+{
+  "id": "forwarded-headers",
+  "title": "Forwarded headers",
+  "summary": "These headers tell your application about the original visitor and connection, such as the visitor IP and whether they used HTTPS. Aegis rebuilds them from the identity it has verified.",
+  "detail": "Forwarded client headers include X-Forwarded-For, X-Real-IP, host, protocol and port. Client-supplied identity headers from untrusted peers are discarded. Custom request and response headers are a separate feature; avoid putting secrets into values unnecessarily. Forwarding, Host and transport headers have dedicated controls; static credential or cookie headers are not supported. Set replaces a header and Remove strips it.",
+  "guide": "headers-and-cidrs.md",
+  "labels": [
+    "Proxy headers",
+    "Forward validated client headers to the upstream",
+    "Forwarded headers"
+  ]
+}

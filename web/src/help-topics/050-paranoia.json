@@ -1,0 +1,8 @@
+{
+  "id": "paranoia",
+  "title": "CRS paranoia level",
+  "summary": "This controls which extra signature checks are included. Higher levels include stricter checks and usually need more tuning for your application.",
+  "detail": "Levels run from 1 to 4. The level determines which detections run; anomaly thresholds determine how much accumulated evidence causes enforcement. Higher paranoia is not a guarantee of better protection for every application.",
+  "guide": "managed-signatures.md",
+  "labels": ["CRS paranoia level", "Paranoia level"]
+}
