@@ -53,6 +53,18 @@ const { execFileSync } = require("node:child_process");
     });
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
+  const continueSiteForm = async () => {
+    const form = dialog().locator("#site-form");
+    if (!(await form.count())) return;
+    if (await form.locator('[data-site-step="connection"]').isVisible()) {
+      await form.getByRole("button", { name: "Continue", exact: true }).click();
+      await form.locator('[data-site-step="protection"]').waitFor();
+    }
+  };
+  const saveApplication = async () => {
+    await continueSiteForm();
+    await dialog().getByRole("button", { name: "Save application", exact: true }).click();
+  };
   const policyEditor = () => page.locator("#policy-form");
   // Saving a policy may ask about a new or over-budget managed-signature
   // configuration in an in-system dialog; answer it and let the save finish.
@@ -364,6 +376,7 @@ const { execFileSync } = require("node:child_process");
         "app.example.test",
       );
       await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+      await continueSiteForm();
       await dialog()
         .getByLabel("HTTP flood protection", { exact: true })
         .selectOption("observe");
@@ -377,9 +390,7 @@ const { execFileSync } = require("node:child_process");
         .getByLabel("Anti-bot protection", { exact: true })
         .selectOption("observe");
       await screenshot("connect-proxy");
-      await dialog()
-        .getByRole("button", { name: "Save application", exact: true })
-        .click();
+      await saveApplication();
       await message("Application saved.").waitFor();
       await page.reload();
       await page
@@ -441,12 +452,11 @@ const { execFileSync } = require("node:child_process");
       .getByRole("button", { name: "Connect application", exact: true })
       .click();
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+    await continueSiteForm();
     await dialog()
       .getByLabel("Initial protection policy", { exact: true })
       .selectOption("0");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await message("Application saved.").waitFor();
     await nav("Certificates").click();
     manual = page
@@ -827,12 +837,11 @@ const { execFileSync } = require("node:child_process");
       .getByLabel("Domains", { exact: true })
       .fill("policy.example.test");
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+    await continueSiteForm();
     await dialog()
       .getByLabel("Initial protection policy", { exact: true })
       .selectOption({ label: "Baseline protection (Observe) · observe" });
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await message("Application saved.").waitFor();
     await nav("Rules").click();
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
@@ -1059,6 +1068,9 @@ const { execFileSync } = require("node:child_process");
     await headerSite()
       .getByRole("button", { name: "Edit", exact: true })
       .click();
+    // The dialog opens on Connection; Continue reaches the Protection step,
+    // where the client identity settings live.
+    await continueSiteForm();
     await dialog().getByText("Client identity, trusted proxies and bypass list", { exact: true }).click();
     assert.equal(
       await dialog()
@@ -1073,6 +1085,10 @@ const { execFileSync } = require("node:child_process");
       "8.8.8.8/32",
     );
 
+    // HTTPS and proxy header settings stay on the Connection step.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog().getByText("HTTPS security", { exact: true }).click();
     await dialog().getByLabel("Enforce HSTS", { exact: true }).check();
     await dialog().getByLabel("HSTS max age (seconds)", { exact: true }).fill("86400");
@@ -1099,13 +1115,16 @@ const { execFileSync } = require("node:child_process");
     await addHeader("response", "X-Aegis-Response", "protected");
     await addHeader("response", "Server", "", "remove");
     await addHeader("request", "x-aegis-test", "duplicate");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog()
       .getByRole("alert")
       .filter({ hasText: "unique name" })
       .waitFor();
+    // The failed save stays on the Protection step; go back to the header
+    // editor on the Connection step to remove the duplicate row.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog()
       .locator('[data-header-side="request"] [data-header-row]')
       .last()
@@ -1121,9 +1140,7 @@ const { execFileSync } = require("node:child_process");
       );
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog().waitFor({ state: "detached" });
     await page.waitForTimeout(2500);
     const headerProbe = (ip = "8.8.8.8", ua = "sqlmap/test") =>
@@ -1178,9 +1195,7 @@ const { execFileSync } = require("node:child_process");
         exact: true,
       })
       .uncheck();
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog().waitFor({ state: "detached" });
     await page.waitForTimeout(2500);
     const noForward = await headerProbe();
@@ -1672,11 +1687,12 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByLabel("Name",{exact:true}).fill("Baseline-protected app");
     await dialog().getByLabel("Domains",{exact:true}).fill("baseline.example.test");
     await dialog().getByLabel("Upstream URL",{exact:true}).fill(upstream);
-    await dialog().getByLabel("Initial protection policy",{exact:true}).selectOption({label:"Baseline protection · block"});
     await dialog().getByLabel("Endpoint type",{exact:true}).selectOption("streaming");
     await dialog().getByText(/Streaming inspection windows and connection limits are configured in the assigned policy/).waitFor();
+    await continueSiteForm();
+    await dialog().getByLabel("Initial protection policy",{exact:true}).selectOption({label:"Baseline protection · block"});
     await screenshot("baseline-application-policy");
-    await dialog().getByRole("button",{name:"Save application",exact:true}).click();
+    await saveApplication();
     await dialog().waitFor({state:"detached"});
     await eventually(async()=>{
       const response=await page.request.get(process.env.BROWSER_PROXY_URL+"/search?q="+encodeURIComponent("1' UNION SELECT password FROM users --"),{headers:{Host:"baseline.example.test","User-Agent":"browser",Accept:"text/html"}});
@@ -1685,7 +1701,7 @@ const { execFileSync } = require("node:child_process");
     // A streaming host can be changed to API, persisted, and still enforce CRS.
     await page.locator("tbody tr").filter({hasText:"Baseline-protected app"}).getByRole("button",{name:"Edit",exact:true}).click();
     await dialog().getByLabel("Endpoint type",{exact:true}).selectOption("api");
-    await dialog().getByRole("button",{name:"Save application",exact:true}).click();
+    await saveApplication();
     await dialog().waitFor({state:"detached"});
     await page.locator("tbody tr").filter({hasText:"Baseline-protected app"}).getByText("API", {exact:true}).waitFor();
     await eventually(async()=>{
@@ -1856,9 +1872,7 @@ const { execFileSync } = require("node:child_process");
     await dialog()
       .getByLabel("Domains", { exact: true })
       .fill("uncovered.example.test");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog()
       .getByRole("alert")
       .filter({ hasText: "does not cover" })

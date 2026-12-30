@@ -58,6 +58,7 @@ type protectionPolicy struct {
 	endpoints        []compiledEndpointRate
 	traps            []compiledTrap
 	decoy            compiledDecoy
+	robots           *compiledRobots
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
