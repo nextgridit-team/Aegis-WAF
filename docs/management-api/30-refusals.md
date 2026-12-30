@@ -9,7 +9,7 @@ A decode failure names the offending field without echoing request values.
 
 ```json
 {
-  "error": "use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input: lookback_minutes 2000 is outside 1–1440",
+  "error": "use lookback 1–1440 minutes, at most 500 log rows, 100 tests and 1 MiB input: lookback_minutes 2000 is outside 1–1440",
   "code": "out_of_range",
   "field": "lookback_minutes",
   "received": 2000,

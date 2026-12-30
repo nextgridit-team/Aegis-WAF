@@ -131,6 +131,8 @@ Import an independently verified CA when possible; pinning the shown server cert
   Every save replaces the stored assignment set, bumps the revision by one, records the saved spec as a new history row, re-checks assignment composition (409) and audits `policy.saved`.
   POST creates a custom policy without a policy-count cap, and configuration import does not enforce one either.
   The response is `{id, revision, applications, protection_status, rollback_revision}`: `id` and the stored `revision`, the `applications` assignments stored, one `protection_status` entry (`{site_id, name, protection_status}`) per covered application reflecting the saved revision, and `rollback_revision` naming the prior revision `POST /api/policies/{id}/rollback` can return to (`null` on create or when there is no prior revision).
+  When the save adds or changes a scoped exception whose rule another client scope on the same application leaves unexcluded, the response also carries `warnings`: one sentence per colliding application and client scope naming the rule IDs, the clients that scope covers and its lead policy, because policy selection sends those clients to that scope's composed binding without the exception.
+  Each client scope compiles as one binding whose rule exclusions and scoped exclusions union across its enforcing policies, so a scope is named only when every member leaves the rule unexcluded; a policy in the saved policy's own client scope is never named. A scope whose clients are fully shadowed by a higher-precedence scope is not named either.
   Both routes require the MCP `enforce` scope, and MCP calls need the usual exact-candidate simulation receipt.
 - `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`.
@@ -160,6 +162,7 @@ The body is `{revision, edit}` for one change or `{revision, edits}` for a list 
 Each edit rebuilds the stored spec and its unchanged application assignments inside one transaction and saves them through the same code as `PUT /api/policies/{id}`, so validation, assignment composition, permission checks, the MCP simulation receipt requirement, tighten-only classification and the `policy.saved` audit apply unchanged.
 Fields the edit does not name keep their stored values.
 The response is `{id, revision, changed}`, where `revision` is the newly stored revision and `changed` lists the top-level spec fields that differ from the prior revision — never the whole policy.
+When an edit adds or changes a scoped exception whose rule another client scope on the same application leaves unexcluded, the response also carries `warnings` in the same shape as a policy save.
 Requires the MCP `enforce` scope and a simulation receipt for MCP callers.
 
 ## Policy notice decisions
