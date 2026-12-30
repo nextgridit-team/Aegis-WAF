@@ -3,16 +3,13 @@ package app
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
-	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -453,167 +450,4 @@ func (a *App) refresh(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// buildSnapshot compiles a complete candidate without committing database state
-// or changing the active pointer. Refresh and offline simulation share it.
-func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*snapshot, error) {
-	// Certificates restored from a configuration bundle carry the public
-	// chain only (private keys are never exported), so rows without sealed
-	// key material provide no TLS here. A site restored with such a
-	// dependency is saved disabled and recovery pending (#410), so it serves
-	// no traffic until the key is restored or the dependency is waived; the
-	// skip below still matters for sites enabled before a key was lost.
-	// A certificate that loses its sealed key material any other way (database
-	// corruption, a partial restore) is silently losing TLS here — say so,
-	// loudly, rather than letting the skip mask the damage. The count must run
-	// BEFORE the rows query: a query issued between tx.Query and the rows
-	// drain is refused with "conn busy", and the warning would never fire.
-	var skippedCerts int64
-	if e := tx.QueryRow(ctx, "SELECT count(*) FROM certificates WHERE chain_pem<>'' AND (key_cipher IS NULL OR key_id IS NULL)").Scan(&skippedCerts); e == nil && skippedCerts > 0 {
-		slog.Warn("config load: skipping certificate(s) without sealed key material; TLS cannot be served until they are re-keyed", "count", skippedCerts)
-	}
-	rows, e := tx.Query(ctx, "SELECT id,chain_pem,key_cipher,key_id FROM certificates WHERE chain_pem<>'' AND key_cipher IS NOT NULL AND key_id IS NOT NULL")
-	if e != nil {
-		return nil, e
-	}
-	certs := map[int64]*tls.Certificate{}
-	for rows.Next() {
-		var id int64
-		var chain, kid string
-		var enc []byte
-		if e = rows.Scan(&id, &chain, &enc, &kid); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		sealingKey, e := a.cfg.keyFor(kid)
-		if e != nil {
-			rows.Close()
-			return nil, errors.New("unknown encryption key identifier")
-		}
-		key, e := open(sealingKey, kid+":certificate", enc)
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		pair, e := tls.X509KeyPair([]byte(chain), key)
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		pair.Leaf, e = x509.ParseCertificate(pair.Certificate[0])
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		certs[id] = &pair
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
-	if e != nil {
-		return nil, e
-	}
-	next := &snapshot{version: version, routes: map[string]*route{}, certificates: certs}
-	for rows.Next() {
-		var s Site
-		var rawHeaders, rawTLS []byte
-		if e = rows.Scan(&s.ID, &s.Name, &s.Hostnames, &s.Technologies, &s.Upstream, &s.CertificateID, &s.RedirectHTTPS, &s.PreserveHost, &s.Enabled, &s.TrafficProfile, &s.StreamWindowBytes, &s.BlockTitle, &s.BlockContact, &s.BlockReference, &rawTLS, &rawHeaders); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		if s.UpstreamTLS, e = decodeUpstreamTLS(rawTLS); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		if e = normalizeSiteTraffic(&s); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		target, e := url.Parse(s.Upstream)
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		r := &route{site: s}
-		if s.CertificateID != nil {
-			r.cert = certs[*s.CertificateID]
-		}
-		var headers HeaderSettings
-		if e = json.Unmarshal(rawHeaders, &headers); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		headers, e = normalizeHeaders(headers)
-		if e != nil {
-			rows.Close()
-			return nil, e
-		}
-		r.site.Headers = &headers
-		r.proxy = newSiteProxy(target, s, headers, a)
-		for _, h := range s.Hostnames {
-			next.routes[h] = r
-		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	if e = a.loadRateState(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadPolicies(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadProtection(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadCloudflareEdgePolicy(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadCanaryCredentials(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadTemporaryBlocks(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadEmergencyRules(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadCanaries(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadRuleSetWatches(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	wireDeceptionActions(next)
-	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadGeo(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = a.loadLocalGeo(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadApplicationAccess(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadAPIContracts(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	if e = loadAPIContractEnforcement(ctx, tx, next); e != nil {
-		return nil, e
-	}
-	return next, nil
 }

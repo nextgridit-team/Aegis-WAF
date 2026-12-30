@@ -535,3 +535,7 @@ func contractBlockingViolations(settings contractEnforcementSettings, observatio
 func contractEnforcementActive(s *snapshot, site int64) bool {
 	return s.contracts[site] != nil && s.contractEnforcement[site].blocksAnything()
 }
+
+func init() {
+	registerSnapshotSection(190, "API contract enforcement", appSnapshotSection(loadAPIContractEnforcement))
+}

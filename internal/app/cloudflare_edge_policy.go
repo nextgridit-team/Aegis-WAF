@@ -142,3 +142,7 @@ func cloudflareEdgePolicyFromGroups(ctx context.Context, tx pgx.Tx, settings clo
 	}
 	return compileEdgeBlockPolicy(edgeBlockSettings{Blocked: entries})
 }
+
+// init registers the Cloudflare edge policy section after protection and
+// before the sections that read the compiled policy.
+func init() { registerSnapshotSection(55, "cloudflare edge policy", (*App).loadCloudflareEdgePolicy) }

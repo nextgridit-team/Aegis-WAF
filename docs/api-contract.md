@@ -159,6 +159,33 @@ a recorded request under enforcement reports that layer unknown because the full
 request body is not retained, and simulation metadata counts sampled requests of
 an enforced application as uncaptured facts.
 
+## Agent reads
+
+Three compact per-application reads expose the contract state to agents without
+the full endpoint list:
+
+- `get_api_contract_inventory` (Read) mirrors `GET /api/sites/{id}/api-contract/summary`:
+  the current contract, declared/seen/unseen and undeclared counts, counted
+  requests, last seen time and the enforcement state (revision, both class
+  switches and exception count).
+- `get_api_contract_violations` (Read) mirrors `GET /api/sites/{id}/api-contract/violations`:
+  the top endpoints by recorded violations in a window (1–1440 minutes, default
+  60), with each endpoint's request and violation counts and at most its 8
+  highest rule/field counts; the endpoint list is bounded to 1–50 rows (default
+  10). The response holds aggregate counts and schema locations, never request
+  values or client addresses.
+- `list_undeclared_endpoints` (Read) mirrors `GET /api/sites/{id}/api-contract/undeclared`:
+  the retained undeclared endpoints ordered by request count then most recently
+  seen, bounded to 1–256 rows (default 50) with the total retained count.
+
+Each tool takes `input.site_id`; an application-scoped key sees only its own
+applications, and a single-application scope fills the id when it is omitted.
+The management routes follow the same read scope and application-scope rules.
+`POST /api/sites/{id}/api-contract` and `PUT /api/sites/{id}/api-contract/enforcement`
+through MCP follow the normal simulation gate: `simulate_rule_impact` first, then
+the exact operation with its single-use `simulation_id`, with the receipt bound
+to the key, candidate and the application's contract and enforcement state.
+
 ## Where violations are logged
 
 Violations join the existing access row in `api_contract_violations`, a JSON array

@@ -496,6 +496,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				return agentRefusalError(e), nil
 			}
 			path, pattern := "/api", ""
+			pathID := args.ID
 			switch t.name {
 			case "activate_rule", "disable_rule":
 				action := strings.TrimSuffix(t.name, "_rule")
@@ -543,6 +544,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 					return agentRefusalError(err), nil
 				}
 				path = "/api/changes" + query
+			case "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints":
+				site, toolPath, err := contractToolPath(t.name, payload)
+				if err != nil {
+					return agentRefusalError(err), nil
+				}
+				pathID, path = site, toolPath
 			case "get_request_details":
 				if args.IncludePolicySnapshot {
 					path = "/api?include_policy_snapshot=true"
@@ -564,7 +571,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				// site filter the boundary chose (#224).
 				r.URL.RawQuery = scopeQuery
 			}
-			r.SetPathValue("id", strconv.FormatInt(args.ID, 10))
+			r.SetPathValue("id", strconv.FormatInt(pathID, 10))
 			output := &agentOutput{header: http.Header{}, status: 200}
 			actor := identity{Username: fmt.Sprintf("agent-key:%d", current.ID), ApplicationScope: current.ApplicationScope, TightenOnly: current.TightenOnly, AgentCaps: current.Caps}
 			if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.tool_called',$2)", actor.Username, t.name); e != nil {
@@ -608,6 +615,9 @@ func (a *App) agentTools() []agentTool {
 		{"list_policies", "Read policy definitions. Returns a summary list by default: id, name, mode, revision, built_in, built_in_key, applications and counts of rules, exclusions and groups, with client_risk_zero_weights_notice, created_by and updated_by. Pass {\"detail\":\"full\"} for the complete definitions (id, revision, spec, created_by, updated_by, applications, built_in, built_in_key, client_risk_zero_weights_notice and any rule_set_update/rule_set_rollback; large because each policy carries its rule snapshots), or read one policy with get_policy by id. Policy count is bounded by hardware, not by a product cap; summary rows carry no specs. Mirrors GET /api/policies.", "read", "GET", a.listPolicies, false, true},
 		{"get_policy", "Read one complete policy definition and its applications by id: id, revision, spec, created_by, updated_by, built_in, built_in_key, applications and client_risk_zero_weights_notice. Use list_policies first to choose the id; this is the full policy read.", "read", "GET", a.getPolicy, true, false},
 		{"list_rules", "Read custom rule definitions and activation status. Returns a compact summary by default: id, site_id, name, action, status, enabled, expires_at, revision, created_by, updated_by, effective, effective_scope, effective_source, effective_reason and effective_policies without the rule spec. effective reports whether the rule is applied to its application's traffic; when a policy replaces standalone activation, effective_reason is assigned_policy (or policy_mode_off) and effective_policies names the policies with their client scopes and whether each selects the rule. Pass {\"detail\":\"full\"} for the complete rule records (present full list). A workspace holds at most 1000 rules (100 per application); the summary stays bounded while the full form grows with rule size. Mirrors GET /api/rules.", "read", "GET", a.listRules, false, true},
+		{"get_api_contract_inventory", "Read one application's compact API contract inventory summary: contract id, endpoint count, actor and timestamp, declared/seen/unseen and undeclared endpoint counts, total counted requests, last seen time and the enforcement state (revision, both class switches and exception count). Input keys: site_id. The complete endpoint list with parameters and content types stays at GET /api/sites/{id}/api-contract/endpoints through management_read. Application-scoped keys see only their own applications. Requires read permission.", "read", "GET", a.apiContractSummary, false, true},
+		{"get_api_contract_violations", "Read one application's top API contract violations by endpoint over a bounded window (input keys: site_id, minutes 1–1440 default 60, limit 1–50 endpoints default 10). Each endpoint carries its request and violation counts and its top rule/field mismatches (at most 8). Requires read permission.", "read", "GET", a.apiContractViolations, false, true},
+		{"list_undeclared_endpoints", "Read one application's observed undeclared endpoints (method, path, request_count, first_seen, last_seen), ordered by request count then most recently seen, bounded to the retained undeclared set (input keys: site_id, limit 1–256 default 50). Requires read permission.", "read", "GET", a.apiContractUndeclared, false, true},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, _ *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))
 			return nil
