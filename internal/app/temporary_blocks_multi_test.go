@@ -305,6 +305,29 @@ func TestTemporaryBlockTightenOnlyScopeAndCaps(t *testing.T) {
 	}
 }
 
+// A scoped key's out-of-scope refusal names the selector the payload used:
+// input.site_id for a single application and input.site_ids for a list.
+func TestTemporaryBlockScopeRefusalField(t *testing.T) {
+	t.Parallel()
+	f := newBlockFixture(t, 2, []int{0}, nil)
+	single := map[string]any{"site_id": f.siteIDs[1], "path_prefix": "/x", "ttl_seconds": 60, "reason": "out of scope"}
+	text, refused := f.key.call("block_temporary", map[string]any{"input": single})
+	if !refused {
+		t.Fatalf("out-of-scope single site_id accepted: %.300s", text)
+	}
+	if body := decodeRefusalBody(t, text); body.Field != "input.site_id" {
+		t.Fatalf("single site_id refusal field = %q, want input.site_id", body.Field)
+	}
+	list := map[string]any{"site_ids": []int64{f.siteIDs[0], f.siteIDs[1]}, "path_prefix": "/x", "ttl_seconds": 60, "reason": "out of scope"}
+	text, refused = f.key.call("block_temporary", map[string]any{"input": list})
+	if !refused {
+		t.Fatalf("out-of-scope site_ids accepted: %.300s", text)
+	}
+	if body := decodeRefusalBody(t, text); body.Field != "input.site_ids" {
+		t.Fatalf("site_ids refusal field = %q, want input.site_ids", body.Field)
+	}
+}
+
 // simulate_rule_impact reports sampled ordinary traffic and test outcomes for
 // each application a multi-application block touches, and one receipt applies
 // the block to every target in one call (issue #1177).

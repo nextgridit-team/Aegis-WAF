@@ -586,7 +586,11 @@ func (a *App) agentCheckTemporaryBlockPayloadSite(ctx context.Context, p agentPr
 		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id, input.site_ids or input.all_applications"})
 	}
 	if !scopeCovers(p.ApplicationScope, targets) {
-		return a.agentRefuseScope(ctx, p, tool, "input.site_ids", "application is outside this key's application scope")
+		field := "input.site_ids"
+		if input.SiteID >= 1 && len(input.SiteIDs) == 0 {
+			field = "input.site_id"
+		}
+		return a.agentRefuseScope(ctx, p, tool, field, "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }
