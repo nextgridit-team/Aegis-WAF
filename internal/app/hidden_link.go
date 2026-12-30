@@ -280,10 +280,38 @@ func (f *requestFlow) hiddenLinkPlan() *hiddenLinkPlan {
 	return &hiddenLinkPlan{href: f.app.hiddenLinkPath(), limit: limit, timeUS: &f.hiddenLinkUS}
 }
 
+// linkPreviewAgentTokens are the user-agent markers of link-preview and
+// prefetch agents that commonly follow links without a visitor behind them;
+// they are allow-listed so a hidden-link visit from them never scores.
+var linkPreviewAgentTokens = []string{
+	"facebookexternalhit", "facebot", "twitterbot", "slackbot",
+	"slack-imgproxy", "discordbot", "telegrambot", "whatsapp",
+	"skypeuripreview", "linkedinbot", "pinterestbot", "redditbot",
+	"embedly", "quora link preview", "vkshare", "w3c_validator",
+	"google web preview", "google-pagespeed", "bingpreview", "outbrain",
+	"nuzzel", "iframely",
+}
+
+// isLinkPreviewUserAgent reports whether a User-Agent names a link-preview or
+// prefetch agent that should not be scored for following the hidden link.
+func isLinkPreviewUserAgent(userAgent string) bool {
+	if userAgent == "" {
+		return false
+	}
+	lower := strings.ToLower(userAgent)
+	for _, token := range linkPreviewAgentTokens {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
 // hiddenLinkVisit reports whether the request asks for this installation's
-// hidden-link trap path while the policy enables the option.
+// hidden-link trap path while the policy enables the option. Link-preview and
+// prefetch agents are allow-listed and pass through like any other request.
 func (f *requestFlow) hiddenLinkVisit() bool {
-	if f.policy == nil || f.policy.hiddenLink == nil || f.app == nil {
+	if f.policy == nil || f.policy.hiddenLink == nil || f.app == nil || isLinkPreviewUserAgent(f.r.UserAgent()) {
 		return false
 	}
 	return matchPath(f.path) == f.app.hiddenLinkPath()

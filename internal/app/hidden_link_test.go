@@ -652,3 +652,37 @@ func TestHiddenLinkPolicyRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// TestHiddenLinkPreviewAgentsAreAllowListed pins that common link-preview and
+// prefetch agents following the hidden link are not scored as trap hits.
+func TestHiddenLinkPreviewAgentsAreAllowListed(t *testing.T) {
+	for _, ua := range []string{"Slackbot-LinkExpanding 1.0", "facebookexternalhit/1.1", "WhatsApp/2.23"} {
+		if !isLinkPreviewUserAgent(ua) {
+			t.Fatalf("preview agent not allow-listed: %q", ua)
+		}
+	}
+	for _, ua := range []string{"", "Mozilla/5.0 Chrome/144", "curl/8"} {
+		if isLinkPreviewUserAgent(ua) {
+			t.Fatalf("ordinary user agent allow-listed: %q", ua)
+		}
+	}
+	var upstreamHits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamHits.Add(1)
+		writeTestString(t, w, "application")
+	}))
+	defer up.Close()
+	a := hiddenLinkApp(t, up.URL, hiddenLinkRoutes(t), managedSignatureOptions{}, "web")
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://managed.test/"+a.hiddenLinkPath(), nil)
+	r.Host = "managed.test"
+	r.Header.Set("User-Agent", "Slackbot-LinkExpanding 1.0")
+	w := httptest.NewRecorder()
+	a.Public(w, r)
+	event := <-a.access
+	if w.Code != http.StatusOK || upstreamHits.Load() != 1 {
+		t.Fatalf("preview agent visit must pass through: code=%d hits=%d", w.Code, upstreamHits.Load())
+	}
+	if containsSignal(event.signals, "trap_path") {
+		t.Fatalf("preview agent visit must not score trap_path: %v", event.signals)
+	}
+}

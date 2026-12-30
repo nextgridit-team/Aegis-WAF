@@ -512,7 +512,7 @@ func (b *decisionBuilder) applyTrapPolicy() {
 		b.addUnknown("trap_route", "retained request path was not available")
 		return
 	}
-	if b.policy.hiddenLink != nil && b.ev.app != nil && matchPath(b.ev.path) == b.ev.app.hiddenLinkPath() {
+	if b.policy.hiddenLink != nil && b.ev.app != nil && matchPath(b.ev.path) == b.ev.app.hiddenLinkPath() && !b.previewAgentRequest() {
 		b.trapHit = true
 		b.trapReason = "hidden_link"
 		b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "hidden_link"})
@@ -527,6 +527,17 @@ func (b *decisionBuilder) applyTrapPolicy() {
 		return
 	}
 	b.applyRobotsTrapPolicy()
+}
+
+// previewAgentRequest reports whether the explained request's User-Agent
+// names a link-preview or prefetch agent that the hidden-link visit path
+// allow-lists.
+func (b *decisionBuilder) previewAgentRequest() bool {
+	req := b.ev.request
+	if req == nil {
+		req = b.ev.botRequest
+	}
+	return req != nil && isLinkPreviewUserAgent(req.UserAgent())
 }
 
 // applyRobotsTrapPolicy explains a robots.txt-derived trap match when the
