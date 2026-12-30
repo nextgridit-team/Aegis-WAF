@@ -142,7 +142,8 @@ def false_positive_row(rows):
     it carries no managed-signature rule ids. Returns None when no blocked
     false-positive probe is logged."""
     for row in rows:
-        if row.get("path_class") != FP_PATH or row.get("status") != 403:
+        status = row.get("status")
+        if row.get("path_class") != FP_PATH or (status is not None and status != 403):
             continue
         rule_ids = (row.get("managed_signatures") or {}).get("rule_ids") or []
         if not rule_ids or any(941000 <= int(rule) <= 941999 for rule in rule_ids):
