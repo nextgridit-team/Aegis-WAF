@@ -135,6 +135,7 @@ with attacker-chosen cardinality.
 | Canary evaluation queue | 256 records | fixed |
 | Saved searches | 50 per workspace, 120-character names | fixed |
 | Address objects and groups | 1,024 objects, 128 groups, 128 members per group | fixed |
+| Address bulk import | 1,024 entries per call, 1,024 objects and 128 groups total inventory, 128 members per group; one 1,024-entry import creating 1,024 objects and 8 groups measured 98 ms end to end against PostgreSQL 18 ([benchmarks](benchmarks.md#address-bulk-import)) | fixed |
 | OpenAPI contract store | 2,000 paths, 16,000 endpoints, 64 parameters, 32 content types, 32 reference depth, 10,000 reference resolutions, 1,024-byte path, 16 MiB stored | fixed |
 | API contract enforcement | 64 endpoint-scoped exceptions per application, 32 rule names per exception, 1,024-byte path or prefix, 32-byte method; each class `observe` (default) or `block` | `PUT /api/sites/{id}/api-contract/enforcement` |
 | API contract agent reads | violations window 1–1,440 minutes (default 60), 1–50 endpoints per read (default 10), 8 top rule/field counts per endpoint; undeclared 1–256 rows per read (default 50); summary is fixed-size | fixed |

@@ -212,3 +212,15 @@ The plain-text field view decodes valid `%XX` escapes in one pass and keeps any 
 | Field view, 64 KiB | 2.15–6.17 ms | 281 KiB | 998 |
 
 Allocations scale with the body length (2.1× the bytes and 2× the allocations for twice the input); the decoder visits each byte once, and the field count is capped by the argument limit (a body with more `=` characters than the limit is refused before splitting). The earlier run on the same host measured 0.32–0.41 ms and 0.83–1.41 ms for the two sizes.
+
+## Address bulk import
+
+`POST /api/address-objects/import` validates, deduplicates and creates up to 1,024 address objects and their numbered groups in one transaction (#1178). The per-call cap matches the 1,024-object inventory, so one call can fill a complete inventory and needs at most 8 groups of 128 members.
+
+`BenchmarkAddressImportParseAndPlan` measures the parse, single-object validation, deduplication and object-name planning of 1,024 IPv6 entries (the request-sized work before database writes). Run with `go test ./internal/app -run '^$' -bench '^BenchmarkAddressImportParseAndPlan$' -benchmem -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.27.5). Three runs measured 0.59–0.68 ms/op, about 302 KiB and 1,066 allocations per call.
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Parse and plan 1,024 entries | 0.59–0.68 ms | 302 KiB | 1,066 |
+
+A full apply of 1,024 new entries through the HTTP handler against a throwaway PostgreSQL 18 instance (the 1,024-object, 8-group request `TestAddressObjectsImportMaximumList` covers) measured 98 ms from request to commit on the same host, including the inserts, consumer validation, audit row and configuration version bump; the response carried 92,903 bytes. The largest documented call therefore stays around a tenth of a second end to end; a dry run does no writes and an invalid line refuses before any insert.
