@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -83,6 +84,9 @@ func TestProtectionCheckIntegration(t *testing.T) {
 func TestProtectionCheckScopeIntegration(t *testing.T) {
 	t.Parallel()
 	f := scopeBodyFixture(t)
+	if e := f.a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
 	var out protectionCheckResult
 	if e := json.Unmarshal(f.limited.call("POST", "/api/protection-check", map[string]any{"site_id": f.siteA}, 200), &out); e != nil {
 		t.Fatal(e)
