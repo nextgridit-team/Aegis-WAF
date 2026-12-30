@@ -86,25 +86,34 @@ AEGIS_BENCHMARK_REPORT=/tmp/aegis-result.json python3 tests/container-smoke.py <
 
 The disposable fixture also verifies non-root/read-only deployment, real stdout security schema, database loss/recovery, optional sealed snapshots, native management TLS and graceful shutdown. It stops/removes only its own test stack. Do not run competing benchmarks on the host while measuring.
 
-### API contract validation and enforcement, 2026-12-29
+### API contract validation, 2026-12-30
 
-`tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` also measures an application with an imported contract: `gateway_contract_observe` runs the existing Observe-stage validation and `gateway_contract_enforce` switches both enforcement classes to `block` (the fixture first verifies an undeclared path answers 403). Both phases follow `gateway_crs_baseline`, so the bundled CRS baseline is still assigned and PostgreSQL access logging is active; the fixture's `/healthy` request conforms to the imported contract. The run used image `8690e7c34` on the same Ryzen 9 7950X3D host (32 available CPUs), 64,000 successful HTTP/1.1 keep-alive requests per phase at concurrency 16, with zero dropped access logs and zero worker panics.
-
-| Path | p50 ms | p99 ms | Requests/s |
-| --- | ---: | ---: | ---: |
-| Direct upstream | 0.851 | 3.663 | 15,266.9 |
-| Gateway, bundled CRS baseline | 1.862 | 5.605 | 7,804.6 |
-| Gateway, CRS baseline + contract validation (Observe) | 3.733 | 18.718 | 3,332.1 |
-| Gateway, CRS baseline + contract enforcement (Block) | 4.678 | 26.440 | 2,652.5 |
-
-Other CI integration jobs shared the host during this run, so the absolute figures are higher and noisier than the October reference above and only the same-run phases are comparable. Reproduce with:
+The contract check itself is small: `BenchmarkContractValidation` (a POST with a JSON body) measures about 0.005 ms, and observed endpoint-traffic counts are folded off the request path inside the access-log batch transaction (one upsert and one prune per batch). Run it with:
 
 ```sh
-docker build -t aegis-waf:contract-bench .
-AEGIS_BENCHMARK_REPORT=/tmp/aegis-contract-latency.json python3 tests/container-smoke.py aegis-waf:contract-bench
+go test ./internal/app -run '^$' -bench '^BenchmarkContractValidation$' -benchmem -count=3
 ```
 
-The fixture asserts every measured response is 200 with the fixed upstream body and that the enforcement canary answers 403; it stops and removes only its own Compose stack.
+An interleaved container run checked whether assigning a contract adds a proxy-level cost. Three applications on the same gateway served the fixture's `/healthy` request: one without a contract, one with the contract in Observe and one with both enforcement classes set to `block`. All three carried the bundled CRS baseline, and PostgreSQL access logging was active. The six phases ran in mirrored order so host drift cancels, 12,000 successful HTTP/1.1 keep-alive requests per phase at concurrency 16, at commit `2f8a8aed` with image `aegis-waf:contract-1243` (`sha256:a7aa56033eadba1ab98e616cc5238397c576c263095a269fb21dc752e8162278`) on the Ryzen 9 7950X3D host (32 available CPUs):
+
+| Phase (in run order) | p50 ms | p99 ms | Requests/s |
+| --- | ---: | ---: | ---: |
+| Bundled CRS baseline, no contract | 1.727 | 3.734 | 8,697.6 |
+| Contract validation (Observe) | 1.700 | 3.517 | 8,885.1 |
+| Contract enforcement (Block) | 1.697 | 3.474 | 8,897.3 |
+| Contract enforcement (Block) | 1.713 | 3.712 | 8,776.6 |
+| Contract validation (Observe) | 1.695 | 3.697 | 8,833.5 |
+| Bundled CRS baseline, no contract | 1.698 | 3.562 | 8,910.3 |
+
+The three conditions overlap (p50 1.70–1.73 ms, 8.7k–8.9k requests/s); no phase shows a contract penalty. The earlier 2026-12-29 table that reported 1.9–2.8 ms more with a contract is withdrawn: its contract phases always ran after the CRS baseline while other CI jobs shared the host, so rising host load over the fixed order produced the apparent slowdown. Every measured response was 200 with the fixed upstream body and the enforcement canary answered 403; the fixture stops and removes only its own Compose stack.
+
+Reproduce with the interleaved harness after building an image:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-contract.json python3 tests/api-contract-benchmark.py <image>
+```
+
+It creates an isolated Compose project with one gateway, PostgreSQL and a test upstream, configures the three applications and their contracts, checks the CRS and enforcement canaries, and writes the six phases in mirrored order to the report. Do not run competing benchmarks on the host while measuring.
 
 ## Earlier forwarding and engine measurements
 
