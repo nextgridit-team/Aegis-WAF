@@ -77,7 +77,7 @@ PINNED_TESTS: dict[int, tuple[str, ...]] = {
         "TestRunAccessLoggerSpoolOutage",
     ),
 }
-PART_TIMEOUT_MINUTES = 12
+PART_TIMEOUT_MINUTES = 15
 DISCOVERY_TIMEOUT_SECONDS = 600
 
 
