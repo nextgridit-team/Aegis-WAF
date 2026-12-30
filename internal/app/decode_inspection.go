@@ -306,6 +306,7 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		}
 		return false, 0
 	}
+	modes := d.waiverModes(nil)
 	for start := 0; start < len(candidates); start += batch {
 		end := min(start+batch, len(candidates))
 		tx, e := d.newDecodeTransaction(engine)
@@ -317,19 +318,50 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 			closeDecodeTransaction(tx)
 			return true, http.StatusServiceUnavailable
 		}
-		d.collectDecodeMatches(tx, candidates[start:end])
 		// The shared engine is DetectionOnly: the inbound blocking
 		// evaluation's match against the per-transaction threshold above
 		// replaces the deny interruption the per-config engine took here
 		// (plain deny = 403, only under Block -- Observe records the decoded
-		// matches without blocking).
+		// matches without blocking). Joined element text is judged by its
+		// own text, so its confirmations may remove the weight of a match on
+		// that text before the threshold is applied.
+		hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
+		d.collectDecodeMatches(tx, candidates[start:end])
 		matched := matchedInboundThreshold(tx)
+		if matched && hasJoinedTextCandidate(candidates[start:end]) {
+			matched = d.joinedTextThreshold(tx, candidates[start:end], modes)
+		}
+		if !matched && !hadBlocking {
+			d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
+		}
 		closeDecodeTransaction(tx)
 		if matched && d.options.Mode == "block" {
 			return true, http.StatusForbidden
 		}
 	}
 	return false, 0
+}
+
+// hasJoinedTextCandidate reports whether a batch carries a value from the
+// joined element text walk.
+func hasJoinedTextCandidate(candidates []decodeCandidate) bool {
+	for _, candidate := range candidates {
+		if joinedTextCandidate(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutRuleID returns ids without target, keeping the other ids in order.
+func withoutRuleID(ids []int, target int) []int {
+	kept := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id != target {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 // newDecodeTransaction opens the decode transaction and applies this
