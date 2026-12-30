@@ -64,7 +64,7 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
 - `PUT /api/cloudflare/under-attack`: `{zone_id, ttl_seconds, revision}` turns on Cloudflare Under Attack mode for one zone until the end time.
   `zone_id` must be the zone of an application taking part; `ttl_seconds` is 60–86400; `revision` must equal the current connection revision or the request returns 409, and a missing connection returns 409.
   Reads the zone's current Cloudflare security level (`off`, `essentially_off`, `low`, `medium`, `high`), stores it as `previous_level`, switches the zone to `under_attack` and sets `expires_at`.
-  Repeating the call for a zone Aegis already switched replaces its end time and keeps the stored earlier level; at most 50 zones may be switched at once, otherwise the request returns 409 `too_many`.
+  Repeating the call for a zone Aegis already switched replaces its end time and keeps the stored earlier level, even when the zone's level was changed by hand meanwhile; at most 50 zones may be switched at once, otherwise the request returns 409 `too_many`.
   A zone already in Under Attack mode that Aegis did not switch returns 409 `conflict`, because Aegis does not guess the earlier level to restore.
   A missing Zone Settings Edit permission or an invalid token returns 502 naming the missing permission and leaves no switch; Cloudflare outages, rate limits and other write failures return 502 and keep a pending switch (`confirmed:false`) with `error` set for the background worker to finish or restore.
   Audits `cloudflare.under_attack.enabled` and returns the saved read view.
@@ -74,6 +74,7 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
   A Cloudflare failure returns 502, keeps the switch and records `error` for the background worker to retry.
   Audits `cloudflare.under_attack.cancelled` and returns the saved read view.
   The background worker restores expired switches (auditing `cloudflare.under_attack.restored`), finishes pending switches, repairs an active switch changed by hand back to Under Attack mode, and retries failures; disconnecting restores every switch before removing the connection and keeps the connection if that restore fails.
+  Enabling, restoring and the background worker take one Cloudflare operation lock, so a second one running at the same time returns 409 `conflict` and can be retried; a switch whose row is removed before Cloudflare accepts the change also returns 409.
 - `DELETE /api/cloudflare`: `{revision}` disconnects.
   Deletes only the stored connection when the revision matches, otherwise returns 409 when the connection changed or was already removed.
   When Aegis created a list or custom rules, it first removes those resources at Cloudflare (matching only resources it stored or marked as its own) and keeps the connection if that cleanup fails so it can be retried; otherwise it makes no Cloudflare request.

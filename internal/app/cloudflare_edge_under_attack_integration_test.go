@@ -1,7 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -108,7 +113,7 @@ func TestCloudflareUnderAttackRefusesZoneAlreadyOnAtCloudflare(t *testing.T) {
 	t.Parallel()
 	f := newCloudflareFixture(t)
 	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
-	f.mock.setSecurityLevel(cloudflareBlocklistTestZone, "under_attack")
+	f.mock.setSecurityLevel("under_attack")
 	body := cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 409)
 	if !strings.Contains(string(body), "already in Under Attack mode") {
 		t.Fatalf("conflict body = %s", body)
@@ -236,7 +241,7 @@ func TestCloudflareUnderAttackRepairsManualChangeAndLeavesManualRestore(t *testi
 	ctx := context.Background()
 	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
 	cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 200)
-	f.mock.setSecurityLevel(cloudflareBlocklistTestZone, "high")
+	f.mock.setSecurityLevel("high")
 	if e := f.a.reconcileCloudflareUnderAttackAll(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -249,7 +254,7 @@ func TestCloudflareUnderAttackRepairsManualChangeAndLeavesManualRestore(t *testi
 	if _, e := f.a.db.Exec(ctx, "UPDATE cloudflare_under_attack SET expires_at=now()-interval '1 minute' WHERE connection_id"); e != nil {
 		t.Fatal(e)
 	}
-	f.mock.setSecurityLevel(cloudflareBlocklistTestZone, "low")
+	f.mock.setSecurityLevel("low")
 	if e := f.a.reconcileCloudflareUnderAttackDue(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -348,5 +353,141 @@ func TestCloudflareUnderAttackActiveZoneLimit(t *testing.T) {
 	cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 200)
 	if count := cloudflareUnderAttackRows(t, f.a); count != cloudflareUnderAttackMaxZones {
 		t.Fatalf("rows at limit = %d", count)
+	}
+}
+
+func TestCloudflareUnderAttackEnableHoldsLockAcrossCloudflareWrite(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	backend := f.mock.server.Config.Handler
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/settings/security_level") {
+			close(reached)
+			<-release
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	f.a.cloudflareAPIBase = proxy.URL
+	payload, e := json.Marshal(cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision))
+	if e != nil {
+		t.Fatal(e)
+	}
+	request, e := http.NewRequestWithContext(context.Background(), http.MethodPut, f.api.base+"/api/cloudflare/under-attack", bytes.NewReader(payload))
+	if e != nil {
+		t.Fatal(e)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Requested-With", "aegis-waf")
+	request.Header.Set("X-CSRF-Token", f.api.csrf)
+	type reply struct {
+		status int
+		err    error
+	}
+	first := make(chan reply, 1)
+	go func() {
+		res, err := f.api.client.Do(request)
+		if err != nil {
+			first <- reply{err: err}
+			return
+		}
+		defer res.Body.Close()
+		_, copyErr := io.Copy(io.Discard, res.Body)
+		first <- reply{status: res.StatusCode, err: copyErr}
+	}()
+	<-reached
+	busy := cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 409)
+	if !strings.Contains(string(busy), "another Cloudflare operation") {
+		t.Fatalf("busy body = %s", busy)
+	}
+	if writes := f.mock.securityWrites(); writes != 0 {
+		t.Fatalf("security writes while enable held the lock = %d", writes)
+	}
+	close(release)
+	if result := <-first; result.err != nil || result.status != 200 {
+		t.Fatalf("first enable status=%d err=%v", result.status, result.err)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "under_attack" {
+		t.Fatalf("security level after enable = %q", level)
+	}
+}
+
+func TestCloudflareUnderAttackEnableRefusesWhenReturnedRowVanishes(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	if _, e := f.a.db.Exec(ctx, "CREATE OR REPLACE FUNCTION cloudflare_under_attack_drop_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.a.db.Exec(ctx, "CREATE TRIGGER cloudflare_under_attack_drop_insert BEFORE INSERT ON cloudflare_under_attack FOR EACH ROW EXECUTE FUNCTION cloudflare_under_attack_drop_insert()"); e != nil {
+		t.Fatal(e)
+	}
+	body := cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 409)
+	if !strings.Contains(string(body), "removed while saving") {
+		t.Fatalf("vanished-row body = %s", body)
+	}
+	if writes := f.mock.securityWrites(); writes != 0 {
+		t.Fatalf("security writes after vanished row = %d", writes)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "medium" {
+		t.Fatalf("security level after vanished row = %q", level)
+	}
+}
+
+func TestCloudflareUnderAttackExtensionDuringDriftKeepsStoredLevel(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 200)
+	f.mock.setSecurityLevel("high")
+	saved := decodeCloudflareView(t, cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 3600, view.Revision+1), 200))
+	if len(saved.UnderAttack) != 1 || saved.UnderAttack[0].PreviousLevel != "medium" {
+		t.Fatalf("extended view = %+v", saved)
+	}
+	var stored string
+	if e := f.a.db.QueryRow(ctx, "SELECT previous_level FROM cloudflare_under_attack WHERE connection_id").Scan(&stored); e != nil || stored != "medium" {
+		t.Fatalf("stored previous_level=%q err=%v", stored, e)
+	}
+	if _, e := f.a.db.Exec(ctx, "UPDATE cloudflare_under_attack SET expires_at=now()-interval '1 minute' WHERE connection_id"); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.reconcileCloudflareUnderAttackDue(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "medium" {
+		t.Fatalf("security level after drift-window extension restore = %q", level)
+	}
+}
+
+func TestCloudflareUnderAttackWorkerSkipsRowExtendedAfterSnapshot(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 200)
+	if _, e := f.a.db.Exec(ctx, "UPDATE cloudflare_under_attack SET expires_at=now()-interval '1 minute' WHERE connection_id"); e != nil {
+		t.Fatal(e)
+	}
+	stale, e := f.a.readCloudflareUnderAttackDueRows(ctx)
+	if e != nil || len(stale) != 1 {
+		t.Fatalf("due rows = %d err=%v", len(stale), e)
+	}
+	if _, e = f.a.db.Exec(ctx, "UPDATE cloudflare_under_attack SET expires_at=now()+interval '1 hour' WHERE connection_id"); e != nil {
+		t.Fatal(e)
+	}
+	api := cloudflareUnderAttackAPI{client: f.a.cloudflareClient(), token: cloudflareTestToken}
+	if e = f.a.processCloudflareUnderAttackRow(ctx, api, stale[0], f.a.reconcileDueCloudflareUnderAttackRow); e != nil {
+		t.Fatal(e)
+	}
+	if count := cloudflareUnderAttackRows(t, f.a); count != 1 {
+		t.Fatalf("rows after stale worker snapshot = %d", count)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "under_attack" {
+		t.Fatalf("security level after stale worker snapshot = %q", level)
 	}
 }

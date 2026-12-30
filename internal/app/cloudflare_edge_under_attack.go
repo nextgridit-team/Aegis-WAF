@@ -165,6 +165,10 @@ func cloudflareUnderAttackNotOnError(zoneID string) error {
 	return refusedAt(409, "Under Attack mode is not on for this zone", refusalProblem{Code: codeConflict, Field: "zone_id", Received: zoneID, Hint: "turn it on first or wait for it to end"})
 }
 
+func cloudflareUnderAttackVanishedError(zoneID string) error {
+	return refusedAt(409, "the Under Attack switch was removed while saving; reload and try again", refusalProblem{Code: codeConflict, Field: "zone_id", Received: zoneID, Hint: "reload the Cloudflare view and try again"})
+}
+
 func cloudflareUnderAttackBusyError() error {
 	return refusedAt(409, "another Cloudflare operation is already running; try again", refusalProblem{Code: codeConflict, Field: "cloudflare", Hint: "wait for the running Cloudflare operation to finish"})
 }
@@ -428,7 +432,7 @@ func (a *App) planCloudflareUnderAttack(ctx context.Context, input cloudflareUnd
 		return plan, refusedAt(409, "this zone is already in Under Attack mode at Cloudflare and Aegis did not turn it on", refusalProblem{Code: codeConflict, Field: "zone_id", Received: input.ZoneID, Hint: "turn it off at Cloudflare first, then let Aegis switch it on with an end time"})
 	}
 	previous := current
-	if exists && current == cloudflareUnderAttackLevel {
+	if exists {
 		previous = existing.previousLevel
 	}
 	return cloudflareUnderAttackPlan{token: token, zoneName: zoneName, previous: previous, existing: exists}, nil
@@ -493,12 +497,31 @@ func (a *App) enableCloudflareUnderAttack(w http.ResponseWriter, r *http.Request
 	if !stored.view.Configured {
 		return cloudflareUnderAttackUnconnectedError()
 	}
+	conn, locked, e := a.tryCloudflareUnderAttackLock(ctx)
+	if e != nil {
+		return e
+	}
+	if !locked {
+		return cloudflareUnderAttackBusyError()
+	}
+	defer a.releaseCloudflareUnderAttackLock(ctx, conn)
+	return a.enableCloudflareUnderAttackLocked(ctx, w, input, stored, actor)
+}
+
+func (a *App) enableCloudflareUnderAttackLocked(ctx context.Context, w http.ResponseWriter, input cloudflareUnderAttackInput, stored cloudflareStoredConnection, actor identity) error {
 	plan, e := a.planCloudflareUnderAttack(ctx, input, stored)
 	if e != nil {
 		return e
 	}
 	if e = a.change(ctx, func(tx pgx.Tx) error { return a.saveCloudflareUnderAttackPlan(ctx, tx, input, plan, actor) }); e != nil {
 		return e
+	}
+	_, exists, e := a.readCloudflareUnderAttackRow(ctx, a.db, input.ZoneID)
+	if e != nil {
+		return e
+	}
+	if !exists {
+		return cloudflareUnderAttackVanishedError(input.ZoneID)
 	}
 	api := cloudflareUnderAttackAPI{client: a.cloudflareClient(), token: plan.token}
 	if e = cloudflareUnderAttackSet(ctx, api, input.ZoneID, cloudflareUnderAttackLevel); e != nil {
@@ -615,6 +638,14 @@ func (a *App) restoreExpiredCloudflareUnderAttack(ctx context.Context, api cloud
 }
 
 func (a *App) processCloudflareUnderAttackRow(ctx context.Context, api cloudflareUnderAttackAPI, row cloudflareUnderAttackRow, next func(context.Context, cloudflareUnderAttackAPI, cloudflareUnderAttackRow) error) error {
+	fresh, exists, e := a.readCloudflareUnderAttackRow(ctx, a.db, row.zoneID)
+	if e != nil {
+		return e
+	}
+	if !exists {
+		return nil
+	}
+	row = fresh
 	current, e := cloudflareUnderAttackRead(ctx, api, row.zoneID)
 	if e != nil {
 		return a.cloudflareUnderAttackFailure(ctx, row.zoneID, e)

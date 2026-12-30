@@ -215,10 +215,10 @@ func (m *cloudflareMock) securityLevel(zoneID string) string {
 	return "medium"
 }
 
-func (m *cloudflareMock) setSecurityLevel(zoneID, level string) {
+func (m *cloudflareMock) setSecurityLevel(level string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.security[zoneID] = level
+	m.security[cloudflareBlocklistTestZone] = level
 }
 
 func (m *cloudflareMock) securityWrites() int {
