@@ -52,7 +52,8 @@ It is a starting point for your own workflow, not a built-in inference service.
 | Certificates           | Certificate upload/replacement/deletion, DNS credentials, directory lookup, issuance and job retry                                                    | Handles certificate operations; stored keys/tokens are never returned; directory lookup contacts the CA, so `management_read` refuses it and only `management_operation` runs it |
 | Agent administration   | Read agent/key metadata, revoke existing keys, enable/disable agent endpoint                                                                          | Cannot create new keys or accounts, even with all scopes                                        |
 
-Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections — it edits only its own rules, activates blocks for 60–3600 seconds and saves policies that only tighten — under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime).
+Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections.
+It edits only its own rules, activates blocks for 60–3600 seconds, places temporary blocks on one application, a `site_ids` list or every application in its scope, and saves policies that only tighten, including lowering client, application and endpoint rate budgets within their floors and turning flood protection on, under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime).
 Stored private keys/tokens, administrator/bootstrap/session operations, new accounts (including ACME registration), and new MCP-key creation remain unavailable.
 Uploading certificates or supplying new DNS credentials is permitted by the certificate scope; normal APIs never read stored secrets back.
 
@@ -94,7 +95,7 @@ Aegis validates normal rule/policy limits and preserves transactional audits; ke
 Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` routes (the bounded event tail and the per-application detail) — carry request records and client addresses, so they require the Evidence permission; Read keeps aggregates without request records.
 
 Tool calls use `id` for an existing resource and `input` for the corresponding management API payload.
-`propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`;
+`propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id | site_ids | all_applications,source_cidrs,path_prefix,ttl_seconds,reason}` (one simulation receipt, one block row per application, bounded to the key's application scope) and `cancel_temporary_block` takes an `id` (one block id);
 `save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the policy or signature mode (or `set_enforcement_mode` to move both together), a managed threshold, paranoia level, body limit and action, flood limits, the detection pack or one group rule — answering with the new revision and changed fields instead of the whole policy.
 Consult [the management API reference](management-api/README.md).
 SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
@@ -117,7 +118,7 @@ Draft creation and unused address creation do not require a receipt.
 1. Read the current definition, revision and complete intended assignments.
    Choose the exact management method, relative path and input object.
 2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 20 `test_payloads`.
-3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings and test outcomes.
+3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings, test outcomes and, for a multi-application change such as a `site_ids` or `all_applications` temporary block, each entry in `applications`.
    Previously allowed traffic is **not** verified legitimate traffic.
    Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior.
    Evidence permission allows only still-retained, opted-in facts.
@@ -219,6 +220,7 @@ Proposal payloads and reasons stay out of audit rows; the stored proposal keeps 
   Simulations keep their own lower limit of two concurrent runs per replica.
 - Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template.
   Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt.
+  The result's `applications` list breaks the same results down per application with `site_id`, `name`, `sampled_requests`, `judged_requests`, `previously_allowed`, `newly_blocked`, `newly_unblocked`, `unknown`, `tests_passed` and `tests_failed`, covering every application the simulation evaluated or the candidate changed, so a multi-application temporary block shows each application's affected ordinary traffic.
   A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation.
   Proposal tools record `agent.proposal_created` and console decisions record `agent.proposal_approved` or `agent.proposal_rejected`; approval events and the applied operation's own audit row name both the proposing key and the approving administrator.
   Discovery and contract tools return static metadata without an audit entry.

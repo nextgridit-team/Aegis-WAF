@@ -93,7 +93,7 @@ For CIDR controls create one IP/subnet per object, group objects and reference t
 
 ## Temporary blocks
 
-To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}` after a simulation receipt; `cancel_temporary_block` stops it early. The assigned policy stays unchanged.
+To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}` after a single simulation receipt; `site_ids` names up to 100 applications and `all_applications` covers every application the key may manage, creating one block row and id per application with the shared expiry, reason and audit. Review the per-application `applications` list in the simulation result; `cancel_temporary_block` stops one block id early. The assigned policy stays unchanged, and each created block counts against a tighten-only key's active-block cap.
 
 ## Roll back an authorized change
 

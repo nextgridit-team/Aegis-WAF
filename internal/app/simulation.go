@@ -311,7 +311,11 @@ type simulationSummary struct {
 	// changes ride the same simulate-and-save surface as every other policy
 	// mutation, so agents see the stacking a candidate produces.
 	ComposedScopes []simulationComposition `json:"composed_scopes,omitempty"`
-	Warnings       []string                `json:"warnings"`
+	// Applications reports per-application sampled ordinary traffic and test
+	// outcomes for every application the simulation evaluated or the
+	// candidate changed, so a multi-application change shows each one.
+	Applications []simulationApplicationTraffic `json:"applications,omitempty"`
+	Warnings     []string                       `json:"warnings"`
 }
 
 // simulationUnknownReason counts the sampled requests one reason left
@@ -639,6 +643,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	evaluated := map[int64]bool{}
+	siteTallies := simulationSiteTallies{}
 	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest, Proposed: proposed}
 	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
 	request = request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
@@ -686,6 +691,17 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.ComposedScopes = append(result.ComposedScopes, scope)
 		}
 	}
+	// The candidate transaction has already changed the stored rows, so read
+	// the post-candidate state once: it names the applications the candidate
+	// changed for the per-application report and the receipt dependency.
+	after, e := loadSimulationConfigState(ctx, tx)
+	if e != nil {
+		return result, e
+	}
+	affected, e := simulationChangedSites(before, after)
+	if e != nil {
+		return result, e
+	}
 	// A key with an application scope samples its own applications only:
 	// the counts and verdicts the receipt rests on never cover another
 	// application's traffic.
@@ -721,8 +737,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 		result.Sampled++
 		evaluated[site] = true
+		tally := siteTallies.at(site)
+		tally.sampled++
 		if !blocked {
 			result.PreviouslyAllowed++
+			tally.previouslyAllowed++
 		}
 		var evidence TrafficEvidence
 		_ = json.Unmarshal(raw, &evidence)
@@ -744,6 +763,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 		if outcome == "unknown" {
 			result.Unknown++
+			tally.unknown++
 			if reason == "" {
 				reason = unknownReasonUncaptured
 			}
@@ -752,9 +772,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			known++
 			if !blocked && (outcome == "block" || outcome == "unroutable") {
 				result.NewlyBlocked++
+				tally.newlyBlocked++
 			}
 			if blocked && outcome == "allow" {
 				result.NewlyUnblocked++
+				tally.newlyUnblocked++
 			}
 		}
 	}
@@ -789,6 +811,10 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: "unknown", Expected: payload.Expected})
 			continue
 		}
+		var payloadTally *simulationSiteTally
+		if knownHost {
+			payloadTally = siteTallies.at(site)
+		}
 		explanation, e := simulatePayloadExplanation(ctx, harnessApp, candidate, payload)
 		if e != nil {
 			return result, e
@@ -799,6 +825,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		allPassed = allPassed && pass
 		if !pass {
 			failedTests = append(failedTests, i)
+		}
+		if payloadTally != nil {
+			if pass {
+				payloadTally.testsPassed++
+			} else {
+				payloadTally.testsFailed++
+			}
 		}
 		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: outcome, Expected: payload.Expected, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
 		if evaluable {
@@ -813,17 +846,10 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	// the candidate changes. The digest is taken from the pre-candidate
 	// state while this transaction still holds it.
 	result.Eligible = known > 0 && allPassed
+	result.Applications = siteTallies.report(before, evaluated, affected)
 	var dependency simulationReceiptDependency
 	dependencyDigest := ""
 	if result.Eligible {
-		after, e := loadSimulationConfigState(ctx, tx)
-		if e != nil {
-			return result, e
-		}
-		affected, e := simulationChangedSites(before, after)
-		if e != nil {
-			return result, e
-		}
 		relevant := map[int64]bool{}
 		for site := range evaluated {
 			relevant[site] = true

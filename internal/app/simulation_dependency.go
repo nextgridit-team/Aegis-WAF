@@ -44,16 +44,17 @@ type simulationDependencyDocument struct {
 
 // simulationSiteDocument is one application's share of the dependency.
 type simulationSiteDocument struct {
-	SiteID         int64                        `json:"site_id"`
-	Site           *simulationSiteRow           `json:"site,omitempty"`
-	Headers        json.RawMessage              `json:"headers,omitempty"`
-	Protection     json.RawMessage              `json:"protection,omitempty"`
-	Traffic        json.RawMessage              `json:"traffic,omitempty"`
-	Access         json.RawMessage              `json:"access,omitempty"`
-	Declarations   json.RawMessage              `json:"declarations,omitempty"`
-	Contract       json.RawMessage              `json:"contract,omitempty"`
-	Policies       []simulationSitePolicy       `json:"policies"`
-	EmergencyRules []simulationEmergencyRuleRow `json:"emergency_rules,omitempty"`
+	SiteID          int64                         `json:"site_id"`
+	Site            *simulationSiteRow            `json:"site,omitempty"`
+	Headers         json.RawMessage               `json:"headers,omitempty"`
+	Protection      json.RawMessage               `json:"protection,omitempty"`
+	Traffic         json.RawMessage               `json:"traffic,omitempty"`
+	Access          json.RawMessage               `json:"access,omitempty"`
+	Declarations    json.RawMessage               `json:"declarations,omitempty"`
+	Contract        json.RawMessage               `json:"contract,omitempty"`
+	Policies        []simulationSitePolicy        `json:"policies"`
+	EmergencyRules  []simulationEmergencyRuleRow  `json:"emergency_rules,omitempty"`
+	TemporaryBlocks []simulationTemporaryBlockRow `json:"temporary_blocks"`
 
 	ContractEnforcement json.RawMessage `json:"contract_enforcement,omitempty"`
 }
@@ -117,6 +118,19 @@ type simulationEmergencyRuleRow struct {
 	Permanent   bool       `json:"permanent"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
+}
+
+// simulationTemporaryBlockRow is one active temporary-block overlay on an
+// application, so a candidate that adds a block marks each target application
+// as changed and a receipt depends on the active blocks it evaluated.
+type simulationTemporaryBlockRow struct {
+	ID          int64     `json:"id"`
+	SiteID      int64     `json:"site_id"`
+	SourceCIDRs []string  `json:"source_cidrs"`
+	PathPrefix  string    `json:"path_prefix"`
+	Reason      string    `json:"reason"`
+	CreatedBy   string    `json:"created_by"`
+	ExpiresAt   time.Time `json:"expires_at"`
 }
 
 type simulationFeedRow struct {
@@ -196,24 +210,25 @@ type simulationReceiptDependency struct {
 // simulationConfigState is one read of the stored configuration rows that
 // feed the dependency document.
 type simulationConfigState struct {
-	Global         string
-	Geo            string
-	RateState      json.RawMessage
-	Rules          []simulationRuleRow
-	EmergencyRules []simulationEmergencyRuleRow
-	Feeds          []simulationFeedRow
-	FeedItems      []simulationFeedItemRow
-	Objects        map[int64]string
-	Groups         map[int64][]int64
-	Sites          map[int64]simulationSiteRow
-	Headers        map[int64]json.RawMessage
-	Protection     map[int64]json.RawMessage
-	Traffic        map[int64]json.RawMessage
-	Access         map[int64]json.RawMessage
-	Declarations   map[int64]json.RawMessage
-	Contracts      map[int64]json.RawMessage
-	Policies       map[int64]json.RawMessage
-	Assignments    []simulationAssignmentRow
+	Global          string
+	Geo             string
+	RateState       json.RawMessage
+	Rules           []simulationRuleRow
+	EmergencyRules  []simulationEmergencyRuleRow
+	TemporaryBlocks []simulationTemporaryBlockRow
+	Feeds           []simulationFeedRow
+	FeedItems       []simulationFeedItemRow
+	Objects         map[int64]string
+	Groups          map[int64][]int64
+	Sites           map[int64]simulationSiteRow
+	Headers         map[int64]json.RawMessage
+	Protection      map[int64]json.RawMessage
+	Traffic         map[int64]json.RawMessage
+	Access          map[int64]json.RawMessage
+	Declarations    map[int64]json.RawMessage
+	Contracts       map[int64]json.RawMessage
+	Policies        map[int64]json.RawMessage
+	Assignments     []simulationAssignmentRow
 
 	ContractEnforcement map[int64]json.RawMessage
 }
@@ -258,6 +273,7 @@ func loadSimulationConfigState(ctx context.Context, tx pgx.Tx) (simulationConfig
 		loadSimulationRateState,
 		loadSimulationRuleRows,
 		loadSimulationEmergencyRuleRows,
+		loadSimulationTemporaryBlockRows,
 		loadSimulationFeedRows,
 		loadSimulationFeedItemRows,
 		loadSimulationAddressCatalog,
@@ -444,6 +460,26 @@ func loadSimulationEmergencyRuleRows(ctx context.Context, tx pgx.Tx, state *simu
 	return rows.Err()
 }
 
+func loadSimulationTemporaryBlockRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
+	rows, e := tx.Query(ctx, "SELECT id,site_id,source_cidrs,path_prefix,reason,created_by,expires_at FROM temporary_blocks WHERE cancelled_at IS NULL AND expires_at>now() ORDER BY id")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	state.TemporaryBlocks = []simulationTemporaryBlockRow{}
+	for rows.Next() {
+		var row simulationTemporaryBlockRow
+		if e = rows.Scan(&row.ID, &row.SiteID, &row.SourceCIDRs, &row.PathPrefix, &row.Reason, &row.CreatedBy, &row.ExpiresAt); e != nil {
+			return e
+		}
+		if row.SourceCIDRs == nil {
+			row.SourceCIDRs = []string{}
+		}
+		state.TemporaryBlocks = append(state.TemporaryBlocks, row)
+	}
+	return rows.Err()
+}
+
 func loadSimulationFeedRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
 	rows, e := tx.Query(ctx, "SELECT id,site_id,url,manifest_revision,manifest_digest FROM rule_feeds ORDER BY id")
 	if e != nil {
@@ -607,10 +643,15 @@ func loadSimulationPolicies(ctx context.Context, tx pgx.Tx, state *simulationCon
 // application. Absent rows stay nil or empty in a fixed shape so two states
 // with the same configuration always render the same bytes.
 func simulationSiteDocumentFor(state simulationConfigState, site int64) simulationSiteDocument {
-	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], ContractEnforcement: state.ContractEnforcement[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}}
+	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], ContractEnforcement: state.ContractEnforcement[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}, TemporaryBlocks: []simulationTemporaryBlockRow{}}
 	for _, entry := range state.EmergencyRules {
 		if entry.SiteID == site {
 			doc.EmergencyRules = append(doc.EmergencyRules, entry)
+		}
+	}
+	for _, entry := range state.TemporaryBlocks {
+		if entry.SiteID == site {
+			doc.TemporaryBlocks = append(doc.TemporaryBlocks, entry)
 		}
 	}
 	if row, ok := state.Sites[site]; ok {
@@ -673,6 +714,9 @@ func simulationStateSiteIDs(state simulationConfigState) []int64 {
 		seen[rule.SiteID] = true
 	}
 	for _, entry := range state.EmergencyRules {
+		seen[entry.SiteID] = true
+	}
+	for _, entry := range state.TemporaryBlocks {
 		seen[entry.SiteID] = true
 	}
 	return sortedSiteIDs(seen)
