@@ -64,12 +64,27 @@ func (f *requestFlow) appendClientRiskSignals() {
 	if policy == nil || policy.ClientRisk == nil {
 		return
 	}
+	// A request refused by a country or address-list block, or by the
+	// temporary-block overlay, contributes nothing: those are standing
+	// decisions, and scoring their refused traffic would let a standing
+	// block keep feeding the client's record in both modes.
+	if f.network.Blocked || f.temporaryBlocked {
+		return
+	}
 	switch policy.ClientRisk.Mode {
 	case "observe":
 		contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
 		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
 	case "enforce":
-		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)})...)
+		counts := clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)
+		if !f.riskEvaluated {
+			// The request-time ladder did not run (an earlier stage refused
+			// or bypassed it), so the deferred update carries the
+			// request-time contributions too: the refused attack still
+			// counts once, like observe mode counts it.
+			counts = addRiskCounts(counts, clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals))
+		}
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: counts})...)
 	}
 }
 

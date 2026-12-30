@@ -110,6 +110,7 @@ func (f *requestFlow) evaluateClientRisk() {
 		return
 	}
 	enforcement, unavailable, tierSignals := f.app.enforceClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals)})
+	f.riskEvaluated = !unavailable
 	f.signals = append(f.signals, tierSignals...)
 	switch {
 	case unavailable:
