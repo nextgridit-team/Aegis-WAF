@@ -1,0 +1,8 @@
+{
+  "id": "metrics",
+  "title": "Prometheus metrics",
+  "summary": "Metrics are numeric measurements that a monitoring system can collect over time, such as request counts and inspection duration. Prometheus is one common tool for collecting them.",
+  "detail": "The management metrics endpoint requires authentication. Measurements are replica-local: collect from each replica and combine them in your monitoring system. Metrics do not include full request bodies and are separate from access logs and audit events.",
+  "guide": "observability.md",
+  "labels": ["Prometheus metrics", "Inspection duration", "Requests / second"]
+}

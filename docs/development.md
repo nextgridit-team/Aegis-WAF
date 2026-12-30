@@ -31,14 +31,15 @@ The generated files below are written by `npm run build` from the locked `web/pa
 - `internal/app/assets/app.js` — minified bundle compiled from `web/src/main.ts`
 - `internal/app/assets/style.css` — copy of `web/src/style.css`
 - `internal/app/assets/help.css` — copy of `web/src/help.css`
-- `internal/app/assets/help.html` — generated from `web/src/help-topics.json` by `web/scripts/build-help.mjs`
+- `internal/app/assets/help.html` — generated from the topic files in `web/src/help-topics/` by `web/scripts/build-help.mjs`
 - `internal/app/assets/index.html` — copy of `web/index.html`
+- `web/src/help-topics.json` — the combined help catalogue the dashboard bundle and the browser tests read, generated from the topic files in `web/src/help-topics/` by `web/scripts/build-help.mjs`
 
 Files that stay in the repository:
 
 - `internal/app/assets/placeholder.html` and `internal/app/assets/placeholder.css` — the small placeholder page the management console serves until the dashboard is built, styled from the shared design tokens; the Docker build removes both files and the image checks refuse a release image that contains or serves the placeholder
-- `web/index.html`, `web/src/` (including `style.css`, `help.css` and `help-topics.json`), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
-- `docs/glossary.md` — generated from `web/src/help-topics.json` by `node web/scripts/build-help.mjs --docs` and checked with `--check`; it stays committed as documentation
+- `web/index.html`, `web/src/` (including `style.css`, `help.css` and the help topics in `help-topics/`, one file per topic), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
+- `docs/glossary.md` — generated from `web/src/help-topics/` by `node web/scripts/build-help.mjs --docs` and checked with `--check`; it stays committed as documentation
 
 In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page and its stylesheet. Every workflow that needs the real dashboard files builds them first from the locked packages.
 
@@ -113,7 +114,7 @@ Run `python3 scripts/build-rule-feed.py --check --sources` and `go test ./intern
 
 ## Dashboard contextual help
 
-The shared catalogue in `web/src/help-topics.json` defines each topic’s short explanation, longer detail, guide filename and exact dashboard captions. The dashboard annotates authored labels/headings, leaving controls and their values intact; it does not rewrite request samples or logs. Prefer plain language, one or two short sentences for the callout, and more specific caveats in the detail. Avoid generic matches such as a user’s application name.
+Each topic is one file in `web/src/help-topics/`, named with a numeric prefix that sets its order in the glossary, its topic id, then `.json`; the file defines the topic’s short explanation, longer detail, guide filename and exact dashboard captions. `web/scripts/build-help.mjs` combines the files at build time into `web/src/help-topics.json` for the dashboard bundle and the browser tests. The dashboard annotates authored labels/headings, leaving controls and their values intact; it does not rewrite request samples or logs. Prefer plain language, one or two short sentences for the callout, and more specific caveats in the detail. Avoid generic matches such as a user’s application name.
 
 The build embeds `/help.html` and `/help.css` on the management listener. Callouts link to this local glossary in a new tab so an unsaved form stays open. Full configuration guides link to GitHub and need Internet access. These static help assets contain no installation configuration or request data.
 

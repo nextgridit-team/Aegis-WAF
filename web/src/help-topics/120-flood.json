@@ -1,0 +1,12 @@
+{
+  "id": "flood",
+  "title": "HTTP flood protection",
+  "summary": "Flood protection limits how quickly a client or application can receive requests. It helps control repeated requests that could overwhelm your service.",
+  "detail": "Choose a sustained requests-per-second budget and a burst allowance. Budgets belong to an application and its selected policy. Local counters are separate on each replica (System rate-state Local); shared counters coordinate budgets across replicas with Redis or Dragonfly. This does not provide network-layer DDoS protection.",
+  "guide": "shared-rate-state.md",
+  "labels": [
+    "Bot & flood protection",
+    "Shared protection",
+    "Enable HTTP flood protection"
+  ]
+}

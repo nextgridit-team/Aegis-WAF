@@ -1,0 +1,8 @@
+{
+  "id": "curated-set",
+  "title": "Curated signature set",
+  "summary": "A curated set is a saved selection of checks from a loaded signature bundle. Use it when you want a smaller, application-specific collection.",
+  "detail": "Required engine helpers are retained automatically. Saved sets are immutable and policies keep referencing their chosen set until explicitly changed. A small selection can miss attacks or fail to reach thresholds designed for the full bundle; test both legitimate and attack traffic in Observe.",
+  "guide": "managed-signatures.md",
+  "labels": ["Create curated set", "Source provenance", "Source signature set"]
+}

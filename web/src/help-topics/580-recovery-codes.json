@@ -1,0 +1,8 @@
+{
+  "id": "recovery-codes",
+  "title": "Recovery codes",
+  "summary": "Ten single-use codes that complete sign-in or disable MFA when the authenticator is lost.",
+  "detail": "Recovery codes are shown exactly once, at enrollment. Each code works one time in place of a TOTP code at sign-in or when disabling MFA, and is stored only as a bcrypt hash. Losing both the authenticator and every recovery code requires the host-side password-reset command, which also clears MFA.",
+  "guide": "security.md",
+  "labels": ["Recovery codes", "Lost authenticator", "Backup codes"]
+}

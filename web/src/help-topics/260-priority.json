@@ -1,0 +1,13 @@
+{
+  "id": "priority",
+  "title": "Policy assignment priority",
+  "summary": "Priority decides which matching client scope is used first. A smaller number wins; the default scope handles clients that match none of the specific ranges.",
+  "detail": "Aegis does not choose the most specific CIDR automatically: configured priority wins. Assignments sharing one client scope stack (up to four policies) and compose into one effective protection; priority orders both scopes and the policies inside a scope, with ties broken by policy id. Applications with client-specific scopes need a default. Selecting a policy does not itself allow traffic; the composed protection settings still apply.",
+  "guide": "policies.md",
+  "labels": [
+    "Priority",
+    "Client scope",
+    "Application assignments",
+    "Who gets which policy"
+  ]
+}

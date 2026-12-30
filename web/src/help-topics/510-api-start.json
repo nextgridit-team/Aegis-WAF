@@ -1,0 +1,8 @@
+{
+  "id": "api-start",
+  "title": "API starting settings",
+  "summary": "This fills the policy form with starting values for API or AI traffic in Observe mode. You can review matches before allowing those checks to block requests.",
+  "detail": "The button chooses Standard sensitivity, common API methods, a 1 MiB request limit, an 8 KiB policy stream window, response inspection Off, and bot/empty-User-Agent checks Off. It preserves the selected rule set, custom/community rules, assignments, flood budgets and connection limits. Nothing applies until Save policy. SQL/HTML in prompts can match generic website signatures, so this is not automatic prompt-injection protection.",
+  "guide": "policies.md",
+  "labels": ["API starting settings"]
+}

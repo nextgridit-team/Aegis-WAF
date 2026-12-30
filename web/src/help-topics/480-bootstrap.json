@@ -1,0 +1,8 @@
+{
+  "id": "bootstrap",
+  "title": "Bootstrap secret",
+  "summary": "This is the one-time setup secret created when Aegis was deployed. It proves you are allowed to create the first administrator account.",
+  "detail": "Obtain it from the person who deployed Aegis or the deployment secret file. It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share bootstrap values in screenshots or support requests.",
+  "guide": "deployment.md",
+  "labels": ["Bootstrap secret"]
+}
