@@ -85,23 +85,36 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 	if !ok {
 		return nil, nil
 	}
-	documents, confirmed = map[string]*graphqlDocument{}, map[string]*graphqlDocument{}
-	checked := map[string]bool{}
+	var checked map[string]bool
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
 		if !graphqlArgumentName.MatchString(key) {
-			collectEscapedDocument(documents, key, match.Value())
+			if value := match.Value(); escapedValue(value) {
+				if documents == nil {
+					documents = map[string]*graphqlDocument{}
+				}
+				collectEscapedDocument(documents, key, value)
+			}
 			continue
 		}
 		if checked[key] {
 			continue
 		}
+		if checked == nil {
+			checked = map[string]bool{}
+		}
 		checked[key] = true
 		document, valid, parsed := graphqlArgumentDocuments(keyed, key)
 		if parsed {
+			if documents == nil {
+				documents = map[string]*graphqlDocument{}
+			}
 			documents[key] = document
 		}
 		if valid {
+			if confirmed == nil {
+				confirmed = map[string]*graphqlDocument{}
+			}
 			confirmed[key] = document
 		}
 	}

@@ -385,15 +385,27 @@ func xmlDocumentArguments(tx types.Transaction) map[string]*xmlDocument {
 		return nil
 	}
 	keyed := state.Variables().Args()
-	out := map[string]*xmlDocument{}
-	checked := map[string]bool{}
+	var out map[string]*xmlDocument
+	var checked map[string]bool
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
-		if checked[key] || strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) {
+		if strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) || checked[key] {
 			continue
+		}
+		if !xmlDocumentShaped(match.Value()) {
+			// The document must hold every raw value of the argument, so
+			// one value that is not shaped rules the argument out before
+			// its collection is read.
+			continue
+		}
+		if checked == nil {
+			checked = map[string]bool{}
 		}
 		checked[key] = true
 		if document := xmlDocumentForKey(keyed, key); document != nil {
+			if out == nil {
+				out = map[string]*xmlDocument{}
+			}
 			out[key] = document
 		}
 		if len(out) > xmlDocumentMaxDocuments {

@@ -58,11 +58,14 @@ func jsonKeyArguments(body []byte) (out []jsonKeyArgument, limit bool) {
 			i++
 			continue
 		}
-		key, next := jsonBodyString(body, i)
-		i = next
-		if !jsonObjectKeyAt(body, i) {
+		next := jsonStringEnd(body, i)
+		if !jsonObjectKeyAt(body, next) {
+			// A value is never a key: no need to decode its text.
+			i = next
 			continue
 		}
+		key, _ := jsonBodyString(body, i)
+		i = next
 		// A string a colon follows is an object key; the count names every
 		// key, skipped ones included, so json_key.<n> keeps its position.
 		seen++
@@ -99,6 +102,20 @@ func jsonSpace(c byte) bool {
 // unknown escape stays as written; an unterminated literal ends at its own
 // position, at the end of the body.
 func jsonBodyString(body []byte, start int) (string, int) {
+	for i := start + 1; i < len(body); i++ {
+		switch body[i] {
+		case '"':
+			return string(body[start+1 : i]), i + 1
+		case '\\':
+			return jsonBodyStringEscaped(body, start)
+		}
+	}
+	return jsonBodyStringEscaped(body, start)
+}
+
+// jsonBodyStringEscaped reads a string literal that holds an escape, or one
+// that is unterminated: the escape-aware decoder behind jsonBodyString.
+func jsonBodyStringEscaped(body []byte, start int) (string, int) {
 	var out strings.Builder
 	i := start + 1
 	for i < len(body) {
@@ -119,6 +136,39 @@ func jsonBodyString(body []byte, start int) (string, int) {
 		}
 	}
 	return out.String(), len(body)
+}
+
+// jsonStringEnd returns the index after the closing quote of the string
+// literal opening at body[start], or len(body) when the literal is
+// unterminated, without decoding the text. It advances over escapes with
+// jsonBodyString's escape widths.
+func jsonStringEnd(body []byte, start int) int {
+	for i := start + 1; i < len(body); {
+		switch body[i] {
+		case '"':
+			return i + 1
+		case '\\':
+			i += jsonEscapeWidth(body, i)
+		default:
+			i++
+		}
+	}
+	return len(body)
+}
+
+// jsonEscapeWidth reports how many bytes the escape at body[i] spans, the
+// same width jsonStringEscape consumes.
+func jsonEscapeWidth(body []byte, i int) int {
+	if i+1 >= len(body) {
+		return len(body) - i
+	}
+	if _, ok := jsonStringEscapes[body[i+1]]; ok || body[i+1] != 'u' {
+		return 2
+	}
+	if _, width, ok := jsonUnicodeEscape(body, i+2); ok {
+		return width + 2
+	}
+	return 2
 }
 
 // jsonStringEscapes are the escapes with a one-character replacement.
