@@ -160,15 +160,18 @@ def compare_runs(base: dict[str, dict[str, list[float]]], head: dict[str, dict[s
 
 def render_markdown(result: dict[str, Any]) -> str:
     """Render the comparison result as a Markdown summary for a pull request."""
-    lines = [
-        f"Performance comparison: **{result['result'].upper()}**",
-        "",
+    lines = [f"Performance comparison: **{result['result'].upper()}**", ""]
+    if result.get("base_commit") or result.get("after_commit"):
+        base_commit = str(result.get("base_commit", ""))[:12] or "unknown"
+        head_commit = str(result.get("after_commit", ""))[:12] or "unknown"
+        lines.extend([f"Base commit `{base_commit}`, head commit `{head_commit}`.", ""])
+    lines.extend([
         f"Margins: allocations {result['thresholds']['allocation_growth'] * 100:.0f}%, "
         f"time {result['thresholds']['time_growth'] * 100:.0f}%.",
         "",
         "| Benchmark | Metric | Base | Head | Change | Allowed |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
-    ]
+    ])
     for name, metrics in result["benchmarks"].items():
         for metric, record in metrics.items():
             change = "n/a" if record["change_percent"] is None else f"{record['change_percent']:+.2f}%"
