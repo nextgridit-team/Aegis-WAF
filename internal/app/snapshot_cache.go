@@ -61,7 +61,10 @@ const snapshotCacheLimit = 64 << 20
 // Format 18 added Cloudflare edge blocklists (#907): an older cache would drop
 // the local blocklist Aegis enforces for a connected application, so it is
 // rejected and rebuilt from the database.
-const snapshotCacheFormat = 18
+// Format 19 added application identity token signing keys (#1168): an older
+// cache could not sign tokens or serve the application JWKS endpoint, so it is
+// rejected and rebuilt from the database.
+const snapshotCacheFormat = 19
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -74,6 +77,15 @@ type cachedRule struct {
 	PolicyID, PolicyRevision int64
 	GroupName, GroupPrefix   string
 	GroupMethods             []string
+}
+
+// cachedIdentitySigningKey is one application identity token signing key in
+// the sealed snapshot cache, carrying its PKCS#8 private key material.
+type cachedIdentitySigningKey struct {
+	KID         string
+	Key         []byte
+	Active      bool
+	VerifyUntil time.Time
 }
 type cachedBinding struct {
 	ConnectionLimits *connectionLimitSettings
@@ -198,6 +210,8 @@ type cachedSnapshot struct {
 	TemporaryBlocks map[int64][]cachedTemporaryBlock
 	EmergencyRules  map[int64][]cachedEmergencyRule
 	Geo             []byte
+
+	IdentitySigningKeys []cachedIdentitySigningKey
 
 	ContractEnforcement map[int64]contractEnforcementSettings
 }
@@ -382,6 +396,13 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 			cache.Bindings[site] = append(cache.Bindings[site], binding)
 		}
 	}
+	for _, key := range s.identitySigningKeys {
+		plain, err := x509.MarshalPKCS8PrivateKey(key.key)
+		if err != nil {
+			return nil, err
+		}
+		cache.IdentitySigningKeys = append(cache.IdentitySigningKeys, cachedIdentitySigningKey{KID: key.kid, Key: plain, Active: key.active, VerifyUntil: key.verifyUntil})
+	}
 	raw, e := json.Marshal(cache)
 	if e != nil {
 		return nil, e
@@ -408,6 +429,16 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
 	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
+	if len(cached.IdentitySigningKeys) > identitySigningKeyMax {
+		return nil, errors.New("cached identity signing key capacity exceeded")
+	}
+	for _, key := range cached.IdentitySigningKeys {
+		parsed, err := parseIdentitySigningKey(key.Key)
+		if err != nil {
+			return nil, errors.New("cached identity signing key is invalid")
+		}
+		s.identitySigningKeys = append(s.identitySigningKeys, applicationIdentitySigningKey{kid: key.KID, key: parsed, active: key.Active, verifyUntil: key.VerifyUntil})
+	}
 	for site, blocks := range cached.TemporaryBlocks {
 		if len(blocks) > maxActiveTemporaryBlocks {
 			return nil, errors.New("cached temporary block capacity exceeded")

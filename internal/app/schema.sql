@@ -1078,3 +1078,19 @@ CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
   PRIMARY KEY(connection_id, zone_id)
 );
 INSERT INTO schema_version VALUES (71) ON CONFLICT DO NOTHING;
+
+-- Version 72: signed identity token for application access (#1168). Each row
+-- is one ES256 signing key; private_key_cipher is sealed with the deployment
+-- encryption key named by key_id. expires_at begins rotation and verify_until
+-- ends publication in the application JWKS endpoint. Numbered 72 because the
+-- Cloudflare edge blocklist migration (#907) claimed 71 on the default branch.
+CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
+  kid text PRIMARY KEY,
+  private_key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  verify_until timestamptz NOT NULL,
+  retired_at timestamptz
+);
+INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;

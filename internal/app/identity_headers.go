@@ -84,7 +84,7 @@ func normalizeIdentityHeaderSettings(s identityHeaderSettings) (identityHeaderSe
 		if f.Header == "" {
 			f.Header = item.fallback
 		}
-		name, e := validateIdentityHeaderName(f.Header, item.fallback, item.key)
+		name, e := validateIdentityHeaderName(f.Header, item.fallback, "identity_headers."+item.key)
 		if e != nil {
 			return s, e
 		}
@@ -104,16 +104,16 @@ func normalizeIdentityHeaderSettings(s identityHeaderSettings) (identityHeaderSe
 	return s, nil
 }
 
-func validateIdentityHeaderName(raw, ownDefault, field string) (string, error) {
+func validateIdentityHeaderName(raw, ownDefault, fieldPath string) (string, error) {
 	if raw != strings.TrimSpace(raw) || len(raw) > identityHeaderNameMax || !httpguts.ValidHeaderFieldName(raw) {
-		return "", refused("invalid identity header name", refusalProblem{Code: codeInvalidValue, Field: "identity_headers." + field + ".header", Received: raw, Limit: maxLimit(identityHeaderNameMax, "bytes"), Hint: "use a valid HTTP header name of at most 128 bytes without surrounding spaces"})
+		return "", refused("invalid identity header name", refusalProblem{Code: codeInvalidValue, Field: fieldPath + ".header", Received: raw, Limit: maxLimit(identityHeaderNameMax, "bytes"), Hint: "use a valid HTTP header name of at most 128 bytes without surrounding spaces"})
 	}
 	name := http.CanonicalHeaderKey(raw)
 	if identityHeaderForbidden(name) {
-		return "", refused("identity header name is reserved by the gateway or a proxy", refusalProblem{Code: codeInvalidValue, Field: "identity_headers." + field + ".header", Received: name, Hint: "choose a header name that is not Host, Cookie, Authorization, Forwarded, X-Forwarded-*, a hop-by-hop header or another gateway-managed header"})
+		return "", refused("identity header name is reserved by the gateway or a proxy", refusalProblem{Code: codeInvalidValue, Field: fieldPath + ".header", Received: name, Hint: "choose a header name that is not Host, Cookie, Authorization, Forwarded, X-Forwarded-*, a hop-by-hop header or another gateway-managed header"})
 	}
 	if strings.HasPrefix(normalizeIdentityHeaderName(name), identityHeaderPrefix) && !strings.EqualFold(name, ownDefault) {
-		return "", refused("the X-Aegis-Identity-* namespace is reserved for Aegis", refusalProblem{Code: codeConflict, Field: "identity_headers." + field + ".header", Received: name, Hint: "use a different custom header name; X-Aegis-Identity-* names are managed by Aegis"})
+		return "", refused("the X-Aegis-Identity-* namespace is reserved for Aegis", refusalProblem{Code: codeConflict, Field: fieldPath + ".header", Received: name, Hint: "use a different custom header name; X-Aegis-Identity-* names are managed by Aegis"})
 	}
 	return name, nil
 }
@@ -216,7 +216,10 @@ func validateSiteIdentityHeaderConflicts(ctx context.Context, q rowQuerier, site
 	if e != nil {
 		return e
 	}
-	return validateIdentityHeaderSiteSettings(access.Settings.IdentityHeaders, h)
+	if e = validateIdentityHeaderSiteSettings(access.Settings.IdentityHeaders, h); e != nil {
+		return e
+	}
+	return validateIdentityTokenSiteSettings(access.Settings.IdentityToken, h)
 }
 
 func normalizeIdentityHeaderName(name string) string {
