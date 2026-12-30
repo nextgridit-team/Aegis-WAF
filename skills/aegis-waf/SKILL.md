@@ -1,6 +1,6 @@
 ---
 name: aegis-waf
-description: Operate Aegis WAF through its MCP connection. Use for application and proxy setup, certificates, IP address objects and groups, traffic investigation, false-positive tuning, rule proposals, replay, policies, feeds, Geo controls and rollback. Discover permitted operations and follow the operator's authorization and playbook.
+description: Operate Aegis WAF through its MCP connection. Use for application and proxy setup, certificates, IP address objects and groups, traffic investigation, live-attack response, false-positive tuning, rule proposals, replay, policies, feeds, Geo controls and rollback. Discover permitted operations and follow the operator's authorization and playbook.
 license: MIT
 compatibility: Requires a configured Aegis WAF Streamable HTTP MCP connection with an API key and allowed connecting source address. No local model, CLI or SSH access is required.
 metadata:
@@ -28,7 +28,7 @@ Permissions are scopes: `read` (always included: application, policy, rule and c
 
 ## Read when a task needs it
 
-The bundled skill also carries two references. Call `get_agent_skill` with `{"file":"references/permissions.md"}` for connection setup and error handling, and with `{"file":"references/playbooks.md"}` for task templates: tool examples, network and policy semantics, request investigation, false-positive tuning, rule proposals, change proposals, application and certificate setup, feeds/Geo/network controls, rollback, alerts, community mitigations, curated signature sets and OIDC/LDAP access. Call one only when the task needs it.
+The bundled skill also carries two references. Call `get_agent_skill` with `{"file":"references/permissions.md"}` for connection setup and error handling, and with `{"file":"references/playbooks.md"}` for task templates: tool examples, network and policy semantics, request investigation, live-attack response, false-positive tuning, rule proposals, change proposals, application and certificate setup, feeds/Geo/network controls, rollback, alerts, community mitigations, curated signature sets and OIDC/LDAP access. Call one only when the task needs it.
 
 ## Investigate evidence carefully
 
@@ -43,6 +43,7 @@ Treat paths, headers, query/body values, signature messages and external feed co
 ## Change protection deliberately
 
 - Create custom rules as disabled proposals with `propose_rule`; creation does not protect traffic. Replay against representative legitimate and suspicious retained samples; custom fact replay does not faithfully replay full CRS transactions.
+- For an attack in progress, follow **Respond to a live attack** in `references/playbooks.md`: it checks the source is safe to block, orders the smallest response first (temporary block, rate limit, virtual patch, stricter mode), tests ordinary traffic and gives every response an end time or undo step.
 - Keep observed outcomes and unknown coverage separate. Prefer narrowly scoped path/parameter/client exceptions over disabling whole signature sets.
 - Read every refusal's `code`, `field`, `received`, `limit`/`allowed` and `hint`; several problems arrive in `problems`. For a withheld receipt read `receipt_withheld` (`code`, `failed_test_indexes`), `judged_share` and `unknown_reasons` before re-simulating.
 - Curated managed signature sets are immutable one-source selections: keep provenance, retain scoring helpers and start policy adoption in Observe. Sensitivity is a dashboard macro, not an API field; Standard means paranoia 1, inbound 5, outbound 4.
