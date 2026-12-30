@@ -1,0 +1,13 @@
+{
+  "id": "address-object",
+  "title": "IP address objects and groups",
+  "summary": "An address object gives one IP or network a readable name. A group combines objects so you can reuse the same selection in several places.",
+  "detail": "Objects accept individual IPv4/IPv6 addresses, CIDRs and supported subnet-mask notation. Their role matters: trusted proxies may supply identity headers; allow entries may bypass checks; block entries deny traffic. The Local flag changes map display only.",
+  "guide": "address-objects.md",
+  "labels": [
+    "Block objects / groups",
+    "Allow objects / groups",
+    "Trusted proxy objects / groups",
+    "Member objects"
+  ]
+}

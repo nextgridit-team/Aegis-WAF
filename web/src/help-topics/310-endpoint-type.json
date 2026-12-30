@@ -1,0 +1,15 @@
+{
+  "id": "endpoint-type",
+  "title": "Website, API and streaming endpoints",
+  "summary": "Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.",
+  "detail": "Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked in Observe or Block and response bodies of WebSocket frames are not inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.",
+  "guide": "body-inspection.md",
+  "labels": [
+    "Endpoint type",
+    "Application type",
+    "Traffic profile",
+    "Stream inspection window (KiB)",
+    "Streaming window (KiB)",
+    "Streaming inspection window (bytes)"
+  ]
+}

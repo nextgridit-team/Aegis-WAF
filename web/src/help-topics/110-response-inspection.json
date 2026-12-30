@@ -1,0 +1,12 @@
+{
+  "id": "response-inspection",
+  "title": "Response inspection",
+  "summary": "This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.",
+  "detail": "Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected in Observe and blocked on a match in Block with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.",
+  "guide": "body-inspection.md",
+  "labels": [
+    "Response inspection",
+    "Response inspection mode",
+    "Response inspection limit"
+  ]
+}

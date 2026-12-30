@@ -21,7 +21,7 @@ jobs:
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # The Go timeout of 15 minutes is shorter than this 20-minute job limit,
     # so a slow part stops inside go test and names the test.
     timeout-minutes: 20
     env:
@@ -68,7 +68,7 @@ jobs:
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # The Go timeout of 15 minutes is shorter than this 20-minute job limit,
     # so a slow part stops inside go test and names the test.
     timeout-minutes: 20
     env:
@@ -115,7 +115,7 @@ jobs:
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # The Go timeout of 15 minutes is shorter than this 20-minute job limit,
     # so a slow part stops inside go test and names the test.
     timeout-minutes: 20
     env:
@@ -162,7 +162,7 @@ jobs:
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # The Go timeout of 15 minutes is shorter than this 20-minute job limit,
     # so a slow part stops inside go test and names the test.
     timeout-minutes: 20
     env:

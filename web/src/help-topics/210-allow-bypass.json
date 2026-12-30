@@ -1,0 +1,8 @@
+{
+  "id": "allow-bypass",
+  "title": "Allow-list bypass",
+  "summary": "An allow entry can skip Geo checks only, or skip all WAF protections for matching clients. Choose the smaller bypass unless the client truly needs full trust.",
+  "detail": "CIDR block entries take precedence over overlapping allow entries. Geo-only bypass retains signatures, bot checks and flood protection. Full bypass skips those protections while routing, TLS and logging continue. A reliable resolved client identity is required.",
+  "guide": "headers-and-cidrs.md",
+  "labels": ["CIDR allow behavior"]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "dns-challenge",
+  "title": "DNS verification (DNS-01)",
+  "summary": "DNS verification proves domain ownership by creating a temporary DNS record. With a Cloudflare token, Aegis can handle that automatically without an inbound port-80 challenge.",
+  "detail": "The token needs the documented Zone Read and DNS Edit permissions for the zones being managed. It is stored encrypted for renewal and never returned by ordinary read APIs. DNS propagation takes time, and failures appear in certificate job status.",
+  "guide": "cloudflare.md",
+  "labels": [
+    "Cloudflare API token",
+    "DNS credential",
+    "Cloudflare credential",
+    "DNS providers",
+    "Connect Cloudflare",
+    "New API token (leave blank to keep)"
+  ]
+}

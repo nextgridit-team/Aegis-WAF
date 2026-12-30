@@ -514,6 +514,7 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 
 func (a *App) loadPolicies(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.rules = map[int64][]compiledRule{}
+	pool := next.compilePool()
 	next.capture = map[int64]*capturePolicy{}
 	rows, e := tx.Query(ctx, "SELECT id,site_id,spec,expires_at FROM rules WHERE enabled AND expires_at>now() ORDER BY id LIMIT 1001")
 	if e != nil {
@@ -533,13 +534,16 @@ func (a *App) loadPolicies(ctx context.Context, tx pgx.Tx, next *snapshot) error
 			rows.Close()
 			return e
 		}
-		compiled, e := compileRule(spec)
-		if e != nil || spec.Scope.SiteID != site {
+		if spec.Scope.SiteID != site {
 			rows.Close()
 			return errors.New("invalid stored rule")
 		}
-		compiled.ID = id
-		compiled.Expires = expires
+		body, e := pool.intern(spec, spec.Action)
+		if e != nil {
+			rows.Close()
+			return errors.New("invalid stored rule")
+		}
+		compiled := compiledRule{compiledRuleBody: body, ID: id, SiteID: site, Action: spec.Action, Expires: expires}
 		next.rules[site] = append(next.rules[site], compiled)
 		total++
 		if total > maxRulesTotal || len(next.rules[site]) > maxRulesPerSite {

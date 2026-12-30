@@ -1,0 +1,8 @@
+{
+  "id": "clearance",
+  "title": "Bot clearance duration",
+  "summary": "This is how long a successful CAPTCHA lets that client avoid another bot challenge for the application. Other security checks continue to run.",
+  "detail": "Clearance is bounded to the application and client and requires HTTPS. It is not a login session, proof of permanent trust, or permission to bypass flood protection. Shorter duration asks for verification more often; longer duration reduces repeated challenges.",
+  "guide": "bot-protection.md",
+  "labels": ["Bot clearance duration (minutes)"]
+}

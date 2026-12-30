@@ -1,0 +1,14 @@
+{
+  "id": "replicas",
+  "title": "Replicas and shared rate state",
+  "summary": "A replica is another running copy of Aegis. Configuration is shared through PostgreSQL, while the rate-state setting chooses whether live request counters are local or shared.",
+  "detail": "Local mode needs no extra service but each replica has its own budget. Optional Redis/Dragonfly counters coordinate flood budgets and bot request-frequency signals across replicas. Shared-counter failure does not silently fall back to local enforcement.",
+  "guide": "shared-rate-state.md",
+  "labels": [
+    "Rate-limit state",
+    "Counter backend",
+    "Maximum counter lookup time (milliseconds)",
+    "Replica",
+    "Replicas"
+  ]
+}
