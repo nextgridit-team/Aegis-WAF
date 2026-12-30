@@ -17,11 +17,12 @@ Create a user API token in the Cloudflare dashboard with exactly these permissio
 | Zone → Zone → Read | Find the zones that hold your applications. |
 | Zone → DNS → Read | Tell whether an application hostname is proxied by Cloudflare. |
 | Zone → Zone WAF → Edit | Write the block rule Aegis creates in each zone. |
+| Zone → Zone Settings → Edit | Turn on Under Attack mode for a zone in an emergency. |
 | Account → Account Filter Lists → Edit | Create and maintain the Aegis blocklist. |
 
-Open **Cloudflare → Create a Cloudflare API token** for the direct link to Cloudflare's token form. Aegis tests the token by calling each permission's read endpoint; a missing permission, an expired or disabled token and a token that reaches several accounts are explained on the page. The test cannot distinguish Read from Edit on a read-only probe, so create the token with Edit for the two Edit permissions.
+Open **Cloudflare → Create a Cloudflare API token** for the direct link to Cloudflare's token form. Aegis tests the token by calling each permission's read endpoint; a missing permission, an expired or disabled token and a token that reaches several accounts are explained on the page. The test cannot distinguish Read from Edit on a read-only probe, so create the token with Edit for the Edit permissions.
 
-Use a separate token for this connection. Your certificate DNS-01 token only has Zone Read and DNS Edit permissions and is never reused here.
+Use a separate token for this connection. Your certificate DNS-01 token only has Zone Read and DNS Edit permissions and is never reused here. An existing token needs Zone Settings Edit added before the connection test passes again and before the emergency switch can be used; the rest of the connection keeps working meanwhile.
 
 ## Choose applications
 
@@ -68,6 +69,14 @@ Automatic entries are filtered before they are stored. Aegis never sends private
 
 Switching the mode to Off removes the recorded automatic entries and removes them from the Cloudflare list; switching from On to Watch stops sending new automatic entries and takes the sent ones off the Cloudflare list. Disconnecting removes them with the connection. Cloudflare outages, rate limits or a full list leave the local entries in place and are shown on the page; a later sync or the periodic repair sends them once Cloudflare answers.
 
+## Emergency switch: Under Attack mode
+
+**Under Attack mode** on the Cloudflare page turns on Cloudflare's `under_attack` security level for one zone until an end time. **It affects the whole zone**: every application and API client on every hostname in that zone can be challenged or blocked until it ends, so use it only during an attack.
+
+Choose the zone of an application taking part and a duration of 60 seconds to 24 hours. Aegis reads the zone's current security level, stores it as the earlier setting, switches the zone to Under Attack mode and restores that setting at the end time. **Restore now** turns it off early. Aegis keeps one switch per zone and allows at most 50 zones switched at once; turning it on again for a zone Aegis already switched replaces the end time and keeps the stored earlier setting.
+
+If Cloudflare already has Under Attack mode on for the zone, Aegis refuses to switch it on because it does not know which setting to restore; turn it off at Cloudflare first. While a switch is active, Aegis repairs the zone back to Under Attack mode if the level is changed by hand at Cloudflare. At the end time it restores the stored level; if the level was changed by hand to a different setting before the restore ran, Aegis leaves that manual setting in place and only clears its switch. A Cloudflare outage, rate limit or missing Zone Settings Edit permission is shown on the page and the stored switch stays so the background repair retries it. Disconnecting restores every active switch first and keeps the connection if that cleanup fails. Automatic use of Under Attack mode is not part of this feature.
+
 ## Token storage and limits
 
 The token is sealed with the external application key using AES-GCM and its key identifier, the same storage class as certificate DNS credentials. It is never returned by the API and no read view includes it. Key rotation re-seals it through the sealed-material registry. The stored token, the selected applications and the blocklist state belong to this deployment and are not part of the configuration export bundle.
@@ -75,6 +84,7 @@ The token is sealed with the external application key using AES-GCM and its key 
 - The token must reach exactly one Cloudflare account and at most 500 zones. Scope the token to the account and zones Aegis protects.
 - One connection holds at most 512 selected applications, 128 blocked address groups, 128 allowlist address groups and 10000 list entries.
 - Automatic blocks keep at most 1000 active entries and add at most 60 new entries per hour; a manual selection plus active automatic entries never exceeds the 10000 list entries.
+- Under Attack mode keeps one switch per zone, at most 50 zones switched at once; each switch ends in 60 seconds to 24 hours.
 - A per-zone block rule covers at most 128 hostnames.
 - A check is bounded to 15 seconds; a sync is bounded to 45 seconds; each Cloudflare response is limited to 2 MiB and redirects are refused. Cloudflare rate limits and outages return a clear error while Aegis keeps blocking locally.
 - Saving and disconnecting use a revision check; a stale save or disconnect returns 409.

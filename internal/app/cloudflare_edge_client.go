@@ -61,6 +61,7 @@ type cloudflareAPI interface {
 	probeAccountLists(ctx context.Context, token, accountID string) error
 	probeZoneWAF(ctx context.Context, token, zoneID string) error
 	probeZoneDNS(ctx context.Context, token, zoneID string) error
+	probeZoneSettings(ctx context.Context, token, zoneID string) error
 	dnsRecords(ctx context.Context, token, zoneID, hostname string) ([]cloudflareDNSRecord, error)
 }
 

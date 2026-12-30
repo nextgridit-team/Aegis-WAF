@@ -3,20 +3,21 @@
 These routes manage the connection Aegis uses to enforce its own blocks at Cloudflare's edge and the blocklist and allowlist shared with Cloudflare.
 Session/CSRF or the matching MCP scope applies; the test route, preview, writes and sync require Configuration, and reads require Read.
 They do not require rule simulation.
-The connection test and the connection save call Cloudflare read endpoints only; saving or syncing the blocklist, changing the automatic block mode and disconnecting call the Cloudflare lists and custom-rules endpoints to create, update or remove only the IP list and per-zone custom rule Aegis created.
+The connection test and the connection save call Cloudflare read endpoints only; saving or syncing the blocklist, changing the automatic block mode, switching Under Attack mode and disconnecting call the Cloudflare lists, custom-rules and security-level endpoints to create, update or remove only the IP list, per-zone custom rule and zone security level Aegis changed.
 Aegis also enforces the saved blocklist itself for the chosen applications, so blocking continues when Cloudflare cannot be reached.
 The stored token, the selected applications and the blocklist state belong to this deployment and are not part of the configuration export bundle.
 
 Required token permissions, shown in the dashboard with a link to create the token:
-Zone → Zone → Read (find the zones that hold the applications), Zone → DNS → Read (tell whether a hostname is proxied), Zone → Zone WAF → Edit (write the block rule when blocks are sent) and Account → Account Filter Lists → Edit (create and maintain the Aegis blocklist).
+Zone → Zone → Read (find the zones that hold the applications), Zone → DNS → Read (tell whether a hostname is proxied), Zone → Zone WAF → Edit (write the block rule when blocks are sent), Zone → Zone Settings → Edit (switch a zone to Under Attack mode in an emergency) and Account → Account Filter Lists → Edit (create and maintain the Aegis blocklist).
 A certificate DNS-01 token is separate and is never reused as the connection token; the owner pastes a token created with these permissions.
 
-- `GET /api/cloudflare`: returns `{configured, account_id, account_name, token_status, token_expires_on, verified_at, revision, application_ids, applications, required_permissions, create_token_url, block_group_ids, allow_group_ids, allowlist_only, blocklist_entry_count, blocklist_synced_at, blocklist_sync_error, address_groups, auto_block_mode, auto_blocks, auto_block_active_count, auto_block_hourly_count, auto_block_max_active, auto_block_max_per_hour, auto_block_warning}`.
+- `GET /api/cloudflare`: returns `{configured, account_id, account_name, token_status, token_expires_on, verified_at, revision, application_ids, applications, required_permissions, create_token_url, block_group_ids, allow_group_ids, allowlist_only, blocklist_entry_count, blocklist_synced_at, blocklist_sync_error, address_groups, auto_block_mode, auto_blocks, auto_block_active_count, auto_block_hourly_count, auto_block_max_active, auto_block_max_per_hour, auto_block_warning, under_attack, under_attack_warning}`.
   An unconfigured installation returns `configured:false`, revision `0` and empty lists.
   Each application object is `{site_id, name, hostnames, proxied, zone_id, zone_name}` and records the last verified proxied state.
   Each address group choice is `{id, name, description, object_count}`.
   `blocklist_entry_count` is the number of entries Aegis last pushed to the Cloudflare list; `blocklist_sync_error` explains a failed sync while Aegis keeps blocking locally.
   `auto_block_mode` is `off`, `watch` or `on`; `auto_blocks` lists up to 100 active automatic entries as `{address, reason, sent, expires_at, created_at}` where `sent` is false in watch mode or when an entry was recorded in watch mode; `auto_block_active_count` and `auto_block_hourly_count` count active entries and entries added in the last hour against the fixed `auto_block_max_active` and `auto_block_max_per_hour` limits, and `auto_block_warning` carries the shared-address warning.
+  `under_attack` lists the zones Aegis currently switches as `{zone_id, zone_name, previous_level, confirmed, started_at, started_by, expires_at, error}`; `confirmed` is false until Cloudflare accepted the change and `error` holds the last Cloudflare failure, and `under_attack_warning` carries the whole-zone warning.
   The API token is never returned and has no read-back field.
 - `POST /api/cloudflare/test`: `{api_token}` tests a pasted token, or an empty or omitted `api_token` retests the stored connection token.
   It calls Cloudflare read-only: verifies the token, lists accessible zones and probes the required permissions on the zones and account those applications use, then reads DNS records to classify each application.
@@ -60,6 +61,19 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
   At most 60 new entries are added per hour and 1000 are kept at once, and manual list entries take precedence when the shared list is near its 10000-entry limit.
   Switching to `off` deletes the recorded entries; switching to `watch` stops sending and removes sent entries from the Cloudflare list; `on` also creates or repairs the Aegis list and rule even without a manual blocklist, and a Cloudflare failure records `blocklist_sync_error` while the local entries stay.
   Audits `cloudflare.auto_blocks.saved` and returns the saved read view.
+- `PUT /api/cloudflare/under-attack`: `{zone_id, ttl_seconds, revision}` turns on Cloudflare Under Attack mode for one zone until the end time.
+  `zone_id` must be the zone of an application taking part; `ttl_seconds` is 60–86400; `revision` must equal the current connection revision or the request returns 409, and a missing connection returns 409.
+  Reads the zone's current Cloudflare security level (`off`, `essentially_off`, `low`, `medium`, `high`), stores it as `previous_level`, switches the zone to `under_attack` and sets `expires_at`.
+  Repeating the call for a zone Aegis already switched replaces its end time and keeps the stored earlier level; at most 50 zones may be switched at once, otherwise the request returns 409 `too_many`.
+  A zone already in Under Attack mode that Aegis did not switch returns 409 `conflict`, because Aegis does not guess the earlier level to restore.
+  A missing Zone Settings Edit permission or an invalid token returns 502 naming the missing permission and leaves no switch; Cloudflare outages, rate limits and other write failures return 502 and keep a pending switch (`confirmed:false`) with `error` set for the background worker to finish or restore.
+  Audits `cloudflare.under_attack.enabled` and returns the saved read view.
+- `DELETE /api/cloudflare/under-attack`: `{zone_id, revision}` restores the stored security level now and removes the switch.
+  `revision` must equal the current connection revision or the request returns 409; a missing connection or a zone without a switch returns 409.
+  It switches the zone back only when its current level is `under_attack`; a level changed by hand at Cloudflare is left in place and only the switch is removed.
+  A Cloudflare failure returns 502, keeps the switch and records `error` for the background worker to retry.
+  Audits `cloudflare.under_attack.cancelled` and returns the saved read view.
+  The background worker restores expired switches (auditing `cloudflare.under_attack.restored`), finishes pending switches, repairs an active switch changed by hand back to Under Attack mode, and retries failures; disconnecting restores every switch before removing the connection and keeps the connection if that restore fails.
 - `DELETE /api/cloudflare`: `{revision}` disconnects.
   Deletes only the stored connection when the revision matches, otherwise returns 409 when the connection changed or was already removed.
   When Aegis created a list or custom rules, it first removes those resources at Cloudflare (matching only resources it stored or marked as its own) and keeps the connection if that cleanup fails so it can be retried; otherwise it makes no Cloudflare request.

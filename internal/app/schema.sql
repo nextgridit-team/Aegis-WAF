@@ -1101,3 +1101,28 @@ CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
 );
 CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
 INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
+
+-- Version 73: manual Cloudflare Under Attack emergency switch (#907, stage 4).
+-- One row per zone keeps the security level Aegis found before it turned
+-- Under Attack mode on, the end time at which that earlier setting is
+-- restored, and the last Cloudflare failure so the operator sees it. confirmed
+-- is false until Cloudflare accepted the change, so the background worker can
+-- finish a pending attempt after a failure or restart. Deleting the connection
+-- cascades.
+-- Numbered 73 because the Cloudflare automatic-blocks migration (#907) claimed
+-- 72 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_under_attack(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL,
+  zone_name text NOT NULL DEFAULT '',
+  previous_level text NOT NULL CHECK(previous_level IN ('off','essentially_off','low','medium','high')),
+  confirmed boolean NOT NULL DEFAULT false,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  started_by text NOT NULL DEFAULT '',
+  expires_at timestamptz NOT NULL,
+  last_error text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, zone_id)
+);
+CREATE INDEX IF NOT EXISTS cloudflare_under_attack_expiry ON cloudflare_under_attack(connection_id, expires_at);
+INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
