@@ -128,6 +128,6 @@ BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run help
 BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run policies
 ```
 
-To add a browser suite, create one new `tests/<name>-ui.cjs` file (or a `tests/<name>-ui/` folder with a `suite.cjs` entry); the workflow and the local complete run find it in sorted order without editing a shared list. State any requirement such as its own port or fixture in the suite's `aegis-browser-suite` header, and run the complete local set with `python3 tests/browser_suites.py run`.
+To add a browser suite, create one new `tests/<name>-ui.cjs` file (or a `tests/<name>-ui/` folder with a `suite.cjs` entry); the workflow and the local complete run find it in sorted order without editing a shared list. State any requirement such as its own port or fixture in the suite's `aegis-browser-suite` header, and run the complete local set with `python3 tests/browser_suites.py run`. A split suite keeps one file per tested feature under its `features/` folder, run in numeric filename order against the shared fixture module.
 
 The checker validates unique topics/captions, the presence of each linked repository guide, and matching generated Markdown/HTML. Browser tests cover keyboard focus, Escape, modal boundaries, checkbox safety, no API writes from help, unchanged form values, asynchronous form rendering, local links, dark mode, zoom and narrow layouts.
