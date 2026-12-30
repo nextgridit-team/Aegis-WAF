@@ -166,7 +166,8 @@ func validateIdentityHeaderConflicts(s identityHeaderSettings, h HeaderSettings)
 	for _, item := range identityHeaderFieldSettings(s) {
 		name := identityHeaderEffectiveName(item.field, item.fallback)
 		if side, ok := used[normalizeIdentityHeaderName(name)]; ok {
-			return refused("an identity header name is already used by another header setting", refusalProblem{Code: codeConflict, Field: "identity_headers." + item.key + ".header", Received: name, Hint: "remove " + name + " from headers." + side + " or choose another header name"})
+			problem := refusalProblem{Code: codeConflict, Field: "identity_headers." + item.key + ".header", Received: name, Hint: "remove " + name + " from headers." + side + " or choose another header name"}
+			return refused(refusalDetailMessage("an identity header name is already used by another header setting", []refusalProblem{problem}), problem)
 		}
 	}
 	return nil
@@ -199,10 +200,23 @@ func validateIdentityHeaderSiteSettings(s identityHeaderSettings, h HeaderSettin
 	for _, item := range identityHeaderFieldSettings(s) {
 		name := http.CanonicalHeaderKey(identityHeaderEffectiveName(item.field, item.fallback))
 		if side, ok := used[normalizeIdentityHeaderName(name)]; ok {
-			return refused("a header operation conflicts with an identity header name", refusalProblem{Code: codeConflict, Field: "headers." + side, Received: name, Hint: "remove " + name + " from headers." + side + " or change the application's identity header name"})
+			problem := refusalProblem{Code: codeConflict, Field: "headers." + side, Received: name, Hint: "remove " + name + " from headers." + side + " or change the application's identity header name"}
+			return refused(refusalDetailMessage("a header operation conflicts with an identity header name", []refusalProblem{problem}), problem)
 		}
 	}
 	return nil
+}
+
+// validateSiteIdentityHeaderConflicts reads the application's stored identity
+// header settings and rejects header operations that name any configured
+// identity header. The site save path and the configuration import both call
+// it, so neither can store an operation the other refuses.
+func validateSiteIdentityHeaderConflicts(ctx context.Context, q rowQuerier, siteID int64, h HeaderSettings) error {
+	access, e := readApplicationAccess(ctx, q, siteID)
+	if e != nil {
+		return e
+	}
+	return validateIdentityHeaderSiteSettings(access.Settings.IdentityHeaders, h)
 }
 
 func normalizeIdentityHeaderName(name string) string {

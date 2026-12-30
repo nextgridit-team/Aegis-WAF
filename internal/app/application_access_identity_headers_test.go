@@ -301,10 +301,15 @@ func TestIdentityHeaderConflictRefusedOnSave(t *testing.T) {
 	settings := allIdentityFields()
 	settings.Username.Enabled = false
 	settings.Username.Header = "Remote-User"
+	mirrored := settings
+	mirrored.Username.Header = "Remote_User"
 	accessPath := fmt.Sprintf("/api/application-access/%d", f.site)
 	f.api.call("PUT", sitePath, body(collide), 200)
 	if resp := string(f.api.call("PUT", accessPath, f.accessInput(settings), 400)); !strings.Contains(resp, "already used by another header setting") {
 		t.Fatalf("access save refusal = %s", resp)
+	}
+	if resp := string(f.api.call("PUT", accessPath, f.accessInput(mirrored), 400)); !strings.Contains(resp, "already used by another header setting") {
+		t.Fatalf("mirrored access save refusal = %s", resp)
 	}
 	f.api.call("PUT", sitePath, body(HeaderSettings{}), 200)
 	underscore := HeaderSettings{RequestSet: map[string]string{"Remote_User": "fixed"}}
@@ -320,8 +325,6 @@ func TestIdentityHeaderConflictRefusedOnSave(t *testing.T) {
 	if resp := string(f.api.call("PUT", sitePath, body(underscore), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
 		t.Fatalf("underscore site header save refusal = %s", resp)
 	}
-	mirrored := settings
-	mirrored.Username.Header = "Remote_User"
 	f.configure(mirrored)
 	if resp := string(f.api.call("PUT", sitePath, body(collide), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
 		t.Fatalf("mirrored site header save refusal = %s", resp)

@@ -90,6 +90,7 @@ Application settings include `enabled`, `provider_id`, `public_origin`, `allowed
 `enabled` requires `enabled:true` on the access assignment (sign-in) and at least one selected field.
 The fixed names above are the defaults; each field may set one custom header name instead (case-insensitive, at most 128 bytes).
 Custom names cannot be `Host`, `Cookie`, `Authorization`, `Forwarded`, `X-Forwarded-*`, hop-by-hop headers, any other `X-Aegis-Identity-*` name or a header used by the application's `headers` settings.
+The collision check covers every configured field name whether or not the field is selected and whether forwarding is on or off; it runs when application access settings are saved, when the application's headers are saved and when a configuration bundle is imported.
 Header values are sent only to an allowed signed-in visitor's upstream request and to the WebSocket opening request; a field with no value is omitted.
 All configured and `X-Aegis-Identity-*` headers are stripped from every incoming request first, including mixed-case, repeated, `_`-for-`-` spellings, trailers and signed-out visitors.
 Values are ASCII: `%` and bytes outside U+0020–U+007E are percent-encoded from UTF-8, a comma inside a group name becomes `%2C`, groups are comma-separated, at most 100 groups and 8 KiB per value are forwarded.
