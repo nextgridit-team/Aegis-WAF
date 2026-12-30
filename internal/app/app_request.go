@@ -59,6 +59,9 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 			}
 		}
 		settings.applyResponseSecurity(response.Header, forwardingIdentity(response.Request).Proto == "https")
+		if plan, ok := response.Request.Context().Value(hiddenLinkContextKey{}).(*hiddenLinkPlan); ok && plan != nil {
+			plan.apply(response)
+		}
 		return nil
 	}, Transport: &http.Transport{Proxy: forwardingProxySetting(), DialContext: forwardingGuardedDialContext(), ForceAttemptHTTP2: true, MaxIdleConns: 200, MaxIdleConnsPerHost: 20, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, e error) {
 		var rejected managedResponseError
@@ -287,6 +290,9 @@ type requestFlow struct {
 
 	connectionState *connectionRequestState
 	upstreamUS      int64
+	// hiddenLinkUS accumulates the hidden-link injection time so the
+	// forwarding path keeps WAF-added time out of the upstream service time.
+	hiddenLinkUS int64
 }
 
 // resolveRoute loads the active configuration and resolves the request's

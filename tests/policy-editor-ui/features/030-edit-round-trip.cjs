@@ -27,6 +27,9 @@ module.exports = async function (fixture) {
     ],
     decoy_response: "content",
     decoy_content: "<!doctype html><html><body>gone</body></html>",
+    hidden_link: {
+      routes: [{ path_pattern: "/docs/", match: "prefix" }],
+    },
   };
   expected.groups = original.groups.map(({ rules, ...g }) => ({
     ...g,

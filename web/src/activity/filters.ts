@@ -1,15 +1,25 @@
 // Activity filters: the access and audit filter forms, the URL hash they read
 // and write (#activity?site_id=2&blocked=true), and the saved-search query.
+// Common filters sit in one visible row; the rest open on demand, and every
+// active filter is shown as a chip that removes it (#470).
 import type { Site } from "../types";
-import { esc } from "../ui";
+import { esc, icon } from "../ui";
 import type { SavedSearch } from "./types";
+import { viewBase } from "./views";
 
 export type FilterKind = "site" | "decision" | "tier" | "datetime" | "text";
-export type Filter = { key: string; label: string; kind: FilterKind };
+export type Filter = {
+  key: string;
+  label: string;
+  kind: FilterKind;
+  common?: boolean;
+};
 
 export const accessFilters: readonly Filter[] = [
-  { key: "site_id", label: "Application", kind: "site" },
-  { key: "blocked", label: "Decision", kind: "decision" },
+  { key: "site_id", label: "Application", kind: "site", common: true },
+  { key: "blocked", label: "Decision", kind: "decision", common: true },
+  { key: "from", label: "From", kind: "datetime", common: true },
+  { key: "to", label: "To", kind: "datetime", common: true },
   { key: "status", label: "Status", kind: "text" },
   { key: "client_ip", label: "Client IP / CIDR", kind: "text" },
   { key: "request_id", label: "Request ID", kind: "text" },
@@ -18,15 +28,19 @@ export const accessFilters: readonly Filter[] = [
   { key: "policy_id", label: "Policy ID", kind: "text" },
   { key: "path_class", label: "Path class", kind: "text" },
   { key: "min_risk_tier", label: "Risk tier", kind: "tier" },
-  { key: "from", label: "From", kind: "datetime" },
-  { key: "to", label: "To", kind: "datetime" },
 ];
 export const auditFilters: readonly Filter[] = [
-  { key: "actor", label: "Actor", kind: "text" },
-  { key: "action", label: "Action", kind: "text" },
-  { key: "from", label: "From", kind: "datetime" },
-  { key: "to", label: "To", kind: "datetime" },
+  { key: "actor", label: "Actor", kind: "text", common: true },
+  { key: "action", label: "Action", kind: "text", common: true },
+  { key: "from", label: "From", kind: "datetime", common: true },
+  { key: "to", label: "To", kind: "datetime", common: true },
 ];
+const tierLabels: Record<string, string> = {
+  log: "Elevated (log) or higher",
+  challenge: "Challenge or higher",
+  block: "Block or higher",
+  long_block: "Long block",
+};
 
 // datetime-local values are local wall time; the API takes RFC3339 UTC.
 export function toRFC3339(value: string): string {
@@ -66,17 +80,63 @@ function filterInput(filter: Filter, sites: Site[]): string {
   if (filter.kind === "decision")
     return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Allowed and blocked</option><option value="true" ${value === "true" ? "selected" : ""}>Blocked</option><option value="false" ${value === "false" ? "selected" : ""}>Allowed</option></select></label>`;
   if (filter.kind === "tier")
-    return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Any risk tier</option>${["log", "challenge", "block", "long_block"].map((tier) => `<option value="${tier}" ${value === tier ? "selected" : ""}>${tier === "log" ? "Elevated (log) or higher" : tier === "challenge" ? "Challenge or higher" : tier === "block" ? "Block or higher" : "Long block"}</option>`).join("")}</select></label>`;
+    return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Any risk tier</option>${Object.entries(
+      tierLabels,
+    )
+      .map(
+        ([tier, label]) =>
+          `<option value="${tier}" ${value === tier ? "selected" : ""}>${label}</option>`,
+      )
+      .join("")}</select></label>`;
   if (filter.kind === "datetime")
     return `<label class="field">${filter.label}<input name="${filter.key}" type="datetime-local" value="${esc(toLocalInput(value))}"></label>`;
   return `<label class="field">${filter.label}<input name="${filter.key}" type="text" value="${esc(value)}" placeholder="${filter.key === "client_ip" ? "198.51.100.0/24" : ""}"></label>`;
+}
+// filterDisplay is one filter's value as the operator reads it: the
+// application name, the decision wording or the local time.
+function filterDisplay(filter: Filter, value: string, sites: Site[]): string {
+  if (filter.kind === "site")
+    return sites.find((site) => String(site.id) === value)?.name || value;
+  if (filter.kind === "decision")
+    return value === "true" ? "Blocked only" : "Allowed only";
+  if (filter.kind === "tier") return tierLabels[value] || value;
+  if (filter.kind === "datetime") return toLocalInput(value);
+  return value;
+}
+// extraFiltersActive reports whether any filter in the on-demand panel is set,
+// so the panel opens on load instead of hiding an applied filter.
+export function extraFiltersActive(filters: readonly Filter[]): boolean {
+  return filters.some((filter) => !filter.common && filterValue(filter.key));
 }
 export function filterForm(
   id: string,
   filters: readonly Filter[],
   sites: Site[],
+  moreOpen = false,
 ): string {
-  return `<form id="${id}" class="filter-grid">${filters.map((filter) => filterInput(filter, sites)).join("")}<div class="filter-actions"><button type="submit" class="secondary">Apply filters</button><button type="button" class="secondary" data-activity-action="clear">Clear</button></div></form>`;
+  const common = filters.filter((filter) => filter.common);
+  const extra = filters.filter((filter) => !filter.common);
+  const morePanel = extra.length
+    ? `<div class="filter-grid activity-more-filters" id="${id}-more"${moreOpen ? "" : " hidden"}>${extra.map((filter) => filterInput(filter, sites)).join("")}</div>`
+    : "";
+  const moreButton = extra.length
+    ? `<button type="button" class="secondary" data-activity-action="toggle-filters" aria-expanded="${moreOpen}" aria-controls="${id}-more">More filters</button>`
+    : "";
+  return `<form id="${id}" class="filter-grid activity-filter-form">${common.map((filter) => filterInput(filter, sites)).join("")}${morePanel}<div class="filter-actions"><button type="submit" class="secondary">Apply filters</button><button type="button" class="secondary" data-activity-action="clear">Clear</button>${moreButton}</div></form>`;
+}
+// filterChips renders one removable chip per active filter, in the operator's
+// own wording, so a filter set in the URL is visible and clears in one click.
+export function filterChips(filters: readonly Filter[], sites: Site[]): string {
+  const active = filters.filter((filter) => filterValue(filter.key));
+  if (!active.length) return "";
+  const chips = active
+    .map((filter) => {
+      const shown = filterDisplay(filter, filterValue(filter.key), sites);
+      const text = `${esc(filter.label)}: ${esc(shown)}`;
+      return `<button type="button" class="filter-chip" data-activity-action="remove-filter" data-filter="${filter.key}" aria-label="Remove filter ${text}">${text}${icon("close")}</button>`;
+    })
+    .join("");
+  return `<div class="filter-chips" role="group" aria-label="Active filters">${chips}</div>`;
 }
 export function applyFilters(
   form: HTMLFormElement,
@@ -90,9 +150,17 @@ export function applyFilters(
     if (!raw) continue;
     values.set(key, key === "from" || key === "to" ? toRFC3339(raw) : raw);
   }
-  const next = "activity" + (values.toString() ? `?${values}` : "");
+  const next = viewBase() + (values.toString() ? `?${values}` : "");
   if (location.hash === "#" + next) rerender();
   else location.hash = next;
+}
+// removeFilterHash is the current view's address with one filter removed and
+// every other active filter kept as it is.
+export function removeFilterHash(key: string): string {
+  const values = params();
+  values.delete(key);
+  const query = values.toString();
+  return viewBase() + (query ? `?${query}` : "");
 }
 
 // Saved searches re-enter the stored filters into the URL hash: the same
@@ -114,16 +182,8 @@ export function filterSummary(
   for (const filter of accessFilters) {
     const value = filters[filter.key];
     if (!value) continue;
-    if (filter.kind === "site") {
-      const site = sites.find((s) => String(s.id) === value);
-      parts.push(`${filter.label}: ${site ? site.name : value}`);
-    } else if (filter.key === "blocked") {
-      parts.push(value === "true" ? "Blocked only" : "Allowed only");
-    } else if (filter.kind === "datetime") {
-      parts.push(`${filter.label}: ${toLocalInput(value)}`);
-    } else {
-      parts.push(`${filter.label}: ${value}`);
-    }
+    const shown = filterDisplay(filter, value, sites);
+    parts.push(filter.key === "blocked" ? shown : `${filter.label}: ${shown}`);
   }
   return parts.join(" · ");
 }

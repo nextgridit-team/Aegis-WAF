@@ -67,7 +67,9 @@ const snapshotCacheLimit = 64 << 20
 // cache could not sign tokens or serve the application JWKS endpoint, so it is
 // rejected and rebuilt from the database. Numbered 20 because the Cloudflare
 // automatic edge block mode (#907 stage 3) claimed 19 on the default branch.
-const snapshotCacheFormat = 20
+// Format 21 added the deception hidden_link option (#247): an older cache
+// cannot carry the compiled route list, so it is rejected and rebuilt.
+const snapshotCacheFormat = 21
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -105,6 +107,8 @@ type cachedBinding struct {
 	Decoy         compiledDecoy
 	// Robots carries the compiled deception robots.txt option (nil off).
 	Robots *compiledRobots
+	// HiddenLink carries the compiled deception hidden_link option (nil off).
+	HiddenLink *compiledHiddenLink
 	// DeceptionActions is the binding's validated deception action settings;
 	// the divert proxy is rebuilt from the restored routes, never cached.
 	DeceptionActions *deceptionActionSettings
@@ -378,7 +382,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 			if b.ManagedSet != nil {
 				setID = b.ManagedSet.ID
 			}
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, Robots: b.Protection.robots, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, Websocket: b.Protection.websocket, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, Robots: b.Protection.robots, HiddenLink: b.Protection.hiddenLink, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			for hash, ref := range b.canaries {
 				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
 				if !ref.expires.IsZero() {
@@ -614,6 +618,10 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, e
 			}
 			p.robots, e = validateCachedRobots(b.Robots)
+			if e != nil {
+				return nil, e
+			}
+			p.hiddenLink, e = validateCachedHiddenLink(b.HiddenLink)
 			if e != nil {
 				return nil, e
 			}

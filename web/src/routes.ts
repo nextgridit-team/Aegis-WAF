@@ -85,6 +85,10 @@ export function parseRoute(hash: string): AppRoute {
       raw,
     };
   if (/^alerts\/[a-z]+$/.test(path)) return { page: "alerts", query, raw };
+  // Audit & requests has two addressed views: the request search at
+  // #activity and the audit trail at #activity/audit (#470).
+  if (/^activity(\/audit)?$/.test(path))
+    return { page: "activity", query, raw };
   const page = aliases[path] || (pages.includes(path) ? path : "dashboard");
   return { page, query, raw: raw || "dashboard" };
 }
