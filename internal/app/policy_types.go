@@ -136,12 +136,17 @@ type compiledPolicyBinding struct {
 }
 
 // policySaveResult is one policy write's outcome: the stored policy id, the
-// revision this write produced and the top-level spec fields that differed
+// revision this write produced, the prior revision a rollback can return to
+// (nil on create), the assignments it stored, the resulting protection status
+// of the covered applications, and the top-level spec fields that differed
 // from the previous revision (nil on create).
 type policySaveResult struct {
-	ID       int64
-	Revision int64
-	Changed  []string
+	ID               int64
+	Revision         int64
+	PriorRevision    *int64
+	Changed          []string
+	Applications     []policyAssignment
+	ProtectionStatus []protectionApplication
 }
 
 // policySavePrior carries the stored state one policy save builds on: the

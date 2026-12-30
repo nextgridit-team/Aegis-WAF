@@ -14,7 +14,7 @@ Aegis sits between your visitors and the applications you host, and decides what
 
 **Operate it with your own agent.** The optional management MCP endpoint gives your agent scoped, expiring keys, a downloadable skill and an enforced offline impact simulation before any live protection change. Your agent and model run outside Aegis; there is no built-in inference. [Agent access](agent-access.md) · [Management API](management-api/README.md).
 
-**Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, revoke application sessions, and optionally pass the signed-in subject, user name, email and groups to the application through fixed or custom headers. MFA and session policy remain your identity provider's responsibility. [Application access](application-access.md).
+**Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, revoke application sessions, leave named paths such as webhooks and health checks out of the sign-in requirement, and optionally pass the signed-in subject, user name, email and groups to the application through fixed or custom headers. MFA and session policy remain your identity provider's responsibility. [Application access](application-access.md).
 
 **Handle APIs and streams.** Choose Website, API or SSE/streaming per application; API and SSE hosts return JSON denials instead of browser CAPTCHA, and policies can set method controls and connection, duration and idle limits. [Protocol coverage](protocol-coverage.md) · [Streaming profiles](management-api/10-streaming-profiles.md).
 
@@ -22,7 +22,7 @@ Aegis sits between your visitors and the applications you host, and decides what
 
 **Manage certificates in the browser.** Request and renew ACME certificates through Cloudflare DNS-01 (including wildcards) or HTTP-01, upload PEM certificates, or request an early renewal without restarting. [Certificates](certificates.md) · [Cloudflare DNS-01](cloudflare.md).
 
-**Prepare Cloudflare edge blocking.** Connect a Cloudflare API token, choose which proxied applications take part and see which hostnames Cloudflare proxies. The connection is read-only at Cloudflare and creates nothing there yet. [Cloudflare edge connection](cloudflare-edge.md).
+**Enforce blocks at Cloudflare's edge.** Connect a Cloudflare API token, choose which proxied applications take part, then set one blocklist and allowlist of address groups for both Aegis and Cloudflare. Aegis creates and repairs only its own IP list and per-zone rule, previews changes before saving and keeps blocking when Cloudflare cannot be reached. [Cloudflare edge connection](cloudflare-edge.md).
 
 **Own the deployment and your data.** The app runs as non-root with a read-only root filesystem and encrypts private keys and saved credentials with an external key that rotates online. There is no analytics, telemetry or phone-home; outbound requests go only to integrations you configure. [Security boundaries](security.md) · [Encryption at rest](encryption-at-rest.md) · [Deployment](deployment.md#encryption-key-rotation).
 

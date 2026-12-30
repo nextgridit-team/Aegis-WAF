@@ -21,10 +21,37 @@ import (
 // simulation receipts, tighten-only classification and audit are identical to
 // a full save, and every untouched field keeps its stored value.
 
-// policyEditRequest is the body of POST /api/policies/{id}/edits.
+// maxPolicyEdits bounds one batched POST /api/policies/{id}/edits request.
+const maxPolicyEdits = 20
+
+// policyEditRequest is the body of POST /api/policies/{id}/edits. A caller
+// sends one edit in edit or a short list in edits, never both; every edit in
+// the list applies to the same base revision and is stored by one save.
 type policyEditRequest struct {
-	Revision int64      `json:"revision"`
-	Edit     policyEdit `json:"edit"`
+	Revision int64        `json:"revision"`
+	Edit     *policyEdit  `json:"edit,omitempty"`
+	Edits    []policyEdit `json:"edits,omitempty"`
+}
+
+// requestEdits returns the edits the request names after checking that it
+// named one form and a bounded number of entries.
+func (r policyEditRequest) requestEdits() ([]policyEdit, error) {
+	if r.Edit != nil && r.Edits != nil {
+		return nil, refused("provide either edit or edits, not both", refusalProblem{Code: codeInvalidValue, Field: "edits", Hint: "send one edit in edit or a list in edits"})
+	}
+	if r.Edit != nil {
+		return []policyEdit{*r.Edit}, nil
+	}
+	if r.Edits == nil {
+		return nil, refused("an edit is required", refusalProblem{Code: codeMissingField, Field: "edit", Hint: "send one edit in edit or a list in edits"})
+	}
+	if len(r.Edits) == 0 {
+		return nil, refused("edits must contain at least one edit", refusalProblem{Code: codeInvalidValue, Field: "edits", Hint: "include one or more edits in edits"})
+	}
+	if len(r.Edits) > maxPolicyEdits {
+		return nil, refused("at most 20 edits per request", refusalProblem{Code: codeTooMany, Field: "edits", Received: len(r.Edits), Limit: maxLimit(maxPolicyEdits, "edits"), Hint: "send at most 20 edits in one request"})
+	}
+	return r.Edits, nil
 }
 
 // policyEdit names one small change. Only the fields its kind uses may be
@@ -57,6 +84,11 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
+	edits, e := body.requestEdits()
+	if e != nil {
+		return e
+	}
+	listed := body.Edits != nil
 	ctx := r.Context()
 	var result policySaveResult
 	e = a.change(ctx, func(tx pgx.Tx) error {
@@ -64,8 +96,13 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		if e != nil {
 			return e
 		}
-		if e := applyPolicyEdit(&base, body.Edit); e != nil {
-			return e
+		for n, edit := range edits {
+			if e := applyPolicyEdit(&base, edit); e != nil {
+				if listed {
+					return reframePolicyEditRefusal(e, fmt.Sprintf("edits[%d]", n))
+				}
+				return e
+			}
 		}
 		result, e = a.savePolicyTx(ctx, tx, id, policyInput{Spec: base, Applications: applications, Revision: body.Revision}, i)
 		return e
@@ -150,6 +187,36 @@ func policyEditKindNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// reframePolicyEditRefusal names the batch position of an edit's own field in
+// its refusal; a single edit keeps the edit.<field> path unchanged.
+func reframePolicyEditRefusal(e error, prefix string) error {
+	var re *refusalError
+	if !errors.As(e, &re) {
+		return e
+	}
+	updated := *re
+	updated.refusal.refusalProblem = reframeEditProblem(re.refusal.refusalProblem, prefix)
+	if len(re.refusal.Problems) > 0 {
+		updated.refusal.Problems = make([]refusalProblem, len(re.refusal.Problems))
+		for n, problem := range re.refusal.Problems {
+			updated.refusal.Problems[n] = reframeEditProblem(problem, prefix)
+		}
+	}
+	return &updated
+}
+
+// reframeEditProblem replaces the edit field prefix with the list position.
+func reframeEditProblem(problem refusalProblem, prefix string) refusalProblem {
+	switch {
+	case problem.Field == "edit":
+		problem.Field = prefix
+	case strings.HasPrefix(problem.Field, "edit."):
+		problem.Field = prefix + strings.TrimPrefix(problem.Field, "edit")
+	}
+	problem.Hint = strings.ReplaceAll(problem.Hint, "edit.", prefix+".")
+	return problem
 }
 
 // applyPolicyEdit changes only the field the named edit targets and rejects

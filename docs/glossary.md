@@ -629,7 +629,7 @@ Applies across applications and replicas. The traffic window governs access logs
 
 Require an external identity before visitors reach an application. OIDC redirects to a sign-in provider; LDAP checks directory credentials over TLS.
 
-Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled. Identity headers are off by default; when enabled, the signed-in subject, user name, email and groups can be sent to the application with fixed or custom header names, and the application must be reachable only through Aegis.
+Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled. Open-path exceptions skip only the login for listed methods, paths and optional source addresses; inspection, rate limits, bot checks and rules still apply, and the root path / cannot be an exception. Identity headers are off by default; when enabled, the signed-in subject, user name, email and groups can be sent to the application with fixed or custom header names, and the application must be reachable only through Aegis.
 
 [Configuration guide](application-access.md)
 
@@ -727,9 +727,9 @@ A key holding the propose permission runs the same offline simulation as simulat
 
 ## Cloudflare edge connection
 
-Connect a Cloudflare API token so Aegis can later enforce its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted and lets you choose proxied applications.
+Connect a Cloudflare API token so Aegis enforces its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted, lets you choose proxied applications and keeps one blocklist and allowlist for both.
 
-Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Aegis creates nothing at Cloudflare in this step: it reads zones, DNS records and permissions only, and Disconnect removes only the stored token and selection. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
+Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Choose address groups to block or allow; an allowlist address wins over a block and is never sent to Cloudflare, and preview changes before saving. Only these addresses may enter is a separate choice that blocks every other visitor and needs its own warning. Aegis creates and repairs only its own IP list and per-zone custom rule, refuses when the account list is already in use, and keeps blocking locally when Cloudflare cannot be reached. Disconnect removes what Aegis created. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
 
 [Configuration guide](cloudflare-edge.md)
 

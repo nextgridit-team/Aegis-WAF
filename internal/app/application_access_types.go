@@ -55,13 +55,14 @@ type storedIdentityProvider struct {
 	KeyID     string                   `json:"-"`
 }
 type applicationAccessSettings struct {
-	Enabled               bool                   `json:"enabled"`
-	ProviderID            int64                  `json:"provider_id"`
-	PublicOrigin          string                 `json:"public_origin"`
-	AllowedGroups         []string               `json:"allowed_groups"`
-	AllowAnyAuthenticated bool                   `json:"allow_any_authenticated"`
-	SessionMinutes        int                    `json:"session_minutes"`
-	IdentityHeaders       identityHeaderSettings `json:"identity_headers"`
+	Enabled               bool                         `json:"enabled"`
+	ProviderID            int64                        `json:"provider_id"`
+	PublicOrigin          string                       `json:"public_origin"`
+	AllowedGroups         []string                     `json:"allowed_groups"`
+	AllowAnyAuthenticated bool                         `json:"allow_any_authenticated"`
+	SessionMinutes        int                          `json:"session_minutes"`
+	Exceptions            []applicationAccessException `json:"exceptions"`
+	IdentityHeaders       identityHeaderSettings       `json:"identity_headers"`
 }
 type applicationAccessInput struct {
 	applicationAccessSettings
@@ -236,6 +237,11 @@ func normalizeIdentityProvider(s identityProviderSettings) (identityProviderSett
 	return s, nil
 }
 func normalizeApplicationAccess(s applicationAccessSettings) (applicationAccessSettings, error) {
+	exceptions, e := normalizeApplicationAccessExceptions(s.Exceptions)
+	if e != nil {
+		return s, e
+	}
+	s.Exceptions = exceptions
 	if s.SessionMinutes == 0 {
 		s.SessionMinutes = 30
 	}

@@ -203,6 +203,19 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("User name", { exact: true }).check();
     await page.getByLabel("User name header name").fill("Remote-User");
     await page.getByLabel("Subject", { exact: true }).check();
+    const openPaths = page.getByLabel("Open paths (sign-in skipped)");
+    await openPaths.fill("prefix / GET");
+    assert.match(
+      await openPaths.evaluate(
+        (el) => /** @type {HTMLTextAreaElement} */ (el).validationMessage,
+      ),
+      /root path \/ cannot be skipped/,
+    );
+    assert.match(
+      await page.locator("#access-exception-help").innerText(),
+      /root path \/ cannot be skipped/,
+    );
+    await openPaths.fill("prefix /public GET\nprefix /webhooks POST");
     await page.getByRole("button", { name: "Save access settings" }).click();
     await page.getByText("Sign-in required", { exact: true }).waitFor();
     assert.deepEqual(applications[0].settings.allowed_groups, [
@@ -217,6 +230,20 @@ const assert = require("node:assert/strict"),
     assert.equal(
       applications[0].settings.identity_headers.subject.enabled,
       true,
+    );
+    assert.deepEqual(
+      applications[0].settings.exceptions.map((e) => [e.match, e.path, e.methods]),
+      [
+        ["prefix", "/public", ["GET"]],
+        ["prefix", "/webhooks", ["POST"]],
+      ],
+    );
+    await page
+      .getByText("Sign-in is skipped on open paths", { exact: true })
+      .waitFor();
+    assert.match(
+      await page.locator(".notice.warning").first().innerText(),
+      /\/public \(GET\)/,
     );
     await page.locator('[data-access-action="provider"][data-id="1"]').click();
     assert.equal(
@@ -281,7 +308,7 @@ const assert = require("node:assert/strict"),
     await revokeDialog
       .getByRole("button", { name: "Revoke session", exact: true })
       .click();
-    await page.getByText("No active application sessions.").waitFor();
+    await page.getByText("Active sign-in sessions appear here after a client signs in through an assigned provider.").waitFor();
     await page.getByRole("button", { name: "Configure access" }).click();
     await page.getByLabel("Who can sign in?").selectOption("any");
     assert.equal(await page.locator("#access-any-help").isVisible(), true);

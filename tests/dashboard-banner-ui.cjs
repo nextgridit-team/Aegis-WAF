@@ -94,7 +94,10 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
     await page.locator("#dashboard-data").waitFor();
     await page
-      .getByText("Add an application to see protection status.", { exact: true })
+      .getByText(
+        "Applications appear here with their protection status. Add an application to see protection status.",
+        { exact: true },
+      )
       .waitFor();
     await page
       .getByText(

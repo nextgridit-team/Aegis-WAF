@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type applicationAccessSnapshot struct {
 	applicationAccess
 	ProviderType    string
 	ProviderEnabled bool
+	Exceptions      []compiledApplicationAccessException
 }
 
 type applicationClientIPKey struct{}
@@ -31,26 +33,62 @@ func loadApplicationAccess(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 	if e != nil {
 		return e
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var value applicationAccessSnapshot
 		var raw []byte
 		if e = rows.Scan(&value.SiteID, &value.Revision, &raw, &value.ProviderType, &value.ProviderEnabled); e != nil {
+			rows.Close()
 			return e
 		}
 		if e = json.Unmarshal(raw, &value.Settings); e != nil {
+			rows.Close()
 			return e
 		}
 		if value.Settings, e = normalizeApplicationAccess(value.Settings); e != nil {
+			rows.Close()
 			return e
 		}
 		s.applicationAccess[value.SiteID] = value
 	}
-	if e = rows.Err(); e != nil {
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if e = compileLoadedApplicationAccess(ctx, tx, s); e != nil {
 		return e
 	}
 	for _, r := range s.routes {
 		r.site.AccessRequired = s.applicationAccess[r.site.ID].Settings.Enabled
+	}
+	return nil
+}
+
+// compileLoadedApplicationAccess expands every stored exception's address
+// selection once at snapshot build time for the request decision layers.
+func compileLoadedApplicationAccess(ctx context.Context, tx pgx.Tx, s *snapshot) error {
+	needsCatalog := false
+	for _, value := range s.applicationAccess {
+		for _, exception := range value.Settings.Exceptions {
+			if len(exception.Sources.ObjectIDs)+len(exception.Sources.GroupIDs) > 0 {
+				needsCatalog = true
+			}
+		}
+	}
+	catalog := addressCatalog{}
+	if needsCatalog {
+		var e error
+		if catalog, e = loadAddressCatalog(ctx, tx); e != nil {
+			return e
+		}
+	}
+	for id, value := range s.applicationAccess {
+		compiled, e := catalog.accessExceptions(value.Settings.Exceptions)
+		if e != nil {
+			return e
+		}
+		value.Exceptions = compiled
+		s.applicationAccess[id] = value
 	}
 	return nil
 }
@@ -246,6 +284,14 @@ func writeApplicationIdentityHeaderError(w http.ResponseWriter, e error) {
 	http.Error(w, "application authentication unavailable; retry shortly", http.StatusServiceUnavailable)
 }
 
+func verifiedClientAddr(r *http.Request) netip.Addr {
+	ip, e := netip.ParseAddr(verifiedClientIP(r))
+	if e != nil {
+		return netip.Addr{}
+	}
+	return ip
+}
+
 // Runs before request-body inspection: authentication credentials and callback
 // codes can never reach traffic capture, native rules or the upstream proxy.
 func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site Site, secure bool) bool {
@@ -309,6 +355,20 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	if !strings.EqualFold(r.Host, expected.Host) {
 		http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect)
 		return true
+	}
+	if !strings.HasPrefix(r.URL.Path, applicationAuthPrefix) {
+		matched, err := applicationAccessExceptionForRequest(ctx, a.db, access.Settings, r, verifiedClientAddr(r))
+		if err != nil {
+			http.Error(rec, "application authentication unavailable", http.StatusServiceUnavailable)
+			return true
+		}
+		if matched {
+			if mark, ok := ctx.Value(applicationAccessExceptionMarkKey{}).(*applicationAccessExceptionMark); ok {
+				mark.matched = true
+			}
+			handled = false
+			return false
+		}
 	}
 	provider, e := readIdentityProvider(ctx, a.db, access.Settings.ProviderID)
 	if e != nil || !provider.Settings.Enabled {

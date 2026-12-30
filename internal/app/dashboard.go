@@ -405,9 +405,7 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/geolocation/update", a.wrap(true, a.updateGeo))
 	m.HandleFunc("POST /api/geolocation/sync", a.wrap(true, a.queueGeoSync))
 	m.HandleFunc("GET /api/geolocation/status", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { return a.list(w, r, geoStatusSQL) }))
-	m.HandleFunc("GET /api/protection-settings", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, "SELECT site_id,settings FROM protection_settings ORDER BY site_id")
-	}))
+	m.HandleFunc("GET /api/protection-settings", a.wrap(true, a.listProtectionSettings))
 	m.HandleFunc("PUT /api/protection-settings/{id}", a.wrap(true, a.saveProtection))
 }
 
