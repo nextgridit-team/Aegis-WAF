@@ -400,12 +400,12 @@ export function makeCloudflarePage(c: Context) {
       "Send the blocks Aegis already makes during an attack (floods, temporary blocks and high client risk) to Cloudflare, each with an end time. Off by default; watch mode records what would be sent and sends nothing.";
     const entries = automaticBlocksTable(state.auto_blocks ?? []);
     if (!canManage) {
-      return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${entries}<p class="muted">An operator or administrator can change automatic blocks.</p></section>`;
+      return `<section class="dashboard-panel"><h2>Automatic blocks</h2><p>${intro}</p>${counts}${warning}${entries}<p class="muted">An operator or administrator can change automatic blocks.</p></section>`;
     }
     const option = (value: string, label: string) =>
       `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`;
     const form = `<form id="cloudflare-auto-blocks-form"><label class="field">Automatic block mode<select name="auto_block_mode" aria-label="Automatic block mode">${option("off", "Off")}${option("watch", "Watch only")}${option("on", "Send to Cloudflare")}</select></label><div class="form-actions"><button type="submit" class="secondary" data-label="Save automatic blocks">Save automatic blocks${icon("arrow")}</button></div></form>`;
-    return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${form}${entries}</section>`;
+    return `<section class="dashboard-panel"><h2>Automatic blocks</h2><p>${intro}</p>${counts}${warning}${form}${entries}</section>`;
   }
 
   function blocklistPanel() {

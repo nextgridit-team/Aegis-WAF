@@ -120,9 +120,14 @@ const auditLayout = () => {
   const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
   if (overflow > 0) problems.push(`page overflows horizontally by ${overflow} px`);
   const panel = [...document.querySelectorAll(".dashboard-panel")].find((item) =>
-    item.querySelector("h2")?.textContent.includes("Automatic blocks during an attack"),
+    item.querySelector("h2")?.textContent.includes("Automatic blocks"),
   );
   if (!panel) return { problems: ["automatic blocks panel is missing"], text: "" };
+  const heading = panel.querySelector("h2");
+  const titleRange = document.createRange();
+  titleRange.selectNodeContents(heading);
+  const titleLines = new Set([...titleRange.getClientRects()].map((r) => Math.round(r.top))).size;
+  if (titleLines > 1) problems.push(`panel title wraps to ${titleLines} lines`);
   for (const el of panel.querySelectorAll("select, button")) {
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
@@ -185,7 +190,7 @@ const auditLayout = () => {
       return route.fulfill({ json });
     });
     await page.goto(base + "/#cloudflare");
-    await page.getByRole("heading", { name: "Automatic blocks during an attack" }).waitFor({ timeout: 15000 });
+    await page.getByRole("heading", { name: "Automatic blocks", exact: true }).waitFor({ timeout: 15000 });
     await page.waitForTimeout(500);
     for (const theme of ["light", "dark"]) {
       for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
