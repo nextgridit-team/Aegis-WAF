@@ -325,11 +325,15 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		// matches without blocking). Joined element text is judged by its
 		// own text, so its confirmations may remove the weight of a match on
 		// that text before the threshold is applied.
+		hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
+		d.collectDecodeMatches(tx, candidates[start:end])
 		matched := matchedInboundThreshold(tx)
 		if matched && hasJoinedTextCandidate(candidates[start:end]) {
 			matched = d.joinedTextThreshold(tx, candidates[start:end], modes)
 		}
-		d.collectDecodeMatches(tx, candidates[start:end], matched)
+		if !matched && !hadBlocking {
+			d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
+		}
 		closeDecodeTransaction(tx)
 		if matched && d.options.Mode == "block" {
 			return true, http.StatusForbidden
@@ -347,6 +351,17 @@ func hasJoinedTextCandidate(candidates []decodeCandidate) bool {
 		}
 	}
 	return false
+}
+
+// withoutRuleID returns ids without target, keeping the other ids in order.
+func withoutRuleID(ids []int, target int) []int {
+	kept := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id != target {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 // newDecodeTransaction opens the decode transaction and applies this
@@ -409,10 +424,8 @@ func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates [
 }
 
 // collectDecodeMatches records the field, chain and rule ids of every
-// reportable decode match into result.Decoded and result.RuleIDs. The
-// blocking evaluation is recorded only when the batch still reaches the
-// threshold after the joined element text confirmations.
-func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidates []decodeCandidate, thresholdReached bool) {
+// reportable decode match into result.Decoded and result.RuleIDs.
+func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidates []decodeCandidate) {
 	byName := map[string][]decodeCandidate{}
 	for _, candidate := range candidates {
 		byName[candidate.name] = append(byName[candidate.name], candidate)
@@ -422,9 +435,6 @@ func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidate
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
 		if !d.runtime.Reportable[id] || (id >= 200000 && id < 201000) {
-			continue
-		}
-		if id == proseBlockingRule && !thresholdReached {
 			continue
 		}
 		ids[id] = true
