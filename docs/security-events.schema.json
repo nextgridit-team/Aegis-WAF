@@ -27,6 +27,24 @@
       "type": "string",
       "format": "date-time"
     },
+    "request_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Same event instant as timestamp, with the process timezone offset; timestamp is normalized to UTC."
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Emission time added by the JSON log handler."
+    },
+    "level": {
+      "type": "string",
+      "description": "Log level added by the JSON log handler; request records use INFO."
+    },
+    "msg": {
+      "type": "string",
+      "description": "Log message added by the JSON log handler; request records use request completed."
+    },
     "event": {
       "enum": [
         "waf_block",
@@ -43,6 +61,9 @@
       ]
     },
     "client_ip": {
+      "type": "string"
+    },
+    "method": {
       "type": "string"
     },
     "site_id": {
@@ -97,6 +118,73 @@
         "type": "string"
       }
     },
+    "bot": {
+      "type": "object",
+      "description": "Bot-detection evaluation for the request.",
+      "required": [
+        "score",
+        "threshold"
+      ],
+      "properties": {
+        "state_unavailable": {
+          "type": "boolean"
+        },
+        "rate_capacity_exceeded": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "integer"
+        },
+        "threshold": {
+          "type": "integer"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decision": {
+          "type": "string"
+        },
+        "challenge_failed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "network_access": {
+      "type": "object",
+      "description": "Network access decision for the request: selected mode, matched CIDR or country and whether the request was blocked or allowed.",
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "cidr": {
+          "type": "string"
+        },
+        "allow_scope": {
+          "type": "string"
+        },
+        "country": {
+          "type": "string"
+        },
+        "geo_checked": {
+          "type": "boolean"
+        },
+        "would_block": {
+          "type": "boolean"
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "bypass_waf": {
+          "type": "boolean"
+        }
+      }
+    },
     "response_source": {
       "type": "string"
     },
@@ -110,11 +198,38 @@
     "request_id": {
       "type": "string"
     },
+    "replica": {
+      "type": "string",
+      "description": "Replica instance that emitted the event."
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Per-replica monotonic event sequence number."
+    },
     "host": {
       "type": "string"
     },
+    "path_class": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Normalized request path class with query strings removed and dynamic segments replaced; empty when no request path was parsed."
+    },
+    "user_agent": {
+      "type": "string",
+      "maxLength": 512,
+      "description": "Bounded, control-character-escaped browser string. Present only on live events when the operator opts in; absent from historical database backfill."
+    },
     "site_name": {
       "type": "string"
+    },
+    "policy_id": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "policy_revision": {
+      "type": "integer",
+      "minimum": 0
     },
     "policy_name": {
       "type": "string"
@@ -127,6 +242,158 @@
     },
     "region_name": {
       "type": "string"
+    },
+    "evidence_id": {
+      "type": "string",
+      "description": "Retained traffic evidence capture ID, present when a sample was captured for this event."
+    },
+    "client_fingerprint": {
+      "type": "string",
+      "description": "Site-scoped keyed HMAC of the client TLS JA4 fingerprint, present only when client fingerprinting is enabled; the raw fingerprint is never exposed."
+    },
+    "decoded": {
+      "type": "array",
+      "description": "Decoded request values whose decoded form matched a rule: field, transformation chain and optional rule IDs. The decoded text is never included.",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "chain"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "chain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rule_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "graphql": {
+      "type": "object",
+      "description": "GraphQL document confirmation: arguments read as documents and rule IDs whose weight on them was waived.",
+      "required": [
+        "fields",
+        "waived_rule_ids"
+      ],
+      "properties": {
+        "fields": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "waived_rule_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "headers": {
+      "type": "array",
+      "description": "Request headers whose values, inspected as header.<name> arguments, matched.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "path": {
+      "type": "array",
+      "description": "URL path segments inspected as path.<n> arguments that matched.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "xml": {
+      "type": "object",
+      "description": "Field and kind of an XML entity declaration, external DTD or XInclude found in the request; the declaration itself is never included.",
+      "required": [
+        "field",
+        "kind"
+      ],
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      }
+    },
+    "websocket": {
+      "type": "object",
+      "description": "WebSocket session summary emitted when a long-lived socket ends.",
+      "required": [
+        "opened",
+        "close_reason",
+        "messages",
+        "bytes",
+        "outbound_bytes",
+        "duration_ms",
+        "full_checks",
+        "unchecked",
+        "binary_messages",
+        "matched_messages"
+      ],
+      "properties": {
+        "opened": {
+          "type": "boolean"
+        },
+        "close_reason": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outbound_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "full_checks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unchecked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "binary_messages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_messages": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "request_sample": {
+      "type": "string",
+      "maxLength": 2048,
+      "description": "Redacted request sample text when matched_payload is present; the same text as matched_payload."
     },
     "api_contract_violations": {
       "type": "array",

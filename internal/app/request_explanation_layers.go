@@ -18,6 +18,10 @@ func (b *decisionBuilder) applyApplicationAccess() bool {
 		b.addUnknown("application_access_identity", "retained traffic has no identity claims")
 		return false
 	}
+	if applicationAccessExceptionRequest(b.ev.request, access.Exceptions, b.ev.clientIP) {
+		b.addLayer(explainLayer{Layer: "application_access", Outcome: "allow", Reason: "open_path"})
+		return false
+	}
 	if !access.ProviderEnabled || b.ev.identity == nil || !identityAllowed(access.Settings, *b.ev.identity, access.ProviderType) {
 		b.addLayer(explainLayer{Layer: "application_access", Outcome: "block", Reason: "identity_denied"})
 		b.addMatched(explainMatch{Field: "identity"})

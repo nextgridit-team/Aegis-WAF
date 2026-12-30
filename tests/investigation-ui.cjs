@@ -402,7 +402,7 @@ const assert = require("node:assert/strict"),
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("client_ip=198.51.100.0"));
     const detailTrigger = page.locator(
-      'button[data-action="request-details"][data-id="11"]',
+      'tr[data-action="request-details"][data-id="11"]',
     );
     await detailTrigger.waitFor();
     await detailTrigger.click();

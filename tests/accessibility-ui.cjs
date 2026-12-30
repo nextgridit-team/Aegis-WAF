@@ -68,16 +68,16 @@ const ROUTE_READY = {
   "applications/2/declarations": "No fields declared",
   "applications/2/protection": "Office VPN bypass",
   "applications/2/traffic": "Recent traffic",
-  traffic: "No captured evidence",
+  traffic: "Captured samples appear here after capture is enabled",
   activity: "5 events",
   policies: "External traffic baseline",
-  rules: "No rules yet",
+  rules: "Rules you create or import appear here",
   "address-objects": "Office VPN",
-  "application-access": "No active application sessions.",
+  "application-access": "Active sign-in sessions appear here",
   ai: "nudge",
   proposals: "Activate rule",
   certificates: "0 automatically managed",
-  authorities: "Choose your certificate authority",
+  authorities: "Certificate authority accounts appear here",
   alerts: "Alert inbox",
   system: "Rate-limit state",
   account: "Administrators",
@@ -613,9 +613,9 @@ async function waitForRoute(page, route) {
       );
       if (!region) return { error: "Recent requests region missing" };
       const firstRow = region.querySelector("tbody tr");
-      const cells = [...firstRow.children];
-      const client = cells[2];
-      const clientWrap = client.querySelector(".recent-client");
+      const clientWrap = firstRow.querySelector(".recent-client");
+      const client = clientWrap ? clientWrap.closest("td") : null;
+      if (!client) return { error: "Recent requests client cell missing" };
       const smalls = [...client.querySelectorAll("small")];
       const lineBoxes = new Set();
       const walker = document.createTreeWalker(client, NodeFilter.SHOW_TEXT);

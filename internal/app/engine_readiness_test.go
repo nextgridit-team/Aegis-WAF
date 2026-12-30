@@ -252,10 +252,14 @@ func holdEngineWarm(t *testing.T, a *App, key string) func() {
 			return
 		}
 		released = true
+		// Install the engine before clearing its in-flight marker: the load
+		// checks for a loaded entry and then for an in-flight compile under
+		// the same lock, so clearing the marker first opens a window where it
+		// sees neither and starts a second build of the same key.
+		a.engines.install(key, &managedSignatureRuntime{}, 1)
 		a.engines.mu.Lock()
 		delete(a.engines.compiling, key)
 		a.engines.mu.Unlock()
-		a.engines.install(key, &managedSignatureRuntime{}, 1)
 		close(signal)
 	}
 	t.Cleanup(release)

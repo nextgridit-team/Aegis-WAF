@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { table } from "./ui";
 import { pageHeader } from "./page-header";
 import { modeBadge } from "./status";
 import {
@@ -15,6 +16,7 @@ import {
   type RuleEffect,
 } from "./rule-effectiveness";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 import { icon } from "./ui";
 import { plural, ruleActionLabel, ruleStatusLabel } from "./plain-labels";
 export type RuleSpec = {
@@ -110,10 +112,6 @@ const ruleStatusBadge = (value: string) => {
   const text = status === value ? ruleActionLabel(value) : status;
   return `<span class="badge neutral" title="${esc(value)}">${esc(text)}</span>`;
 };
-const table = (columns: string[], rows: string[][], label: string) =>
-  `<div class="table-wrap" tabindex="0" role="region" aria-label="${label}"><table><thead><tr>${columns.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-const empty = (title: string, text: string) =>
-  `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
   enabled: false,
   capture_path: false,
@@ -171,21 +169,39 @@ export function makePolicyUI(c: Context) {
             rules.length
               ? table(
                   ["Rule", "Application", "Mode", "Expires", ""],
-                  rules.map((r) => [
-                    `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
-                    `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
-                    ruleStatusBadge(r.status) + ruleEffectLine(r),
-                    r.expires_at
-                      ? esc(new Date(r.expires_at).toLocaleString())
-                      : "Not activated",
-                    `<div class="row-actions">${btn("view-rule", "Details", "secondary compact", r.id)}${r.enabled && r.status !== "expired" ? btn("disable-rule", "Disable", "danger compact", r.id) : btn("observe-rule", "Observe", "secondary compact", r.id)}${btn("test-rule", "Test", "subtle compact", r.id)}</div>`,
-                  ]),
+                  rules.map((r) => ({
+                    cells: [
+                      `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
+                      `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
+                      ruleStatusBadge(r.status) + ruleEffectLine(r),
+                      r.expires_at
+                        ? esc(new Date(r.expires_at).toLocaleString())
+                        : "Not activated",
+                    ],
+                    actions: [
+                      r.enabled && r.status !== "expired"
+                        ? {
+                            label: "Disable",
+                            action: "disable-rule",
+                            id: r.id,
+                            visible: true,
+                          }
+                        : {
+                            label: "Observe",
+                            action: "observe-rule",
+                            id: r.id,
+                            visible: true,
+                          },
+                      { label: "Details", action: "view-rule", id: r.id },
+                      { label: "Test", action: "test-rule", id: r.id },
+                    ],
+                  })),
                   "Rules",
                 )
-              : empty(
-                  "No rules yet",
-                  "Create a rule or import a JSON proposal. Nothing blocks traffic until you explicitly activate it.",
-                ),
+              : emptyState({
+                  description:
+                    "Rules you create or import appear here. Use Create rule to add one; nothing blocks traffic until you activate it.",
+                }),
           "section",
         )
       : sectionFailure(result.kind, "Rules", "section");
@@ -225,27 +241,32 @@ export function makePolicyUI(c: Context) {
                     const s =
                       settings.find((v) => v.site_id === site.id)?.settings ||
                       defaults();
-                    return [
-                      `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
-                      badge(
-                        s.enabled ? "Enabled" : "Disabled",
-                        s.enabled ? "success" : "neutral",
-                      ),
-                      `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
-                      btn(
-                        "capture-settings",
-                        "Configure",
-                        "secondary compact",
-                        site.id,
-                      ),
-                    ];
+                    return {
+                      cells: [
+                        `<strong>${esc(site.name)}</strong><small>${site.hostnames.map(esc).join(", ")}</small>`,
+                        badge(
+                          s.enabled ? "Enabled" : "Disabled",
+                          s.enabled ? "success" : "neutral",
+                        ),
+                        `1 in ${s.sample_every} · up to ${s.max_per_minute}/min per replica<small>${s.retention_hours}h retention · ${s.query_keys.length + s.header_keys.length + s.json_body_keys.length} selected fields</small>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Configure",
+                          action: "capture-settings",
+                          id: site.id,
+                          visible: true,
+                        },
+                      ],
+                    };
                   }),
                   "Traffic capture settings",
                 )
-              : empty(
-                  "Add an application first",
-                  "Traffic capture is configured separately for each application.",
-                ),
+              : emptyState({
+                  description:
+                    "Applications appear here for per-application capture settings.",
+                  link: { href: "#applications", label: "Open applications" },
+                }),
           "section",
         )
       : sectionFailure(
@@ -262,23 +283,27 @@ export function makePolicyUI(c: Context) {
               events.length
                 ? table(
                     ["Time", "Application / path", "Inspection", ""],
-                    events.map((e) => [
-                      esc(new Date(e.at).toLocaleString()),
-                      `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
-                      `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
-                      btn(
-                        "view-evidence",
-                        "Inspect",
-                        "secondary compact",
-                        e.id,
-                      ),
-                    ]),
+                      events.map((e) => ({
+                      cells: [
+                        esc(new Date(e.at).toLocaleString()),
+                        `${esc(siteName(e.site_id))}<small class="domain">${esc(e.data.facts["method:"]?.values?.[0] || "")} ${esc(e.data.facts["path:"]?.values?.[0] || "Path not captured")}</small>`,
+                        `${Object.values(e.data.facts).filter((f) => !["present", "missing"].includes(f.state)).length} incomplete/redacted fields<small>${e.data.rule_results?.filter((r) => r.result === "matched").length || 0} rule matches</small>`,
+                      ],
+                      actions: [
+                        {
+                          label: "Inspect",
+                          action: "view-evidence",
+                          id: e.id,
+                          visible: true,
+                        },
+                      ],
+                    })),
                     "Traffic evidence",
                   )
-                : empty(
-                    "No captured evidence",
-                    "Enable capture for an application, then send requests through it. Samples expire and may be limited by sampling budgets.",
-                  )
+                : emptyState({
+                    description:
+                      "Captured samples appear here after capture is enabled and requests arrive. Configure capture for an application to start.",
+                  })
             }</section>`,
           "section",
         )
@@ -495,10 +520,10 @@ export function makePolicyUI(c: Context) {
               .join(
                 "",
               )}</div><div id="replay-output" aria-live="polite"></div>${actions("Evaluate locally")}</form>`
-          : empty(
-              "No evidence for this application",
-              "Enable traffic capture, send requests through it, and try again.",
-            )
+          : emptyState({
+              description:
+                "Captured samples for this application appear here. Enable traffic capture, send requests through it, and try again.",
+            })
       }`,
     );
     if (samples.length)

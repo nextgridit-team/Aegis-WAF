@@ -35,7 +35,9 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 		restoreODataQuery(pr, target)
 		rewriteProxyHeaders(pr, settings)
 		stripBotCookies(pr.Out)
-		stripApplicationCredentials(pr.Out)
+		identityState := applicationIdentityHeaderStateFrom(pr.In)
+		stripApplicationCredentials(pr.Out, identityState.Configured)
+		applyUpstreamIdentityHeaders(pr.Out.Header, identityState)
 		if state, ok := pr.In.Context().Value(managedResponseKey{}).(*managedResponseState); ok && state != nil {
 			pr.Out.Header.Set("Accept-Encoding", "identity")
 		}
@@ -120,6 +122,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	// lands on the access row for the request.
 	requestID := token()
 	w.Header().Set("X-Request-ID", requestID)
+	stripIdentityHeaders(r, nil)
 	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
 		a.serveACMEChallenge(w, r, started, requestID)
 		return
@@ -224,10 +227,15 @@ type requestFlow struct {
 	// riskEnforced carries the risk ladder's block verdict (the tier's
 	// remaining duration) to the response stage that answers it.
 	riskEnforced riskEnforcement
+	// riskEvaluated records that the request-time risk ladder applied this
+	// request's request-time contributions, so the deferred update carries
+	// only the response-time contributions (never both).
+	riskEvaluated bool
 
-	signals           []string
-	protectionBlocked bool
-	protectionStatus  int
+	signals                    []string
+	applicationAccessException bool
+	protectionBlocked          bool
+	protectionStatus           int
 	// temporaryBlocked is set when the application's temporary block overlay
 	// matched this request; it is answered before any policy protection.
 	temporaryBlocked bool
@@ -319,10 +327,16 @@ func (f *requestFlow) applyRequestContext(r *http.Request) bool {
 		secureApplication = secureApplication || protection.forwardedProto(r) == "https"
 		r = r.WithContext(context.WithValue(r.Context(), applicationClientIPKey{}, protection.clientIP(r).String()))
 	}
+	identityState := &applicationIdentityHeaderState{Configured: identityHeaderNames(s.applicationAccess[rt.site.ID].Settings.IdentityHeaders)}
+	r = withApplicationIdentityHeaderState(r, identityState)
+	stripIdentityHeaders(r, identityState.Configured)
+	mark := &applicationAccessExceptionMark{}
+	r = r.WithContext(context.WithValue(r.Context(), applicationAccessExceptionMarkKey{}, mark))
 	if f.app.applicationAccessGate(f.w, r, rt.site, secureApplication) {
 		return true
 	}
-	stripApplicationCredentials(r)
+	f.applicationAccessException = mark.matched
+	stripApplicationCredentials(r, identityState.Configured)
 	f.r = r
 	return false
 }

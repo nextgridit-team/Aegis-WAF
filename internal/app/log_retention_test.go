@@ -88,8 +88,12 @@ func TestEarlyGatewayRequestsAreLogged(t *testing.T) {
 	event = <-a.access
 	var out bytes.Buffer
 	emitSecurityEvent(slog.New(slog.NewJSONHandler(&out, nil)), event)
-	if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "private") {
-		t.Fatal("URL leaked", out.String())
+	var record map[string]any
+	if e := json.Unmarshal(out.Bytes(), &record); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "token=") || record["path_class"] != "/private" {
+		t.Fatal("query string leaked or path class missing", out.String())
 	}
 }
 func TestSlowDatabaseDoesNotStallStdout(t *testing.T) {

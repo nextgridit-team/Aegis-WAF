@@ -25,6 +25,11 @@ import (
 // nothing else changes it.
 const defaultSimulationTimeout = 10 * time.Second
 
+// maxSimulationTestPayloads bounds the synthetic tests one simulation may
+// carry. Each test body is bounded separately (maxInspectionBytes), so the
+// whole run stays bounded while a larger check still fits one receipt.
+const maxSimulationTestPayloads = 100
+
 // simulationDeadline is the limit one simulation runs under.
 func (a *App) simulationDeadline() time.Duration {
 	if a.simulationTimeout <= 0 {
@@ -50,6 +55,14 @@ type simulationPayload struct {
 	Body     string               `json:"body,omitempty"`
 	Response *simulationResponse  `json:"response,omitempty"`
 	Expected string               `json:"expected,omitempty"`
+	// WebsocketMessage makes this payload one client-to-server WebSocket text
+	// message test against the candidate policy's WebSocket control and message
+	// inspection. An empty string is still a message.
+	WebsocketMessage *string `json:"websocket_message,omitempty"`
+	// Scheme states the connection scheme a WebSocket handshake test models:
+	// "http" or "https" (default), matching the scheme the live listener
+	// derives for the same-origin origin rule.
+	Scheme string `json:"scheme,omitempty"`
 }
 type simulationInput struct {
 	Method          string                `json:"method"`
@@ -70,7 +83,7 @@ type simulationPayloadList []simulationPayload
 // reported by name with the field path they should have used (#873).
 var (
 	simulationInputFields    = []string{"method", "path", "input", "lookback_minutes", "max_events", "test_payloads"}
-	simulationPayloadFields  = []string{"name", "identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected"}
+	simulationPayloadFields  = []string{"name", "identity", "host", "method", "path", "client_ip", "headers", "body", "response", "expected", "websocket_message", "scheme"}
 	simulationResponseFields = []string{"status", "headers", "body"}
 	simulationIdentityFields = []string{"subject", "username", "email", "groups"}
 )
@@ -281,8 +294,8 @@ func simulationLimitProblems(input simulationInput) []refusalProblem {
 	if input.MaxEvents < 1 || input.MaxEvents > 500 {
 		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "max_events", Received: input.MaxEvents, Limit: rangeLimit(1, 500), Hint: "set max_events between 1 and 500"})
 	}
-	if len(input.TestPayloads) > 20 {
-		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "test_payloads", Received: len(input.TestPayloads), Limit: maxLimit(20, "tests"), Hint: "send at most 20 test payloads"})
+	if len(input.TestPayloads) > maxSimulationTestPayloads {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: "test_payloads", Received: len(input.TestPayloads), Limit: maxLimit(maxSimulationTestPayloads, "tests"), Hint: fmt.Sprintf("send at most %d test payloads", maxSimulationTestPayloads)})
 	}
 	if len(input.Input) > 1<<20 {
 		problems = append(problems, refusalProblem{Code: codeTooLarge, Field: "input", Received: len(input.Input), Limit: maxLimit(1<<20, "bytes"), Hint: "reduce the candidate input to at most 1 MiB"})
@@ -311,7 +324,11 @@ type simulationSummary struct {
 	// changes ride the same simulate-and-save surface as every other policy
 	// mutation, so agents see the stacking a candidate produces.
 	ComposedScopes []simulationComposition `json:"composed_scopes,omitempty"`
-	Warnings       []string                `json:"warnings"`
+	// Applications reports per-application sampled ordinary traffic and test
+	// outcomes for every application the simulation evaluated or the
+	// candidate changed, so a multi-application change shows each one.
+	Applications []simulationApplicationTraffic `json:"applications,omitempty"`
+	Warnings     []string                       `json:"warnings"`
 }
 
 // simulationUnknownReason counts the sampled requests one reason left
@@ -494,8 +511,8 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 	return nil
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
-	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "description": "Up to 20 synthetic requests evaluated against the candidate", "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes of recent access logs to sample (default 60)"}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500, "description": "Most access-log rows to sample (default 200)"}, "test_payloads": map[string]any{"type": "array", "maxItems": maxSimulationTestPayloads, "description": fmt.Sprintf("Up to %d synthetic requests evaluated against the candidate", maxSimulationTestPayloads), "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
+	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Test payloads may also carry websocket_message (one client-to-server WebSocket text message) to evaluate the candidate WebSocket control and message check with the same allow or block decision those layers give live traffic; the handshake's other request layers are not re-evaluated. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass. Results report judged_requests, judged_share, unknown_reasons and a low-coverage warning; without a receipt receipt_withheld carries code no_evaluable_evidence or failed_tests with failed_test_indexes and expires_at is omitted. Refusals return a JSON object with error, code, field, received, limit or allowed, hint and problems.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil
@@ -561,7 +578,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 	}()
 	if problems := simulationLimitProblems(input); len(problems) > 0 {
-		base := "use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input"
+		base := fmt.Sprintf("use lookback 1–1440 minutes, at most 500 log rows, %d tests and 1 MiB input", maxSimulationTestPayloads)
 		return result, refused(refusalDetailMessage(base, problems), problems...)
 	}
 	if problems := simulationPayloadProblemsAcross(input.TestPayloads); len(problems) > 0 {
@@ -639,6 +656,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	evaluated := map[int64]bool{}
+	siteTallies := simulationSiteTallies{}
 	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest, Proposed: proposed}
 	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
 	request = request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
@@ -686,6 +704,17 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.ComposedScopes = append(result.ComposedScopes, scope)
 		}
 	}
+	// The candidate transaction has already changed the stored rows, so read
+	// the post-candidate state once: it names the applications the candidate
+	// changed for the per-application report and the receipt dependency.
+	after, e := loadSimulationConfigState(ctx, tx)
+	if e != nil {
+		return result, e
+	}
+	affected, e := simulationChangedSites(before, after)
+	if e != nil {
+		return result, e
+	}
 	// A key with an application scope samples its own applications only:
 	// the counts and verdicts the receipt rests on never cover another
 	// application's traffic.
@@ -721,8 +750,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 		result.Sampled++
 		evaluated[site] = true
+		tally := siteTallies.at(site)
+		tally.sampled++
 		if !blocked {
 			result.PreviouslyAllowed++
+			tally.previouslyAllowed++
 		}
 		var evidence TrafficEvidence
 		_ = json.Unmarshal(raw, &evidence)
@@ -744,6 +776,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		}
 		if outcome == "unknown" {
 			result.Unknown++
+			tally.unknown++
 			if reason == "" {
 				reason = unknownReasonUncaptured
 			}
@@ -752,9 +785,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			known++
 			if !blocked && (outcome == "block" || outcome == "unroutable") {
 				result.NewlyBlocked++
+				tally.newlyBlocked++
 			}
 			if blocked && outcome == "allow" {
 				result.NewlyUnblocked++
+				tally.newlyUnblocked++
 			}
 		}
 	}
@@ -789,6 +824,10 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: "unknown", Expected: payload.Expected})
 			continue
 		}
+		var payloadTally *simulationSiteTally
+		if knownHost {
+			payloadTally = siteTallies.at(site)
+		}
 		explanation, e := simulatePayloadExplanation(ctx, harnessApp, candidate, payload)
 		if e != nil {
 			return result, e
@@ -799,6 +838,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		allPassed = allPassed && pass
 		if !pass {
 			failedTests = append(failedTests, i)
+		}
+		if payloadTally != nil {
+			if pass {
+				payloadTally.testsPassed++
+			} else {
+				payloadTally.testsFailed++
+			}
 		}
 		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: outcome, Expected: payload.Expected, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
 		if evaluable {
@@ -813,17 +859,10 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	// the candidate changes. The digest is taken from the pre-candidate
 	// state while this transaction still holds it.
 	result.Eligible = known > 0 && allPassed
+	result.Applications = siteTallies.report(before, evaluated, affected)
 	var dependency simulationReceiptDependency
 	dependencyDigest := ""
 	if result.Eligible {
-		after, e := loadSimulationConfigState(ctx, tx)
-		if e != nil {
-			return result, e
-		}
-		affected, e := simulationChangedSites(before, after)
-		if e != nil {
-			return result, e
-		}
 		relevant := map[int64]bool{}
 		for site := range evaluated {
 			relevant[site] = true

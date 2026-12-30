@@ -76,3 +76,25 @@ func TestWebsocketParserRejectsRSV1WithoutCompression(t *testing.T) {
 		t.Fatalf("RSV1 without negotiation accepted: %+v", events)
 	}
 }
+
+func TestWebsocketOSSegmentScan(t *testing.T) {
+	suspicious := []string{
+		"cat /etc/hostname", "od /ETC/hosts", "strings /VAR/LOG/auth.log",
+		"type win.ini", "read windows/system.ini", "cat ~x/.bash_history",
+		"cat /boot/grub/grub.cfg", "cat /proc/version",
+	}
+	for _, message := range suspicious {
+		if !websocketMessageSuspicious([]byte(message)) {
+			t.Fatalf("%q not suspicious", message)
+		}
+	}
+	clean := []string{
+		"hello everyone, how are you today", "cd /var/www", "kubectl get pods",
+		"catalogue of records", "concatenate the values",
+	}
+	for _, message := range clean {
+		if websocketMessageSuspicious([]byte(message)) {
+			t.Fatalf("%q unexpectedly suspicious", message)
+		}
+	}
+}

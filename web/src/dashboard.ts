@@ -17,6 +17,7 @@ import {
 import type { ReadOptions } from "./data-store";
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { responseStatusPanel, type ResponseStatus } from "./response-status";
 import {
   healthVerdict,
@@ -41,6 +42,7 @@ import type { ManagedSignatureResult } from "./signature-sets";
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
+import type { Column, TableRowInput, TableOptions } from "./ui";
 import {
   countProtectionTotals,
   protectionFixButtons,
@@ -117,6 +119,7 @@ export type Report = {
     at: string;
     site_id: number;
     method: string;
+    path_class?: string;
     status: number;
     peer: string;
     client_objects?: string[];
@@ -159,7 +162,12 @@ type Deps = {
     options?: ReadOptions,
   ) => Promise<T>;
   esc: (v: unknown) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: (
+    headers: Column[],
+    rows: TableRowInput[],
+    label: string,
+    options?: TableOptions,
+  ) => string;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
@@ -221,10 +229,10 @@ function costPanel(
       ? table(
           [
             "Endpoint",
-            "Requests",
-            "Blocked",
-            "Total p50 / p95",
-            "WAF-added p50 / p95",
+            { label: "Requests", align: "right" },
+            { label: "Blocked", align: "right" },
+            { label: "Total p50 / p95", align: "right" },
+            { label: "WAF-added p50 / p95", align: "right" },
             "Top rules",
           ],
           costs.endpoints.map((e) => [
@@ -244,7 +252,10 @@ function costPanel(
           ]),
           "Cost of protection",
         )
-      : '<p class="muted">No requests reached this application in the trailing hour.</p>'
+      : emptyState({
+          description:
+            "No requests reached this application in the trailing hour. Endpoint timings appear here once requests arrive.",
+        })
     : '<p class="muted">Select a single application to see what protection costs per endpoint.</p>';
   return `<section class="dashboard-panel"><div class="section-heading"><h2>Cost of protection</h2><span class="muted">${scope ? `Trailing hour${appName ? ` · ${esc(appName)}` : ""}` : "Per application"}</span></div>${body}<p class="muted">Total is the full request duration; WAF-added is total minus the measured upstream service time, over forwarded requests. Endpoints group dynamic segments ({id}, {uuid}, {hash}); query strings are excluded and at most 256 classes are tracked per application, with the rest folded into <code>other</code>.</p></section>`;
 }
@@ -414,20 +425,34 @@ export function makeDashboardUI(d: Deps) {
         n >= 1073741824
           ? `${format(n / 1073741824)} GiB`
           : `${format(n / 1048576)} MiB`;
-      const resources = `<section class="dashboard-panel resources-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All replicas · live</span></div><div class="resource-body"><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${table(
-        ["Replica", "CPU", "RAM", "Memory limit"],
-        systems.map((s) => [
-          esc(s.id),
-          typeof s.cpu_percent !== "number"
-            ? "Unavailable"
-            : `${format(s.cpu_percent)}%`,
-          typeof s.memory_bytes !== "number"
-            ? "Unavailable"
-            : bytes(s.memory_bytes),
-          s.memory_limit_bytes ? bytes(s.memory_limit_bytes) : "Not configured",
-        ]),
-        "Replica resources",
-      )}</details></div></section>`;
+      const resources = `<section class="dashboard-panel resources-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All replicas · live</span></div><div class="resource-body"><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${
+        systems.length
+          ? table(
+              [
+                "Replica",
+                { label: "CPU", align: "right" },
+                { label: "RAM", align: "right" },
+                { label: "Memory limit", align: "right" },
+              ],
+              systems.map((s) => [
+                esc(s.id),
+                typeof s.cpu_percent !== "number"
+                  ? "Unavailable"
+                  : `${format(s.cpu_percent)}%`,
+                typeof s.memory_bytes !== "number"
+                  ? "Unavailable"
+                  : bytes(s.memory_bytes),
+                s.memory_limit_bytes
+                  ? bytes(s.memory_limit_bytes)
+                  : "Not configured",
+              ]),
+              "Replica resources",
+            )
+          : emptyState({
+              description:
+                "Replica resource usage appears here once replicas report.",
+            })
+      }</details></div></section>`;
 
       const metric = (title: string, value: string, note: string, tone = "") =>
         `<article class="metric-card${tone ? ` metric-card--${tone}` : ""}"><span>${title}</span><strong>${value}</strong><small>${note}</small></article>`;
@@ -473,7 +498,7 @@ export function makeDashboardUI(d: Deps) {
       const rateChart = `<svg class="traffic-chart" viewBox="0 0 700 145" preserveAspectRatio="none" role="img" aria-label="Completed requests and blocks per second over the selected time range"><path class="chart-baseline" d="M0 130H700 M0 70H700 M0 10H700"/><path class="chart-requests" d="${path("requests")}"/><path class="chart-blocks" d="${path("blocked")}"/></svg><div class="chart-labels"><span>${esc(new Date(start).toLocaleTimeString())}</span><span>Peak ${format(peak)} req/s · 10-second buckets</span><span>Now</span></div>`;
       const topCountries = r.countries.slice(0, 6);
       const rowList = (rows: string[], empty: string) =>
-        rows.length ? rows.join("") : `<p class="muted">${empty}</p>`;
+        rows.length ? rows.join("") : empty;
       const scoped = scope
         ? sites.filter((s) => String(s.id) === scope)
         : sites;
@@ -531,7 +556,7 @@ export function makeDashboardUI(d: Deps) {
       const statusScroll =
         target.querySelector(".response-status-table")?.scrollTop || 0;
       const metrics = `<div class="metric-grid">${metric("Requests / second", format(t.rps), "Completed · trailing 10s")}${metric("Open connections", format(r.connections), `${r.reporting_replicas} reporting replica${r.reporting_replicas === 1 ? "" : "s"}`)}${metric("In-flight requests", format(r.inflight), "Being processed")}${metric("Total requests", format(t.requests), `Last ${r.minutes} min · ${format(t.clients)} clients`)}${metric("Blocked requests", format(t.blocked), `${t.requests ? format((t.blocked / t.requests) * 100) : "0"}% of traffic`, "danger")}${metric("Flagged requests", format(t.flagged), `${format(t.exempt || 0)} exempt`, "warning")}</div>`;
-      const trafficPanel = `<section class="dashboard-panel traffic-panel"><div class="section-heading"><div class="chart-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a></div><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div><div class="traffic-body">${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect an application to start seeing requests.</p>' : ""}${scope ? "" : '<p class="dashboard-hint">Cost of protection: select an application to see per-endpoint timings.</p>'}</div></section>`;
+      const trafficPanel = `<section class="dashboard-panel traffic-panel"><div class="section-heading"><div class="chart-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a></div><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div><div class="traffic-body">${rateChart}${!t.requests ? emptyState({ description: "No traffic in this time range. Connect an application to start seeing requests." }) : ""}${scope ? "" : '<p class="dashboard-hint">Cost of protection: select an application to see per-endpoint timings.</p>'}</div></section>`;
       const worldPanel = regionFailure
         ? sectionFailure(regionFailure, "Incoming traffic")
         : `<section class="dashboard-panel world-panel">${
@@ -547,7 +572,10 @@ export function makeDashboardUI(d: Deps) {
                 (c) =>
                   `<div class="dashboard-row"><span>${esc(countryName(c.country))}</span><strong>${format(c.requests)}</strong><small>${format(c.blocked)} blocked</small></div>`,
               ),
-              "No incoming requests yet.",
+              emptyState({
+                description:
+                  "Traffic origins appear here once requests arrive.",
+              }),
             )
       }</div><p class="muted">Private IPs and unresolved locations are counted as unknown.</p></section>`;
       const protectionPanel = `<section class="dashboard-panel dashboard-protection"><div class="section-heading"><h2>Protection status</h2><button class="text-button" data-action="protection">Configure local settings</button></div><div class="protection-body">${protectionTotalsMarkup(protectionTotals)}<div class="protection-rows">${rowList(
@@ -555,14 +583,21 @@ export function makeDashboardUI(d: Deps) {
           ({ site: app, status }) =>
             `<div class="dashboard-row protection-row"><div class="protection-row-main"><strong>${esc(app.name)}</strong>${protectionStatusBadge(status)}<small>${esc(status?.reason || "Status unavailable")}</small></div><div class="protection-row-actions">${protectionFixButtons(app.id, status, canManageActions)}<a href="#applications/${app.id}">Open</a></div></div>`,
         ),
-        "Add an application to see protection status.",
+        emptyState({
+          description:
+            "Applications appear here with their protection status. Add an application to see protection status.",
+          link: { href: "#applications", label: "Open applications" },
+        }),
       )}</div>${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}</div></section>`;
       const signalsPanel = `<section class="dashboard-panel signals-panel"><h2>Bot &amp; flood signals</h2><div class="signals-body">${rowList(
         r.signals.map(
           (s) =>
             `<div class="dashboard-row"><span>${esc(signalNames[s.signal.replace(/:[0-9]+$/, "")] || s.signal)}</span><strong>${format(s.requests)}</strong></div>`,
         ),
-        "No bot or flood signals in this time range.",
+        emptyState({
+          description:
+            "Bot and flood signals appear here when traffic triggers them.",
+        }),
       )}</div></section>`;
       const costSection = scope
         ? costsResult.ok

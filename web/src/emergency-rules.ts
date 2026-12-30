@@ -1,5 +1,6 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 import { emergencyStatusLabel, ruleActionLabel } from "./plain-labels";
 export type EmergencyRule = {
   id: number;
@@ -36,7 +37,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
@@ -83,18 +84,44 @@ export function makeEmergencyRules(c: C) {
         timing = `<small class="domain">Expired ${esc(new Date(e.expires_at || "").toLocaleString())}</small>`;
       }
       const statusClass = live ? "danger" : "neutral";
-      const actions =
-        live && c.canManage()
-          ? `<div class="row-actions">${active ? `<button type="button" class="secondary compact" data-action="extend-emergency-rule" data-id="${e.id}">Extend</button>` : ""}${active ? `<button type="button" class="secondary compact" data-action="permanent-emergency-rule" data-id="${e.id}">Make permanent</button>` : ""}<button type="button" class="danger compact" data-action="cancel-emergency-rule" data-id="${e.id}">Cancel</button></div>`
-          : "";
-      return [
-        `<strong>${esc(siteName(e.site_id))}</strong>`,
-        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span class="emergency-rule-action" title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
-        esc(e.created_by),
-        esc(e.reason),
-        `<span class="badge ${statusClass}" title="${esc(e.status)}">${esc(emergencyStatusLabel(e.status))}</span><small class="domain">${timing}</small>`,
+      const actions: {
+        label: string;
+        action: string;
+        id: number;
+        visible?: boolean;
+        danger?: boolean;
+      }[] = [];
+      if (live && c.canManage()) {
+        if (active)
+          actions.push({
+            label: "Extend",
+            action: "extend-emergency-rule",
+            id: e.id,
+            visible: true,
+          });
+        if (active)
+          actions.push({
+            label: "Make permanent",
+            action: "permanent-emergency-rule",
+            id: e.id,
+          });
+        actions.push({
+          label: "Cancel",
+          action: "cancel-emergency-rule",
+          id: e.id,
+          danger: true,
+        });
+      }
+      return {
+        cells: [
+          `<strong>${esc(siteName(e.site_id))}</strong>`,
+          `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span class="emergency-rule-action" title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
+          esc(e.created_by),
+          esc(e.reason),
+          `<span class="badge ${statusClass}" title="${esc(e.status)}">${esc(emergencyStatusLabel(e.status))}</span><small class="domain">${timing}</small>`,
+        ],
         actions,
-      ];
+      };
     });
     return drawSection(
       "Emergency rules",
@@ -107,7 +134,10 @@ export function makeEmergencyRules(c: C) {
                 rows,
                 "Emergency rules",
               )
-            : '<p class="muted">No emergency rules. Attach a scoped rule to an application for up to 24 hours when its policy is full.</p>'
+            : emptyState({
+                description:
+                  "Emergency rules appear here while active or recently ended. Use Add emergency rule to attach a scoped rule when a policy is full.",
+              })
         }</section>`,
       "section",
     );

@@ -1,8 +1,10 @@
 import type { ReadOptions } from "./data-store";
+import { confirmDialog } from "./confirm-dialog";
 import { esc, field, check, table, dateTime, icon } from "./ui";
 import { deliveryStatusLabel } from "./plain-labels";
 import { pageHeader, viewTabs, type ViewTab } from "./page-header";
 import { loadArray, loadSection, sectionFailure, UserError } from "./failure";
+import { emptyState } from "./empty-state";
 type Channel = {
   id: number;
   name: string;
@@ -175,26 +177,55 @@ export function makeAlertsPage(c: Context) {
         ? sites.find((s) => s.id === id)?.name ||
           (sitesResult.ok ? `Removed application #${id}` : `Application #${id}`)
         : "All applications";
-    const buttons = (kind: string, id: number) =>
-      `<button class="secondary compact" data-alert-edit="${kind}" data-id="${id}">Edit</button> <button class="danger compact" data-alert-delete="${kind}" data-id="${id}">Delete</button>`;
     let content = "";
     if (tab === "inbox")
-      content = `<section class="dashboard-panel"><h2>Alert inbox</h2><p>Alerts summarize recorded traffic or certificate state. Acknowledgement records investigation; it does not change protection.</p>${table(
-        ["Alert", "Application", "Count", "Time", "Status", "Actions"],
-        alerts.map((a) => [
-          `${esc(a.title)}<small>#${a.id} · ${esc(kinds[a.kind] || a.kind)}</small>`,
-          esc(siteName(a.site_id)),
-          esc(a.count),
-          esc(dateTime(a.at)),
-          a.cleared_at
-            ? `Cleared<small>${esc(dateTime(a.cleared_at))}</small>`
-            : a.acknowledged_at
-              ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
-              : "Needs review",
-          `<button class="secondary compact" data-alert-details="${a.id}">Details</button> ${a.acknowledged_at ? "" : `<button class="secondary compact" data-alert-ack="${a.id}">Acknowledge</button>`}`,
-        ]),
-        "Alerts",
-      )}</section>`;
+      content = `<section class="dashboard-panel"><h2>Alert inbox</h2><p>Alerts summarize recorded traffic or certificate state. Acknowledgement records investigation; it does not change protection.</p>${
+        alerts.length
+          ? table(
+              [
+                "Alert",
+                "Application",
+                { label: "Count", align: "right" },
+                "Time",
+                "Status",
+                "",
+              ],
+              alerts.map((a) => ({
+                cells: [
+                  `${esc(a.title)}<small>#${a.id} · ${esc(kinds[a.kind] || a.kind)}</small>`,
+                  esc(siteName(a.site_id)),
+                  esc(a.count),
+                  esc(dateTime(a.at)),
+                  a.cleared_at
+                    ? `Cleared<small>${esc(dateTime(a.cleared_at))}</small>`
+                    : a.acknowledged_at
+                      ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
+                      : "Needs review",
+                ],
+                actions: [
+                  {
+                    label: "Details",
+                    attrs: { "data-alert-details": String(a.id) },
+                    visible: true,
+                  },
+                  ...(a.acknowledged_at
+                    ? []
+                    : [
+                        {
+                          label: "Acknowledge",
+                          attrs: { "data-alert-ack": String(a.id) },
+                        },
+                      ]),
+                ],
+              })),
+              "Alerts",
+            )
+          : emptyState({
+              description:
+                "Alerts appear here when a trigger rule matches.",
+              link: { href: "#alerts/rules", label: "Open trigger rules" },
+            })
+      }</section>`;
     if (tab === "rules") {
       const undelivered = rules.filter(
         (r) => r.enabled && !r.channel_ids.length,
@@ -202,57 +233,118 @@ export function makeAlertsPage(c: Context) {
       const noDestination = undelivered.length
         ? `<div class="notice warning" role="status" data-alert-no-destination><div><strong>No destination is set</strong><p>${undelivered.length === 1 ? `“${esc(undelivered[0].name)}” has` : `${undelivered.length} enabled rules have`} no destination. Alerts appear in this inbox only and nobody is notified until you select a destination on the rule.</p></div></div>`
         : "";
-      content = `<section class="dashboard-panel"><h2>Trigger rules</h2>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
-        [
-          "Name",
-          "Trigger",
-          "Application",
-          "Threshold",
-          "Destinations",
-          "Actions",
-        ],
-        rules.map((r) => [
-          `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
-          esc(kinds[r.kind]),
-          esc(siteName(r.site_id)),
-          `${r.kind === "certificate_expiry" && r.follows_renewal ? "Renewal schedule" : `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}`}<small>${r.cooldown_minutes} min cooldown</small>`,
-          r.channel_ids
-            .map((id) =>
-              esc(
-                channels.find((c) => c.id === id)?.name ||
-                  "Removed destination",
-              ),
+      content = `<section class="dashboard-panel"><h2>Trigger rules</h2>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${
+        rules.length
+          ? table(
+              [
+                "Name",
+                "Trigger",
+                "Application",
+                "Threshold",
+                "Destinations",
+                "",
+              ],
+              rules.map((r) => ({
+                cells: [
+                  `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
+                  esc(kinds[r.kind]),
+                  esc(siteName(r.site_id)),
+                  `${r.kind === "certificate_expiry" && r.follows_renewal ? "Renewal schedule" : `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}`}<small>${r.cooldown_minutes} min cooldown</small>`,
+                  r.channel_ids
+                    .map((id) =>
+                      esc(
+                        channels.find((ch) => ch.id === id)?.name ||
+                          "Removed destination",
+                      ),
+                    )
+                    .join(", ") || "No destination — nobody is notified",
+                ],
+                actions: [
+                  {
+                    label: "Edit",
+                    attrs: { "data-alert-edit": "rule" },
+                    id: r.id,
+                    visible: true,
+                  },
+                  {
+                    label: "Delete",
+                    attrs: { "data-alert-delete": "rule" },
+                    id: r.id,
+                    danger: true,
+                  },
+                ],
+              })),
+              "Alert rules",
             )
-            .join(", ") || "No destination — nobody is notified",
-          buttons("rule", r.id),
-        ]),
-        "Alert rules",
-      )}</section>`;
+          : emptyState({
+              description:
+                "Trigger rules decide when Aegis alerts you. Use Add alert rule to create one.",
+            })
+      }</section>`;
     }
     if (tab === "destinations")
-      content = `<section class="dashboard-panel"><h2>Notification destinations</h2>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
-        ["Name", "Provider", "Status", "Actions"],
-        channels.map((ch) => [
-          esc(ch.name),
-          esc(providers[ch.provider]),
-          ch.enabled ? "Enabled" : "Disabled",
-          `${buttons("channel", ch.id)} <button class="secondary compact" data-alert-test="${ch.id}">Send test</button>`,
-        ]),
-        "Notification destinations",
-      )}</section><section class="dashboard-panel"><h2>Delivery history</h2><p>Retries use backoff, up to five attempts. Delivery is at least once; receivers should deduplicate by alert ID. Disabled destinations pause pending deliveries.</p>${table(
-        ["Alert", "Destination", "Status", "Attempts", "Details"],
-        deliveries.map((d) => [
-          `#${d.alert_id}`,
-          esc(
-            channels.find((ch) => ch.id === d.channel_id)?.name ||
-              "Removed destination",
-          ),
-          `<span title="${esc(d.status)}">${esc(deliveryStatusLabel(d.status))}</span>`,
-          esc(d.attempts),
-          esc(d.error || deliveryStatusLabel(d.status)),
-        ]),
-        "Notification deliveries",
-      )}</section>`;
+      content = `<section class="dashboard-panel"><h2>Notification destinations</h2><p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${
+        channels.length
+          ? table(
+              ["Name", "Provider", "Status", ""],
+              channels.map((ch) => ({
+                cells: [
+                  esc(ch.name),
+                  esc(providers[ch.provider]),
+                  ch.enabled ? "Enabled" : "Disabled",
+                ],
+                actions: [
+                  {
+                    label: "Edit",
+                    attrs: { "data-alert-edit": "channel" },
+                    id: ch.id,
+                    visible: true,
+                  },
+                  {
+                    label: "Send test",
+                    attrs: { "data-alert-test": String(ch.id) },
+                  },
+                  {
+                    label: "Delete",
+                    attrs: { "data-alert-delete": "channel" },
+                    id: ch.id,
+                    danger: true,
+                  },
+                ],
+              })),
+              "Notification destinations",
+            )
+          : emptyState({
+              description:
+                "Destinations deliver alerts to your tools or team. Use Add destination to connect one.",
+            })
+      }</section><section class="dashboard-panel"><h2>Delivery history</h2><p>Retries use backoff, up to five attempts. Delivery is at least once; receivers should deduplicate by alert ID. Disabled destinations pause pending deliveries.</p>${
+        deliveries.length
+          ? table(
+              [
+                "Alert",
+                "Destination",
+                "Status",
+                { label: "Attempts", align: "right" },
+                "Details",
+              ],
+              deliveries.map((d) => [
+                `#${d.alert_id}`,
+                esc(
+                  channels.find((ch) => ch.id === d.channel_id)?.name ||
+                    "Removed destination",
+                ),
+                `<span title="${esc(d.status)}">${esc(deliveryStatusLabel(d.status))}</span>`,
+                esc(d.attempts),
+                esc(d.error || deliveryStatusLabel(d.status)),
+              ]),
+              "Notification deliveries",
+            )
+          : emptyState({
+              description:
+                "Deliveries appear here after an alert is sent to a destination.",
+            })
+      }</section>`;
     const offer = setup
       ? setup.default_rule_offer
         ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
@@ -336,8 +428,19 @@ export function makeAlertsPage(c: Context) {
       (b) =>
         (b.onclick = run(async () => {
           const kind = b.dataset.alertDelete!;
+          const id = Number(b.dataset.id);
+          const name =
+            kind === "rule"
+              ? rules.find((r) => r.id === id)?.name
+              : channels.find((c) => c.id === id)?.name;
+          const confirmed = await confirmDialog({
+            title: kind === "rule" ? "Delete alert rule" : "Delete destination",
+            body: `<p>Delete <strong>${esc(name || `#${id}`)}</strong>? Its delivery history stays in this inbox.</p>`,
+            action: kind === "rule" ? "Delete alert rule" : "Delete destination",
+          });
+          if (!confirmed) return;
           await c.api(
-            `/${kind === "rule" ? "alert-rules" : "notification-channels"}/${b.dataset.id}`,
+            `/${kind === "rule" ? "alert-rules" : "notification-channels"}/${id}`,
             "DELETE",
             {},
           );

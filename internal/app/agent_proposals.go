@@ -230,7 +230,7 @@ func (a *App) proposalScopeAllowed(ctx context.Context, who identity, mux *http.
 	if e != nil || pattern == "" {
 		return false
 	}
-	targets, ok := a.scopeTargets(ctx, request, pattern)
+	targets, ok := a.scopeTargets(ctx, request, pattern, who.ApplicationScope)
 	return ok && scopeCovers(who.ApplicationScope, targets)
 }
 
@@ -1071,7 +1071,7 @@ func proposalCreateSchema() map[string]any {
 		"expires_in_minutes": map[string]any{"type": "integer", "minimum": minProposalExpiryMinutes, "maximum": maxProposalExpiryMinutes},
 		"lookback_minutes":   map[string]any{"type": "integer", "minimum": 1, "maximum": 1440},
 		"max_events":         map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
-		"test_payloads":      map[string]any{"type": "array", "maxItems": 20, "items": simulationTestPayloadSchema()},
+		"test_payloads":      map[string]any{"type": "array", "maxItems": maxSimulationTestPayloads, "items": simulationTestPayloadSchema()},
 	}
 	return map[string]any{"type": "object", "properties": props, "required": []string{"method", "path", "input", "reason"}, "additionalProperties": false}
 }

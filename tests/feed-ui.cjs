@@ -227,7 +227,10 @@ const path = require("node:path");
     capped = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page.getByText("1 of 2000 rules stored", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const sourceRow = () =>
+      page.locator(".table-wrap tbody tr").filter({ hasText: "Aegis starter rules" });
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Review", exact: true }).click();
     await dialog.getByText(spec.name, { exact: true }).waitFor();
     assert.equal(await dialog.locator("img").count(), 0);
     await dialog.getByText("View rule JSON", { exact: true }).click();
@@ -258,7 +261,8 @@ const path = require("node:path");
         `feed overflow ${width}`,
       );
     }
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     const removeDialog = page.getByRole("dialog", { name: "Remove rule source" });
     await removeDialog
       .getByRole("heading", { name: "Remove rule source" })
@@ -272,7 +276,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove source", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
       .waitFor();
     await page
       .getByRole("button", { name: "Use Aegis community feed", exact: true })
@@ -323,7 +327,12 @@ const path = require("node:path");
     assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page
+      .locator(".table-wrap tbody tr")
+      .filter({ hasText: "Aegis community mitigations" })
+      .locator("[data-row-menu]")
+      .click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
     await removeDialog
       .getByRole("heading", { name: "Remove rule source" })
       .waitFor();
@@ -336,7 +345,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove source", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
       .waitFor();
     // The published schema-3/4 channel for v1.0 installations is also an
     // official, signature-verified source.

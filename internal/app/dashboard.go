@@ -320,7 +320,7 @@ func loadDashboardCounters(ctx context.Context, tx pgx.Tx, params dashboardParam
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.status),'[]') FROM (SELECT status,count(*) requests` + filter + ` GROUP BY status) x`, &out.statuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC,x.site_id,x.status,x.response_source),'[]') FROM (SELECT grouped.*,s.name site_name,coalesce(s.hostnames,'{}'::text[]) hostnames FROM (SELECT site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END response_source,count(*) requests` + filter + ` GROUP BY site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END) grouped LEFT JOIN sites s ON s.id=grouped.site_id ORDER BY grouped.requests DESC,grouped.site_id,grouped.status,grouped.response_source LIMIT 100) x`, &out.responseStatuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC),'[]') FROM (SELECT signal,count(*) requests FROM (SELECT jsonb_array_elements_text(signals) signal` + filter + `) s GROUP BY signal) x`, &out.signals},
-		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,(` + liveObservedSQL("access_logs") + `) AS observed,signals,rule_results,response_source,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
+		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,path_class,(` + liveObservedSQL("access_logs") + `) AS observed,signals,rule_results,response_source,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
 	}
 	for index, q := range queries {
 		if e := tx.QueryRow(ctx, q.sql, since, params.site, now).Scan(q.target); e != nil {
@@ -405,9 +405,7 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/geolocation/update", a.wrap(true, a.updateGeo))
 	m.HandleFunc("POST /api/geolocation/sync", a.wrap(true, a.queueGeoSync))
 	m.HandleFunc("GET /api/geolocation/status", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { return a.list(w, r, geoStatusSQL) }))
-	m.HandleFunc("GET /api/protection-settings", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, "SELECT site_id,settings FROM protection_settings ORDER BY site_id")
-	}))
+	m.HandleFunc("GET /api/protection-settings", a.wrap(true, a.listProtectionSettings))
 	m.HandleFunc("PUT /api/protection-settings/{id}", a.wrap(true, a.saveProtection))
 }
 

@@ -107,6 +107,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/acme/jobs/{id}/retry` | certificates |
 | `POST /api/address-groups` | configuration |
 | `POST /api/address-objects` | configuration |
+| `POST /api/address-objects/import` | configuration |
 | `POST /api/ai/provider/test` | configuration |
 | `POST /api/cloudflare/blocklist/preview` | configuration |
 | `POST /api/cloudflare/blocklist/sync` | configuration |

@@ -6,9 +6,11 @@ import {
   dateTime,
   esc,
   icon,
+  requestCell,
   table,
 } from "./ui";
 import { pageHeader, viewTabs, type ViewTab } from "./page-header";
+import { emptyState } from "./empty-state";
 import type { State, Site, Certificate, RecoveryDependency } from "./types";
 import type { Policy } from "./policy-page";
 import type { Report } from "./dashboard";
@@ -235,7 +237,7 @@ export function makeApplications(c: Context) {
 <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; bypass list</h2></div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bypass list</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Clients in the bypass list skip HTTP flood or anti-bot checks. CIDR policy selection requires a reliable client identity.</p></section></div>`;
       const declarationsPanel = `<section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
   declarationsFailure
-    ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
+    ? `<div class="section-notice" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
     : declarations.length
       ? table(
           ["Path prefix", "Location", "Field", "Content type"],
@@ -247,7 +249,10 @@ export function makeApplications(c: Context) {
           ]),
           `Field declarations for ${site.name}`,
         )
-      : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
+      : emptyState({
+          description:
+            "No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.",
+        })
 }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code, markdown or theme custom CSS. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. A theme custom CSS declaration also names the hosts its remote imports may load. The assigned policy decides whether declarations are honoured.</p></section>`;
       const protectionPanels = policyScopePanel(site, policies, policiesFailure);
       const trafficPanel = `<section class="application-panel" id="application-traffic" tabindex="-1" aria-busy="true"><div class="loading">Loading this application's traffic…</div></section>`;
@@ -363,19 +368,32 @@ export function makeApplications(c: Context) {
             shown.map((s) => {
               const tls = certificateStatus(s, certFor(s)),
                 attention = issues(s);
-              return [
-                `<a class="application-name" href="#applications/${s.id}">${esc(s.name)}</a><small class="domain">${s.hostnames.map(esc).join(", ")}</small><small>${s.traffic_profile === "api" ? "API" : s.traffic_profile === "streaming" ? "SSE / streaming" : "Website"}</small>`,
-                `${badge(s.enabled ? "Enabled" : "Paused", s.enabled ? "info" : "neutral")}<small>${badge(tls.label, tls.tone)}</small>${s.upstream_problem ? `<small>${badge("Upstream problem", "danger")}</small>` : ""}`,
-                `<div class="application-protection-cell">${protectionStatusBadge(s.protection_status)}<small>${esc(s.protection_status?.reason || "Status unavailable")}</small>${protectionFixButtons(s.id, s.protection_status, c.canManage())}</div>`,
-                attention.length
-                  ? `<span class="application-attention-label">${esc(attention[0].title)}</span>${attention.length > 1 ? `<small>+${attention.length - 1} more to review</small>` : ""}`
-                  : '<span class="muted">No attention items</span>',
-                `<div class="row-actions">${link(`#applications/${s.id}`, "Open")}${button("edit-site", "Edit", "secondary compact", s.id)}</div>`,
-              ];
+              return {
+                cells: [
+                  `<a class="application-name" href="#applications/${s.id}">${esc(s.name)}</a><small class="domain">${s.hostnames.map(esc).join(", ")}</small><small>${s.traffic_profile === "api" ? "API" : s.traffic_profile === "streaming" ? "SSE / streaming" : "Website"}</small>`,
+                  `${badge(s.enabled ? "Enabled" : "Paused", s.enabled ? "info" : "neutral")}<small>${badge(tls.label, tls.tone)}</small>${s.upstream_problem ? `<small>${badge("Upstream problem", "danger")}</small>` : ""}`,
+                  `<div class="application-protection-cell">${protectionStatusBadge(s.protection_status)}<small>${esc(s.protection_status?.reason || "Status unavailable")}</small>${protectionFixButtons(s.id, s.protection_status, c.canManage())}</div>`,
+                  attention.length
+                    ? `<span class="application-attention-label">${esc(attention[0].title)}</span>${attention.length > 1 ? `<small>+${attention.length - 1} more to review</small>` : ""}`
+                    : '<span class="muted">No attention items</span>',
+                ],
+                actions: [
+                  {
+                    label: "Open",
+                    href: `#applications/${s.id}`,
+                    visible: true,
+                  },
+                  { label: "Edit", action: "edit-site", id: s.id },
+                ],
+              };
             }),
             "Applications",
           )
-        : '<div class="simple-empty"><h2>No applications match</h2><p>Try another search, clear the protection filter or choose All applications.</p></div>';
+        : emptyState({
+            filtered: true,
+            description:
+              "Try another search, clear the protection filter or choose All applications.",
+          });
     };
     search.addEventListener("input", draw);
     select.addEventListener("change", draw);
@@ -467,22 +485,23 @@ async function loadApplicationTraffic(
         ${
           report.recent.length
             ? table(
-                ["Time", "Client / method", "Response", "Outcome", ""],
-                report.recent.map((event) => [
-                  esc(dateTime(event.at)),
-                  `${esc(event.peer)}<small>${esc(event.method)}</small>`,
-                  `HTTP ${event.status}`,
-                  outcomeBadge(event),
-                  button(
-                    "request-details",
-                    "View details",
-                    "secondary compact",
-                    event.id,
-                  ),
-                ]),
+                ["Time", "Client", "Request", "Response", "Outcome"],
+                report.recent.map((event) => ({
+                  cells: [
+                    esc(dateTime(event.at)),
+                    esc(event.peer),
+                    requestCell(event.method, event.path_class),
+                    `HTTP ${event.status}`,
+                    outcomeBadge(event),
+                  ],
+                  open: { action: "request-details", id: event.id },
+                })),
                 "Application recent requests",
               )
-            : `<div class="simple-empty"><h3>No requests recorded in this window</h3><p>Check client DNS, your listener ports and upstream connectivity, then send a request to this application's domain. An empty window does not establish whether it is reachable.</p>${button("edit-site", "Check routing", "secondary compact", id)}</div>`
+            : emptyState({
+                description:
+                  "No requests recorded in this window. Check client DNS, listener ports and upstream connectivity, then send a request to this application's domain.",
+              })
         }`;
     } catch (error) {
       if (error instanceof APIError && error.status === 401) throw error;

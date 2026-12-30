@@ -1,7 +1,8 @@
-import { badge, esc, dateTime, icon } from "./ui";
+import { badge, esc, dateTime, icon, table } from "./ui";
 import { agentScopeLabel } from "./plain-labels";
 import { pageHeader } from "./page-header";
-import { drawSection, loadSection, sectionFailure } from "./failure";
+import { emptyState } from "./empty-state";
+import { drawSection, loadArray, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
   readAddressPicker,
@@ -65,11 +66,11 @@ export function makeAgentAccess(c: C) {
         loadSection("MCP endpoint", () =>
           c.api<{ enabled: boolean; endpoint: string }>("/agent-access"),
         ),
-        loadSection("Agent API keys", () => c.api<Key[]>("/agent-keys")),
-        loadSection("Address objects", () =>
+        loadArray("Agent API keys", () => c.api<Key[]>("/agent-keys")),
+        loadArray("Address objects", () =>
           c.api<AddressObject[]>("/address-objects"),
         ),
-        loadSection("Address groups", () =>
+        loadArray("Address groups", () =>
           c.api<AddressGroup[]>("/address-groups"),
         ),
       ]);
@@ -97,7 +98,64 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${k.scopes.map((scope) => `<div title="${esc(scope)}">${esc(agentScopeLabel(scope))}</div>`).join("")}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p>Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy. <a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a></p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p>${
+              rows.length === 0
+                ? emptyState({
+                    description:
+                      "API keys you create appear here with their permissions and expiry. Use Create API key to connect an agent.",
+                  })
+                : table(
+                    [
+                      "Name",
+                      "Permissions",
+                      "Allowed addresses",
+                      "Expires",
+                      "Status",
+                      "",
+                    ],
+                    rows.map((k) => {
+                      const state = keyState(k);
+                      return {
+                        cells: [
+                          `${esc(k.name)}<small>${esc(k.prefix)}…</small>`,
+                          k.scopes
+                            .map(
+                              (scope) =>
+                                `<div title="${esc(scope)}">${esc(agentScopeLabel(scope))}</div>`,
+                            )
+                            .join(""),
+                          [
+                            ...(k.allowed_addresses.object_ids || []).map((id) =>
+                              esc(
+                                objects.find((o) => o.id === id)?.name ||
+                                  objectUnavailable,
+                              ),
+                            ),
+                            ...(k.allowed_addresses.group_ids || []).map((id) =>
+                              esc(
+                                groups.find((g) => g.id === id)?.name ||
+                                  groupUnavailable,
+                              ),
+                            ),
+                          ].join(", "),
+                          esc(dateTime(k.expires_at)),
+                          keyStateBadge(state),
+                        ],
+                        actions:
+                          state === "Active"
+                            ? [
+                                {
+                                  label: "Revoke",
+                                  attrs: { "data-agent-revoke": String(k.id) },
+                                  danger: true,
+                                },
+                              ]
+                            : [],
+                      };
+                    }),
+                    "Agent API keys",
+                  )
+            }</section>`,
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =

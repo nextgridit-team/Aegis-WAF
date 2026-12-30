@@ -298,16 +298,63 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	ctx := r.Context()
 	var result policySaveResult
+	var statuses []protectionApplication
 	e = a.change(ctx, func(tx pgx.Tx) error {
 		var err error
 		result, err = a.savePolicyTx(ctx, tx, id, input, i)
+		if err != nil {
+			return err
+		}
+		statuses, _, err = protectionStatusesTx(ctx, tx, assignmentSiteIDs(input.Applications), "")
 		return err
 	})
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]int64{"id": result.ID})
+	result.ProtectionStatus = statuses
+	respond(w, 200, policySaveAnswer(result))
 	return nil
+}
+
+// policySaveAnswer builds the create/update policy response: the stored id and
+// revision, the assignments covered, their resulting protection status and the
+// revision to roll back to (null on create).
+func policySaveAnswer(result policySaveResult) map[string]any {
+	applications := result.Applications
+	if applications == nil {
+		applications = []policyAssignment{}
+	}
+	statuses := result.ProtectionStatus
+	if statuses == nil {
+		statuses = []protectionApplication{}
+	}
+	answer := map[string]any{
+		"id":                result.ID,
+		"revision":          result.Revision,
+		"applications":      applications,
+		"protection_status": statuses,
+		"rollback_revision": result.PriorRevision,
+	}
+	if len(result.Warnings) > 0 {
+		answer["warnings"] = result.Warnings
+	}
+	return answer
+}
+
+// assignmentSiteIDs lists the distinct application ids one policy assignment
+// set covers, in ascending order; an empty list matches no application.
+func assignmentSiteIDs(assignments []policyAssignment) []int64 {
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, assignment := range assignments {
+		if seen[assignment.SiteID] {
+			continue
+		}
+		seen[assignment.SiteID] = true
+		ids = append(ids, assignment.SiteID)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
 }
 
 // savePolicyTx validates and stores one complete policy write inside the
@@ -320,6 +367,11 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e != nil {
 		return result, e
 	}
+	if prior.hasPrior {
+		rollbackRevision := input.Revision
+		result.PriorRevision = &rollbackRevision
+	}
+	result.Applications = input.Applications
 	if !prior.hasPrior {
 		applyNewPolicyWebsocketDefaults(&input.Spec)
 	}
@@ -351,6 +403,11 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e := recordPolicySave(ctx, tx, policySaveRecord{id: id, spec: spec, prior: prior, actor: i.Username}); e != nil {
 		return result, e
 	}
+	warnings, e := stackedExceptionWarnings(stackedExceptionCheck{ctx: ctx, tx: tx, policyID: id, spec: spec, prior: prior, assignments: input.Applications})
+	if e != nil {
+		return result, e
+	}
+	result.Warnings = warnings
 	return result, nil
 }
 
@@ -488,7 +545,7 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 		for _, group := range effectivePolicyGroups(member.Spec) {
 			for _, rule := range group.Rules {
 				*total++
-				if *total > 1000 {
+				if *total > maxAssignedRuleInstances {
 					return nil, errors.New("stored policy rule capacity exceeded")
 				}
 				if member.Spec.Mode == "off" {

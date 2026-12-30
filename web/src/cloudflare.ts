@@ -1,5 +1,6 @@
-import { esc, badge, icon } from "./ui";
+import { esc, badge, icon, table } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { inlineCopy } from "./failure";
 
 export type CloudflarePermissionDef = {
@@ -147,28 +148,29 @@ const applicationTones = (status: string) =>
   };
 
 function permissionsTable(permissions: CloudflarePermission[]) {
-  const rows = permissions
-    .map((permission) => {
+  return table(
+    ["Permission", "Why Aegis needs it", "Status"],
+    permissions.map((permission) => {
       const state = permissionTones(permission.status);
       return [
         `<strong>${esc(permission.name)}</strong>`,
         esc(permission.purpose),
         `${badge(state.label, state.tone)}${permission.detail ? `<small>${esc(permission.detail)}</small>` : ""}`,
       ];
-    })
-    .map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Required Cloudflare permissions"><table><thead><tr><th scope="col">Permission</th><th scope="col">Why Aegis needs it</th><th scope="col">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }),
+    "Required Cloudflare permissions",
+  );
 }
 
 function requiredPermissionsTable(permissions: CloudflarePermissionDef[]) {
-  const rows = permissions
-    .map(
-      (permission) =>
-        `<tr><td><strong>${esc(permission.name)}</strong></td><td>${esc(permission.purpose)}</td></tr>`,
-    )
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Required Cloudflare permissions"><table><thead><tr><th scope="col">Permission</th><th scope="col">Why Aegis needs it</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return table(
+    ["Permission", "Why Aegis needs it"],
+    permissions.map((permission) => [
+      `<strong>${esc(permission.name)}</strong>`,
+      esc(permission.purpose),
+    ]),
+    "Required Cloudflare permissions",
+  );
 }
 
 function problemsPanel(report: CloudflareReport) {
@@ -184,10 +186,15 @@ function applicationsTable(
   canManage: boolean,
 ) {
   if (!applications.length) {
-    return `<p class="muted">No applications yet. <a href="#applications">Add an application</a> before choosing which take part.</p>`;
+    return emptyState({
+      description:
+        "Applications appear here once connected. Add an application before choosing which take part.",
+      link: { href: "#applications", label: "Open applications" },
+    });
   }
-  const rows = applications
-    .map((application) => {
+  return table(
+    ["Application", "Cloudflare", "Take part"],
+    applications.map((application) => {
       const state = applicationTones(application.status);
       const partly =
         application.proxied &&
@@ -197,23 +204,31 @@ function applicationsTable(
         canManage && application.proxied
           ? `<label class="check"><input type="checkbox" name="application_id" value="${application.site_id}" ${selected.has(application.site_id) ? "checked" : ""}><span>Include</span></label>`
           : `<span class="muted">Not available</span>`;
-      return `<tr><td><strong>${esc(application.name)}</strong><small class="domain">${hosts}</small></td><td>${badge(state.label, state.tone)}${partly ? '<small>Some hostnames are not proxied by Cloudflare.</small>' : ""}${application.status !== "proxied" ? '<small>Blocks at Cloudflare would have no effect on it.</small>' : ""}</td><td>${box}</td></tr>`;
-    })
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Cloudflare applications"><table><thead><tr><th scope="col">Application</th><th scope="col">Cloudflare</th><th scope="col">Take part</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      return [
+        `<strong>${esc(application.name)}</strong><small class="domain">${hosts}</small>`,
+        `${badge(state.label, state.tone)}${partly ? '<small>Some hostnames are not proxied by Cloudflare.</small>' : ""}${application.status !== "proxied" ? '<small>Blocks at Cloudflare would have no effect on it.</small>' : ""}`,
+        box,
+      ];
+    }),
+    "Cloudflare applications",
+  );
 }
 
 function selectedApplicationsTable(applications: CloudflareSelected[]) {
   if (!applications.length) {
-    return `<p class="muted">No applications selected yet. Check access to choose which applications take part.</p>`;
+    return emptyState({
+      description:
+        "Selected applications appear here. Check access to choose which applications take part.",
+    });
   }
-  const rows = applications
-    .map(
-      (application) =>
-        `<tr><td><strong>${esc(application.name)}</strong><small class="domain">${application.hostnames.map(esc).join(", ")}</small></td><td>${badge(application.proxied ? "Proxied by Cloudflare" : "Not proxied", application.proxied ? "success" : "warning")}${application.zone_name ? `<small class="domain">${esc(application.zone_name)}</small>` : ""}</td></tr>`,
-    )
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Selected Cloudflare applications"><table><thead><tr><th scope="col">Application</th><th scope="col">Cloudflare</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return table(
+    ["Application", "Cloudflare"],
+    applications.map((application) => [
+      `<strong>${esc(application.name)}</strong><small class="domain">${application.hostnames.map(esc).join(", ")}</small>`,
+      `${badge(application.proxied ? "Proxied by Cloudflare" : "Not proxied", application.proxied ? "success" : "warning")}${application.zone_name ? `<small class="domain">${esc(application.zone_name)}</small>` : ""}`,
+    ]),
+    "Selected Cloudflare applications",
+  );
 }
 
 function blocklistTable(
@@ -271,15 +286,21 @@ const autoBlockReason: Record<string, string> = {
 
 function automaticBlocksTable(blocks: CloudflareAutoBlock[]) {
   if (!blocks.length) {
-    return `<p class="muted">No automatic blocks recorded.</p>`;
+    return emptyState({
+      description:
+        "Automatic blocks appear here while Aegis refuses requests in Block mode.",
+    });
   }
-  const rows = blocks
-    .map(
-      (block) =>
-        `<tr><td><strong>${esc(block.address)}</strong></td><td>${esc(autoBlockReason[block.reason] || block.reason)}</td><td>${esc(dateTime(block.expires_at))}</td><td>${badge(block.sent ? "Sent" : "Not sent", block.sent ? "success" : "neutral")}</td></tr>`,
-    )
-    .join("");
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Automatic Cloudflare blocks"><table><thead><tr><th scope="col">Address</th><th scope="col">Reason</th><th scope="col">Ends</th><th scope="col">State</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return table(
+    ["Address", "Reason", "Ends", "State"],
+    blocks.map((block) => [
+      `<strong>${esc(block.address)}</strong>`,
+      esc(autoBlockReason[block.reason] || block.reason),
+      esc(dateTime(block.expires_at)),
+      badge(block.sent ? "Sent" : "Not sent", block.sent ? "success" : "neutral"),
+    ]),
+    "Automatic Cloudflare blocks",
+  );
 }
 
 export function makeCloudflarePage(c: Context) {
@@ -366,6 +387,25 @@ export function makeCloudflarePage(c: Context) {
       blocklistPanel() +
       automaticBlocksPanel()
     );
+  }
+
+  function automaticBlocksPanel() {
+    if (!state) return "";
+    const canManage = c.canManage();
+    const mode = state.auto_block_mode || "off";
+    const modeBadge = mode === "on" ? badge("On", "success") : mode === "watch" ? badge("Watch only", "warning") : badge("Off", "neutral");
+    const counts = `<dl class="details"><dt>Active</dt><dd>${state.auto_block_active_count ?? 0} of ${state.auto_block_max_active ?? 1000}</dd><dt>Added last hour</dt><dd>${state.auto_block_hourly_count ?? 0} of ${state.auto_block_max_per_hour ?? 60}</dd><dt>Mode</dt><dd>${modeBadge}</dd></dl>`;
+    const warning = `<p class="muted"><strong>Warning:</strong> ${esc(state.auto_block_warning || "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.")}</p>`;
+    const intro =
+      "Send the blocks Aegis already makes during an attack (floods, temporary blocks and high client risk) to Cloudflare, each with an end time. Off by default; watch mode records what would be sent and sends nothing.";
+    const entries = automaticBlocksTable(state.auto_blocks ?? []);
+    if (!canManage) {
+      return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${entries}<p class="muted">An operator or administrator can change automatic blocks.</p></section>`;
+    }
+    const option = (value: string, label: string) =>
+      `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`;
+    const form = `<form id="cloudflare-auto-blocks-form"><label class="field">Automatic block mode<select name="auto_block_mode" aria-label="Automatic block mode">${option("off", "Off")}${option("watch", "Watch only")}${option("on", "Send to Cloudflare")}</select></label><div class="form-actions"><button type="submit" class="secondary" data-label="Save automatic blocks">Save automatic blocks${icon("arrow")}</button></div></form>`;
+    return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${form}${entries}</section>`;
   }
 
   function blocklistPanel() {
@@ -481,25 +521,6 @@ export function makeCloudflarePage(c: Context) {
       allowlist_only: form.querySelector<HTMLInputElement>('input[name="allowlist_only"]')?.checked ?? false,
     };
   }
-
-function automaticBlocksPanel() {
-  if (!state) return "";
-  const canManage = c.canManage();
-  const mode = state.auto_block_mode || "off";
-  const modeBadge = mode === "on" ? badge("On", "success") : mode === "watch" ? badge("Watch only", "warning") : badge("Off", "neutral");
-  const counts = `<dl class="details"><dt>Active</dt><dd>${state.auto_block_active_count ?? 0} of ${state.auto_block_max_active ?? 1000}</dd><dt>Added last hour</dt><dd>${state.auto_block_hourly_count ?? 0} of ${state.auto_block_max_per_hour ?? 60}</dd><dt>Mode</dt><dd>${modeBadge}</dd></dl>`;
-  const warning = `<p class="muted"><strong>Warning:</strong> ${esc(state.auto_block_warning || "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.")}</p>`;
-  const intro =
-    "Send the blocks Aegis already makes during an attack (floods, temporary blocks and high client risk) to Cloudflare, each with an end time. Off by default; watch mode records what would be sent and sends nothing.";
-  const table = automaticBlocksTable(state.auto_blocks ?? []);
-  if (!canManage) {
-    return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${table}<p class="muted">An operator or administrator can change automatic blocks.</p></section>`;
-  }
-  const option = (value: string, label: string) =>
-    `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`;
-  const form = `<form id="cloudflare-auto-blocks-form"><label class="field">Automatic block mode<select name="auto_block_mode" aria-label="Automatic block mode">${option("off", "Off")}${option("watch", "Watch only")}${option("on", "Send to Cloudflare")}</select></label><div class="form-actions"><button type="submit" class="secondary" data-label="Save automatic blocks">Save automatic blocks${icon("arrow")}</button></div></form>`;
-  return `<section class="dashboard-panel"><h2>Automatic blocks during an attack</h2><p>${intro}</p>${counts}${warning}${form}${table}</section>`;
-}
 
   function paint() {
     if (!root || !state) return;

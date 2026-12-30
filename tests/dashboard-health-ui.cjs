@@ -459,14 +459,22 @@ function reportFor(mode) {
           recentRows: document.querySelectorAll(
             ".dashboard-recent tbody tr",
           ).length,
-          matchCells: Object.fromEntries(
-            [...document.querySelectorAll(".dashboard-recent tbody tr")].map(
-              (tr) => [
-                tr.querySelector("[data-action=request-details]")?.getAttribute("data-id"),
-                (tr.children[5]?.textContent || "").trim(),
-              ],
-            ),
-          ),
+          matchCells: (() => {
+            const matchIndex = [
+              ...document.querySelectorAll(".dashboard-recent thead th"),
+            ].findIndex((th) => (th.textContent || "").trim() === "Match");
+            return Object.fromEntries(
+              [...document.querySelectorAll(".dashboard-recent tbody tr")].map(
+                (tr) => [
+                  tr.getAttribute("data-id") ??
+                    tr
+                      .querySelector("[data-action=request-details]")
+                      ?.getAttribute("data-id"),
+                  (tr.children[matchIndex]?.textContent || "").trim(),
+                ],
+              ),
+            );
+          })(),
           recentLink: document
             .querySelector(".dashboard-recent a.text-button")
             ?.getAttribute("href"),
@@ -508,8 +516,9 @@ function reportFor(mode) {
         overview.verdict.bottom <= overview.metrics.top + 1,
         `${value}: verdict is above the figures`,
       );
+      // Eight 44 px recent-request rows replace the earlier shorter table rows.
       assert.ok(
-        overview.height <= 1950,
+        overview.height <= 2000,
         `${value}: dashboard fits in about two screens (${overview.height})`,
       );
       assert.equal(overview.overflow, 0, `${value}: no sideways scroll`);

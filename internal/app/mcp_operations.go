@@ -169,6 +169,7 @@ func agentOperations() []agentOperation {
 		"POST /api/acme/jobs/{id}/retry",
 		"POST /api/address-groups",
 		"POST /api/address-objects",
+		"POST /api/address-objects/import",
 		"POST /api/ai/provider/test",
 		"POST /api/cloudflare/blocklist/preview",
 		"POST /api/cloudflare/blocklist/sync",

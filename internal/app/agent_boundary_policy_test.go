@@ -389,14 +389,19 @@ func TestAgentTightenPolicySaveWithdrawnMitigation(t *testing.T) {
 }
 
 // The delta classifier refuses a change to every field of policySpec outside
-// the managed signature block, including fields added after this test was
+// the managed signature block and the rate-limit fields tightenRateDelta
+// classifies directionally, including fields added after this test was
 // written: the walk fails closed on kinds it cannot mutate.
 func TestTightenPolicyDeltaFieldCoverage(t *testing.T) {
+	classified := map[string]bool{
+		"ManagedSignatures": true, "FloodEnabled": true, "RequestsPerSecond": true,
+		"Burst": true, "SiteRequestsPerSecond": true, "SiteBurst": true, "EndpointRates": true,
+	}
 	typ := reflect.TypeOf(policySpec{})
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
-		if field.Name == "ManagedSignatures" {
-			continue // classified directionally by tightenManagedDelta
+		if classified[field.Name] {
+			continue // classified directionally by tightenManagedDelta or tightenRateDelta
 		}
 		prior := policySpec{}
 		next := policySpec{}

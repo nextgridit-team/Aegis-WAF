@@ -1,5 +1,6 @@
 import { esc } from "./ui";
 import { statusBadge, statusIcon, statusTable } from "./status";
+import { emptyState } from "./empty-state";
 
 export type ProtectionState =
   | "protected"
@@ -108,7 +109,10 @@ export function scopeLabel(addresses: string[]) {
 
 export function protectionScopeList(status?: ProtectionStatus | null) {
   if (!status?.scopes?.length)
-    return '<p class="muted">No client scopes are configured.</p>';
+    return emptyState({
+      description:
+        "Client scopes appear here once the gateway computes this application's protection status.",
+    });
   return `<div class="protection-scopes">${status.scopes
     .map((scope) => {
       const level = isState(scope.level) ? scope.level : "unprotected";

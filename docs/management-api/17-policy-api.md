@@ -65,10 +65,13 @@ Policy `spec.websocket` optionally accepts `{mode,allow,allowed_origins,max_mess
 `max_message_bytes` is 1024–16777216 (default 65536) of wire payload bytes per message, `max_messages_per_second` is 1–100000 (default 100) per socket per second, and `max_open_per_client` is 1–10000 (default 10) per application, selected policy and replica.
 Block refuses a disallowed or cross-origin upgrade with 403 and a socket-cap handshake with 429, then closes a violating socket with close code 1009, 1008 or 1002 (1007 for an invalid text payload); Observe records the matching would-close or origin signal and continues.
 Client text messages are reassembled, unmasked and decoded within the message-size bound (including `permessage-deflate`); a cheap first check sends suspicious messages to the policy's managed signatures and custom rules within a per-socket full-check budget, and matches are recorded in `managed_signatures` and `rule_results` with the `websocket_message_blocked` signal in Block or `websocket_message_would_block` in Observe.
+Observe and Block both inspect client text messages (Observe records without closing); Off does not inspect them; binary messages are limited by size and rate only.
+`protection_status` reports each application's effective WebSocket `mode` and `messages_checked`, and `simulate_rule_impact` test payloads can carry `websocket_message` to test the candidate WebSocket control (handshake allow and origin) and message check before a live change; the handshake's other request layers are not re-evaluated, so test those with a plain payload.
 In Block a message is held until its check finishes before any of its bytes are delivered; a match closes the socket with close code 1008, an exhausted full-check budget with 1008, an inspection-bound hit with 1009, an unavailable or erroring signature engine with 1011, and a held message that does not complete within 5 seconds or exceeds twice the message-size limit plus 4 KiB of held frame bytes with 1008, marking the access row blocked.
 Observe records the same signals and unchecked counts without closing.
 Message content is never recorded.
 The `websocket_message` custom-rule field selects the message text, and scoped exceptions apply by handshake path and, for JSON messages, by `json.<field>` parameter name.
+Operation and candidate changes reach `GET /api/sites` `protection_status` as `websocket:{mode,messages_checked}` (top level and per client scope; `mixed` when scopes differ), and `simulate_rule_impact` test payloads carrying `websocket_message` (optional `scheme` `http` or `https`, default `https`, a GET handshake and no `body` or `response`) evaluate the candidate handshake allow/origin control and message check with the decision those layers give live traffic; the handshake's other request layers are not re-evaluated, so test those with a plain payload.
 Access rows carry `websocket` (`opened`, `close_reason`, `messages`, `bytes`, `outbound_bytes`, `duration_ms`, `full_checks`, `unchecked`, `binary_messages`, `matched_messages`) without message content.
 These policy changes require the normal exact simulation receipt for agents.
 
@@ -100,6 +103,9 @@ Endpoint denials carry the `endpoint_rate` access-log signal, distinct from `cli
 Endpoint counters join the flood limiter's bucket space (and the shared Redis/Dragonfly operation) under the same failure semantics.
 Unknown keys in an override are rejected by name.
 Offline simulation evaluates endpoint budgets against its own fresh limiter, proving the configuration without reading or spending live counters.
+A tighten-only key saving a policy may turn flood protection on but not off, lower `requests_per_second`, `burst`, `site_requests_per_second` and `site_burst` but never raise them, and lower or append `endpoint_rates` overrides but never remove, reorder, alter or raise a stored one.
+Lowered and appended budgets must stay at or above the tighten floors (`5` requests/s and burst `10` for the client budget, `50` requests/s and burst `100` for the application budget, `1` requests/s and burst `1` for a path-scoped endpoint override, or the client/application floor for a prefix pattern that normalizes to `/`).
+Any other rate or flood change, including a below-floor lowering, is refused with code `tighten_only_refused`, the offending field path and the bound.
 Policy `spec.deception` optionally accepts `{"traps":[{"method":"GET","path_pattern":"/.env","match":"prefix"}],"decoy_response":"not_found","decoy_content":"<html>..."}`: up to 32 trap rules (pattern at most 1024 bytes, `method` optional and canonical-uppercase, `match` `prefix` default or `exact`, same scoped-exclusion path semantics as endpoint overrides).
 A matching request is answered by the gateway itself with the decoy — `not_found` (default, a standard 404), `ok` (an empty 200) or `content` (a static HTML page of 1–4096 bytes, sent as `text/html` with `Cache-Control: no-store`) — and never forwarded upstream; every hit records the `trap_path` access-log signal and contributes to client risk scoring.
 The option is off unless the object carries traps, applies per client scope like the rest of the policy, and clients with WAF bypass never match traps.
@@ -124,7 +130,9 @@ Import an independently verified CA when possible; pinning the shown server cert
   A spec read from `GET /api/policies`, `GET /api/policies/{id}`, MCP `get_policy` or MCP `list_policies` with `{"detail":"full"}` round-trips unchanged — each group's expanded `rules` array is accepted verbatim, `rule_ids` are derived from its `rule_id` entries, and the other entry content is read-only echo; see [workspace rule catalogues](../rule-feeds.md).
   Every save replaces the stored assignment set, bumps the revision by one, records the saved spec as a new history row, re-checks assignment composition (409) and audits `policy.saved`.
   POST creates a custom policy without a policy-count cap, and configuration import does not enforce one either.
-  The response is `{id}`; the stored revision is returned by the listing and history reads.
+  The response is `{id, revision, applications, protection_status, rollback_revision}`: `id` and the stored `revision`, the `applications` assignments stored, one `protection_status` entry (`{site_id, name, protection_status}`) per covered application reflecting the saved revision, and `rollback_revision` naming the prior revision `POST /api/policies/{id}/rollback` can return to (`null` on create or when there is no prior revision).
+  When the save adds or changes a scoped exception whose rule another client scope on the same application leaves unexcluded, the response also carries `warnings`: one sentence per colliding application and client scope naming the rule IDs, the clients that scope covers and its lead policy, because policy selection sends those clients to that scope's composed binding without the exception.
+  Each client scope compiles as one binding whose rule exclusions and scoped exclusions union across its enforcing policies, so a scope is named only when every member leaves the rule unexcluded; a policy in the saved policy's own client scope is never named. A scope whose clients are fully shadowed by a higher-precedence scope is not named either.
   Both routes require the MCP `enforce` scope, and MCP calls need the usual exact-candidate simulation receipt.
 - `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`.
@@ -137,8 +145,8 @@ Import an independently verified CA when possible; pinning the shown server cert
 
 ## Small named policy edits
 
-`POST /api/policies/{id}/edits` changes one named field of a stored policy without sending the whole policy back.
-The body is `{revision, edit}`: `revision` is the stored revision the edit is based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and `edit` names only the change:
+`POST /api/policies/{id}/edits` changes one or more named fields of a stored policy without sending the whole policy back.
+The body is `{revision, edit}` for one change or `{revision, edits}` for a list of 1–20 changes applied in order: send one form, never both. `revision` is the stored revision the edits are based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and each edit names only its change. A list is applied together in one transaction under one revision and one simulation receipt; if any edit is refused, none is stored and a field in the list is named by its position such as `edits[1].value`:
 
 - `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs in any order and spelling, ignoring its expiry).
 - `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.
@@ -154,6 +162,7 @@ The body is `{revision, edit}`: `revision` is the stored revision the edit is ba
 Each edit rebuilds the stored spec and its unchanged application assignments inside one transaction and saves them through the same code as `PUT /api/policies/{id}`, so validation, assignment composition, permission checks, the MCP simulation receipt requirement, tighten-only classification and the `policy.saved` audit apply unchanged.
 Fields the edit does not name keep their stored values.
 The response is `{id, revision, changed}`, where `revision` is the newly stored revision and `changed` lists the top-level spec fields that differ from the prior revision — never the whole policy.
+When an edit adds or changes a scoped exception whose rule another client scope on the same application leaves unexcluded, the response also carries `warnings` in the same shape as a policy save.
 Requires the MCP `enforce` scope and a simulation receipt for MCP callers.
 
 ## Policy notice decisions

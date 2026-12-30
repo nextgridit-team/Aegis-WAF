@@ -102,7 +102,7 @@ func TestDecodeSimulationInputReportsEveryUnknownField(t *testing.T) {
 }
 
 func TestSimulationLimitProblemsNameEachBound(t *testing.T) {
-	input := simulationInput{LookbackMinutes: 2000, MaxEvents: 501, TestPayloads: make(simulationPayloadList, 21), Input: json.RawMessage(`"` + strings.Repeat("x", 1<<20+1) + `"`)}
+	input := simulationInput{LookbackMinutes: 2000, MaxEvents: 501, TestPayloads: make(simulationPayloadList, maxSimulationTestPayloads+1), Input: json.RawMessage(`"` + strings.Repeat("x", 1<<20+1) + `"`)}
 	problems := simulationLimitProblems(input)
 	if len(problems) != 4 {
 		t.Fatalf("problems = %+v", problems)
@@ -113,9 +113,26 @@ func TestSimulationLimitProblemsNameEachBound(t *testing.T) {
 			t.Fatalf("problem = %+v", p)
 		}
 	}
-	message := refusalDetailMessage("use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input", problems)
-	if !strings.HasPrefix(message, "use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input: ") || !strings.Contains(message, "lookback_minutes 2000 is outside 1–1440") || !strings.Contains(message, "max_events 501 is outside 1–500") {
+	base := fmt.Sprintf("use lookback 1–1440 minutes, at most 500 log rows, %d tests and 1 MiB input", maxSimulationTestPayloads)
+	message := refusalDetailMessage(base, problems)
+	if !strings.HasPrefix(message, base+": ") || !strings.Contains(message, "lookback_minutes 2000 is outside 1–1440") || !strings.Contains(message, "max_events 501 is outside 1–500") {
 		t.Fatalf("message = %q", message)
+	}
+}
+
+func TestSimulationAcceptsOneHundredTestPayloads(t *testing.T) {
+	t.Parallel()
+	accepted := simulationInput{LookbackMinutes: 60, MaxEvents: 200, TestPayloads: make(simulationPayloadList, 100), Input: json.RawMessage(`{}`)}
+	for _, problem := range simulationLimitProblems(accepted) {
+		if problem.Field == "test_payloads" {
+			t.Fatalf("100 test payloads refused: %+v", problem)
+		}
+	}
+	refusedInput := accepted
+	refusedInput.TestPayloads = make(simulationPayloadList, 101)
+	problems := simulationLimitProblems(refusedInput)
+	if len(problems) != 1 || problems[0].Field != "test_payloads" || problems[0].Code != codeTooMany || problems[0].Limit == nil || problems[0].Limit.Maximum != 100 {
+		t.Fatalf("101 test payloads problems = %+v", problems)
 	}
 }
 

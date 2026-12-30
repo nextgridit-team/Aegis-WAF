@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type applicationAccessSnapshot struct {
 	applicationAccess
 	ProviderType    string
 	ProviderEnabled bool
+	Exceptions      []compiledApplicationAccessException
 }
 
 type applicationClientIPKey struct{}
@@ -31,26 +33,62 @@ func loadApplicationAccess(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 	if e != nil {
 		return e
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var value applicationAccessSnapshot
 		var raw []byte
 		if e = rows.Scan(&value.SiteID, &value.Revision, &raw, &value.ProviderType, &value.ProviderEnabled); e != nil {
+			rows.Close()
 			return e
 		}
 		if e = json.Unmarshal(raw, &value.Settings); e != nil {
+			rows.Close()
 			return e
 		}
 		if value.Settings, e = normalizeApplicationAccess(value.Settings); e != nil {
+			rows.Close()
 			return e
 		}
 		s.applicationAccess[value.SiteID] = value
 	}
-	if e = rows.Err(); e != nil {
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if e = compileLoadedApplicationAccess(ctx, tx, s); e != nil {
 		return e
 	}
 	for _, r := range s.routes {
 		r.site.AccessRequired = s.applicationAccess[r.site.ID].Settings.Enabled
+	}
+	return nil
+}
+
+// compileLoadedApplicationAccess expands every stored exception's address
+// selection once at snapshot build time for the request decision layers.
+func compileLoadedApplicationAccess(ctx context.Context, tx pgx.Tx, s *snapshot) error {
+	needsCatalog := false
+	for _, value := range s.applicationAccess {
+		for _, exception := range value.Settings.Exceptions {
+			if len(exception.Sources.ObjectIDs)+len(exception.Sources.GroupIDs) > 0 {
+				needsCatalog = true
+			}
+		}
+	}
+	catalog := addressCatalog{}
+	if needsCatalog {
+		var e error
+		if catalog, e = loadAddressCatalog(ctx, tx); e != nil {
+			return e
+		}
+	}
+	for id, value := range s.applicationAccess {
+		compiled, e := catalog.accessExceptions(value.Settings.Exceptions)
+		if e != nil {
+			return e
+		}
+		value.Exceptions = compiled
+		s.applicationAccess[id] = value
 	}
 	return nil
 }
@@ -65,12 +103,8 @@ func safeApplicationReturn(raw string) string {
 	}
 	return raw
 }
-func stripApplicationCredentials(r *http.Request) {
-	for key := range r.Header {
-		if strings.HasPrefix(strings.ToLower(key), "x-aegis-identity-") {
-			r.Header.Del(key)
-		}
-	}
+func stripApplicationCredentials(r *http.Request, configured []string) {
+	stripIdentityHeaders(r, configured)
 	cookies := r.Cookies()
 	owned := false
 	for _, cookie := range cookies {
@@ -111,6 +145,13 @@ func applicationPage(w http.ResponseWriter, status int, title, message, action, 
 func (a *App) logApplicationAuthRequest(r *http.Request, site Site, start time.Time, status int, requestID string) {
 	peer := verifiedClientIP(r)
 	event := accessEvent{at: time.Now(), host: hostField(r.Host), site: site.ID, siteName: site.Name, method: r.Method, status: status, duration: time.Since(start).Milliseconds(), peer: peer, responseSource: "application_auth", blocked: status >= 400, requestID: requestID}
+	if r.URL != nil {
+		event.pathClass = a.pathClasses.classify(site.ID, r.URL.Path)
+	}
+	if a.cfg.SecurityEventUserAgent {
+		event.includeUserAgent = true
+		event.userAgent = sanitizeSecurityEventUserAgent(r.UserAgent())
+	}
 	if status >= 400 {
 		event.signals = []string{"application_auth"}
 	}
@@ -200,24 +241,62 @@ func (a *App) createApplicationSession(ctx context.Context, access applicationAc
 	}
 	return session, nil
 }
-func (a *App) validApplicationSession(ctx context.Context, r *http.Request, access applicationAccess, p storedIdentityProvider) (bool, error) {
+func (a *App) validApplicationSession(ctx context.Context, r *http.Request, access applicationAccess, p storedIdentityProvider) (applicationIdentity, bool, error) {
+	var identity applicationIdentity
 	cookie, e := r.Cookie(applicationSessionCookie)
-	if e != nil || len(cookie.Value) > 128 {
-		return false, nil
+	if e != nil {
+		cookie = &http.Cookie{}
+	}
+	if cookie.Value == "" || len(cookie.Value) > 128 {
+		return identity, false, nil
 	}
 	var raw []byte
 	e = a.db.QueryRow(ctx, `SELECT s.identity FROM application_sessions s JOIN application_access a ON a.site_id=s.site_id JOIN identity_providers p ON p.id=s.provider_id WHERE s.token_hash=$1 AND s.site_id=$2 AND s.provider_id=$3 AND s.origin=$4 AND s.expires_at>now() AND s.access_revision=a.revision AND s.provider_revision=p.revision AND a.revision=$5 AND p.revision=$6 AND (a.settings->>'enabled')::bool AND (p.settings->>'enabled')::bool`, hash(cookie.Value), access.SiteID, p.ID, access.Settings.PublicOrigin, access.Revision, p.Revision).Scan(&raw)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return false, nil
+		e = nil
+		return identity, false, e
 	}
 	if e != nil {
-		return false, e
+		return identity, false, e
 	}
-	var identity applicationIdentity
 	if e = json.Unmarshal(raw, &identity); e != nil {
-		return false, e
+		return identity, false, e
 	}
-	return identityAllowed(access.Settings, identity, p.Settings.Type), nil
+	return identity, identityAllowed(access.Settings, identity, p.Settings.Type), nil
+}
+
+// forwardApplicationIdentity prepares the signed-in visitor's identity headers
+// and audits a limit refusal.
+func (a *App) forwardApplicationIdentity(ctx context.Context, access applicationAccess, provider storedIdentityProvider, identity applicationIdentity, state *applicationIdentityHeaderState) error {
+	settings := access.Settings.IdentityHeaders
+	if !settings.Enabled {
+		return nil
+	}
+	outgoing, e := identityForwardHeaders(identity, settings)
+	if e != nil {
+		if auditErr := a.applicationAuthAudit(ctx, access.SiteID, provider.ID, "application_auth.denied", identity.Subject); auditErr != nil {
+			return auditErr
+		}
+		return e
+	}
+	state.Outgoing = outgoing
+	return nil
+}
+
+func writeApplicationIdentityHeaderError(w http.ResponseWriter, e error) {
+	if errors.Is(e, errIdentityHeaderLimit) {
+		http.Error(w, "identity headers exceed forwarding limits", http.StatusForbidden)
+		return
+	}
+	http.Error(w, "application authentication unavailable; retry shortly", http.StatusServiceUnavailable)
+}
+
+func verifiedClientAddr(r *http.Request) netip.Addr {
+	ip, e := netip.ParseAddr(verifiedClientIP(r))
+	if e != nil {
+		return netip.Addr{}
+	}
+	return ip
 }
 
 // Runs before request-body inspection: authentication credentials and callback
@@ -226,6 +305,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	if !site.AccessRequired && !strings.HasPrefix(r.URL.Path, applicationAuthPrefix) {
 		return false
 	}
+	identityState := mutableApplicationIdentityHeaderState(r)
 	start := time.Now()
 	rec := &statusWriter{ResponseWriter: w, status: 200, beforeHeader: func(h http.Header) {
 		applicationAuthHeaders(w)
@@ -262,6 +342,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		handled = false
 		return false
 	}
+	identityState.Configured = identityHeaderNames(access.Settings.IdentityHeaders)
 	if r.URL.Path == applicationAuthPrefix+"callback" {
 		expected, err := url.Parse(access.Settings.PublicOrigin)
 		if err != nil || !secure || r.Host != expected.Host || r.URL.EscapedPath() != applicationAuthPrefix+"callback" {
@@ -281,6 +362,20 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	if !strings.EqualFold(r.Host, expected.Host) {
 		http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect)
 		return true
+	}
+	if !strings.HasPrefix(r.URL.Path, applicationAuthPrefix) {
+		matched, err := applicationAccessExceptionForRequest(ctx, a.db, access.Settings, r, verifiedClientAddr(r))
+		if err != nil {
+			http.Error(rec, "application authentication unavailable", http.StatusServiceUnavailable)
+			return true
+		}
+		if matched {
+			if mark, ok := ctx.Value(applicationAccessExceptionMarkKey{}).(*applicationAccessExceptionMark); ok {
+				mark.matched = true
+			}
+			handled = false
+			return false
+		}
 	}
 	provider, e := readIdentityProvider(ctx, a.db, access.Settings.ProviderID)
 	if e != nil || !provider.Settings.Enabled {
@@ -312,8 +407,13 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 			return true
 		}
 		var valid bool
-		valid, e = a.validApplicationSession(ctx, r, access, provider)
+		var sessionIdentity applicationIdentity
+		sessionIdentity, valid, e = a.validApplicationSession(ctx, r, access, provider)
 		if e == nil && valid {
+			if e = a.forwardApplicationIdentity(ctx, access, provider, sessionIdentity, identityState); e != nil {
+				writeApplicationIdentityHeaderError(rec, e)
+				return true
+			}
 			handled = false
 			return false
 		}

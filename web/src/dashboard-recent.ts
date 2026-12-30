@@ -1,7 +1,10 @@
 // Recent requests on the overview: client identity in its own cell, the
 // match summary (policy and detection rules) in another, at most eight rows
-// with a link to the full request list in Activity.
+// with a link to the full request list in Audit & requests. Each row opens the
+// request page when clicked or activated with Enter or Space.
 import { localLocationNote } from "./location";
+import { requestCell, type Column, type TableRowInput, type TableOptions } from "./ui";
+import { emptyState } from "./empty-state";
 import { exemptionLabel } from "./plain-labels";
 import type { ManagedSignatureResult } from "./signature-sets";
 import { outcomeBadge } from "./status";
@@ -10,6 +13,8 @@ export type RecentRequest = {
   id: number;
   at: string;
   site_id: number;
+  method: string;
+  path_class?: string;
   status: number;
   peer: string;
   client_objects?: string[];
@@ -30,10 +35,10 @@ export type RecentRequest = {
 export type RecentHelpers = {
   esc: (value: unknown) => string;
   table: (
-    headers: string[],
-    rows: string[][],
+    headers: Column[],
+    rows: TableRowInput[],
     label: string,
-    attributes?: string,
+    options?: TableOptions,
   ) => string;
 };
 
@@ -78,22 +83,36 @@ export function recentRequestsMarkup(
   const more = `#activity${scope ? `?site_id=${esc(scope)}` : ""}`;
   const body = rows.length
     ? table(
-        ["Time", "Application", "Client", "Status", "Outcome", "Match", ""],
-        rows.map((event) => [
-          esc(new Date(event.at).toLocaleTimeString()),
-          esc(
-            sites.find((site) => site.id === event.site_id)?.name ||
-              `Application ${event.site_id}`,
-          ),
-          clientCell(event, esc),
-          String(event.status),
-          outcomeCell(event, esc),
-          matchCell(event, esc),
-          `<button type="button" class="secondary compact" data-action="request-details" data-id="${event.id}">View details</button>`,
-        ]),
+        [
+          "Time",
+          "Application",
+          "Request",
+          "Client",
+          { label: "Status", align: "right" },
+          "Outcome",
+          "Match",
+        ],
+        rows.map((event) => ({
+          cells: [
+            esc(new Date(event.at).toLocaleTimeString()),
+            esc(
+              sites.find((site) => site.id === event.site_id)?.name ||
+                `Application ${event.site_id}`,
+            ),
+            requestCell(event.method, event.path_class),
+            clientCell(event, esc),
+            String(event.status),
+            outcomeCell(event, esc),
+            matchCell(event, esc),
+          ],
+          open: { action: "request-details", id: event.id },
+        })),
         "Recent requests",
-        " data-context-help-ignore",
+        { attributes: "data-context-help-ignore" },
       )
-    : '<p class="muted">Requests will appear here as traffic arrives.</p>';
+    : emptyState({
+        description:
+          "Requests appear here as traffic reaches your applications.",
+      });
   return `<section class="dashboard-panel dashboard-recent"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest ${RECENT_ROWS} in this scope</span><a class="text-button" href="${more}">View all requests</a></div>${body}</section>`;
 }

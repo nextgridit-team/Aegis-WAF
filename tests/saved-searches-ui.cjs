@@ -156,7 +156,15 @@ const assert = require("node:assert/strict"),
       "2026-11-17T11:00",
       "applied search must restore the time filter in local time",
     );
-    // Rename through the inline form.
+    // Rename through the row menu and the inline form.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs" })
+      .locator("[data-row-menu]")
+      .click();
+    await page
+      .locator('[data-activity-action="saved-search-rename"]')
+      .waitFor({ state: "visible" });
     await page.locator('[data-activity-action="saved-search-rename"]').click();
     await page.locator("#saved-search-rename input[name=name]").fill("Blocked POSTs renamed");
     await page.locator("#saved-search-rename button[type=submit]").click();
@@ -166,7 +174,12 @@ const assert = require("node:assert/strict"),
     assert.equal(puts[0].body.name, "Blocked POSTs renamed");
     // Delete asks in the dashboard dialog: it names the saved search, focus
     // starts on Cancel, Escape cancels without calling the API, and focus
-    // returns to the Delete button that opened it.
+    // returns to the Delete action that opened it.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs renamed" })
+      .locator("[data-row-menu]")
+      .click();
     const deleteButton = page.locator('[data-activity-action="saved-search-delete"]');
     await deleteButton.click();
     const deleteDialog = page.getByRole("dialog", { name: "Delete saved search" });
@@ -203,7 +216,7 @@ const assert = require("node:assert/strict"),
     await deleteDialog
       .getByRole("button", { name: "Delete saved search", exact: true })
       .click();
-    await page.getByText("No saved searches yet").waitFor();
+    await page.getByText("Set request filters and save them under a name to reopen them later.").waitFor();
     assert.equal(deletes.length, 1, "one delete call");
     // A read-only administrator sees the panel without manage controls.
     meRole = "read_only";

@@ -113,7 +113,7 @@ func agentActorName(id int64) string { return fmt.Sprintf("agent-key:%d", id) }
 // audits and answers 403.
 func (a *App) authorizeAgentInvocation(ctx context.Context, r *http.Request, p agentPrincipal) error {
 	if p.ApplicationScope != nil {
-		targets, ok := a.scopeTargets(ctx, r, r.Pattern)
+		targets, ok := a.scopeTargets(ctx, r, r.Pattern, p.ApplicationScope)
 		if !ok || !scopeCovers(p.ApplicationScope, targets) {
 			return agentRefusedError{action: "agent.scope_refused", message: "operation is outside this key's application scope", field: "application_scope"}
 		}
@@ -291,23 +291,30 @@ func agentReplacesOwnActiveBlock(ctx context.Context, q rowQuerierAgent, actor s
 // tightenPolicyDelta refuses policy saves that loosen protection (#224).
 // It compares the prior stored spec with the newly normalized one: managed
 // thresholds and body limits may only tighten, scoped exclusions may only
-// shrink or shorten, and every other field of the policy must be identical.
+// shrink or shorten, flood protection and rate budgets may only tighten
+// within their floors, and every other field of the policy must be identical.
 func tightenPolicyDelta(caps agentCaps, prior, next policySpec) error {
 	if e := tightenFixedPolicyDelta(prior, next); e != nil {
+		return e
+	}
+	if e := tightenRateDelta(prior, next); e != nil {
 		return e
 	}
 	return tightenManagedDelta(caps, prior.ManagedSignatures, next.ManagedSignatures)
 }
 
 // tightenFixedPolicyDelta refuses any change to the policy outside its
-// managed-signature settings. Both specs are marshaled with that block
-// cleared and compared byte for byte, so every field of policySpec —
-// including fields added later — is refused by default, and JSON encoding
-// treats an omitted list and an empty list as the same thing. Both sides
-// must already be normalized (see canonicalPolicySpec), so the encoding is
-// the same on both sides of the comparison.
+// managed-signature settings and the flood and rate-limit fields
+// tightenRateDelta classifies directionally. Both specs are marshaled with
+// those blocks cleared and compared byte for byte, so every field of
+// policySpec — including fields added later — is refused by default, and JSON
+// encoding treats an omitted list and an empty list as the same thing. Both
+// sides must already be normalized (see canonicalPolicySpec), so the encoding
+// is the same on both sides of the comparison.
 func tightenFixedPolicyDelta(prior, next policySpec) error {
 	prior.ManagedSignatures, next.ManagedSignatures = managedSignatureOptions{}, managedSignatureOptions{}
+	clearTightenRateFields(&prior)
+	clearTightenRateFields(&next)
 	priorJSON, e := json.Marshal(prior)
 	if e != nil {
 		return e
@@ -555,15 +562,35 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 	return a.agentRefuseScope(ctx, p, tool, "tool", "tool is outside this key's application scope")
 }
 
-// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation for
-// another application.
+// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation that
+// names an application outside the key's scope. all_applications resolves to
+// the key's own applications, so it never reaches another application.
 func (a *App) agentCheckTemporaryBlockPayloadSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var input temporaryBlockInput
-	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
-		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id to the application the block applies to"})
+	if e := json.Unmarshal(payload, &input); e != nil {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id, input.site_ids or input.all_applications"})
 	}
-	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
-		return a.agentRefuseScope(ctx, p, tool, "input.site_id", "application is outside this key's application scope")
+	if input.AllApplications {
+		return payload, "", nil
+	}
+	targets := []int64{}
+	if input.SiteID >= 1 {
+		targets = append(targets, input.SiteID)
+	}
+	for _, id := range input.SiteIDs {
+		if id >= 1 {
+			targets = append(targets, id)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id, input.site_ids or input.all_applications"})
+	}
+	if !scopeCovers(p.ApplicationScope, targets) {
+		field := "input.site_ids"
+		if input.SiteID >= 1 && len(input.SiteIDs) == 0 {
+			field = "input.site_id"
+		}
+		return a.agentRefuseScope(ctx, p, tool, field, "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }

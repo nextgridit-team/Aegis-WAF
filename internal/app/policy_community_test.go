@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestPolicyCommunityEnableSelection(t *testing.T) {
@@ -188,39 +192,107 @@ func TestBaselineCommunityUpgradeAtCapacity(t *testing.T) {
 
 func TestCommunityAssignmentCapacity(t *testing.T) {
 	t.Parallel()
-	a, _, api, _, _ := captchaFixture(t)
+	cfg := testDB(t)
+	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
+	api, _, _, a := capacityFixtureWithConfig(t, cfg)
 	ctx := context.Background()
-	feed := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Capacity fixture", "url": "https://example.com/capacity-manifest.json"}, 201))
-	rule := probeRule("path", "", "equals", "/capacity-fixture")
-	raw, _ := json.Marshal(rule)
-	rows, e := a.db.Query(ctx, "INSERT INTO rule_catalog(feed_id,entry_id,revision,digest,spec,metadata) SELECT $1,'capacity-'||n,1,repeat('a',64),$2,'{}'::jsonb FROM generate_series(1,100) n RETURNING id", feed, raw)
+	rows, e := a.db.Query(ctx, "SELECT id FROM rule_catalog ORDER BY id")
 	if e != nil {
 		t.Fatal(e)
 	}
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
 		ids = append(ids, id)
 	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		t.Fatal(e)
+	}
 	rows.Close()
+	if len(ids) != 100 {
+		t.Fatalf("bundled community catalogue holds %d rules, want 100", len(ids))
+	}
 	input := policyInput{Spec: policySpecInput{Name: "Shared catalogue capacity", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids}}, Applications: []policyAssignment{}}
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
-	for n := 1; n <= 11; n++ {
-		want := 200
-		if n == 11 {
-			want = 409
-		}
-		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
+	assign := func(n, want int) []byte {
+		return api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
 	}
-	var count int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name LIKE 'Capacity %'").Scan(&count)
-	if count != 10 {
-		t.Fatal("capacity rejection failed to roll back site creation", count)
+	restore := func(want int) *App {
+		t.Helper()
+		if e := a.writeSnapshotCache(a.active.Load()); e != nil {
+			t.Fatal("write recovery cache:", e)
+		}
+		restored := &App{cfg: cfg}
+		if e := restored.restoreSnapshotCache(); e != nil {
+			t.Fatal("restore recovery cache:", e)
+		}
+		if got := assignedRuleInstances(restored); got != want {
+			t.Fatalf("restored assigned rule instances = %d, want %d", got, want)
+		}
+		return restored
+	}
+	// Eleven applications on the 100-rule policy exceeded the old 1000 limit;
+	// they now save, load and restore from the sealed recovery cache.
+	for n := 1; n <= 11; n++ {
+		assign(n, 200)
 	}
 	if e := a.refresh(ctx); e != nil {
-		t.Fatal("accepted policy assignments cannot load", e)
+		t.Fatal("accepted policy assignments cannot load:", e)
 	}
+	if got := assignedRuleInstances(a); got != 1100 {
+		t.Fatalf("loaded assigned rule instances = %d, want 1100", got)
+	}
+	restore(1100)
+	for n := 12; n <= 100; n++ {
+		assign(n, 200)
+	}
+	refusal := assign(101, 409)
+	if !strings.Contains(string(refusal), "at most 10000 assigned rule instances") {
+		t.Fatalf("capacity refusal does not name the raised limit: %s", refusal)
+	}
+	var count int
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name ~ '^Capacity [0-9]+$'").Scan(&count); e != nil || count != 100 {
+		t.Fatalf("capacity rejection failed to leave 100 sites (got %d, err %v)", count, e)
+	}
+	started := time.Now()
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal("100 accepted applications cannot load:", e)
+	}
+	loadTime := time.Since(started)
+	if got := assignedRuleInstances(a); got != maxAssignedRuleInstances {
+		t.Fatalf("loaded assigned rule instances = %d, want %d", got, maxAssignedRuleInstances)
+	}
+	restored := restore(maxAssignedRuleInstances)
+	info, e := os.Stat(cfg.SnapshotCacheFile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if info.Size() > snapshotCacheLimit {
+		t.Fatalf("recovery cache is %d bytes, above the %d-byte limit", info.Size(), snapshotCacheLimit)
+	}
+	t.Logf("assigned-rule capacity: %d instances loaded in %s; sealed recovery cache %d bytes (limit %d)", maxAssignedRuleInstances, loadTime.Round(time.Millisecond), info.Size(), snapshotCacheLimit)
+	if restored.active.Load() == nil || !restored.cacheRestored.Load() {
+		t.Fatal("recovery cache did not restore an active configuration")
+	}
+}
+
+func assignedRuleInstances(a *App) int {
+	s := a.active.Load()
+	if s == nil {
+		return 0
+	}
+	total := 0
+	for _, bindings := range s.policyBindings {
+		for n := range bindings {
+			total += len(bindings[n].Rules)
+		}
+	}
+	return total
 }
 
 func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
@@ -248,7 +320,7 @@ func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
 	}
 	input := policyInput{Spec: policySpecInput{Name: "Assigned capacity", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{{Name: "Native capacity", RuleIDs: ruleIDs}}}, Applications: []policyAssignment{}}
 	id := mustID(t, api.call("POST", "/api/policies", input, 200))
-	for n := 0; n < 10; n++ {
+	for n := 0; n < 100; n++ {
 		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Upgrade capacity %d", n), "hostnames": []string{fmt.Sprintf("upgrade-capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": id}, 200)
 	}
 	if e := a.initialize(ctx); e != nil {

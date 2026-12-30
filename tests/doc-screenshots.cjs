@@ -1164,7 +1164,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/ai/provider") json = { base_url: "https://api.example.com/v1", has_api_key: false };
       else if (p === "/api/rate-state") json = { settings: { backend: "memory", address: "redis:6379", username: "", tls: false, timeout_ms: 120 }, revision: 6, loaded_revision: 6, has_password: false, backend_failures: 0 };
       else if (p === "/api/log-settings") json = { retention_hours: 24, audit_retention_hours: 720, revision: 4, last_cleanup_at: NOW, last_export_at: NOW, cleanup_error: "", export_error: "", access_deleted: 4120, audit_deleted: 36, evidence_deleted: 18, pending_access_export: false, pending_audit_export: false, unexported_access_logs: 0, unexported_audit_events: 0, log_storage_bytes: 629145600, dropped_stdout_logs: 0, dropped_database_logs: 0 };
-      else if (p === "/api/protection-settings") json = sites.map((s) => ({ site_id: s.id, settings: local }));
+      else if (p === "/api/protection-settings") json = sites.map((s, i) => ({ site_id: s.id, name: s.name, settings: local, default: i === sites.length - 1 }));
       else if (p === "/api/endpoint-costs") json = { site_id: 1, hours: 1, endpoints: [] };
       else if (p === "/api/dashboard") {
         const sid = Number(url.searchParams.get("site_id")) || 0;
@@ -1252,6 +1252,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("certificates-current.png");
     await go("signature-sets", "#view table");
     await shot("signature-sets.png");
+    await page.locator('tr:has([data-action="view-signature-set"]) [data-row-menu]').first().click();
     await page.locator('[data-action="view-signature-set"]').first().click();
     await page.locator("#editor[open] [data-signature-search]").waitFor({ timeout: 8000 });
     await page.locator("#editor[open] tbody tr").first().waitFor({ timeout: 8000 });
@@ -1264,7 +1265,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await closeDialog();
 
     // Community rule catalogue review.
-    await go("rule-feeds", '[data-action="review-feed"]');
+    await go("rule-feeds", "#view table");
+    await page.locator('tr:has([data-action="review-feed"]) [data-row-menu]').first().click();
     await page.locator('[data-action="review-feed"]').first().click();
     await page.locator("#editor[open] .feed-candidate").first().waitFor({ timeout: 8000 });
     await shot("rule-catalogue.png");

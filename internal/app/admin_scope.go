@@ -134,6 +134,7 @@ var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
 	"GET /api/suggestions":          true,
+	"GET /api/protection-settings":  true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
@@ -229,15 +230,16 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 	if hook, ok := adminScopeHooks[pattern]; ok {
 		return hook(ctx, a, r, who)
 	}
-	targets, ok := a.scopeTargets(ctx, r, pattern)
+	targets, ok := a.scopeTargets(ctx, r, pattern, who.ApplicationScope)
 	return ok && scopeCovers(who.ApplicationScope, targets)
 }
 
 // scopeTargets resolves the applications a request touches. ok=false means
 // the request is a workspace-wide authority, an unfiltered read, or one
 // whose application targets cannot be resolved — all denied to a scoped
-// administrator.
-func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string) ([]int64, bool) {
+// administrator. scope is the caller's own application scope (nil means all
+// applications) so all_applications resolves to what the caller may manage.
+func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string, scope []int64) ([]int64, bool) {
 	if pattern == "POST /api/request-explanations" {
 		return a.scopeExplainRequestTargets(ctx, r)
 	}
@@ -248,7 +250,7 @@ func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string)
 		return a.scopeObjectSiteTargets(ctx, r, pattern, query)
 	}
 	if adminBodySiteRoutes[pattern] {
-		return scopeBodySiteTargets(r, pattern)
+		return scopeBodySiteTargets(r, pattern, scope)
 	}
 	if adminScopedReadRoutes[pattern] {
 		if r.URL.Query().Get("site_id") == "" {
@@ -346,48 +348,106 @@ func (a *App) querySiteTargets(ctx context.Context, query string, id int64) ([]i
 
 // scopeBodySiteTargets resolves the applications a creation body names. A
 // body that cannot be read or parsed yields no site and fails closed.
-func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
-	switch pattern {
-	case "POST /api/rules":
-		return scopeRuleBodySite(r)
-	case "POST /api/rule-feeds":
-		return scopeFeedBodySite(r)
-	case "POST /api/policies":
-		sites, ok := scopePolicyBodySites(r)
-		if !ok || len(sites) == 0 {
+func scopeBodySiteTargets(r *http.Request, pattern string, scope []int64) ([]int64, bool) {
+	resolve, ok := scopeBodySiteResolvers[pattern]
+	if !ok {
+		return nil, false
+	}
+	return resolve(r, scope)
+}
+
+// scopeBodySiteResolvers maps each body-addressed creation route to the
+// resolver that decodes its body with the handler's own request type and
+// returns the applications it names.
+var scopeBodySiteResolvers = map[string]func(*http.Request, []int64) ([]int64, bool){
+	"POST /api/rules":                        func(r *http.Request, _ []int64) ([]int64, bool) { return scopeRuleBodySite(r) },
+	"POST /api/rule-feeds":                   func(r *http.Request, _ []int64) ([]int64, bool) { return scopeFeedBodySite(r) },
+	"POST /api/policies":                     func(r *http.Request, _ []int64) ([]int64, bool) { return scopePolicyBodyTargets(r) },
+	"POST /api/temporary-blocks":             scopeTemporaryBlockBodyTargets,
+	"POST /api/emergency-rules":              scopeEmergencyRuleBodySite,
+	"POST /api/field-learning/drafts/accept": scopeFieldLearningAcceptBodySite,
+	"POST /api/field-learning/drafts/edit":   scopeFieldLearningEditBodySite,
+	"POST /api/field-learning/drafts/reject": scopeFieldLearningRejectBodySite,
+}
+
+// scopePolicyBodyTargets requires a policy creation body to name at least one
+// application.
+func scopePolicyBodyTargets(r *http.Request) ([]int64, bool) {
+	sites, ok := scopePolicyBodySites(r)
+	if !ok || len(sites) == 0 {
+		return nil, false
+	}
+	return sites, true
+}
+
+// scopeTemporaryBlockBodyTargets resolves a temporary-block creation body.
+func scopeTemporaryBlockBodyTargets(r *http.Request, scope []int64) ([]int64, bool) {
+	var input temporaryBlockInput
+	if !scopeDecodeBody(r, &input) {
+		return nil, false
+	}
+	return temporaryBlockScopeTargets(input, scope)
+}
+
+// scopeEmergencyRuleBodySite resolves an emergency-rule creation body.
+func scopeEmergencyRuleBodySite(r *http.Request, _ []int64) ([]int64, bool) {
+	var input emergencyRuleInput
+	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+		return nil, false
+	}
+	return []int64{input.SiteID}, true
+}
+
+// scopeFieldLearningAcceptBodySite resolves a field-learning draft acceptance.
+func scopeFieldLearningAcceptBodySite(r *http.Request, _ []int64) ([]int64, bool) {
+	var input fieldLearningAcceptInput
+	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+		return nil, false
+	}
+	return []int64{input.SiteID}, true
+}
+
+// scopeFieldLearningEditBodySite resolves a field-learning draft edit.
+func scopeFieldLearningEditBodySite(r *http.Request, _ []int64) ([]int64, bool) {
+	var input fieldLearningEditInput
+	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+		return nil, false
+	}
+	return []int64{input.SiteID}, true
+}
+
+// scopeFieldLearningRejectBodySite resolves a field-learning draft rejection.
+func scopeFieldLearningRejectBodySite(r *http.Request, _ []int64) ([]int64, bool) {
+	var input fieldLearningRejectInput
+	if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+		return nil, false
+	}
+	return []int64{input.SiteID}, true
+}
+
+// temporaryBlockScopeTargets resolves the applications a temporary-block body
+// names for a scoped caller: an explicit site_id or site_ids list is returned
+// for the scope check, and all_applications resolves to the caller's own
+// application scope (never another application's). The per-block application
+// cap is left to the handler so an over-long in-scope list gets its structured
+// refusal.
+func temporaryBlockScopeTargets(input temporaryBlockInput, scope []int64) ([]int64, bool) {
+	if input.AllApplications {
+		if len(scope) == 0 {
 			return nil, false
 		}
-		return sites, true
-	case "POST /api/temporary-blocks":
-		var input temporaryBlockInput
-		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
-			return nil, false
-		}
+		return scope, true
+	}
+	if input.SiteID >= 1 && len(input.SiteIDs) == 0 {
 		return []int64{input.SiteID}, true
-	case "POST /api/emergency-rules":
-		var input emergencyRuleInput
-		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
-			return nil, false
+	}
+	if len(input.SiteIDs) > 0 && input.SiteID == 0 {
+		for _, id := range input.SiteIDs {
+			if id < 1 {
+				return nil, false
+			}
 		}
-		return []int64{input.SiteID}, true
-	case "POST /api/field-learning/drafts/accept":
-		var input fieldLearningAcceptInput
-		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
-			return nil, false
-		}
-		return []int64{input.SiteID}, true
-	case "POST /api/field-learning/drafts/edit":
-		var input fieldLearningEditInput
-		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
-			return nil, false
-		}
-		return []int64{input.SiteID}, true
-	case "POST /api/field-learning/drafts/reject":
-		var input fieldLearningRejectInput
-		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
-			return nil, false
-		}
-		return []int64{input.SiteID}, true
+		return input.SiteIDs, true
 	}
 	return nil, false
 }
