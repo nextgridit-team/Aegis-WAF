@@ -542,7 +542,7 @@ const liveFeed = {
 };
 
 /* Cloudflare edge page: an unconnected installation, as the management API
-   reports it, with the four permissions the page lists. */
+   reports it, with the five permissions the page lists. */
 const cloudflareView = {
   configured: false,
   account_id: "",
@@ -557,6 +557,7 @@ const cloudflareView = {
     { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications." },
     { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare." },
     { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone." },
+    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency." },
     { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist." },
   ],
   create_token_url: "https://dash.cloudflare.com/profile/api-tokens",

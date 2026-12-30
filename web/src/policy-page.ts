@@ -94,7 +94,8 @@ function scopedExceptionFingerprint(list: unknown): string {
 }
 
 type RuleSetExclusionDrop = {
-  rule_id: number;
+  rule_id?: number;
+  category?: string;
   path_prefix?: string;
   parameters?: string[];
   client_cidrs?: string[];
@@ -768,7 +769,7 @@ export function makePoliciesPage(c: C) {
       ? `<div class="notice warning" role="status"><div><strong>Exclusions that no longer fit ${esc(preview.available.version)}</strong><p>${preview.incompatible_exclusions
           .map(
             (drop: RuleSetExclusionDrop) =>
-              `#${drop.rule_id}${drop.path_prefix ? ` on ${esc(drop.path_prefix)}` : ""}${drop.parameters?.length ? ` (${esc(drop.parameters.join(", "))})` : ""}`,
+              `${drop.rule_id !== undefined ? `#${drop.rule_id}` : esc(drop.category ?? "")}${drop.path_prefix ? ` on ${esc(drop.path_prefix)}` : ""}${drop.parameters?.length ? ` (${esc(drop.parameters.join(", "))})` : ""}`,
           )
           .join(", ")}</p><p>They are removed by the switch.</p></div></div>`
       : `<p class="muted">No exclusions need to be dropped.</p>`;

@@ -70,23 +70,59 @@ func TestClientHeaderUntrustedSignalIntegration(t *testing.T) {
 	}
 }
 
+func TestClientHeaderMismatchedSignalIntegration(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	site := f.site(t, "Header choice")
+	f.policy(t, "Observe traffic", "observe", "observe", policyTestAssignment{site: site})
+	settings := defaultProtection()
+	settings.TrustedProxies = []string{"198.51.100.0/24"}
+	settings.ClientIPHeader = "x-real-ip"
+	f.api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), settings, 200)
+	if e := f.a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	host := protectionSlug("Header choice") + ".test"
+	// A trusted proxy that sends a supported header other than the
+	// configured one: the request records the mismatched signal, not the
+	// untrusted one.
+	mismatched := untrustedProxyProbe(t, f.a, host, "198.51.100.7", map[string]string{"X-Forwarded-For": "203.0.113.9"})
+	if !containsSignal(mismatched.signals, signalClientHeaderMismatched) {
+		t.Fatalf("request with a header other than the configured one was not marked: %v", mismatched.signals)
+	}
+	if containsSignal(mismatched.signals, signalClientHeaderUntrusted) {
+		t.Fatalf("request from a trusted proxy was marked untrusted: %v", mismatched.signals)
+	}
+	// The configured header from the same trusted proxy is the client
+	// identity, and a request without a client address header is plain
+	// traffic: neither records a client address header signal.
+	configured := untrustedProxyProbe(t, f.a, host, "198.51.100.7", map[string]string{"X-Real-IP": "203.0.113.9"})
+	if containsSignal(configured.signals, signalClientHeaderMismatched) || containsSignal(configured.signals, signalClientHeaderUntrusted) {
+		t.Fatalf("request with the configured header was marked: %v", configured.signals)
+	}
+	plain := untrustedProxyProbe(t, f.a, host, "198.51.100.7", nil)
+	if containsSignal(plain.signals, signalClientHeaderMismatched) || containsSignal(plain.signals, signalClientHeaderUntrusted) {
+		t.Fatalf("request without a client address header was marked: %v", plain.signals)
+	}
+}
+
 // proxyAccessRow is one block of access rows to store for the notice test:
-// count rows from peer, minutes back, carrying the untrusted client header
-// signal when marked.
+// count rows from peer, minutes back, carrying the given access-row signal
+// when it is not empty.
 type proxyAccessRow struct {
 	site    int64
 	peer    string
 	count   int
 	minutes int
-	marked  bool
+	signal  string
 }
 
 func insertProxyAccessRows(t *testing.T, a *App, rows []proxyAccessRow) {
 	t.Helper()
 	for _, row := range rows {
 		signals := `[]`
-		if row.marked {
-			signals = `["client_header_untrusted"]`
+		if row.signal != "" {
+			signals = `["` + row.signal + `"]`
 		}
 		if _, e := a.db.Exec(context.Background(), `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,signals)
 SELECT now()-(($1::int + (g % 5)) * interval '1 minute'), $2, 'GET', 200, 3, $3, 'untrusted-proxy.test', $4::jsonb
@@ -104,22 +140,37 @@ func TestUntrustedProxyNoticeIntegration(t *testing.T) {
 	spread := f.site(t, "Spread traffic")
 	quiet := f.site(t, "Quiet traffic")
 	old := f.site(t, "Old traffic")
+	mixed := f.site(t, "Mixed traffic")
+	wrongHeader := f.site(t, "Wrong header choice")
 	rows := []proxyAccessRow{
 		// Two addresses behind an untrusted proxy carry every request.
-		{site: proxied, peer: "198.51.100.7", count: 12, minutes: 1, marked: true},
-		{site: proxied, peer: "198.51.100.8", count: 10, minutes: 1, marked: true},
+		{site: proxied, peer: "198.51.100.7", count: 12, minutes: 1, signal: signalClientHeaderUntrusted},
+		{site: proxied, peer: "198.51.100.8", count: 10, minutes: 1, signal: signalClientHeaderUntrusted},
 		// Two addresses, but too few requests carry the header.
 		{site: unmarked, peer: "198.51.100.7", count: 12, minutes: 1},
-		{site: unmarked, peer: "198.51.100.8", count: 10, minutes: 1, marked: true},
+		{site: unmarked, peer: "198.51.100.8", count: 10, minutes: 1, signal: signalClientHeaderUntrusted},
 		// One address with the header, but fewer than twenty requests.
-		{site: quiet, peer: "198.51.100.7", count: 19, minutes: 1, marked: true},
+		{site: quiet, peer: "198.51.100.7", count: 19, minutes: 1, signal: signalClientHeaderUntrusted},
 		// Two addresses and enough requests, but all outside the window.
-		{site: old, peer: "198.51.100.7", count: 12, minutes: 20, marked: true},
-		{site: old, peer: "198.51.100.8", count: 10, minutes: 20, marked: true},
+		{site: old, peer: "198.51.100.7", count: 12, minutes: 20, signal: signalClientHeaderUntrusted},
+		{site: old, peer: "198.51.100.8", count: 10, minutes: 20, signal: signalClientHeaderUntrusted},
+		// Two trusted-proxy addresses whose requests carry the header of the
+		// wrong choice.
+		{site: wrongHeader, peer: "198.51.100.7", count: 12, minutes: 1, signal: signalClientHeaderMismatched},
+		{site: wrongHeader, peer: "198.51.100.8", count: 10, minutes: 1, signal: signalClientHeaderMismatched},
 	}
 	// Every request carries the header, but they come from six addresses.
 	for n := 1; n <= 6; n++ {
-		rows = append(rows, proxyAccessRow{site: spread, peer: fmt.Sprintf("198.51.100.%d", 20+n), count: 4, minutes: 1, marked: true})
+		rows = append(rows, proxyAccessRow{site: spread, peer: fmt.Sprintf("198.51.100.%d", 20+n), count: 4, minutes: 1, signal: signalClientHeaderUntrusted})
+	}
+	// Two addresses behind an untrusted proxy carry most of the traffic; six
+	// direct visitors that send no client address header make up the rest.
+	rows = append(rows,
+		proxyAccessRow{site: mixed, peer: "198.51.100.7", count: 15, minutes: 1, signal: signalClientHeaderUntrusted},
+		proxyAccessRow{site: mixed, peer: "198.51.100.8", count: 15, minutes: 1, signal: signalClientHeaderUntrusted},
+	)
+	for n := 1; n <= 6; n++ {
+		rows = append(rows, proxyAccessRow{site: mixed, peer: fmt.Sprintf("203.0.113.%d", 30+n), count: 2, minutes: 1})
 	}
 	insertProxyAccessRows(t, f.a, rows)
 
@@ -130,6 +181,20 @@ func TestUntrustedProxyNoticeIntegration(t *testing.T) {
 	}
 	if notice.Requests != 22 || notice.SourceAddresses != 2 || notice.ClientHeaderRequests != 22 || notice.WindowMinutes != untrustedProxyWindowMinutes {
 		t.Fatalf("notice counts = %+v", notice)
+	}
+	mixedNotice := statuses[mixed].UntrustedProxy
+	if mixedNotice == nil {
+		t.Fatalf("mixed application has no notice: %+v", statuses[mixed])
+	}
+	if mixedNotice.Requests != 42 || mixedNotice.SourceAddresses != 2 || mixedNotice.ClientHeaderRequests != 30 {
+		t.Fatalf("mixed notice counts = %+v", mixedNotice)
+	}
+	wrongHeaderNotice := statuses[wrongHeader].UntrustedProxy
+	if wrongHeaderNotice == nil {
+		t.Fatalf("wrong header choice application has no notice: %+v", statuses[wrongHeader])
+	}
+	if wrongHeaderNotice.Requests != 22 || wrongHeaderNotice.SourceAddresses != 2 || wrongHeaderNotice.ClientHeaderRequests != 22 {
+		t.Fatalf("wrong header choice notice counts = %+v", wrongHeaderNotice)
 	}
 	for _, id := range []int64{unmarked, spread, quiet, old} {
 		if statuses[id].UntrustedProxy != nil {

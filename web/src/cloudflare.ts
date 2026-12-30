@@ -2,6 +2,12 @@ import { esc, badge, icon, table } from "./ui";
 import { pageHeader } from "./page-header";
 import { emptyState } from "./empty-state";
 import { inlineCopy } from "./failure";
+import {
+  bindUnderAttack,
+  openUnderAttackCancel,
+  underAttackPanel,
+  type CloudflareUnderAttack,
+} from "./cloudflare-under-attack";
 
 export type CloudflarePermissionDef = {
   key: string;
@@ -97,6 +103,8 @@ export type CloudflareView = {
   auto_block_max_active?: number;
   auto_block_max_per_hour?: number;
   auto_block_warning?: string;
+  under_attack?: CloudflareUnderAttack[];
+  under_attack_warning?: string;
 };
 
 type Context = {
@@ -385,7 +393,8 @@ export function makeCloudflarePage(c: Context) {
       permissions +
       applicationPanel +
       blocklistPanel() +
-      automaticBlocksPanel()
+      automaticBlocksPanel() +
+      underAttackPanel(state, canManage)
     );
   }
 
@@ -510,6 +519,7 @@ export function makeCloudflarePage(c: Context) {
           : "Automatic blocks saved.",
       );
     });
+    bindUnderAttack(c, () => state);
   }
 
   function blocklistFormInput() {
@@ -589,6 +599,10 @@ export function makeCloudflarePage(c: Context) {
         testError = inlineCopy(error, "Cloudflare did not answer the check.");
       }
       paint();
+      return true;
+    }
+    if (action === "cloudflare-under-attack-cancel" && state?.configured) {
+      openUnderAttackCancel(c, state, _id);
       return true;
     }
     if (action === "cloudflare-disconnect" && state?.configured) {

@@ -14,6 +14,17 @@ const outDir = process.env.BROWSER_ARTIFACT_DIR || "/tmp/aegis-cloudflare-ui";
 fs.mkdirSync(outDir, { recursive: true });
 
 let autoMode = "watch";
+let underAttackOn = false;
+const underAttackView = () => ({
+  zone_id: "zone0000000000000000000000000001",
+  zone_name: "example.com",
+  previous_level: "medium",
+  confirmed: true,
+  started_at: "2026-12-22T15:04:00Z",
+  started_by: "cloudflare-test",
+  expires_at: "2026-12-22T16:04:00Z",
+  error: "",
+});
 const connectedView = () => ({
   configured: true,
   account_id: "acct0000000000000000000000000001",
@@ -37,6 +48,7 @@ const connectedView = () => ({
     { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications." },
     { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare." },
     { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone." },
+    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Turn on Under Attack mode for a zone in an emergency." },
     { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist." },
   ],
   create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
@@ -63,6 +75,9 @@ const connectedView = () => ({
   auto_block_max_per_hour: 60,
   auto_block_warning:
     "An IP address can be shared by many people, for example on a mobile network. Blocking it at Cloudflare blocks everyone using that address.",
+  under_attack: underAttackOn ? [underAttackView()] : [],
+  under_attack_warning:
+    "Under Attack mode applies to the whole zone, including every site and API client in it, and can block ordinary visitors. Aegis restores the previous security level at the end time.",
 });
 
 const report = () => ({
@@ -74,6 +89,7 @@ const report = () => ({
     { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the zones.", status: "ok" },
     { key: "dns_read", name: "Zone → DNS → Read", purpose: "Proxied state.", status: "ok" },
     { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the rule.", status: "ok" },
+    { key: "zone_settings_edit", name: "Zone → Zone Settings → Edit", purpose: "Under Attack mode.", status: "ok" },
     { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Maintain the list.", status: "ok" },
   ],
   applications: [
@@ -140,6 +156,24 @@ const auditLayout = () => {
   if (!text.includes("An IP address can be shared by many people")) problems.push("shared address warning is missing");
   const select = panel.querySelector("select[name=auto_block_mode]");
   if (!select || select.options.length !== 3) problems.push("mode select does not offer three modes");
+  const emergency = [...document.querySelectorAll(".dashboard-panel")].find((item) =>
+    item.querySelector("h2")?.textContent.includes("Under Attack mode"),
+  );
+  if (!emergency) return { problems: [...problems, "under attack panel is missing"], text };
+  const title = emergency.querySelector("h2");
+  const emergencyRange = document.createRange();
+  emergencyRange.selectNodeContents(title);
+  const emergencyTitleLines = new Set([...emergencyRange.getClientRects()].map((r) => Math.round(r.top))).size;
+  if (emergencyTitleLines > 1) problems.push(`under attack title wraps to ${emergencyTitleLines} lines`);
+  for (const el of emergency.querySelectorAll("select, input, button")) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (r.height < 24 || r.width < 24)
+      problems.push(`${el.tagName} target is ${Math.round(r.width)}x${Math.round(r.height)} px`);
+  }
+  const emergencyText = emergency.innerText;
+  if (!emergencyText.includes("Under Attack mode applies to the whole zone")) problems.push("whole-zone warning is missing");
+  if (!document.body.innerText.includes("Zone → Zone Settings → Edit")) problems.push("zone settings permission text is missing");
   return { problems, text };
 };
 
@@ -171,6 +205,8 @@ const auditLayout = () => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message.slice(0, 200)));
     let saved = null;
+    let savedUnderAttack = null;
+    let cancelledUnderAttack = null;
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -181,6 +217,16 @@ const auditLayout = () => {
       if (p === "/api/cloudflare/auto-blocks" && request.method() === "PUT") {
         saved = request.postDataJSON();
         autoMode = saved.mode;
+        return route.fulfill({ json: connectedView() });
+      }
+      if (p === "/api/cloudflare/under-attack" && request.method() === "PUT") {
+        savedUnderAttack = request.postDataJSON();
+        underAttackOn = true;
+        return route.fulfill({ json: connectedView() });
+      }
+      if (p === "/api/cloudflare/under-attack" && request.method() === "DELETE") {
+        cancelledUnderAttack = request.postDataJSON();
+        underAttackOn = false;
         return route.fulfill({ json: connectedView() });
       }
       if (p === "/api/cloudflare" && request.method() === "PUT") {
@@ -218,6 +264,31 @@ const auditLayout = () => {
     await page.waitForTimeout(500);
     assert.deepEqual(saved, { mode: "on", revision: 2 });
     await page.getByText("Automatic blocks saved.").waitFor({ timeout: 5000 });
+    const ttl = page.locator("#cloudflare-under-attack-form input[name=ttl_seconds]");
+    await ttl.fill("900");
+    await page.locator("#cloudflare-under-attack-form button[type=submit]").click();
+    await page.waitForTimeout(500);
+    assert.deepEqual(savedUnderAttack, {
+      zone_id: "zone0000000000000000000000000001",
+      ttl_seconds: 900,
+      revision: 2,
+    });
+    await page.getByText("Under Attack mode is on for the zone").waitFor({ timeout: 5000 });
+    const restore = page.getByRole("button", { name: "Restore now", exact: true });
+    await restore.waitFor({ timeout: 5000 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const activeCheck = await page.evaluate(auditLayout);
+    for (const problem of activeCheck.problems) failures.push(`390px active: ${problem}`);
+    await page.screenshot({ path: path.join(outDir, "cloudflare-under-attack-active-390.png"), fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await restore.click();
+    await page.locator("#cloudflare-under-attack-cancel-form button[type=submit]").click();
+    await page.waitForTimeout(500);
+    assert.deepEqual(cancelledUnderAttack, {
+      zone_id: "zone0000000000000000000000000001",
+      revision: 2,
+    });
+    await page.getByText("Under Attack mode is off and the earlier security level was restored.").waitFor({ timeout: 5000 });
     if (errors.length) failures.push(`page errors: ${errors.join("; ")}`);
   } finally {
     if (browser) await browser.close();

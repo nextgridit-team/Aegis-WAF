@@ -128,6 +128,7 @@ const assert = require("node:assert/strict"),
       incompatible_exclusions: [
         { rule_id: 942999 },
         { rule_id: 942998, path_prefix: "/old", parameters: ["q"] },
+        { category: "OLD TEST", path_prefix: "/old" },
       ],
       recorded_traffic: {
         lookback_minutes: 60,
@@ -208,6 +209,7 @@ const assert = require("node:assert/strict"),
           dropped_exclusions: [
             { rule_id: 942999 },
             { rule_id: 942998, path_prefix: "/old", parameters: ["q"] },
+            { category: "OLD TEST", path_prefix: "/old" },
           ],
         };
       }
@@ -297,6 +299,7 @@ const assert = require("node:assert/strict"),
     const dialogText = await page.locator("dialog[open]").innerText();
     assert.match(dialogText, /#942999/);
     assert.match(dialogText, /#942998 on \/old \(q\)/);
+    assert.match(dialogText, /OLD TEST on \/old/);
     assert.match(
       dialogText,
       /1 of 2 recorded requests in the last 60 minutes were re-evaluated for 1 application: 0 newly blocked, 1 newly allowed, 1 unknown/,
