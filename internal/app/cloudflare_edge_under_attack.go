@@ -795,5 +795,6 @@ func init() {
 	registerRoutes(cloudflareEdgeUnderAttackAPI)
 	cloudflareRequiredPermissions = append(cloudflareRequiredPermissions, cloudflarePermissionDef{
 		Key: "zone_settings_edit", Name: "Zone → Zone Settings → Edit", Purpose: "Turn on Under Attack mode for a zone in an emergency.",
+		templateKey: "zone_settings", templateType: "edit",
 	})
 }
