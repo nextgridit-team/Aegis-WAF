@@ -136,6 +136,15 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("Clear slowdowns", markdown)
 
 
+class WorkflowTest(unittest.TestCase):
+    def test_workflow_compares_against_the_fetched_base_branch_head(self):
+        workflow = (TESTS.parent / ".github/workflows/speed-check.yml").read_text(encoding="utf-8")
+        self.assertNotIn("base.sha", workflow)
+        self.assertNotIn("base_sha", workflow)
+        self.assertIn("github.event.pull_request.base.ref || github.event.merge_group.base_ref", workflow)
+        self.assertIn('--base "origin/${BASE_REF#refs/heads/}"', workflow)
+
+
 class CommandLineTest(unittest.TestCase):
     def test_bare_invocation_prints_help_and_fails(self):
         completed = subprocess.run([sys.executable, str(TESTS / "compare-speed.py")],
