@@ -168,6 +168,10 @@ Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default
 
 Schema 73 adds the `application_identity_signing_keys` table for the optional signed identity token; it is additive and the option is off by default, so existing applications are unchanged and require no operator action. Sealed recovery caches move to format 20 (application identity token signing keys): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Deception hidden link option (cache format 21)
+
+Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.

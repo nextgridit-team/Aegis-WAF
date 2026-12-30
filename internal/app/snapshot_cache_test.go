@@ -25,6 +25,7 @@ func TestSealedSnapshotCache(t *testing.T) {
 	a := &App{cfg: cfg}
 	p, _ := compileProtection(defaultProtection())
 	p.budgetScope = 3
+	p.hiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/docs/", Exact: false}}}
 	spec := probeRule("path", "", "equals", "/.env")
 	rule, e := compileRule(spec)
 	if e != nil {
@@ -65,6 +66,9 @@ func TestSealedSnapshotCache(t *testing.T) {
 	}
 	if selected := selectPolicy(restored.policyBindings[1], netip.MustParseAddr("203.0.113.1"), true); selected == nil || selected.Protection.budgetScope != 3 {
 		t.Fatal("restored policy scope lost")
+	}
+	if link := restored.policyBindings[1][0].Protection.hiddenLink; link == nil || len(link.Routes) != 1 || link.Routes[0].Pattern != "/docs/" || link.Routes[0].Exact {
+		t.Fatalf("restored hidden link routes lost: %+v", link)
 	}
 	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequest("GET", "http://cached.test/.env", nil)), now)
 	if len(results) != 0 {
@@ -118,6 +122,27 @@ func TestSealedSnapshotCache(t *testing.T) {
 			copy := append([]byte{}, sealed...)
 			copy[len(copy)-1] ^= 1
 			_, e := a.decodeSnapshot(copy, now)
+			return e
+		},
+		"corrupt hidden link": func() error {
+			raw, e := open(a.cfg.Key, a.cacheAAD(), sealed)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var cached cachedSnapshot
+			if e = json.Unmarshal(raw, &cached); e != nil {
+				t.Fatal(e)
+			}
+			cached.Bindings[1][0].HiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/", Exact: false}}}
+			raw, e = json.Marshal(cached)
+			if e != nil {
+				t.Fatal(e)
+			}
+			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = a.decodeSnapshot(old, now)
 			return e
 		},
 		"corrupt contract": func() error {
