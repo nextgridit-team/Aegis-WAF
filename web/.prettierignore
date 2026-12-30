@@ -1,0 +1,3 @@
+# Combined help catalogue written by scripts/build-help.mjs; edit the topic
+# files in src/help-topics/ instead.
+src/help-topics.json

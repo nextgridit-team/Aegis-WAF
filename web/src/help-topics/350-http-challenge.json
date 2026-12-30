@@ -1,0 +1,8 @@
+{
+  "id": "http-challenge",
+  "title": "HTTP verification (HTTP-01)",
+  "summary": "HTTP verification proves domain ownership by serving a temporary challenge on your domain. The certificate authority must be able to reach it publicly on port 80.",
+  "detail": "DNS for each requested hostname must route the challenge to Aegis, directly or through a forwarding load balancer. Every replica can answer stored challenges. Use supported DNS verification when public port 80 cannot be routed to Aegis.",
+  "guide": "certificates.md",
+  "labels": ["HTTP-01", "HTTP verification"]
+}

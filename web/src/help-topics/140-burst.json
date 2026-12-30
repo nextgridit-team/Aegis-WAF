@@ -1,0 +1,14 @@
+{
+  "id": "burst",
+  "title": "Burst allowance",
+  "summary": "A burst lets a client send a short spike above its usual request rate. After that allowance is used, requests must stay within the sustained rate as the budget refills.",
+  "detail": "Set burst at least as high as the requests-per-second value. Bigger bursts accommodate page loads and short API spikes, but allow more traffic through at once. The bot-frequency burst is a suspicion signal; flood bursts are enforcement budgets.",
+  "guide": "shared-rate-state.md",
+  "labels": [
+    "Client burst allowance",
+    "Application burst allowance",
+    "Request-frequency signal burst",
+    "Client burst",
+    "Application burst"
+  ]
+}

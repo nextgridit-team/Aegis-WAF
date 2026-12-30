@@ -1,0 +1,15 @@
+{
+  "id": "audit",
+  "title": "Audit events and access logs",
+  "summary": "Access logs describe requests and their outcomes. Audit events record administrative actions, such as changing a policy or certificate.",
+  "detail": "Request details identify the application, response source and available rule matches. Evidence samples are a separate opt-in feature. Administrative audit records contain operation metadata rather than passwords, stored private keys or request samples.",
+  "guide": "logging.md",
+  "labels": [
+    "Administrative audit",
+    "Application requests",
+    "Response status",
+    "Response source",
+    "Decision and signals",
+    "Recorded event JSON"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "api-scope",
+  "title": "API key scopes and allowed sources",
+  "summary": "Scopes limit which actions a key may perform. Allowed source addresses limit where that key may connect from; both restrictions must be satisfied.",
+  "detail": "Grant the smallest useful permissions and use separate keys for separate agents or monitoring systems. The secret is shown only when created. Source restrictions use the actual connecting peer address; forwarded headers do not grant access, and a key is not an administrator account or permission to create additional keys.",
+  "guide": "agent-access.md",
+  "labels": [
+    "Scopes",
+    "Permissions",
+    "Allowed IP objects / groups",
+    "Allowed source objects / groups",
+    "Allowed IPs / CIDRs",
+    "Allowed sources",
+    "Allowed addresses",
+    "Allowed IP objects / address groups"
+  ]
+}

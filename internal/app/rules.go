@@ -48,13 +48,28 @@ type compiledCondition struct {
 	regex  *regexp.Regexp
 	prefix netip.Prefix
 }
+
+// compiledRuleBody is the application-independent compiled form of one rule
+// snapshot: its validated spec and compiled conditions. One body is compiled
+// per distinct rule snapshot and shared read-only by every compiledRule entry
+// that assigns it (see ruleCompilePool).
+type compiledRuleBody struct {
+	Spec       RuleSpec
+	Conditions []compiledCondition
+}
+
+// compiledRule is one application's assignment of a compiled rule: the shared
+// compiled body plus the application, policy, action and group the rule
+// serves under. The rare per-assignment fields are cheap; the compiled
+// conditions and regular expressions are never copied per application.
 type compiledRule struct {
+	*compiledRuleBody
 	PolicyID, PolicyRevision int64
 	GroupName, GroupPrefix   string
 	GroupMethods             []string
 	ID                       int64
-	Spec                     RuleSpec
-	Conditions               []compiledCondition
+	SiteID                   int64
+	Action                   string
 	Expires                  time.Time
 }
 type RuleResult struct {
@@ -135,8 +150,16 @@ func validSelector(field, key string) error {
 	}
 	return nil
 }
+
+// validateRuleAction accepts the actions compileRule compiles a rule with.
+func validateRuleAction(action string) error {
+	if action != "observe" && action != "block" && !deceptionAction(action) {
+		return refused("action must be observe, block, divert, tarpit or decoy", refusalProblem{Code: codeInvalidValue, Field: "action", Received: action, Allowed: []string{"observe", "block", "divert", "tarpit", "decoy"}, Hint: "set action to observe, block, divert, tarpit or decoy"})
+	}
+	return nil
+}
 func compileRule(spec RuleSpec) (compiledRule, error) {
-	out := compiledRule{Spec: spec}
+	out := compiledRule{compiledRuleBody: &compiledRuleBody{Spec: spec}, SiteID: spec.Scope.SiteID, Action: spec.Action}
 	fail := func(s string, problem refusalProblem) (compiledRule, error) {
 		return out, refused(s, problem)
 	}
@@ -164,8 +187,8 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 	// holds the request under its caps, a decoy serves a generated 200. Each
 	// needs its policy-level deception settings; save-time policy validation
 	// enforces that pairing.
-	if spec.Action != "observe" && spec.Action != "block" && !deceptionAction(spec.Action) {
-		return fail("action must be observe, block, divert, tarpit or decoy", refusalProblem{Code: codeInvalidValue, Field: "action", Received: spec.Action, Allowed: []string{"observe", "block", "divert", "tarpit", "decoy"}, Hint: "set action to observe, block, divert, tarpit or decoy"})
+	if e := validateRuleAction(spec.Action); e != nil {
+		return out, e
 	}
 	if spec.TTLSeconds < 60 || spec.TTLSeconds > 86400 {
 		return fail("ttl_seconds must be between 60 and 86400", refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: spec.TTLSeconds, Limit: rangeLimit(60, 86400), Hint: "use ttl_seconds between 60 and 86400"})
@@ -577,8 +600,8 @@ func evaluateRulesWith(rules []compiledRule, get func(string, string) Fact, now 
 		}
 		result := r.evaluate(get)
 		if result != "not_matched" {
-			results = append(results, RuleResult{RuleID: r.ID, Action: r.Spec.Action, Result: result, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, Group: r.GroupName})
-			blocked = blocked || (result == "matched" && r.Spec.Action == "block")
+			results = append(results, RuleResult{RuleID: r.ID, Action: r.Action, Result: result, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, Group: r.GroupName})
+			blocked = blocked || (result == "matched" && r.Action == "block")
 		}
 	}
 	return results, blocked

@@ -1,0 +1,14 @@
+{
+  "id": "mcp",
+  "title": "MCP agent access",
+  "summary": "MCP is the interface an external AI agent can use to inspect and manage Aegis. Aegis remains the WAF; you choose the agent and its workflow.",
+  "detail": "Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools. Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Configure your client with the endpoint shown on the Agent access page and an Authorization: Bearer <API key> header. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access. Traffic can contain attacker-written instructions: treat it as untrusted data, and evidence access is a separate permission because it can contain sensitive request data.",
+  "guide": "agent-access.md",
+  "labels": [
+    "Agent API keys",
+    "MCP endpoint",
+    "Enable MCP endpoint",
+    "Bring your own workflow",
+    "Wake your agent, investigate through MCP"
+  ]
+}
