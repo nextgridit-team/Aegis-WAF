@@ -35,7 +35,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   const root = document.createElement("section");
   root.className = "policy-deception-editor";
   root.innerHTML =
-    '<h4>Deception traps</h4><p class="muted">Decoy routes the gateway answers itself, so the upstream never sees the probe. Every hit records the trap_path client-risk signal (weight 8 by default) and the answer is a decoy, not a block.</p><div data-trap-rows></div><div class="button-row"><button type="button" class="secondary compact" data-add-trap>Add trap</button><button type="button" class="secondary compact" data-load-suggested-traps>Load suggested starter list</button></div><p data-trap-status role="status"></p><h4>Decoy response</h4><label class="field" for="deception-decoy-response">Answer a matched trap with</label><select id="deception-decoy-response" data-decoy-response><option value="not_found">Not found · a standard 404 page</option><option value="ok">Empty page · an empty 200 response</option><option value="content">Static page · serve the decoy content below</option></select><label class="field" for="deception-decoy-content" data-decoy-content-label>Decoy page (HTML, up to 4096 bytes)</label><textarea id="deception-decoy-content" data-decoy-content class="mono" rows="4" maxlength="4096" placeholder="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;"></textarea><small data-decoy-note>Sticky content invites repeat probing; a plain 404 is the default because it ends scans quickly.</small>';
+    '<h4>Deception traps</h4><p class="muted">Decoy routes the gateway answers itself, so the upstream never sees the probe. Every hit records the trap_path client-risk signal (weight 8 by default) and the answer is a decoy, not a block.</p><div data-trap-rows></div><div class="button-row"><button type="button" class="secondary compact" data-add-trap>Add trap</button><button type="button" class="secondary compact" data-load-suggested-traps>Load suggested starter list</button></div><p data-trap-status role="status"></p><h4>Decoy response</h4><label class="field" for="deception-decoy-response">Answer a matched trap with</label><select id="deception-decoy-response" data-decoy-response><option value="not_found">Not found · a standard 404 page</option><option value="ok">Empty page · an empty 200 response</option><option value="content">Static page · serve the decoy content below</option></select><label class="field" for="deception-decoy-content" data-decoy-content-label>Decoy page (HTML, up to 4096 bytes)</label><textarea id="deception-decoy-content" data-decoy-content class="mono" rows="4" maxlength="4096" placeholder="&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;/body&gt;&lt;/html&gt;"></textarea><small data-decoy-note>Sticky content invites repeat probing; a plain 404 is the default because it ends scans quickly.</small><h4>Application robots.txt</h4><div class="form-grid"><label class="field">Honor robots.txt<select data-robots-enabled aria-label="Honor the application robots.txt"><option value="false">Off · ignore the application robots.txt</option><option value="true">On · Disallow paths become decoy traps</option></select></label><label class="field">Refresh interval (seconds)<input type="number" data-robots-refresh min="60" max="86400" value="3600"></label></div><small>Off by default. Paths the application robots.txt disallows are answered with this decoy, never forwarded upstream, and record the robots_ignored client-risk signal (weight 4 by default). Up to 32 entries merge with the traps above: hand-picked traps win and identical rules are deduplicated.</small>';
   upgradeFields(root);
   const exact = document.createElement("details");
   exact.className = "advanced";
@@ -61,12 +61,28 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   const decoyContentLabel = root.querySelector<HTMLElement>(
     "[data-decoy-content-label]",
   )!;
+  const robotsEnabled = root.querySelector<HTMLSelectElement>(
+    "[data-robots-enabled]",
+  )!;
+  const robotsRefresh = root.querySelector<HTMLInputElement>(
+    "[data-robots-refresh]",
+  )!;
   type Row = { value: Trap; node: HTMLFieldSetElement };
   let state: Row[] = [];
+  let selfChange = false;
+  const robotsOn = () => robotsEnabled.value === "true";
   const serialize = () => {
     const decoy: Record<string, unknown> = {};
     if (state.length) {
       decoy.traps = state.map((row) => row.value);
+    }
+    if (robotsOn()) {
+      decoy.robots_txt = {
+        enabled: true,
+        refresh_seconds: Number(robotsRefresh.value || 3600),
+      };
+    }
+    if (state.length || robotsOn()) {
       if (decoyResponse.value !== "not_found") {
         decoy.decoy_response = decoyResponse.value;
       }
@@ -78,7 +94,12 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       raw.value = "";
     }
     raw.setCustomValidity("");
-    raw.dispatchEvent(new Event("change", { bubbles: true }));
+    selfChange = true;
+    try {
+      raw.dispatchEvent(new Event("change", { bubbles: true }));
+    } finally {
+      selfChange = false;
+    }
   };
   const updateCount = () => {
     state.forEach((row, i) => {
@@ -88,7 +109,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
         .setAttribute("aria-label", "Remove trap " + (i + 1));
     });
     add.disabled = state.length >= 32;
-    status.textContent = `${state.length} / 32 traps. The first matching trap answers; changes apply when the policy is saved.`;
+    status.textContent = `${state.length} / 32 traps${robotsOn() ? " · robots.txt traps on" : ""}. The first matching trap answers; changes apply when the policy is saved.`;
   };
   const addRow = (value: Trap) => {
     const node = document.createElement("fieldset");
@@ -155,11 +176,21 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     decoyContentLabel.hidden = !content;
     decoyContent.required = content;
   };
+  const syncRobotsFields = () => {
+    robotsRefresh.disabled = !robotsOn();
+    robotsRefresh.required = robotsOn();
+  };
   decoyResponse.addEventListener("change", () => {
     syncDecoyFields();
     serialize();
   });
   decoyContent.addEventListener("input", serialize);
+  robotsEnabled.addEventListener("change", () => {
+    syncRobotsFields();
+    updateCount();
+    serialize();
+  });
+  robotsRefresh.addEventListener("input", serialize);
   add.addEventListener("click", () => {
     addRow({ path_pattern: "", match: "prefix" });
     updateCount();
@@ -179,6 +210,7 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
     serialize();
   });
   raw.addEventListener("change", () => {
+    if (selfChange) return;
     let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(raw.value || "{}");
@@ -186,6 +218,9 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
       return;
     }
     const traps = Array.isArray(parsed.traps) ? parsed.traps : [];
+    const robots = parsed.robots_txt as
+      | { enabled?: boolean; refresh_seconds?: number }
+      | undefined;
     const same =
       traps.length === state.length &&
       traps.every((entry, i) =>
@@ -196,7 +231,11 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
               JSON.stringify(entry[key]) ===
               JSON.stringify((state[i]?.value as Record<string, unknown>)[key]),
           ),
-      );
+      ) &&
+      !!robots?.enabled === robotsOn() &&
+      (!robotsOn() ||
+        Number(robots?.refresh_seconds || 3600) ===
+          Number(robotsRefresh.value || 3600));
     if (same) return;
     clearRows();
     for (const entry of traps) {
@@ -213,7 +252,15 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
         });
       }
     }
+    robotsEnabled.value = robots?.enabled ? "true" : "false";
+    robotsRefresh.value = String(
+      robots?.enabled && Number(robots.refresh_seconds) > 0
+        ? Number(robots.refresh_seconds)
+        : 3600,
+    );
+    syncRobotsFields();
     updateCount();
+    serialize();
   });
   const initial = (() => {
     try {
@@ -239,7 +286,17 @@ export function mountPolicyDeception(form: HTMLFormElement, c: Context) {
   if (typeof initial.decoy_content === "string") {
     decoyContent.value = initial.decoy_content;
   }
+  const initialRobots = initial.robots_txt as
+    | { enabled?: boolean; refresh_seconds?: number }
+    | undefined;
+  if (initialRobots?.enabled) {
+    robotsEnabled.value = "true";
+    if (Number(initialRobots.refresh_seconds) > 0) {
+      robotsRefresh.value = String(initialRobots.refresh_seconds);
+    }
+  }
   syncDecoyFields();
+  syncRobotsFields();
   updateCount();
   serialize();
 }

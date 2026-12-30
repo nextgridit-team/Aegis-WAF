@@ -93,6 +93,10 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/sites` | read |
 | `GET /api/sites/{id}/api-contract` | read |
 | `GET /api/sites/{id}/api-contract/endpoints` | read |
+| `GET /api/sites/{id}/api-contract/summary` | read |
+| `GET /api/sites/{id}/api-contract/violations` | read |
+| `GET /api/sites/{id}/api-contract/undeclared` | read |
+| `GET /api/sites/{id}/api-contract/enforcement` | read |
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |
 | `GET /api/temporary-blocks` | read |
@@ -180,6 +184,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/rules/{id}` | enforce |
 | `PUT /api/saved-searches/{id}` | configuration |
 | `PUT /api/sites/{id}` | configuration |
+| `PUT /api/sites/{id}/api-contract/enforcement` | configuration |
 | `PUT /api/traffic-settings/{id}` | configuration |
 
 `GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`.

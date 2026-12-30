@@ -34,6 +34,12 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 5. Explain the rule/signature, decision, verified identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
 6. Without samples, report metadata and uncertainty; never enable broader collection or claim to have seen the raw request.
 
+## Review an API contract
+
+1. With a Read key, call `get_api_contract_inventory` for one application to see its contract, observed and undeclared endpoint counts and enforcement state; read the full endpoint list with `management_read` on `GET /api/sites/{id}/api-contract/endpoints` only when the complete inventory is needed.
+2. Call `get_api_contract_violations` with `minutes` and `limit` for the top violating endpoints and their rule/field counts, and `list_undeclared_endpoints` for the observed undeclared endpoints. Violation counts are aggregates over recorded requests; they never show request values.
+3. Importing a contract or changing enforcement from MCP is a live change: fetch the operation entry with `get_management_contract`, simulate the exact `POST /api/sites/{id}/api-contract` or `PUT /api/sites/{id}/api-contract/enforcement` with representative test payloads, then apply it with the returned `simulation_id`. A missing or stale receipt is refused.
+
 ## Tune a false positive
 
 1. Identify the exact detection IDs, affected paths/arguments and legitimate clients. Read the current policy with `get_policy`; record its revision and rollback target.

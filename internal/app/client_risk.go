@@ -19,7 +19,7 @@ import (
 // management routes. No tier action exists yet; the thresholds beyond log
 // are stored and displayed only.
 
-// The seven contribution signals, in a fixed order shared by the spec weights,
+// The contribution signals, in a fixed order shared by the spec weights,
 // the record counters and the evidence object. A canary trip is the
 // strongest: its value exists nowhere but planted decoy content, so it
 // outweighs every heuristic signal.
@@ -39,12 +39,16 @@ const (
 	riskSignalSessionBehaviour
 	riskSignalEndpointSequences
 	riskSignalBotReputation
+	// robots_ignored is a request for a path the application's own robots.txt
+	// disallows (#372); appended after the original signals so stored record
+	// counters keep their indices.
+	riskSignalRobotsIgnored
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
 // the same classes).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation"}
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation", "robots_ignored"}
 
 // Fixed contribution weights of the bot intelligence classes (#366).
 const (
@@ -52,6 +56,11 @@ const (
 	botIntelSequenceWeight   = 4
 	botIntelReputationWeight = 8
 )
+
+// defaultRobotsIgnoredWeight sits between the weak single-request signals (1)
+// and a hand-picked trap hit (8): ignoring the site's own robots.txt is more
+// deliberate than a generic scanner path, weaker than a planted decoy route.
+const defaultRobotsIgnoredWeight = 4
 
 const (
 	riskRecordCap    = 100000
@@ -77,19 +86,31 @@ const (
 )
 
 // clientRiskWeights maps each signal to its point weight. A zero weight
-// disables a signal; bounds 0–100 per the design.
+// disables a signal; bounds 0–100 per the design. RobotsIgnored is a pointer
+// so a stored weights object written before the signal existed defaults to 4
+// instead of silently disabling it, while an explicit 0 stays off.
 type clientRiskWeights struct {
-	ManagedRuleHit   int `json:"managed_rule_hit"`
-	ScannerPath      int `json:"scanner_path"`
-	Upstream4xx      int `json:"upstream_4xx"`
-	ChallengeFailure int `json:"challenge_failure"`
-	RateDenial       int `json:"rate_denial"`
-	TrapPath         int `json:"trap_path"`
-	CanaryTrip       int `json:"canary_trip"`
+	ManagedRuleHit   int  `json:"managed_rule_hit"`
+	ScannerPath      int  `json:"scanner_path"`
+	Upstream4xx      int  `json:"upstream_4xx"`
+	ChallengeFailure int  `json:"challenge_failure"`
+	RateDenial       int  `json:"rate_denial"`
+	TrapPath         int  `json:"trap_path"`
+	CanaryTrip       int  `json:"canary_trip"`
+	RobotsIgnored    *int `json:"robots_ignored,omitempty"`
 }
 
+func (w *clientRiskWeights) robotsIgnored() int {
+	if w == nil || w.RobotsIgnored == nil {
+		return defaultRobotsIgnoredWeight
+	}
+	return *w.RobotsIgnored
+}
+
+func intPointer(value int) *int { return &value }
+
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight, w.robotsIgnored()}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
@@ -117,7 +138,7 @@ type clientRiskSettings struct {
 }
 
 func defaultClientRiskWeights() *clientRiskWeights {
-	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100}
+	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100, RobotsIgnored: intPointer(defaultRobotsIgnoredWeight)}
 }
 
 func defaultClientRiskThresholds() *clientRiskThresholds {
@@ -169,6 +190,11 @@ func (s *clientRiskSettings) normalizeWeights() error {
 	}
 	weights := *s.Weights
 	s.Weights = &weights
+	if s.Weights.RobotsIgnored == nil {
+		s.Weights.RobotsIgnored = intPointer(defaultRobotsIgnoredWeight)
+	} else {
+		s.Weights.RobotsIgnored = intPointer(*s.Weights.RobotsIgnored)
+	}
 	for _, weight := range s.Weights.array() {
 		if weight < 0 || weight > 100 {
 			return refused("client_risk weights must be between 0 and 100", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.weights", Received: weight, Limit: rangeLimit(0, 100), Hint: "set each signal weight between 0 and 100"})

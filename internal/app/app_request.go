@@ -259,9 +259,13 @@ type requestFlow struct {
 	methodBlocked  bool
 	methodStatus   int
 	queryBlocked   bool
+	// contractBlocked is set when optional API contract enforcement refused
+	// the request for a violation not covered by an exception.
+	contractBlocked bool
 
-	trapHit   bool
-	trapDecoy compiledDecoy
+	trapHit    bool
+	trapDecoy  compiledDecoy
+	trapSignal string
 
 	websocket             *websocketSession
 	websocketRelease      func()

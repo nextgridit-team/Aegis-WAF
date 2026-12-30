@@ -942,6 +942,11 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 	if blocked {
 		return "block", ids, ""
 	}
+	if contractEnforcementActive(snapshot, site) {
+		// Retained metadata cannot decide a full contract validation (body,
+		// headers and query schema), so enforcement keeps the sample unknown.
+		return "unknown", ids, unknownReasonUncaptured
+	}
 	reason := simulationUnknownCause(policy, selected, tempUncertain, emergencyUnknown, ruleUnknown)
 	if reason != "" {
 		return "unknown", ids, reason

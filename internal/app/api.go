@@ -5,11 +5,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,84 +23,10 @@ import (
 //go:embed assets/*
 var assets embed.FS
 
-type apiError struct {
-	status  int
-	message string
-}
-
-func (e apiError) Error() string { return e.message }
-func invalid(s string) error     { return apiError{400, s} }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
-}
-
-// respondOperatorError answers with a sentence Aegis wrote for the operator.
-// The additive operator_message field marks it so the dashboard shows the
-// sentence on any status, while a proxy page or an unexpected internal
-// failure (which never carries the field) keeps the general message.
-func respondOperatorError(w http.ResponseWriter, status int, message string) {
-	respond(w, status, map[string]any{"error": message, "operator_message": true})
-}
-func decode(w http.ResponseWriter, r *http.Request, v any) error {
-	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
-		return refusedAt(415, "Content-Type must be application/json", refusalProblem{Code: codeInvalidValue, Field: "content_type", Hint: "send the request body as application/json"})
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if e := d.Decode(v); e != nil {
-		return refused("invalid JSON request: "+decodeFailure(e), decodeProblem(e))
-	}
-	if e := d.Decode(new(any)); e != io.EOF {
-		return refused("provide one JSON object", refusalProblem{Code: codeInvalidValue, Field: "body", Hint: "send one JSON object"})
-	}
-	return nil
-}
-
-// decodeFailure names a JSON decoding problem without echoing request
-// values: the unknown field name, the field path and types for a wrong
-// type, or the byte offset of malformed JSON. Names, paths, JSON type
-// words and offsets are the only request-derived content it reports.
-func decodeFailure(e error) string {
-	var syntax *json.SyntaxError
-	if errors.As(e, &syntax) {
-		return fmt.Sprintf("malformed JSON at byte offset %d: %s", syntax.Offset, syntax.Error())
-	}
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(e, &typeErr) {
-		field := typeErr.Field
-		if field == "" {
-			field = "the request body"
-		}
-		return fmt.Sprintf("field %q has the wrong type: expected %s, got %s", field, jsonTypeName(typeErr.Type), typeErr.Value)
-	}
-	var maxBytes *http.MaxBytesError
-	if errors.As(e, &maxBytes) {
-		return "request body exceeds the size limit"
-	}
-	if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) {
-		return "request body is empty or truncated"
-	}
-	if field, ok := unknownJSONField(e); ok {
-		return fmt.Sprintf("unknown field %q", field)
-	}
-	return "provide a single JSON object of the expected shape"
-}
-
-// unknownJSONField extracts the field name Go's decoder reports for
-// DisallowUnknownFields rejections (`json: unknown field "x"`).
-func unknownJSONField(e error) (string, bool) {
-	quoted, ok := strings.CutPrefix(e.Error(), "json: unknown field ")
-	if !ok {
-		return "", false
-	}
-	name, err := strconv.Unquote(quoted)
-	if err != nil {
-		return "", false
-	}
-	return name, true
 }
 
 // jsonTypeName describes a Go type with JSON vocabulary so decode errors
@@ -132,25 +56,6 @@ func jsonTypeName(t reflect.Type) string {
 	}
 	return "a JSON value"
 }
-func hash(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
-
-type identity struct {
-	ID                   int64
-	Username, CSRF, Role string
-	MFAEnabled           bool
-	// ApplicationScope is the administrator's per-application authority set.
-	// nil means "all applications" — the default for every administrator
-	// unless an explicit scope is recorded. Agent-key invocations also carry
-	// nil: they are not administrator sessions and keep their own scope
-	// model in agentAccess.
-	ApplicationScope []int64
-	// TightenOnly and AgentCaps carry an agent key's boundary (#224) onto
-	// the shared handlers, which enforce ownership, TTLs, caps and policy
-	// deltas. Both stay zero for administrator sessions.
-	TightenOnly bool
-	AgentCaps   agentCaps
-}
-type endpoint func(http.ResponseWriter, *http.Request, identity) error
 
 func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -496,23 +401,6 @@ func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args 
 	return nil
 }
 
-// siteListColumns is the sites projection for application list reads. It
-// names every column a client may see; recovery_enable is internal restore
-// intent and stays out of the management API (#410).
-const siteListColumns = "s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,s.recovery_pending,s.recovery_dependencies"
-
-func (a *App) listSites(w http.ResponseWriter, r *http.Request, i identity) error {
-	return a.serveSiteList(w, r, i.ApplicationScope)
-}
-func (a *App) listCertificates(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, `SELECT c.id,c.name,c.origin,c.domains,c.issuer,c.not_before,c.not_after,c.account_id,c.challenge_type,c.dns_credential_id,c.renew_before_days,CASE WHEN c.origin='acme' AND c.not_after IS NOT NULL THEN `+certificateRenewalDueSQL+` END AS renewal_due_at,CASE WHEN c.origin='acme' AND c.not_after IS NOT NULL THEN `+certificateRenewalSourceSQL+` END AS renewal_source,c.updated_at,EXISTS(SELECT 1 FROM dns_challenges d JOIN jobs j ON j.id=d.job_id WHERE j.certificate_id=c.id) AS pending_dns_cleanup,CASE WHEN c.not_before IS NULL THEN 'pending' WHEN now()<c.not_before THEN 'not yet valid' WHEN now()>=c.not_after THEN 'expired' ELSE 'valid' END AS validity,coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.id,'name',s.name)) FROM sites s WHERE s.certificate_id=c.id),'[]'::jsonb) AS assigned_sites FROM certificates c ORDER BY c.id`)
-}
-func (a *App) listAccounts(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, "SELECT id,directory,email,account_url,tos_accepted_at FROM acme_accounts ORDER BY id")
-}
-func (a *App) listJobs(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, `SELECT j.id,j.certificate_id,c.name,j.status,j.attempts,j.next_attempt,j.error,j.updated_at,coalesce((SELECT jsonb_agg(jsonb_build_object('url',o.url,'status',o.status,'error',o.error)) FROM acme_orders o WHERE o.job_id=j.id),'[]'::jsonb) AS orders FROM jobs j JOIN certificates c ON c.id=j.certificate_id ORDER BY j.id DESC LIMIT 100`)
-}
 func resourceID(r *http.Request) (int64, error) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil || id < 1 {
@@ -545,48 +433,6 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 		return e
 	}
 	return tx.Commit(ctx)
-}
-
-// resolveInitialPolicyID picks the default Observe baseline when the create
-// request omits initial_policy_id. An explicit 0 keeps the pre-default
-// behaviour and an explicit id is used as given.
-func resolveInitialPolicyID(ctx context.Context, tx pgx.Tx, requested *int64) (int64, error) {
-	if requested != nil {
-		return *requested, nil
-	}
-	var id *int64
-	e := tx.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key=$1", baselineObservePolicyKey).Scan(&id)
-	if errors.Is(e, pgx.ErrNoRows) || (e == nil && id == nil) {
-		return 0, refusedAt(409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy", refusalProblem{Code: codeConflict, Field: "initial_policy_id", Hint: "choose an existing initial_policy_id or send 0 to create the application without a policy"})
-	}
-	if e != nil {
-		return 0, e
-	}
-	return *id, nil
-}
-
-// assignInitialPolicy attaches a policy as the application's default scope in
-// the same transaction as its creation.
-func assignInitialPolicy(ctx context.Context, tx pgx.Tx, siteID, policyID int64, actor string) error {
-	var revision int64
-	var raw []byte
-	e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", policyID).Scan(&revision, &raw)
-	if errors.Is(e, pgx.ErrNoRows) {
-		return refused("selected initial policy no longer exists", refusalProblem{Code: codeNotFound, Field: "initial_policy_id", Received: policyID, Hint: "list policies and choose a current policy id"})
-	}
-	if e != nil {
-		return e
-	}
-	if _, e = tx.Exec(ctx, "INSERT INTO policy_assignments(policy_id,site_id,source_cidrs,priority) VALUES($1,$2,'{}',10000)", policyID, siteID); e != nil {
-		return e
-	}
-	if _, e = tx.Exec(ctx, "UPDATE policies SET revision=revision+1 WHERE id=$1", policyID); e != nil {
-		return e
-	}
-	if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", policyID, revision+1, raw, actor); e != nil {
-		return e
-	}
-	return audit(ctx, tx, actor, "policy.application_assigned", strconv.FormatInt(policyID, 10))
 }
 
 func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error {

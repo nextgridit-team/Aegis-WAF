@@ -58,6 +58,7 @@ type protectionPolicy struct {
 	endpoints        []compiledEndpointRate
 	traps            []compiledTrap
 	decoy            compiledDecoy
+	robots           *compiledRobots
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
@@ -580,3 +581,5 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 	respond(w, 200, p)
 	return nil
 }
+
+func init() { registerSnapshotSection(50, "protection", (*App).loadProtection) }
