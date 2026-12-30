@@ -188,6 +188,9 @@ type App struct {
 	feedHTTP                      http.RoundTripper
 	cloudflareAPIBase             string
 	cloudflareHTTP                http.RoundTripper
+	cloudflareAuto                chan cloudflareAutoCandidate
+	cloudflareAutoDropped         atomic.Uint64
+	cloudflareSyncKick            chan struct{}
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
 	dnsWait                       func(context.Context, string, string) error
 	dnsTransport                  http.RoundTripper
@@ -254,7 +257,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}, ruleSetWatchRecorder: ruleSetWatchRecorder{ch: make(chan ruleSetWatchRecord, ruleSetWatchRecordBuffer)}, memoryPressureRead: readContainerMemory}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), cloudflareAuto: make(chan cloudflareAutoCandidate, 1024), cloudflareSyncKick: make(chan struct{}, 1), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}, ruleSetWatchRecorder: ruleSetWatchRecorder{ch: make(chan ruleSetWatchRecord, ruleSetWatchRecordBuffer)}, memoryPressureRead: readContainerMemory}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
