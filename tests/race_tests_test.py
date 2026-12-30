@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -422,6 +423,65 @@ class PartTimingTests(unittest.TestCase):
             self.assertIn("::warning::race test part 1 of 4 reached", printed)
             self.assertIn("race test TestCase001 pass 1.25s", printed)
             self.assertIn("race test part 1 of 4 finished in", printed)
+            summary_text = summary.read_text(encoding="utf-8")
+            self.assertIn("- race test part 1 of 4 reached", summary_text)
+
+    def test_run_part_waits_for_a_started_warning_to_finish(self) -> None:
+        """A warning thread paused mid-write finishes before run_part returns."""
+        parts = self.sample_parts()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary.md"
+            entered = threading.Event()
+            release = threading.Event()
+            subprocess_returned = threading.Event()
+            finished = threading.Event()
+            codes: list[int] = []
+            original_append = race_tests.append_job_summary
+
+            def paused_append(line: str) -> None:
+                entered.set()
+                release.wait(timeout=10)
+                original_append(line)
+
+            def slow_run(*_args: object, **_kwargs: object) -> mock.Mock:
+                self.assertTrue(entered.wait(timeout=10), "the warning never started")
+                subprocess_returned.set()
+                return mock.Mock(returncode=0, stdout="")
+
+            def run_in_thread() -> None:
+                try:
+                    codes.append(race_tests.run_part(1, parts))
+                finally:
+                    finished.set()
+
+            output = io.StringIO()
+            runner = threading.Thread(target=run_in_thread, daemon=True)
+            try:
+                with mock.patch.object(
+                    race_tests, "slow_part_seconds", return_value=0.05
+                ), mock.patch.object(
+                    race_tests.subprocess, "run", side_effect=slow_run
+                ), mock.patch.object(
+                    race_tests, "append_job_summary", side_effect=paused_append
+                ), mock.patch.dict(
+                    os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}
+                ), contextlib.redirect_stdout(output):
+                    runner.start()
+                    self.assertTrue(entered.wait(timeout=10), "the warning never started")
+                    self.assertTrue(subprocess_returned.wait(timeout=10))
+                    self.assertFalse(
+                        finished.wait(timeout=1.0),
+                        "run_part returned before the started warning finished",
+                    )
+                    release.set()
+                    runner.join(timeout=10)
+            finally:
+                release.set()
+                runner.join(timeout=10)
+            self.assertFalse(runner.is_alive())
+            self.assertEqual(codes, [0])
+            printed = output.getvalue()
+            self.assertIn("::warning::race test part 1 of 4 reached", printed)
             summary_text = summary.read_text(encoding="utf-8")
             self.assertIn("- race test part 1 of 4 reached", summary_text)
 
