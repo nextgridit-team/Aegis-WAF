@@ -477,6 +477,14 @@ func (a *App) deleteCloudflareConnection(w http.ResponseWriter, r *http.Request,
 	if revision != body.Revision {
 		return apiError{409, "Cloudflare connection changed or was already removed; reload settings"}
 	}
+	lockConn, locked, e := a.tryCloudflareUnderAttackLock(ctx)
+	if e != nil {
+		return e
+	}
+	if !locked {
+		return cloudflareUnderAttackBusyError()
+	}
+	defer a.releaseCloudflareUnderAttackLock(ctx, lockConn)
 	if e = a.disconnectCloudflareResources(ctx, actor.Username); e != nil {
 		return e
 	}

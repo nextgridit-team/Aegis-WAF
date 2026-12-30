@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -489,5 +490,149 @@ func TestCloudflareUnderAttackWorkerSkipsRowExtendedAfterSnapshot(t *testing.T) 
 	}
 	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "under_attack" {
 		t.Fatalf("security level after stale worker snapshot = %q", level)
+	}
+}
+
+type cloudflareAsyncReply struct {
+	status int
+	body   []byte
+	err    error
+}
+
+func startCloudflareRequest(t *testing.T, api testAPI, method, path string, body any) chan cloudflareAsyncReply {
+	t.Helper()
+	payload, e := json.Marshal(body)
+	if e != nil {
+		t.Fatal(e)
+	}
+	request, e := http.NewRequestWithContext(context.Background(), method, api.base+path, bytes.NewReader(payload))
+	if e != nil {
+		t.Fatal(e)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Requested-With", "aegis-waf")
+	request.Header.Set("X-CSRF-Token", api.csrf)
+	reply := make(chan cloudflareAsyncReply, 1)
+	go func() {
+		res, err := api.client.Do(request)
+		if err != nil {
+			reply <- cloudflareAsyncReply{err: err}
+			return
+		}
+		defer res.Body.Close()
+		data, readErr := io.ReadAll(res.Body)
+		reply <- cloudflareAsyncReply{status: res.StatusCode, body: data, err: readErr}
+	}()
+	return reply
+}
+
+func TestCloudflareUnderAttackDisconnectRefusedWhileEnableHoldsLock(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	releaseNow := sync.OnceFunc(func() { close(release) })
+	var paused atomic.Bool
+	backend := f.mock.server.Config.Handler
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/settings/security_level") && !paused.Swap(true) {
+			close(reached)
+			<-release
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		releaseNow()
+		proxy.Close()
+	})
+	f.a.cloudflareAPIBase = proxy.URL
+	enable := startCloudflareRequest(t, f.api, http.MethodPut, "/api/cloudflare/under-attack", cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision))
+	<-reached
+	busy := f.api.call("DELETE", "/api/cloudflare", map[string]int64{"revision": view.Revision}, 409)
+	if !strings.Contains(string(busy), "another Cloudflare operation") {
+		t.Fatalf("busy body = %s", busy)
+	}
+	var connections int
+	if e := f.a.db.QueryRow(ctx, "SELECT count(*) FROM cloudflare_connections").Scan(&connections); e != nil || connections != 1 {
+		t.Fatalf("connection while disconnect refused = %d err=%v", connections, e)
+	}
+	if rows := cloudflareUnderAttackRows(t, f.a); rows != 1 {
+		t.Fatalf("rows while disconnect refused = %d", rows)
+	}
+	releaseNow()
+	enabled := <-enable
+	if enabled.err != nil || enabled.status != 200 {
+		t.Fatalf("enable status=%d err=%v", enabled.status, enabled.err)
+	}
+	saved := decodeCloudflareView(t, enabled.body)
+	if len(saved.UnderAttack) != 1 || saved.UnderAttack[0].ZoneID != cloudflareBlocklistTestZone {
+		t.Fatalf("enabled view = %+v", saved)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "under_attack" {
+		t.Fatalf("security level after enable = %q", level)
+	}
+	removed := f.api.call("DELETE", "/api/cloudflare", map[string]int64{"revision": saved.Revision}, 200)
+	if !strings.Contains(string(removed), `"removed":true`) {
+		t.Fatalf("disconnect body = %s", removed)
+	}
+	if e := f.a.db.QueryRow(ctx, "SELECT count(*) FROM cloudflare_connections").Scan(&connections); e != nil || connections != 0 {
+		t.Fatalf("connection after disconnect = %d err=%v", connections, e)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "medium" {
+		t.Fatalf("security level after disconnect = %q", level)
+	}
+	if rows := cloudflareUnderAttackRows(t, f.a); rows != 0 {
+		t.Fatalf("rows after disconnect = %d", rows)
+	}
+}
+
+func TestCloudflareUnderAttackEnableRefusedWhileDisconnectHoldsLock(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	view := cloudflareBlocklistConnect(t, f, []int64{f.portal})
+	saved := decodeCloudflareView(t, cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, view.Revision), 200))
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	releaseNow := sync.OnceFunc(func() { close(release) })
+	var paused atomic.Bool
+	backend := f.mock.server.Config.Handler
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/settings/security_level") && !paused.Swap(true) {
+			close(reached)
+			<-release
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		releaseNow()
+		proxy.Close()
+	})
+	f.a.cloudflareAPIBase = proxy.URL
+	disconnect := startCloudflareRequest(t, f.api, http.MethodDelete, "/api/cloudflare", map[string]int64{"revision": saved.Revision})
+	<-reached
+	busy := cloudflareUnderAttackEnable(t, f.api, cloudflareUnderAttackBody(cloudflareBlocklistTestZone, 600, saved.Revision), 409)
+	if !strings.Contains(string(busy), "another Cloudflare operation") {
+		t.Fatalf("busy body = %s", busy)
+	}
+	if writes := f.mock.securityWrites(); writes != 1 {
+		t.Fatalf("security writes while disconnect held the lock = %d", writes)
+	}
+	releaseNow()
+	result := <-disconnect
+	if result.err != nil || result.status != 200 {
+		t.Fatalf("disconnect status=%d err=%v", result.status, result.err)
+	}
+	var connections int
+	if e := f.a.db.QueryRow(ctx, "SELECT count(*) FROM cloudflare_connections").Scan(&connections); e != nil || connections != 0 {
+		t.Fatalf("connection after disconnect = %d err=%v", connections, e)
+	}
+	if level := f.mock.securityLevel(cloudflareBlocklistTestZone); level != "medium" {
+		t.Fatalf("security level after disconnect = %q", level)
+	}
+	if rows := cloudflareUnderAttackRows(t, f.a); rows != 0 {
+		t.Fatalf("rows after disconnect = %d", rows)
 	}
 }

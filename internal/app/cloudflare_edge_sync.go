@@ -772,6 +772,11 @@ var (
 	_ cloudflareRuleAPI = (*cloudflareAPIClient)(nil)
 )
 
+// disconnectCloudflareResources removes the Cloudflare resources and Under
+// Attack switches of the connection. The caller holds the Under Attack
+// operation lock across this cleanup and the connection row delete that
+// follows, so no switch operation can start in between; enable, cancel and the
+// worker never take the sync lock taken here, so the lock order cannot cycle.
 func (a *App) disconnectCloudflareResources(ctx context.Context, actor string) error {
 	workCtx, cancel := context.WithTimeout(ctx, cloudflareBlocklistSyncTimeout)
 	defer cancel()

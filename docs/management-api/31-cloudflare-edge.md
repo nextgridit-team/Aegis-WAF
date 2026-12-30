@@ -74,8 +74,8 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
   A Cloudflare failure returns 502, keeps the switch and records `error` for the background worker to retry.
   Audits `cloudflare.under_attack.cancelled` and returns the saved read view.
   The background worker restores expired switches (auditing `cloudflare.under_attack.restored`), finishes pending switches, repairs an active switch changed by hand back to Under Attack mode, and retries failures; disconnecting restores every switch before removing the connection and keeps the connection if that restore fails.
-  Enabling, restoring and the background worker take one Cloudflare operation lock, so a second one running at the same time returns 409 `conflict` and can be retried; a switch whose row is removed before Cloudflare accepts the change also returns 409.
-- `DELETE /api/cloudflare`: `{revision}` disconnects.
+  Enabling, restoring, disconnecting and the background worker take one Cloudflare operation lock, so a second one running at the same time returns 409 `conflict` and can be retried; a switch whose row is removed before Cloudflare accepts the change also returns 409.
+- `DELETE /api/cloudflare`: `{revision}` disconnects and holds the same operation lock from the switch restore through the connection delete, so a switch operation running at the same time returns 409 `conflict` and can be retried.
   Deletes only the stored connection when the revision matches, otherwise returns 409 when the connection changed or was already removed.
   When Aegis created a list or custom rules, it first removes those resources at Cloudflare (matching only resources it stored or marked as its own) and keeps the connection if that cleanup fails so it can be retried; otherwise it makes no Cloudflare request.
   Returns `{removed:true}` and audits `cloudflare.connection.removed`.
