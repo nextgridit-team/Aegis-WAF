@@ -351,9 +351,9 @@ func (l *websocketSocketLimiter) acquire(key connectionBucketKey, client netip.A
 // access row. It carries counts and the close reason, never message content.
 // FullChecks counts suspicious text messages sent to the full engine; Unchecked
 // counts text messages that were not fully checked (message-size or
-// decompression bound, decode or UTF-8 error, spend of the per-socket
-// full-check budget, unavailable engine or inspection limit); Binary counts
-// binary messages, which are limited by size and rate only.
+// decompression bound, decode or UTF-8 error, spend of the socket, client or
+// replica full-check work window, unavailable engine or inspection limit);
+// Binary counts binary messages, which are limited by size and rate only.
 type websocketLog struct {
 	Opened          bool   `json:"opened"`
 	CloseReason     string `json:"close_reason"`

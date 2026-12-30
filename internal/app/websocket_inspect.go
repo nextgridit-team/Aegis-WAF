@@ -16,8 +16,9 @@ import (
 // Per-socket message inspection (issue #900, stage 2 and 3). Every text
 // message passes the cheap first check, which sends on every message it
 // cannot positively read as plain text; each such message spends part of the
-// socket's full-check processing-time allowance on the policy's managed
-// signatures and custom rules; the message content is never stored or logged.
+// socket, client and replica full-check processing-time budget on the
+// policy's managed signatures and custom rules; the message content is never
+// stored or logged.
 // In Observe a match is recorded on the access row and signals without
 // closing the socket; in Block a match, an unavailable or limited inspection
 // and an exhausted allowance close the socket with a standard close code.
