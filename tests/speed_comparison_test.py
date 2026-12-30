@@ -69,6 +69,14 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(comparison.median([3.0, 1.0, 2.0]), 2.0)
         self.assertEqual(comparison.median([4.0, 1.0, 3.0, 2.0]), 2.5)
 
+    def test_merge_benchmark_runs_extends_lists_without_mutating(self):
+        first = parse_runs([400000], [110000], [1810])
+        second = parse_runs([410000], [115000], [1820])
+        merged = comparison.merge_benchmark_runs(first, second)
+        name = "BenchmarkNormalRequests/tiny_get"
+        self.assertEqual(merged[name]["ns/op"], [400000.0, 410000.0])
+        self.assertEqual(len(first[name]["ns/op"]), 1)
+
 
 class ComparisonTest(unittest.TestCase):
     def test_matching_runs_pass(self):

@@ -81,6 +81,20 @@ def parse_benchmark_output(text: str) -> Result:
     return Result(True, runs, None)
 
 
+def merge_benchmark_runs(existing: dict[str, dict[str, list[float]]],
+                         incoming: dict[str, dict[str, list[float]]]) -> dict[str, dict[str, list[float]]]:
+    """Return a new run map with incoming metric values appended to existing ones."""
+    merged: dict[str, dict[str, list[float]]] = {
+        name: {metric: list(values) for metric, values in metrics.items()}
+        for name, metrics in existing.items()
+    }
+    for name, metrics in incoming.items():
+        target = merged.setdefault(name, {})
+        for metric, values in metrics.items():
+            target.setdefault(metric, []).extend(values)
+    return merged
+
+
 def median(values: list[float]) -> float:
     """Return the median of a non-empty list of values."""
     if not values:

@@ -3,11 +3,11 @@
 
 Extracts the merge-base tree and the checked-out commit into temporary
 directories, copies the head benchmark definitions into the base tree so both
-sides run the same four request shapes, runs BenchmarkNormalRequests on the
-same runner for both trees, and compares the medians. Allocations must stay
-within a narrow margin (5% by default); wall-clock time has a wide margin (50%
-by default) because a shared runner is noisy. The exit status is 0 for a pass,
-1 for a clear slowdown and 2 for a usage or setup error.
+sides run the same four request shapes, and runs BenchmarkNormalRequests on
+the same runner for both trees in alternating base/head and head/base rounds.
+Allocations must stay within a narrow margin (5% by default); wall-clock time
+has a wide margin (50% by default) because a shared runner is noisy. The exit
+status is 0 for a pass, 1 for a clear slowdown and 2 for a usage or setup error.
 """
 from __future__ import annotations
 
@@ -247,17 +247,25 @@ def compare_trees(refs: dict, args: argparse.Namespace, work_dir: Path) -> Resul
     synced = sync_benchmark_sources(head_tree, base_tree)
     if not synced.status:
         return synced
-    base_run = run_benchmarks(base_tree, args.count, args.benchtime)
-    if not base_run.status:
-        return Result(False, None, f"base benchmarks failed: {base_run.error}")
-    head_run = run_benchmarks(head_tree, args.count, args.benchtime)
-    if not head_run.status:
-        return Result(False, None, f"head benchmarks failed: {head_run.error}")
+    base_runs: dict[str, dict[str, list[float]]] = {}
+    head_runs: dict[str, dict[str, list[float]]] = {}
+    for round_index in range(args.count):
+        pair = (("base", base_tree), ("head", head_tree))
+        if round_index % 2 == 1:
+            pair = (("head", head_tree), ("base", base_tree))
+        for side, tree in pair:
+            run = run_benchmarks(tree, 1, args.benchtime)
+            if not run.status:
+                return Result(False, None, f"{side} benchmarks round {round_index + 1} failed: {run.error}")
+            if side == "base":
+                base_runs = speed_comparison.merge_benchmark_runs(base_runs, run.output)
+            else:
+                head_runs = speed_comparison.merge_benchmark_runs(head_runs, run.output)
     thresholds = speed_comparison.Thresholds(
         allocation_growth=args.allocation_growth_percent / 100.0,
         time_growth=args.time_growth_percent / 100.0,
     )
-    compared = speed_comparison.compare_runs(base_run.output, head_run.output, thresholds)
+    compared = speed_comparison.compare_runs(base_runs, head_runs, thresholds)
     if not compared.status:
         return compared
     result = {**refs, "count": args.count, "benchtime": args.benchtime, **compared.output}
