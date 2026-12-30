@@ -719,7 +719,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	floodEffects, floodWarnings, e := simulationFloodLimitEffects(before, after)
+	floodEffects, floodWarnings, e := simulationFloodLimitEffects(before, after, candidate)
 	if e != nil {
 		return result, e
 	}

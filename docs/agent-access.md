@@ -121,7 +121,7 @@ Draft creation and unused address creation do not require a receipt.
    Choose the exact management method, relative path and input object.
 2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 100 `test_payloads`.
 3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings, test outcomes and, for a multi-application change such as a `site_ids` or `all_applications` temporary block, each entry in `applications`.
-   Assigning a policy to an application with its own saved flood limits also lists `flood_limit_effects`, saying whether those limits `stay`, `change` or `stop_blocking` for the clients the assignment covers.
+   Assigning a policy to an application with its own saved flood limits also lists `flood_limit_effects`, saying whether the compiled policy binding that serves the assignment's clients — composed stacked scopes and higher-priority overlapping scopes included — keeps, changes or stops the application's own flood limits, and naming the policies in effect.
    Previously allowed traffic is **not** verified legitimate traffic.
    Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior.
    Evidence permission allows only still-retained, opted-in facts.
