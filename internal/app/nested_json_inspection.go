@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
@@ -20,10 +21,7 @@ import (
 // or cookie value, a path segment. The signature engine scores the carrier
 // text raw, and a whole-value detector anchored on the carrier cannot match
 // the members the document carries, while an application that parses the
-// value receives them. This channel unwraps every such value — read with any
-// run of leading byte order marks and white space skipped, the way a text
-// reader reads the value, and parsed strictly, so a value a JSON decoder
-// refuses is left to the raw scoring it already has — and adds the
+// value receives them. This channel unwraps every such value and adds the
 // document's object keys and text values to the main signature transaction
 // as arguments named json_doc.<n>, like the object keys of a JSON body
 // (json_key_inspection.go) and the header and path values: the same
@@ -31,59 +29,95 @@ import (
 // transaction. Routine documents add nothing: identifier-shaped members
 // are skipped (syntaxFree, header_inspection.go).
 //
-// The name a value travels under can carry a document the same way — a query
-// parameter's, form field's, header's or cookie's name — so each name is
-// walked like the values of its own placement. A carrier that arrives still
-// percent-encoded, in a placement no parser decodes (a cookie or header
-// value, a multipart part's content, a JSON string value, a body no parser
-// reads), is also walked as one URL-decoding reads it: the reading the
-// detection pack's rules match after their URL-decoding transformation.
+// One reader normalises every text the channel walks — a carrier, the name
+// a value travels under, a member key, a member value — with the same limits
+// everywhere (issue #1154). Each text is read as up to three readings: the
+// text as it arrives and, while it still holds percent or plus escapes, up
+// to jsonDocumentMaxPercentLayers further URL-decoded layers, the reading a
+// consumer that decodes the text again receives. Every reading is read with
+// leading and trailing runs of byte order marks and white space skipped, the
+// way a text reader reads the value, and parsed strictly, so a reading a
+// JSON decoder refuses is left to the raw scoring the text already has. A
+// document nested inside a string member of another document is unwrapped
+// too, up to jsonDocumentMaxDepth documents deep; the depth is shared by
+// every nested walk of one carrier. The reader's work is bounded by the
+// same budget at every placement: each text yields at most three readings,
+// each reading is trimmed and parsed at most once, and the carrier, member,
+// count and depth bounds below cap the rest, so the walk stays linear in
+// the carrier's bytes whatever it carries.
 //
 // Nothing is confirmed and no weight is waived: the raw carrier keeps
 // scoring exactly as before, and the unwrapped members are inspected on
-// their own. A document nested inside a string member of another document
-// is unwrapped too, up to jsonDocumentMaxDepth documents deep. A carrier
-// over the carrier bound and a member over the member bound are left to the
-// raw scoring of the value they travel in, the same shape everywhere else.
-// More members than jsonDocumentMaxValues records inspection
-// "json_document_limit" and, in Block mode, rejects the request — the same
-// bound the header, path and JSON-key channels keep. The members within the
-// bound are still added, so Observe mode inspects them.
+// their own. A carrier over the carrier bound and a member over the member
+// bound are left to the raw scoring of the value they travel in, the same
+// shape everywhere else. More members than jsonDocumentMaxValues records
+// inspection "json_document_limit" and, in Block mode, rejects the request
+// — the same bound the header, path and JSON-key channels keep. The members
+// within the bound are still added, so Observe mode inspects them.
 const (
 	jsonDocumentArgumentPrefix  = "json_doc."
 	jsonDocumentMaxValues       = 64
 	jsonDocumentMaxMemberBytes  = 4 << 10
 	jsonDocumentMaxCarrierBytes = 64 << 10
 	jsonDocumentMaxDepth        = 3
-	jsonDocumentLimitInspection = "json_document_limit"
+	// jsonDocumentMaxPercentLayers is how many times the reader follows a
+	// percent-encoded layer of one text beyond the text as it arrives.
+	jsonDocumentMaxPercentLayers = 2
+	jsonDocumentLimitInspection  = "json_document_limit"
 )
 
-// jsonDocumentText returns a carrier's text with leading white space and any
-// run of leading byte order marks skipped, the two interleaved: the same
-// text a consumer that reads past the marks receives. The strict parse
-// still decides whether the value is a document.
-func jsonDocumentText(value string) string {
-	return strings.TrimLeft(value, " 	\r\n\ufeff")
+// jsonDocumentSkippable reports whether a rune is a byte order mark or
+// white space a text reader skips: the marks and blank runes a consumer
+// reads past before a document it still parses.
+func jsonDocumentSkippable(r rune) bool {
+	return r == '\ufeff' || unicode.IsSpace(r)
 }
 
-// jsonDocumentCandidate reports whether a value can be a JSON document:
-// after leading white space and a byte order mark it opens with an object
-// or array brace. The parse itself decides; this keeps the common
-// non-document value out of it.
-func jsonDocumentCandidate(value string) bool {
-	trimmed := jsonDocumentText(value)
+// jsonDocumentTrim returns a reading with leading and trailing runs of
+// byte order marks and white space skipped, the two interleaved: the same
+// text a consumer that reads past the marks receives. The strict parse
+// still decides whether the reading is a document.
+func jsonDocumentTrim(value string) string {
+	return strings.TrimFunc(value, jsonDocumentSkippable)
+}
+
+// jsonDocumentCandidate reports whether a trimmed reading can be a JSON
+// document: it opens with an object or array brace. The parse itself
+// decides; this keeps the common non-document reading out of it.
+func jsonDocumentCandidate(trimmed string) bool {
 	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 }
 
+// jsonDocumentReadings walks the readings of one text the channel reads:
+// the text as it arrives, then up to jsonDocumentMaxPercentLayers further
+// percent-decoded layers, stopping at the first layer that does not decode
+// or does not change the text. A text holds at most three readings, so the
+// reader's work stays linear in the text's length whatever it carries.
+func jsonDocumentReadings(value string, read func(reading string)) {
+	read(value)
+	text := value
+	for layer := 0; layer < jsonDocumentMaxPercentLayers; layer++ {
+		if !strings.ContainsAny(text, "%+") {
+			return
+		}
+		decoded, err := url.QueryUnescape(text)
+		if err != nil || decoded == text {
+			return
+		}
+		text = decoded
+		read(text)
+	}
+}
+
 // jsonDocumentFeeder adds the members of unwrapped JSON documents to one
-// transaction. seen holds the carrier values already unwrapped, so two
-// carriers holding the same document feed its members once. One feeder
-// serves a request's whole inspection pass, so its bound covers every
-// carrier the pass walks. argumentLimit is the policy's argument limit: the
-// engine counts an added argument against it, so the channel adds members
-// only while the transaction's argument budget has room — a policy with a
-// tight limit keeps the requests it admitted before, with the carriers
-// scored raw as they always were.
+// transaction. seen holds the readings already unwrapped, so two texts
+// holding the same document feed its members once. One feeder serves a
+// request's whole inspection pass, so its bound covers every carrier the
+// pass walks. argumentLimit is the policy's argument limit: the engine
+// counts an added argument against it, so the channel adds members only
+// while the transaction's argument budget has room — a policy with a tight
+// limit keeps the requests it admitted before, with the carriers scored
+// raw as they always were.
 type jsonDocumentFeeder struct {
 	tx            types.Transaction
 	variables     plugintypes.TransactionVariables
@@ -123,46 +157,43 @@ func (f *jsonDocumentFeeder) room() bool {
 	return f.variables != nil && f.arguments < f.argumentLimit
 }
 
-// value walks one carrier value: a JSON document the strict parser accepts
-// is unwrapped and its members added. A value over the carrier bound, or one
-// the parser refuses, keeps the raw scoring the carrier already has.
-func (f *jsonDocumentFeeder) value(value string) {
-	if f.limit || len(value) == 0 || len(value) > jsonDocumentMaxCarrierBytes || f.seen[value] {
+// carrier walks one text a value or name travels under: every reading is
+// parsed as a document, and one the strict parser accepts is unwrapped.
+// A reading over the carrier bound, or one the parser refuses, keeps the
+// raw scoring the text it came from already has.
+func (f *jsonDocumentFeeder) carrier(value string) {
+	if f.limit || len(value) == 0 || len(value) > jsonDocumentMaxCarrierBytes {
 		return
 	}
-	f.seen[value] = true
-	text := jsonDocumentText(value)
-	if !jsonDocumentCandidate(text) {
-		return
-	}
-	var document any
-	if json.Unmarshal([]byte(text), &document) != nil {
-		return
-	}
-	f.document(document, 1)
+	jsonDocumentReadings(value, func(reading string) {
+		if f.limit || len(reading) == 0 || f.seen[reading] {
+			return
+		}
+		f.seen[reading] = true
+		f.document(reading, 1)
+	})
 }
 
-// decoded walks the percent-decoded reading of a carrier that arrives still
-// percent-encoded — a cookie value or name, a header value or name, a
-// multipart part's content, a JSON string value, a body no parser reads —
-// beside the raw text: the reading the detection pack's rules match after
-// their URL-decoding transformation, in the placements no parser decodes.
-// One decoding only, and the parse still decides, so a value that does not
-// decode cleanly keeps the raw scoring it already has.
-func (f *jsonDocumentFeeder) decoded(value string) {
-	if !strings.ContainsAny(value, "%+") {
+// document parses one reading as a document and walks its members at
+// depth. The parse decides: a reading a JSON decoder refuses keeps the raw
+// scoring of the text it came from.
+func (f *jsonDocumentFeeder) document(reading string, depth int) {
+	trimmed := jsonDocumentTrim(reading)
+	if !jsonDocumentCandidate(trimmed) {
 		return
 	}
-	if text, err := url.QueryUnescape(value); err == nil && text != value {
-		f.value(text)
+	var node any
+	if json.Unmarshal([]byte(trimmed), &node) != nil {
+		return
 	}
+	f.walk(node, depth)
 }
 
-// document walks one unwrapped JSON document at depth: every object key and
-// text value is added as an argument, and a string member that is itself a
-// JSON document is unwrapped while depth allows. Object keys are walked in
-// text order, so the walk and its bound are deterministic.
-func (f *jsonDocumentFeeder) document(node any, depth int) {
+// walk visits one unwrapped JSON document at depth: every object key and
+// text value is read as a member, and a nested object or array is walked
+// within the same document. Object keys are walked in text order, so the
+// walk and its bound are deterministic.
+func (f *jsonDocumentFeeder) walk(node any, depth int) {
 	switch typed := node.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(typed))
@@ -171,7 +202,7 @@ func (f *jsonDocumentFeeder) document(node any, depth int) {
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			f.member(key)
+			f.member(key, depth)
 			f.memberValue(typed[key], depth)
 		}
 	case []any:
@@ -181,32 +212,48 @@ func (f *jsonDocumentFeeder) document(node any, depth int) {
 	}
 }
 
-// memberValue walks one member of a document: a string is added as an
-// argument unless it is itself an unwrapped document, and a nested object
-// or array is walked within the same document.
+// memberValue walks one member value of a document: a string is read as a
+// member, and a nested object or array is walked within the same document.
 func (f *jsonDocumentFeeder) memberValue(node any, depth int) {
 	switch typed := node.(type) {
 	case string:
-		text := jsonDocumentText(typed)
-		if depth < jsonDocumentMaxDepth && jsonDocumentCandidate(text) {
-			var nested any
-			if json.Unmarshal([]byte(text), &nested) == nil {
-				f.document(nested, depth+1)
-				return
-			}
-		}
-		f.member(typed)
+		f.member(typed, depth)
 	case map[string]any, []any:
-		f.document(node, depth)
+		f.walk(node, depth)
 	}
 }
 
-// member adds one document member as an argument. Empty, identifier-shaped
-// and over-long members are left to the raw scoring of the carrier; past the
-// value bound the channel records its limit, and without room in the
-// transaction's argument budget it adds no more, the way the carrier's own
-// values are capped by that budget.
-func (f *jsonDocumentFeeder) member(text string) {
+// member walks one member key or value at depth: every reading of the
+// text is read like a carrier — a reading that parses as a document is
+// unwrapped while depth allows — and a reading that is not a document is
+// added as an argument the way a member of the outer document is, beside
+// its trimmed spelling: the reading a consumer that reads past marks and
+// white space receives is what the whole-value detectors are anchored on,
+// and the reading as it arrives keeps its own spelling, which a detector
+// can itself be anchored on, so neither replaces the other.
+func (f *jsonDocumentFeeder) member(text string, depth int) {
+	jsonDocumentReadings(text, func(reading string) {
+		trimmed := jsonDocumentTrim(reading)
+		if depth < jsonDocumentMaxDepth && jsonDocumentCandidate(trimmed) {
+			var nested any
+			if json.Unmarshal([]byte(trimmed), &nested) == nil {
+				f.walk(nested, depth+1)
+				return
+			}
+		}
+		f.addMember(reading)
+		if trimmed != reading {
+			f.addMember(trimmed)
+		}
+	})
+}
+
+// addMember adds one document member as an argument. Empty, identifier-
+// shaped and over-long members are left to the raw scoring of the carrier;
+// past the value bound the channel records its limit, and without room in
+// the transaction's argument budget it adds no more, the way the carrier's
+// own values are capped by that budget.
+func (f *jsonDocumentFeeder) addMember(text string) {
 	if strings.TrimSpace(text) == "" || syntaxFree(text) || len(text) > jsonDocumentMaxMemberBytes {
 		return
 	}
@@ -235,37 +282,30 @@ func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool
 		for _, match := range state.Variables().ArgsGet().FindAll() {
 			value := match.Value()
 			switch {
-			case strings.HasPrefix(match.Key(), headerArgumentPrefix):
-				// A header value inspected as an argument keeps the walk
-				// the raw header loop gives its kind: raw text and one
-				// percent-decoded reading.
+			case strings.HasPrefix(match.Key(), headerArgumentPrefix), strings.HasPrefix(match.Key(), pathArgumentPrefix):
+				// A header or path value inspected as an argument keeps
+				// the walk the raw loop of its own placement gives it.
 				walked[match.Key()+"\x00"+value] = true
-				feeder.value(value)
-				feeder.decoded(value)
-			case strings.HasPrefix(match.Key(), pathArgumentPrefix):
-				walked[match.Key()+"\x00"+value] = true
-				feeder.value(value)
+				feeder.carrier(value)
 			default:
 				// A query parameter's name is walked the way its value is:
 				// a document carried as a name is unwrapped like any other.
-				feeder.value(match.Key())
-				feeder.value(value)
+				feeder.carrier(match.Key())
+				feeder.carrier(value)
 			}
 		}
 	}
 	for _, name := range sortedHeaderNames(d.request.Header) {
-		// A header's name is walked the way its value is, decoded reading
-		// beside the raw text; the name itself carries no credential.
-		feeder.value(name)
-		feeder.decoded(name)
+		// A header's name is walked the way its value is; the name itself
+		// carries no credential.
+		feeder.carrier(name)
 		lower := strings.ToLower(name)
 		if decodeSkippedHeaders[lower] {
 			continue
 		}
 		for _, value := range d.request.Header[name] {
 			if !walked[headerArgumentPrefix+lower+"\x00"+value] {
-				feeder.value(value)
-				feeder.decoded(value)
+				feeder.carrier(value)
 			}
 		}
 	}
@@ -275,18 +315,15 @@ func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool
 
 // feedCookieJSONDocuments walks the cookie values and names the engine
 // parsed from the Cookie header, before the header phase reads them, each
-// the way a value is walked: raw text and one percent-decoded reading. It
-// continues the pass-wide feeder.
+// the way a value is walked. It continues the pass-wide feeder.
 func (d *managedInspection) feedCookieJSONDocuments(tx types.Transaction) (bool, int) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok || d.jsonDocuments == nil {
 		return false, 0
 	}
 	for _, match := range state.Variables().RequestCookies().FindAll() {
-		d.jsonDocuments.value(match.Key())
-		d.jsonDocuments.decoded(match.Key())
-		d.jsonDocuments.value(match.Value())
-		d.jsonDocuments.decoded(match.Value())
+		d.jsonDocuments.carrier(match.Key())
+		d.jsonDocuments.carrier(match.Value())
 	}
 	return d.noteJSONDocumentLimit(d.jsonDocuments)
 }
@@ -304,7 +341,7 @@ func (d *managedInspection) walkPathJSONDocuments(feeder *jsonDocumentFeeder, wa
 			value = raw
 		}
 		if !walked[pathArgumentPrefix+strconv.Itoa(n)+"\x00"+value] {
-			feeder.value(value)
+			feeder.carrier(value)
 		}
 	}
 }
@@ -320,11 +357,13 @@ func sortedHeaderNames(header http.Header) []string {
 }
 
 // feedBodyJSONDocuments walks the body-side carriers of the channel: the
-// values of an urlencoded form, the string members of a JSON body, the
-// content of multipart field parts, the fields of a plain-text body, and a
-// body no parser reads as one value. It runs beside the JSON-key channel,
-// before the body is written. The json_key arguments that channel added are
-// walked too: an object key can itself carry a document.
+// values and names of an urlencoded form, the string members of a JSON
+// body, the content of multipart field parts, the fields of a plain-text
+// body, and a body no parser reads as one value. It runs beside the
+// JSON-key channel, before the body is written. The json_key arguments
+// that channel added are walked too, as the member keys of the body's
+// document: an object key can itself carry a document, and its trimmed
+// reading is what the whole-value detectors are anchored on.
 func (d *managedInspection) feedBodyJSONDocuments(tx types.Transaction, inspected []byte) (bool, int) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
@@ -350,12 +389,14 @@ func (d *managedInspection) feedBodyJSONDocuments(tx types.Transaction, inspecte
 	case processor == plainTextProcessor:
 		d.walkPlainJSONDocuments(feeder, inspected)
 	default:
-		feeder.value(string(inspected))
-		feeder.decoded(string(inspected))
+		feeder.carrier(string(inspected))
 	}
 	for _, match := range state.Variables().ArgsGet().FindAll() {
 		if strings.HasPrefix(match.Key(), jsonKeyArgumentPrefix) {
-			feeder.value(match.Value())
+			// A body key is a member of the body's own document, which the
+			// engine itself parses: its nested documents are unwrapped from
+			// depth one, the same budget a carrier gets.
+			feeder.member(match.Value(), 0)
 		}
 	}
 	return d.noteJSONDocumentLimit(feeder)
@@ -376,9 +417,9 @@ func walkFormJSONDocuments(feeder *jsonDocumentFeeder, inspected []byte) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		feeder.value(name)
+		feeder.carrier(name)
 		for _, value := range values[name] {
-			feeder.value(value)
+			feeder.carrier(value)
 		}
 	}
 }
@@ -407,8 +448,7 @@ func walkMultipartJSONDocuments(feeder *jsonDocumentFeeder, reader *multipart.Re
 		}
 		content, err := io.ReadAll(part)
 		if len(content) > 0 {
-			feeder.value(string(content))
-			feeder.decoded(string(content))
+			feeder.carrier(string(content))
 		}
 		if err != nil {
 			return
@@ -416,16 +456,18 @@ func walkMultipartJSONDocuments(feeder *jsonDocumentFeeder, reader *multipart.Re
 	}
 }
 
-// walkPlainJSONDocuments walks the field values of a plain-text body the
-// plain processor reads: the whole text stays scored as the text_document
-// argument, so only the fields are walked here.
+// walkPlainJSONDocuments walks the field names and values of a plain-text
+// body the plain processor reads: the whole text stays scored as the
+// text_document argument, so the fields are walked here, each name the way
+// its value is.
 func (d *managedInspection) walkPlainJSONDocuments(feeder *jsonDocumentFeeder, inspected []byte) {
 	fields, err := plainTextFields(string(inspected), d.options.ArgumentLimit)
 	if err != nil {
 		return
 	}
 	for _, field := range fields {
-		feeder.value(field.value)
+		feeder.carrier(field.name)
+		feeder.carrier(field.value)
 	}
 }
 
@@ -443,8 +485,7 @@ func walkJSONStringValues(feeder *jsonDocumentFeeder, body []byte) {
 		text, next := jsonBodyString(body, i)
 		i = next
 		if !jsonObjectKeyAt(body, i) {
-			feeder.value(text)
-			feeder.decoded(text)
+			feeder.carrier(text)
 		}
 	}
 }

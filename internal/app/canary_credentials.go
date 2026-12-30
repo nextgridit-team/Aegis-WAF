@@ -360,3 +360,7 @@ func mintCanaryValue(kind string) (value string, hash [32]byte, e error) {
 	}
 	return value, sha256.Sum256([]byte(value)), nil
 }
+
+func init() {
+	registerSnapshotSection(60, "canary credentials", appSnapshotSection(loadCanaryCredentials))
+}
