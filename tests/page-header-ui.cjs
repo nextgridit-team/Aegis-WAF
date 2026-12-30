@@ -185,6 +185,7 @@ const ROUTES = [
   "ai",
   "proposals",
   "activity",
+  "activity/audit",
   "alerts",
   "alerts/rules",
   "alerts/destinations",
@@ -201,6 +202,7 @@ const REFRESH_ROUTES = new Set([
   "alerts/destinations",
   "application-access",
   "activity",
+  "activity/audit",
   "applications",
   "applications/2",
   "applications/2/declarations",
@@ -413,6 +415,41 @@ function measureTabStrip() {
     await page.getByRole("link", { name: /^Trigger rules$/ }).click();
     await page.getByRole("heading", { name: "Trigger rules", exact: true }).waitFor();
     assert.equal(await page.evaluate(() => location.hash), "#alerts/rules");
+
+    // Audit & requests: Requests and the audit trail are addressed tabs, and
+    // each address renders only its own view.
+    const activityTabs = [
+      { route: "activity", href: "#activity", label: "Requests", present: "#access-filters", absent: "#audit-filters" },
+      { route: "activity/audit", href: "#activity/audit", label: "Audit trail", present: "#audit-filters", absent: "#access-filters" },
+    ];
+    for (const view of activityTabs) {
+      await open(view.route);
+      const seen = await page.evaluate(inspectPage);
+      assert.deepEqual(
+        seen.tabs.map((t) => t.href),
+        activityTabs.map((t) => t.href),
+        `${view.route}: activity tab addresses`,
+      );
+      assert.deepEqual(
+        seen.tabs.map((t) => t.label),
+        activityTabs.map((t) => t.label),
+        `${view.route}: activity tab labels`,
+      );
+      for (const tab of seen.tabs)
+        assert.equal(tab.current, tab.href === view.href ? "page" : null, `${view.route}: ${tab.href} current`);
+      assert.equal(await page.locator(view.present).count(), 1, `${view.route}: ${view.present} shown`);
+      assert.equal(await page.locator(view.absent).count(), 0, `${view.route}: ${view.absent} hidden`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(120);
+      const strip = await page.evaluate(measureTabStrip);
+      assert.ok(strip, `${view.route}: has a tab strip`);
+      assert.equal(strip.rows, 1, `${view.route}: two tabs stay on one row at 390px`);
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
+    await open("activity");
+    await page.getByRole("link", { name: "Audit trail", exact: true }).click();
+    await page.locator("#audit-filters").waitFor();
+    assert.equal(await page.evaluate(() => location.hash), "#activity/audit");
 
     // Application page: Connection, Field declarations, Protection and Recent
     // traffic are addressed tabs, and each address renders only its own view.

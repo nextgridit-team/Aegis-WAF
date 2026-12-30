@@ -2,6 +2,13 @@ const assert = require("node:assert/strict");
 
 module.exports = async function (fixture) {
   const { errors, page } = fixture;
+  // The audit trail is its own addressed view; its rows link to history.
+  await page
+    .getByRole("navigation", { name: "Activity views" })
+    .getByRole("link", { name: "Audit trail", exact: true })
+    .click();
+  await page.waitForFunction(() => location.hash === "#activity/audit");
+  await page.locator("#audit-filters").waitFor();
   const auditTable = page.getByRole("region", { name: "Administrative audit" });
   const historyLink = auditTable.getByRole("link", {
     name: /External policy · revision 4 · history/,
