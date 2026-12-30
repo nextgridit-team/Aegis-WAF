@@ -50,6 +50,13 @@ func TestAgentSkillLiveAttackPlaybook(t *testing.T) {
 			}
 		}
 	})
+	t.Run("rate-limit step requires flood limiting on", func(t *testing.T) {
+		for _, marker := range []string{"flood_enabled", "observe"} {
+			if !strings.Contains(section, marker) {
+				t.Fatalf("live-attack playbook's rate-limit step does not check %q", marker)
+			}
+		}
+	})
 	t.Run("undoes every response", func(t *testing.T) {
 		for _, marker := range []string{"cancel_temporary_block", "POST /api/emergency-rules/{id}/cancel", "POST /api/policies/{id}/rollback"} {
 			if !strings.Contains(section, marker) {
