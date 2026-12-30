@@ -19,6 +19,8 @@ A `block` decided by managed signatures carries `suggested_exception` in the sam
 A failed test result's explanation therefore says which rule matched, the matched request field and the narrowest exception to try next; a block from another layer carries no scoped-exclusion suggestion.
 `expires_at` is present only when a receipt was issued and is omitted otherwise; `simulation_id` is omitted the same way.
 Refusals from the simulation tool, the policy save and the policy edit endpoints carry a stable code and field path as documented in [refusals](30-refusals.md).
+A `test_payloads` entry may carry `websocket_message` (one client-to-server WebSocket text message, at most 64 KiB, with a GET handshake and no `body` or `response`) instead of a request body, with an optional `scheme` (`http` or `https`, default `https`): the simulation evaluates the candidate policy's WebSocket control (handshake allow and origin, message-size limit) and message check (cheap first check, managed signatures, custom rules, scoped exceptions, effective mode), with `websocket` and `websocket_message` explanation layers.
+The test does not run the handshake's other request layers (temporary blocks, network protection, bot policy, custom rules on the handshake, method policy, API contract, managed request inspection, client risk), so test those with a plain request payload. An `Origin` header is compared with the payload's `scheme` for the same-origin rule, or with an `allowed_origins` entry.
 
 See [simulation inputs, coverage and workflow](../agent-access.md#required-simulation-before-live-protection-changes) and [agent proposals](../agent-access.md#human-approval-for-agent-changes).
 
