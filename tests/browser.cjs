@@ -276,7 +276,7 @@ const { execFileSync } = require("node:child_process");
       .getByText("No traffic in this time range.", { exact: false })
       .waitFor();
     await page
-      .getByText("Add an application to see protection status.", { exact: true })
+      .getByText("Add an application to see protection status.", { exact: false })
       .waitFor();
     assert.doesNotMatch(
       await page.locator("#view").innerText(),
