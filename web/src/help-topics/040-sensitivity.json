@@ -1,0 +1,8 @@
+{
+  "id": "sensitivity",
+  "title": "Signature sensitivity",
+  "summary": "Sensitivity changes how strict the signature checks are and how much suspicious activity is needed to block. Higher settings can catch more attacks but can also flag legitimate requests.",
+  "detail": "The five presets change paranoia level plus inbound and outbound score thresholds. Standard uses paranoia 1, inbound 5 and outbound 4. Custom means the exact configured values do not match a preset. Choosing a preset changes those three settings, not body limits, mode or exclusions.",
+  "guide": "managed-signatures.md",
+  "labels": ["Sensitivity", "Advanced signature tuning"]
+}

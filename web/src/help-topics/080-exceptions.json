@@ -1,0 +1,16 @@
+{
+  "id": "exceptions",
+  "title": "Signature exceptions",
+  "summary": "An exception skips selected security checks for a specific path, parameter or client network. Keep exceptions narrow so other traffic stays protected.",
+  "detail": "Scoped conditions combine: a path and client network must both match when both are supplied. Parameter exclusions skip only those request arguments for the selected rules. Global exclusions disable a selected rule throughout this policy. Changes take effect only when the policy is saved.",
+  "guide": "security-tuning.md",
+  "labels": [
+    "Signature exceptions",
+    "Scoped rule exceptions",
+    "Excluded CRS rule IDs",
+    "Scoped signature exclusions (JSON)",
+    "Signature rule IDs",
+    "Request parameters",
+    "Request path prefix"
+  ]
+}
