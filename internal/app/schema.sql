@@ -1102,15 +1102,32 @@ CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
 CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
 INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
 
--- Version 73: manual Cloudflare Under Attack emergency switch (#907, stage 4).
+-- Version 73: signed identity token for application access (#1168). Each row
+-- is one ES256 signing key; private_key_cipher is sealed with the deployment
+-- encryption key named by key_id. expires_at begins rotation and verify_until
+-- ends publication in the application JWKS endpoint. Numbered 73 because the
+-- automatic Cloudflare edge blocks migration (#907 stage 3) claimed 72 on the
+-- default branch.
+CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
+  kid text PRIMARY KEY,
+  private_key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  verify_until timestamptz NOT NULL,
+  retired_at timestamptz
+);
+INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
+
+-- Version 74: manual Cloudflare Under Attack emergency switch (#907, stage 4).
 -- One row per zone keeps the security level Aegis found before it turned
 -- Under Attack mode on, the end time at which that earlier setting is
 -- restored, and the last Cloudflare failure so the operator sees it. confirmed
 -- is false until Cloudflare accepted the change, so the background worker can
 -- finish a pending attempt after a failure or restart. Deleting the connection
 -- cascades.
--- Numbered 73 because the Cloudflare automatic-blocks migration (#907) claimed
--- 72 on the default branch.
+-- Numbered 74 because the signed identity token migration (#1168) claimed 73
+-- on the default branch.
 CREATE TABLE IF NOT EXISTS cloudflare_under_attack(
   connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
   zone_id text NOT NULL,
@@ -1125,4 +1142,4 @@ CREATE TABLE IF NOT EXISTS cloudflare_under_attack(
   PRIMARY KEY(connection_id, zone_id)
 );
 CREATE INDEX IF NOT EXISTS cloudflare_under_attack_expiry ON cloudflare_under_attack(connection_id, expires_at);
-INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (74) ON CONFLICT DO NOTHING;

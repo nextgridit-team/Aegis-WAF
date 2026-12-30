@@ -164,6 +164,14 @@ Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudf
 
 Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default `off`) and the `cloudflare_auto_blocks` table for automatic edge blocks; it is additive and existing connections keep automatic blocks off, so they record and send nothing until an operator chooses watch or on. Sealed recovery caches move to format 19 (Cloudflare automatic edge block mode): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Application access signed identity token (schema 73)
+
+Schema 73 adds the `application_identity_signing_keys` table for the optional signed identity token; it is additive and the option is off by default, so existing applications are unchanged and require no operator action. Sealed recovery caches move to format 20 (application identity token signing keys): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Cloudflare Under Attack switch (schema 74)
+
+Schema 74 adds the `cloudflare_under_attack` table for the manual emergency Under Attack switch; it is additive and existing connections have no switch, so they change no traffic until an operator turns one on. The sealed recovery cache format is unchanged and no operator action is required.
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.

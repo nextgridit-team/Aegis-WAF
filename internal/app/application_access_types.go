@@ -63,10 +63,12 @@ type applicationAccessSettings struct {
 	SessionMinutes        int                          `json:"session_minutes"`
 	Exceptions            []applicationAccessException `json:"exceptions"`
 	IdentityHeaders       identityHeaderSettings       `json:"identity_headers"`
+	IdentityToken         identityTokenSettings        `json:"identity_token"`
 }
 type applicationAccessInput struct {
 	applicationAccessSettings
-	Revision int64 `json:"revision"`
+	Revision      int64                  `json:"revision"`
+	IdentityToken *identityTokenSettings `json:"identity_token,omitempty"`
 }
 type applicationAccess struct {
 	SiteID   int64                     `json:"site_id"`
@@ -291,6 +293,17 @@ func normalizeApplicationAccess(s applicationAccessSettings) (applicationAccessS
 		return s, refused("enable sign-in before forwarding identity headers", refusalProblem{Code: codeConflict, Field: "identity_headers.enabled", Received: true, Hint: "enable sign-in for this application first, or turn identity header forwarding off"})
 	}
 	s.IdentityHeaders = identityHeaders
+	identityToken, err := normalizeIdentityTokenSettings(s.IdentityToken)
+	if err != nil {
+		return s, err
+	}
+	if identityToken.Enabled && !s.Enabled {
+		return s, refused("enable sign-in before sending a signed identity token", refusalProblem{Code: codeConflict, Field: "identity_token.enabled", Received: true, Hint: "enable sign-in for this application first, or turn signed identity tokens off"})
+	}
+	if err = validateIdentityTokenFieldConflict(identityToken, identityHeaders); err != nil {
+		return s, err
+	}
+	s.IdentityToken = identityToken
 	return s, nil
 }
 func identityAllowed(settings applicationAccessSettings, identity applicationIdentity, providerType string) bool {
