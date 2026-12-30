@@ -459,6 +459,8 @@ const fixtures = {
       assert.match(rowText, /Request inspection: Prefix inspected; remaining bytes uninspected/, "request inspection state is labelled");
       assert.match(rowText, /Response Block: Blocked by response signatures/, "response inspection is labelled");
 
+      // The audit trail is its own addressed view.
+      await goto("activity/audit", "Audit & requests");
       const audit = page.getByRole("region", { name: "Administrative audit", exact: true });
       await audit.locator("tbody tr").first().waitFor();
       for (const [shown, raw] of [

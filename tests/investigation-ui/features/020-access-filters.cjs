@@ -3,6 +3,16 @@ const assert = require("node:assert/strict");
 module.exports = async function (fixture) {
   const { page, state } = fixture;
   // Filters land in the URL and the request after Apply.
+  // The common filters sit in one visible row; the rest open on demand.
+  assert.equal(
+    await page.locator("#access-filters-more").isHidden(),
+    true,
+    "the remaining request filters start closed",
+  );
+  await page
+    .getByRole("button", { name: "More filters", exact: true })
+    .click();
+  await page.locator("#access-filters-more").waitFor();
   await page.getByLabel("Application", { exact: true }).selectOption("2");
   await page.getByLabel("Decision", { exact: true }).selectOption("true");
   await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");

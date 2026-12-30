@@ -232,10 +232,13 @@ const EMPTY_ROUTES = [
   {
     route: "activity",
     descriptions: [
-      "Administrative changes appear here as they are recorded.",
       "Recorded requests appear here as traffic reaches your applications.",
       "Set request filters and save them under a name to reopen them later.",
     ],
+  },
+  {
+    route: "activity/audit",
+    descriptions: ["Administrative changes appear here as they are recorded."],
   },
   {
     route: "policies",
@@ -621,13 +624,26 @@ const EMPTY_ROUTES = [
       ),
       "a filtered activity list uses the filtered empty state",
     );
+    // The audit trail is its own view; unfiltered it still says Nothing yet.
+    await open("activity/audit", 1440, "light");
+    await page
+      .locator("#view [data-empty-state][data-empty-kind='empty']")
+      .first()
+      .waitFor({ timeout: 15000 });
+    const auditEmpty = await page.evaluate(() =>
+      [...document.querySelectorAll("#view [data-empty-state]")].map((node) => ({
+        kind: node.getAttribute("data-empty-kind"),
+        title: node.querySelector("h2")?.textContent || "",
+        text: node.innerText,
+      })),
+    );
     assert.ok(
-      filtered.some(
+      auditEmpty.some(
         (state) => state.kind === "empty" && state.title === "Nothing yet",
       ),
-      "the unfiltered audit list beside it still says Nothing yet",
+      "the unfiltered audit trail says Nothing yet",
     );
-    const nothingText = filtered.find((state) => state.kind === "empty").text;
+    const nothingText = auditEmpty.find((state) => state.kind === "empty").text;
     const matchText = filtered.find((state) => state.kind === "filtered").text;
     assert.notEqual(
       matchText,

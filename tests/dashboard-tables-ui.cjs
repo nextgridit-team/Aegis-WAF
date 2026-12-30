@@ -512,8 +512,19 @@ const fixture = (p) => {
       () => document.querySelector(".row-menu")?.hidden === true,
     );
 
-    // Activity: one-line audit rows are compact; request rows show path.
+    // Activity: request rows show path on the default view; one-line audit
+    // rows are compact on the audit trail view.
     await go("activity");
+    const activityRow = page.locator(
+      'tr[data-action="request-details"][data-id="32"]',
+    );
+    await activityRow.waitFor();
+    assert.match(await activityRow.innerText(), /POST/);
+    assert.equal(
+      await activityRow.locator(".request-path").getAttribute("title"),
+      longPath,
+    );
+    await go("activity/audit");
     await page
       .getByRole("region", { name: "Administrative audit", exact: true })
       .waitFor();
@@ -525,15 +536,6 @@ const fixture = (p) => {
     assert.ok(
       auditHeight >= 40 && auditHeight <= 48,
       `single-line audit row height ${auditHeight} is between 40 and 48 px`,
-    );
-    const activityRow = page.locator(
-      'tr[data-action="request-details"][data-id="32"]',
-    );
-    await activityRow.waitFor();
-    assert.match(await activityRow.innerText(), /POST/);
-    assert.equal(
-      await activityRow.locator(".request-path").getAttribute("title"),
-      longPath,
     );
 
     // Application request list: method and path, rows open by click.
