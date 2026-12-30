@@ -110,7 +110,11 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]any{"id": result.ID, "revision": result.Revision, "changed": result.Changed})
+	answer := map[string]any{"id": result.ID, "revision": result.Revision, "changed": result.Changed}
+	if len(result.Warnings) > 0 {
+		answer["warnings"] = result.Warnings
+	}
+	respond(w, 200, answer)
 	return nil
 }
 
