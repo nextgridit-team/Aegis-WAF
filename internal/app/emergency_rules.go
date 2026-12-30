@@ -669,8 +669,8 @@ func evaluateEmergencyRules(entries []compiledEmergencyRule, get func(string, st
 		if outcome == "not_matched" {
 			continue
 		}
-		results = append(results, RuleResult{RuleID: entry.RuleID, Action: entry.Rule.Spec.Action, Result: outcome, Group: "emergency"})
-		blocked = blocked || (outcome == "matched" && entry.Rule.Spec.Action == "block")
+		results = append(results, RuleResult{RuleID: entry.RuleID, Action: entry.Rule.Action, Result: outcome, Group: "emergency"})
+		blocked = blocked || (outcome == "matched" && entry.Rule.Action == "block")
 	}
 	return results, blocked
 }
@@ -749,7 +749,7 @@ func emergencyRuleSimulation(entries []compiledEmergencyRule, get func(string, s
 			continue
 		}
 		ids = append(ids, entry.RuleID)
-		if entry.Rule.Spec.Action == "block" || deceptionAction(entry.Rule.Spec.Action) {
+		if entry.Rule.Action == "block" || deceptionAction(entry.Rule.Action) {
 			return ids, true, unknown
 		}
 	}

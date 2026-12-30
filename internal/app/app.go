@@ -63,6 +63,7 @@ type sitePolicySummary struct {
 }
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
+	rulePool          *ruleCompilePool
 	siteDeclarations  map[int64][]fieldDeclaration
 	contracts         map[int64]*apiContractValidator
 	rateState         *sharedRateState

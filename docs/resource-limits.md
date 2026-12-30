@@ -86,7 +86,7 @@ is in [body inspection controls](body-inspection.md).
 | Limit | Default | How to change |
 | --- | --- | --- |
 | Native rules per application / workspace | 100 / 1,000 | fixed |
-| Assigned policy rule instances per workspace | 10,000 (each policy holds at most 100 rules) | fixed (`internal/app/policy_validation.go`) |
+| Distinct assigned rules per workspace | 10,000 (each policy holds at most 100 rules; applications sharing a policy share its compiled rules) | fixed (`internal/app/policy_validation.go`) |
 | Conditions per rule, UTF-8 bytes per condition string, `in` choices, regex capture groups | 12 / 512 / 32 / 32 | fixed |
 | Declarative rule facts (value size, repeated values) | 4,096 bytes / 32; larger or repeated facts are unknown | fixed |
 | Declarative JSON inspection | 64 KiB + 1 sentinel byte, 16 nesting levels, ~512 value tokens | fixed |

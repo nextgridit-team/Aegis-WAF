@@ -249,17 +249,22 @@ func cachedPackKeySuffix(setID, optionSetID string) string {
 func cacheRules(rules []compiledRule) []cachedRule {
 	out := make([]cachedRule, 0, len(rules))
 	for _, r := range rules {
-		out = append(out, cachedRule{r.ID, r.Spec, r.Expires, r.PolicyID, r.PolicyRevision, r.GroupName, r.GroupPrefix, r.GroupMethods})
+		// The shared body has no application or action; the cached record
+		// keeps both on the entry so the format and restore stay unchanged.
+		spec := r.Spec
+		spec.Scope.SiteID = r.SiteID
+		spec.Action = r.Action
+		out = append(out, cachedRule{r.ID, spec, r.Expires, r.PolicyID, r.PolicyRevision, r.GroupName, r.GroupPrefix, r.GroupMethods})
 	}
 	return out
 }
 
 // restoreCanarySiteRules restores the per-application rule set a cached
 // canary shadow carries for applications with their own technology labels.
-func restoreCanarySiteRules(siteRules map[int64][]cachedRule) (map[int64][]compiledRule, error) {
+func restoreCanarySiteRules(siteRules map[int64][]cachedRule, pool *ruleCompilePool) (map[int64][]compiledRule, error) {
 	out := make(map[int64][]compiledRule, len(siteRules))
 	for site, rules := range siteRules {
-		restored, e := restoreRules(rules)
+		restored, e := restoreRules(rules, pool)
 		if e != nil {
 			return nil, errors.New("cached canary policy rules are invalid")
 		}
@@ -267,24 +272,17 @@ func restoreCanarySiteRules(siteRules map[int64][]cachedRule) (map[int64][]compi
 	}
 	return out, nil
 }
-func restoreRules(rules []cachedRule) ([]compiledRule, error) {
+func restoreRules(rules []cachedRule, pool *ruleCompilePool) ([]compiledRule, error) {
 	if len(rules) > maxRulesTotal {
 		return nil, errors.New("cache rule capacity exceeded")
 	}
 	out := make([]compiledRule, 0, len(rules))
 	for _, r := range rules {
-		compiled, e := compileRule(r.Spec)
+		body, e := pool.intern(r.Spec, r.Spec.Action)
 		if e != nil {
 			return nil, e
 		}
-		compiled.ID = r.ID
-		compiled.Expires = r.Expires
-		compiled.PolicyID = r.PolicyID
-		compiled.PolicyRevision = r.PolicyRevision
-		compiled.GroupName = r.GroupName
-		compiled.GroupPrefix = r.GroupPrefix
-		compiled.GroupMethods = r.GroupMethods
-		out = append(out, compiled)
+		out = append(out, compiledRule{compiledRuleBody: body, ID: r.ID, SiteID: r.Spec.Scope.SiteID, Action: r.Spec.Action, Expires: r.Expires, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, GroupName: r.GroupName, GroupPrefix: r.GroupPrefix, GroupMethods: r.GroupMethods})
 	}
 	return out, nil
 }
@@ -428,7 +426,8 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, rulePool: newRuleCompilePool(), certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
+	pool := s.compilePool()
 	if len(cached.IdentitySigningKeys) > identitySigningKeyMax {
 		return nil, errors.New("cached identity signing key capacity exceeded")
 	}
@@ -552,7 +551,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		}
 	}
 	for id, rules := range cached.Rules {
-		s.rules[id], e = restoreRules(rules)
+		s.rules[id], e = restoreRules(rules, pool)
 		if e != nil {
 			return nil, e
 		}
@@ -685,7 +684,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				binding.ManagedKey = managedEngineKey(validated) + cachedPackKeySuffix(set.ID, options.SetID)
 				binding.ManagedSet = &set
 			}
-			binding.Rules, e = restoreRules(b.Rules)
+			binding.Rules, e = restoreRules(b.Rules, pool)
 			if e != nil {
 				return nil, e
 			}
@@ -740,12 +739,12 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, e
 		}
 		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options, RulesReady: c.RulesReady}
-		rules, e := restoreRules(c.Rules)
+		rules, e := restoreRules(c.Rules, pool)
 		if e != nil {
 			return nil, errors.New("cached canary policy rules are invalid")
 		}
 		shadow.Rules = rules
-		siteRules, restoreErr := restoreCanarySiteRules(c.SiteRules)
+		siteRules, restoreErr := restoreCanarySiteRules(c.SiteRules, pool)
 		if restoreErr != nil {
 			return nil, restoreErr
 		}

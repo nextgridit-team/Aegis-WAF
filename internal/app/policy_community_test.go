@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -219,10 +218,29 @@ func TestCommunityAssignmentCapacity(t *testing.T) {
 	}
 	input := policyInput{Spec: policySpecInput{Name: "Shared catalogue capacity", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids}}, Applications: []policyAssignment{}}
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
+	var policyRaw []byte
+	if e := a.db.QueryRow(ctx, "SELECT spec FROM policies WHERE id=$1", policy).Scan(&policyRaw); e != nil {
+		t.Fatal(e)
+	}
+	var stored policySpec
+	if e := json.Unmarshal(policyRaw, &stored); e != nil {
+		t.Fatal(e)
+	}
+	distinctKeys := map[string]bool{}
+	for _, group := range effectivePolicyGroups(stored) {
+		for _, rule := range group.Rules {
+			key, e := ruleCompileKey(rule.Spec)
+			if e != nil {
+				t.Fatal(e)
+			}
+			distinctKeys[key] = true
+		}
+	}
+	distinctRules := len(distinctKeys)
 	assign := func(n, want int) []byte {
 		return api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
 	}
-	restore := func(want int) *App {
+	restore := func(entries int) *App {
 		t.Helper()
 		if e := a.writeSnapshotCache(a.active.Load()); e != nil {
 			t.Fatal("write recovery cache:", e)
@@ -231,43 +249,45 @@ func TestCommunityAssignmentCapacity(t *testing.T) {
 		if e := restored.restoreSnapshotCache(); e != nil {
 			t.Fatal("restore recovery cache:", e)
 		}
-		if got := assignedRuleInstances(restored); got != want {
-			t.Fatalf("restored assigned rule instances = %d, want %d", got, want)
+		if got := assignedRuleEntries(restored); got != entries {
+			t.Fatalf("restored assigned rule entries = %d, want %d", got, entries)
+		}
+		if got := distinctCompiledRuleBodies(restored); got != distinctRules {
+			t.Fatalf("restored distinct compiled rules = %d, want %d", got, distinctRules)
 		}
 		return restored
 	}
 	// Eleven applications on the 100-rule policy exceeded the old 1000 limit;
-	// they now save, load and restore from the sealed recovery cache.
+	// they now save, load and restore from the sealed recovery cache, sharing
+	// one compiled body per distinct rule.
 	for n := 1; n <= 11; n++ {
 		assign(n, 200)
 	}
 	if e := a.refresh(ctx); e != nil {
 		t.Fatal("accepted policy assignments cannot load:", e)
 	}
-	if got := assignedRuleInstances(a); got != 1100 {
-		t.Fatalf("loaded assigned rule instances = %d, want 1100", got)
+	if got := assignedRuleEntries(a); got != 1100 {
+		t.Fatalf("loaded assigned rule entries = %d, want 1100", got)
+	}
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("loaded distinct compiled rules = %d, want %d", got, distinctRules)
 	}
 	restore(1100)
 	for n := 12; n <= 100; n++ {
 		assign(n, 200)
-	}
-	refusal := assign(101, 409)
-	if !strings.Contains(string(refusal), "at most 10000 assigned rule instances") {
-		t.Fatalf("capacity refusal does not name the raised limit: %s", refusal)
-	}
-	var count int
-	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name ~ '^Capacity [0-9]+$'").Scan(&count); e != nil || count != 100 {
-		t.Fatalf("capacity rejection failed to leave 100 sites (got %d, err %v)", count, e)
 	}
 	started := time.Now()
 	if e := a.refresh(ctx); e != nil {
 		t.Fatal("100 accepted applications cannot load:", e)
 	}
 	loadTime := time.Since(started)
-	if got := assignedRuleInstances(a); got != maxAssignedRuleInstances {
-		t.Fatalf("loaded assigned rule instances = %d, want %d", got, maxAssignedRuleInstances)
+	if got := assignedRuleEntries(a); got != 10000 {
+		t.Fatalf("loaded assigned rule entries = %d, want 10000", got)
 	}
-	restored := restore(maxAssignedRuleInstances)
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("loaded distinct compiled rules = %d, want %d", got, distinctRules)
+	}
+	restored := restore(10000)
 	info, e := os.Stat(cfg.SnapshotCacheFile)
 	if e != nil {
 		t.Fatal(e)
@@ -275,13 +295,25 @@ func TestCommunityAssignmentCapacity(t *testing.T) {
 	if info.Size() > snapshotCacheLimit {
 		t.Fatalf("recovery cache is %d bytes, above the %d-byte limit", info.Size(), snapshotCacheLimit)
 	}
-	t.Logf("assigned-rule capacity: %d instances loaded in %s; sealed recovery cache %d bytes (limit %d)", maxAssignedRuleInstances, loadTime.Round(time.Millisecond), info.Size(), snapshotCacheLimit)
+	t.Logf("assigned-rule capacity: 10000 entries over %d distinct compiled rules loaded in %s; sealed recovery cache %d bytes (limit %d)", distinctRules, loadTime.Round(time.Millisecond), info.Size(), snapshotCacheLimit)
 	if restored.active.Load() == nil || !restored.cacheRestored.Load() {
 		t.Fatal("recovery cache did not restore an active configuration")
 	}
+	// Applications keep sharing the compiled rules past the old instance
+	// ceiling: the workspace bound counts distinct rules, not instances.
+	assign(101, 200)
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal("101 applications sharing the policy cannot load:", e)
+	}
+	if got := assignedRuleEntries(a); got != 10100 {
+		t.Fatalf("loaded assigned rule entries = %d, want 10100", got)
+	}
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("distinct compiled rules grew to %d, want %d", got, distinctRules)
+	}
 }
 
-func assignedRuleInstances(a *App) int {
+func assignedRuleEntries(a *App) int {
 	s := a.active.Load()
 	if s == nil {
 		return 0
@@ -307,11 +339,15 @@ func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "INSERT INTO policy_assignments(site_id,policy_id,source_cidrs,priority) VALUES($1,$2,'{}',10000)", site, baseline); e != nil {
 		t.Fatal(e)
 	}
-	native := probeRule("path", "", "equals", "/capacity-fixture")
-	native.Scope.SiteID = site
 	ruleIDs := []int64{}
 	for n := 0; n < 100; n++ {
-		raw, _ := json.Marshal(native)
+		native := probeRule("path", "", "equals", fmt.Sprintf("/capacity-fixture-%d", n))
+		native.Name = fmt.Sprintf("Capacity fixture %d", n)
+		native.Scope.SiteID = site
+		raw, e := json.Marshal(native)
+		if e != nil {
+			t.Fatal(e)
+		}
 		var id int64
 		if e := a.db.QueryRow(ctx, "INSERT INTO rules(site_id,spec) VALUES($1,$2) RETURNING id", site, raw).Scan(&id); e != nil {
 			t.Fatal(e)
@@ -323,6 +359,9 @@ func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
 	for n := 0; n < 100; n++ {
 		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Upgrade capacity %d", n), "hostnames": []string{fmt.Sprintf("upgrade-capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": id}, 200)
 	}
+	// Fill the workspace to the distinct-rule ceiling; enabling the baseline's
+	// community rules adds distinct rules above it.
+	seedDistinctAssignedRules(t, a, "baseline-cap", maxDistinctAssignedRules-100)
 	if e := a.initialize(ctx); e != nil {
 		t.Fatal(e)
 	}
