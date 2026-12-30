@@ -225,9 +225,10 @@ type requestFlow struct {
 	// remaining duration) to the response stage that answers it.
 	riskEnforced riskEnforcement
 
-	signals           []string
-	protectionBlocked bool
-	protectionStatus  int
+	signals                    []string
+	applicationAccessException bool
+	protectionBlocked          bool
+	protectionStatus           int
 	// temporaryBlocked is set when the application's temporary block overlay
 	// matched this request; it is answered before any policy protection.
 	temporaryBlocked bool
@@ -318,9 +319,12 @@ func (f *requestFlow) applyRequestContext(r *http.Request) bool {
 		secureApplication = secureApplication || protection.forwardedProto(r) == "https"
 		r = r.WithContext(context.WithValue(r.Context(), applicationClientIPKey{}, protection.clientIP(r).String()))
 	}
+	mark := &applicationAccessExceptionMark{}
+	r = r.WithContext(context.WithValue(r.Context(), applicationAccessExceptionMarkKey{}, mark))
 	if f.app.applicationAccessGate(f.w, r, rt.site, secureApplication) {
 		return true
 	}
+	f.applicationAccessException = mark.matched
 	stripApplicationCredentials(r)
 	f.r = r
 	return false

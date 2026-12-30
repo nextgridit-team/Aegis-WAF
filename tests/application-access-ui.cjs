@@ -199,12 +199,39 @@ const assert = require("node:assert/strict"),
     await page
       .getByLabel("Allowed groups / roles (one per line)")
       .fill("Finance.Reader\nFinance.Admin");
+    const openPaths = page.getByLabel("Open paths (sign-in skipped)");
+    await openPaths.fill("prefix / GET");
+    assert.match(
+      await openPaths.evaluate(
+        (el) => /** @type {HTMLTextAreaElement} */ (el).validationMessage,
+      ),
+      /root path \/ cannot be skipped/,
+    );
+    assert.match(
+      await page.locator("#access-exception-help").innerText(),
+      /root path \/ cannot be skipped/,
+    );
+    await openPaths.fill("prefix /public GET\nprefix /webhooks POST");
     await page.getByRole("button", { name: "Save access settings" }).click();
     await page.getByText("Sign-in required", { exact: true }).waitFor();
     assert.deepEqual(applications[0].settings.allowed_groups, [
       "Finance.Reader",
       "Finance.Admin",
     ]);
+    assert.deepEqual(
+      applications[0].settings.exceptions.map((e) => [e.match, e.path, e.methods]),
+      [
+        ["prefix", "/public", ["GET"]],
+        ["prefix", "/webhooks", ["POST"]],
+      ],
+    );
+    await page
+      .getByText("Sign-in is skipped on open paths", { exact: true })
+      .waitFor();
+    assert.match(
+      await page.locator(".notice.warning").first().innerText(),
+      /\/public \(GET\)/,
+    );
     await page.locator('[data-access-action="provider"][data-id="1"]').click();
     assert.equal(
       await page.getByLabel("Client secret", { exact: true }).inputValue(),

@@ -43,6 +43,12 @@ type Provider = {
   has_secret: boolean;
   applications?: { id: number; name: string }[];
 };
+type AccessException = {
+  match: "exact" | "prefix";
+  path: string;
+  methods: string[];
+  sources?: { object_ids: number[]; group_ids: number[] };
+};
 type Access = {
   site_id: number;
   name: string;
@@ -55,6 +61,7 @@ type Access = {
     allowed_groups: string[];
     allow_any_authenticated: boolean;
     session_minutes: number;
+    exceptions?: AccessException[];
   };
 };
 type Session = {
@@ -88,6 +95,58 @@ const action = (
   style = "secondary compact",
 ) =>
   `<button type="button" class="${style}" data-access-action="${name}" data-id="${esc(id)}">${label}</button>`;
+const exceptionLine = (exception: AccessException) =>
+  `${exception.match} ${exception.path} ${exception.methods.join(",")}`;
+const openPathsMarkup = (applications: Access[]) => {
+  const open = applications.flatMap((application) =>
+    application.settings.enabled
+      ? (application.settings.exceptions || []).map(
+          (exception) =>
+            `${application.name}: ${exception.path} (${exception.methods.join(", ")})`,
+        )
+      : [],
+  );
+  return open.length
+    ? `<div class="notice warning" role="status"><strong>Sign-in is skipped on open paths</strong><p>${open.map(esc).join("; ")}</p></div>`
+    : "";
+};
+const exceptionLines = (value: string) => {
+  const parsed: { match: string; path: string; methods: string[] }[] = [];
+  const invalid: string[] = [];
+  for (const raw of value.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length !== 3) {
+      invalid.push(line);
+      continue;
+    }
+    const [match, path, methods] = parts;
+    const list = methods.split(",").filter(Boolean);
+    if (
+      (match !== "exact" && match !== "prefix") ||
+      !path.startsWith("/") ||
+      (path !== "/" && path.endsWith("/")) ||
+      /[%\\;?#]/.test(path) ||
+      path
+        .split("/")
+        .some(
+          (segment) =>
+            segment.endsWith(".") &&
+            segment !== "." &&
+            segment !== "..",
+        ) ||
+      path.split("/").some((segment) => segment === "." || segment === "..") ||
+      !list.length ||
+      list.some((method) => !/^[A-Z][A-Z0-9_-]{0,31}$/.test(method))
+    ) {
+      invalid.push(line);
+      continue;
+    }
+    parsed.push({ match, path, methods: list });
+  }
+  return { parsed, invalid };
+};
 
 export function makeApplicationAccess(c: Context) {
   let providers: Provider[] = [],
@@ -262,6 +321,7 @@ export function makeApplicationAccess(c: Context) {
       }) +
       presetsFailure +
       providersPanel +
+      openPathsMarkup(applications) +
       assignmentsPanel +
       sessionsPanel;
     view.onclick = (e) => {
@@ -421,9 +481,19 @@ export function makeApplicationAccess(c: Context) {
   }
   function accessForm(application: Access) {
     const s = application.settings;
+    const currentExceptions = s.exceptions || [];
+    const sourceRestricted = currentExceptions.some(
+      (exception) =>
+        (exception.sources?.object_ids?.length || 0) +
+          (exception.sources?.group_ids?.length || 0) >
+        0,
+    );
+    const openList = currentExceptions.length
+      ? `<div class="notice warning" role="status"><strong>Sign-in is skipped on open paths</strong><p>${currentExceptions.map((exception) => `${esc(exception.path)} (${esc(exception.methods.join(", "))})`).join("; ")}</p></div>`
+      : "";
     c.openEditor(
       `Access for ${application.name}`,
-      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p>${actions("Save access settings")}</form>`,
+      `<form id="application-access-form">${check("enabled", "Require sign-in for this application", s.enabled)}${openList}<label class="field">Identity provider<select name="provider_id"><option value="0">No provider</option>${providers.map((p) => `<option value="${p.id}" ${p.id === s.provider_id ? "selected" : ""}>${esc(p.settings.name)} · ${p.settings.type.toUpperCase()}${p.settings.enabled ? "" : " (disabled)"}</option>`).join("")}</select></label>${field("public_origin", "Public HTTPS origin", s.public_origin || `https://${application.hostnames[0]}`, "url", 'placeholder="https://app.example.com"')}<p class="muted">Use one of this application’s hostnames. Other aliases redirect here. HTTPS must be reachable before requiring sign-in.</p><div id="access-provider-help"></div><label class="field">Who can sign in?<select name="audience"><option value="groups" ${!s.allow_any_authenticated ? "selected" : ""}>Members of selected groups / roles</option><option value="any" ${s.allow_any_authenticated ? "selected" : ""}>Any identity authenticated by this provider</option></select></label><div id="access-groups">${textarea("allowed_groups", "Allowed groups / roles (one per line)", (s.allowed_groups || []).join("\n"))}<div id="access-group-search"></div></div><p class="muted" id="access-any-help" hidden>This permits every identity accepted by the provider. For Google, that can include any Google account. Apply tenant or user restrictions at the provider before enabling this option.</p>${textarea("access_exceptions", "Open paths (sign-in skipped)", currentExceptions.map(exceptionLine).join("\n"), 'placeholder="prefix /webhooks POST&#10;exact /healthz GET,HEAD"')}<p class="muted">One per line: prefix or exact, the path, then comma-separated methods. The root path / cannot be skipped. Inspection, rate limits, bot checks and rules still apply.${sourceRestricted ? " Address-limited entries keep their source restriction while path and match stay unchanged." : ""}</p>${field("session_minutes", "Session lifetime (minutes)", String(s.session_minutes || 30), "number", 'required min="5" max="1440"')}<p class="muted">5–1440 minutes. Group changes take effect on the next sign-in; saving this assignment revokes current sessions.</p><div id="access-exception-help" role="alert" class="muted"></div>${actions("Save access settings")}</form>`,
     );
     const form = document.getElementById(
       "application-access-form",
@@ -436,6 +506,25 @@ export function makeApplicationAccess(c: Context) {
     const groups = form.elements.namedItem(
       "allowed_groups",
     ) as HTMLTextAreaElement;
+    const exceptions = form.elements.namedItem(
+      "access_exceptions",
+    ) as HTMLTextAreaElement;
+    const exceptionHelp = form.querySelector<HTMLElement>(
+      "#access-exception-help",
+    )!;
+    const validateExceptions = () => {
+      const { parsed, invalid } = exceptionLines(exceptions.value);
+      const root = parsed.some((exception) => exception.path === "/");
+      const message = invalid.length
+        ? "Use one exception per line: prefix or exact, a path without encoding or parameters, then comma-separated uppercase methods."
+        : root
+          ? "The root path / cannot be skipped; turn off sign-in instead."
+          : "";
+      exceptions.setCustomValidity(message);
+      exceptionHelp.textContent = message;
+    };
+    exceptions.addEventListener("input", validateExceptions);
+    validateExceptions();
     const update = () => {
       const p = providers.find((p) => p.id === Number(providerSelect.value));
       form.querySelector<HTMLElement>("#access-groups")!.hidden =
@@ -512,6 +601,31 @@ export function makeApplicationAccess(c: Context) {
     audience.addEventListener("change", update);
     update();
     c.formHandler("application-access-form", async (data) => {
+      const parsedExceptions = exceptionLines(
+        text(data, "access_exceptions"),
+      ).parsed;
+      const nextExceptions: AccessException[] = parsedExceptions.map(
+        (exception) => {
+          const matching = currentExceptions.filter(
+            (existing) =>
+              existing.match === exception.match &&
+              existing.path === exception.path,
+          );
+          const existing =
+            matching.find(
+              (candidate) =>
+                candidate.methods.join(",") === exception.methods.join(","),
+            ) || matching[0];
+          return {
+            match: exception.match as AccessException["match"],
+            path: exception.path,
+            methods: exception.methods,
+            sources: existing
+              ? existing.sources || { object_ids: [], group_ids: [] }
+              : { object_ids: [], group_ids: [] },
+          };
+        },
+      );
       await c.api(`/application-access/${application.site_id}`, "PUT", {
         revision: application.revision,
         enabled: data.has("enabled"),
@@ -523,6 +637,7 @@ export function makeApplicationAccess(c: Context) {
             : lines(text(data, "allowed_groups")),
         allow_any_authenticated: data.get("audience") === "any",
         session_minutes: Number(data.get("session_minutes")),
+        exceptions: nextExceptions,
       });
       c.closeEditor();
       history.replaceState(null, "", "#application-access");

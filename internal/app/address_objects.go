@@ -56,7 +56,7 @@ func normalizeAddressValue(raw string) (string, error) {
 	}
 	return "", refused("provide one IPv4/IPv6 address, CIDR, or IPv4 subnet with a contiguous dotted mask", refusalProblem{Code: codeInvalidValue, Field: "value", Received: raw, Hint: "provide one IPv4/IPv6 address, CIDR, or IPv4 subnet with a contiguous dotted mask"})
 }
-func loadAddressCatalog(ctx context.Context, tx pgx.Tx) (addressCatalog, error) {
+func loadAddressCatalog(ctx context.Context, tx addressCatalogQueryer) (addressCatalog, error) {
 	c := addressCatalog{objects: map[int64]string{}, groups: map[int64][]int64{}}
 	rows, e := tx.Query(ctx, "SELECT id,value FROM address_objects")
 	if e != nil {
@@ -226,7 +226,34 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 	}
 	e = rows.Err()
 	rows.Close()
-	return e
+	if e != nil {
+		return e
+	}
+	return validateApplicationAccessAddresses(ctx, tx, c)
+}
+
+// validateApplicationAccessAddresses refuses address changes that would leave
+// an application sign-in exception pointing at a missing or invalid entry.
+func validateApplicationAccessAddresses(ctx context.Context, tx pgx.Tx, catalog addressCatalog) error {
+	rows, e := tx.Query(ctx, "SELECT settings FROM application_access")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if e = rows.Scan(&raw); e != nil {
+			return e
+		}
+		var settings applicationAccessSettings
+		if e = json.Unmarshal(raw, &settings); e != nil {
+			return e
+		}
+		if _, e = catalog.accessExceptions(settings.Exceptions); e != nil {
+			return refusedAt(409, "address change would invalidate an application: "+e.Error(), refusalProblem{Code: codeConflict, Hint: "adjust the application's sign-in exceptions or keep the current address value: " + e.Error()})
+		}
+	}
+	return rows.Err()
 }
 func addressAPI(a *App, m *http.ServeMux) {
 	for _, kind := range []string{"objects", "groups"} {

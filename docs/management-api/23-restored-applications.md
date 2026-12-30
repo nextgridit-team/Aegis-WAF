@@ -2,6 +2,7 @@
 
 An application restored from a configuration bundle without a security dependency is saved disabled with a recovery-pending state and serves no application traffic on HTTP or HTTPS.
 Security dependencies are the certificate private key it references (a restored certificate row carries no sealed key) and the access gate it relied on (`access_required` in the bundle, missing until an enabled identity provider and enabled application access are configured here).
+Version 3 bundles carry the application's open-path sign-in exceptions (`access_exceptions`). An import applies them only when the bundle says the source required access and this deployment already has an enabled gate for the application; an application with no gate yet stays disabled in recovery, and a source application that was public never widens the target's gate. An exception for the root path `/` or another invalid entry fails the import, so a restore cannot make an application more open than its bundle described.
 
 - `GET /sites` carries two read-only site fields: `recovery_pending` (boolean) and `recovery_dependencies` (`[{kind,detail,action}]`).
   Kinds are `certificate_key` and `access_gate`; `detail` names what is missing and `action` says how to restore it.
