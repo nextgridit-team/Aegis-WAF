@@ -337,8 +337,27 @@ function extendFixtures(state) {
       not_before: "2020-01-01T00:00:00Z",
       not_after: "2099-01-01T00:00:00Z",
       validity: "valid",
-      assigned_sites: [2],
+      assigned_sites: [{ id: 2, name: "Portal" }],
     },
+    {
+      id: 2,
+      name: "API certificate",
+      origin: "acme",
+      domains: ["api.example.com"],
+      issuer: "Fixture CA",
+      not_before: "2020-01-01T00:00:00Z",
+      not_after: "2099-01-01T00:00:00Z",
+      validity: "valid",
+      assigned_sites: [],
+      challenge_type: "http-01",
+      renew_before_days: null,
+      renewal_due_at: null,
+      renewal_source: "default",
+      pending_dns_cleanup: false,
+    },
+  ];
+  f["/api/dns/credentials"] = [
+    { id: 1, name: "Cloudflare DNS", provider: "cloudflare" },
   ];
   // WebSocket protection and hidden link injection states in the policy editor.
   const baseSpec = JSON.parse(JSON.stringify(f["/api/policies/7"].spec));
@@ -364,6 +383,238 @@ function extendFixtures(state) {
   f["/api/policies/7"].spec = richSpec;
   for (const version of f["/api/policies/7/history"])
     version.spec = JSON.parse(JSON.stringify(richSpec));
+  f["/api/policies/7"].rule_set_update = {
+    set_id: "crs-fixture",
+    set_name: "OWASP CRS",
+    current_version: "4.30.0",
+    available_set_id: "crs-next",
+    available_version: "4.31.0",
+    security_fixes: true,
+    curated: false,
+    needs_review: false,
+    switch_available: true,
+  };
+  f["/api/policies/8"].rule_set_rollback = {
+    switch_id: 4,
+    from_set_id: "crs-prev",
+    from_version: "4.28.0",
+    to_set_id: "crs-fixture",
+    to_version: "4.30.0",
+  };
+  f["/api/policies/7/rule-set-update"] = {
+    policy_id: 7,
+    revision: 12,
+    current: { set_id: "crs-fixture", name: "OWASP CRS", version: "4.30.0", curated: false },
+    available: { set_id: "crs-next", name: "OWASP CRS", version: "4.31.0", curated: false },
+    notice: true,
+    security_fixes: true,
+    switch_available: true,
+    needs_review: false,
+    incompatible_exclusions: [
+      { rule_id: 942320, path_prefix: "/search", parameters: ["q"] },
+    ],
+    recorded_traffic: {
+      lookback_minutes: 60,
+      covered_applications: 1,
+      sampled_requests: 12,
+      sample_truncated: false,
+      evaluated_requests: 12,
+      newly_blocked: 0,
+      newly_unblocked: 1,
+      unknown_requests: 1,
+      warnings: ["Recorded requests are re-evaluated from metadata only."],
+    },
+  };
+
+  // A drafted custom rule so rule details, editing and evidence replay open.
+  const ruleSpec = {
+    schema_version: 1,
+    name: "Block /legacy/export",
+    scope: { site_id: 2, path_prefix: "/legacy" },
+    all: [{ field: "path", op: "equals", value: "/legacy/export" }],
+    action: "observe",
+    ttl_seconds: 3600,
+  };
+  const rule = {
+    id: 44,
+    site_id: 2,
+    spec: ruleSpec,
+    enabled: false,
+    expires_at: null,
+    revision: 1,
+    status: "draft",
+  };
+  f["/api/rules"] = [rule];
+  f["/api/rules/44/history"] = [
+    { id: 1, actor: "operator", at: now, enabled: false, spec: ruleSpec },
+  ];
+
+  // Traffic capture settings and one bounded evidence sample.
+  f["/api/traffic-settings"] = [
+    {
+      site_id: 2,
+      settings: {
+        enabled: true,
+        security_samples: true,
+        capture_path: true,
+        query_keys: ["q"],
+        header_keys: ["user-agent"],
+        json_body_keys: ["/query"],
+        redact_patterns: ["token=[^&]+"],
+        sample_every: 10,
+        max_per_minute: 60,
+        retention_hours: 24,
+      },
+    },
+  ];
+  f["/api/traffic-events"] = [
+    {
+      id: "evt-1",
+      site_id: 2,
+      at: now,
+      expires_at: "2027-01-01T00:00:00Z",
+      data: {
+        schema_version: 1,
+        content_type: "application/x-www-form-urlencoded",
+        body_length: 34,
+        facts: {
+          "method:": { state: "captured", values: ["POST"] },
+          "path:": { state: "captured", values: ["/admin/export"] },
+          "form:user": { state: "captured", values: ["alice"] },
+          "header:authorization": { state: "redacted", values: [] },
+        },
+        rule_results: [
+          { rule_id: 44, message: "Fixture rule match", action: "observe", result: "matched" },
+        ],
+      },
+    },
+  ];
+
+  // Two rule feeds: one bound to an application, one workspace catalogue.
+  f["/api/rule-feeds"] = [
+    {
+      id: 1,
+      name: "Example mitigation feed",
+      url: "https://feeds.example.com/aegis.json",
+      site_id: 2,
+      last_attempt: now,
+      last_success: now,
+      next_sync: "2026-12-22T18:00:00Z",
+      error: "",
+      candidates: 1,
+      pending: 1,
+      rule_count: 4,
+      rule_limit: 2000,
+    },
+    {
+      id: 2,
+      name: "Workspace catalogue",
+      url: "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json",
+      site_id: null,
+      last_attempt: now,
+      last_success: now,
+      next_sync: "2026-12-22T18:00:00Z",
+      error: "",
+      candidates: 1,
+      pending: 0,
+      rule_count: 12,
+      rule_limit: 2000,
+    },
+  ];
+  const candidate = {
+    entry_id: "fixture-candidate",
+    spec: {
+      schema_version: 1,
+      name: "Fixture candidate rule",
+      scope: { site_id: 2 },
+      all: [{ field: "path", op: "equals", value: "/.git" }],
+      action: "observe",
+      ttl_seconds: 3600,
+    },
+    available: true,
+    rule_id: null,
+    pending: true,
+    revision: 1,
+    metadata: {
+      pack: "fixture",
+      cves: ["CVE-2026-0001"],
+      technology: ["Web server"],
+      description: "Example candidate used by the dashboard basics fixture.",
+      affected_versions: "1.0",
+      coverage: "Partial mitigation.",
+      limitations: "Fixture only.",
+      false_positive_risk: "Low.",
+      references: ["https://example.com/advisory"],
+    },
+    policies: [
+      { id: 7, name: "External traffic baseline", revision: 12, update_available: false },
+    ],
+  };
+  f["/api/rule-feeds/1/items"] = [candidate];
+  f["/api/rule-feeds/2/items"] = [{ ...candidate, entry_id: "catalogue-candidate" }];
+
+  // Geo sync status and dashboard map sources.
+  f["/api/geolocation/status"] = [
+    { kind: "country", enabled: true, auto_sync: true, status: "ready", error: "", updated_at: now, next_sync: null },
+    { kind: "city", enabled: false, auto_sync: false, status: "disabled", error: "", updated_at: null, next_sync: null },
+  ];
+  f["/api/dashboard"].geo_sources = f["/api/geolocation/status"];
+
+  // A site with recovery pending and a site in watching state so the recovery
+  // and start-blocking dialogs can open.
+  const adminSite = f["/api/sites"].find((site) => site.id === 3);
+  adminSite.recovery_pending = true;
+  adminSite.recovery_dependencies = [
+    {
+      kind: "certificate_key",
+      detail: "The private key for the connected certificate is missing.",
+      action: "Restore the certificate key from backup, or waive it.",
+    },
+  ];
+  const portalSite = f["/api/sites"].find((site) => site.id === 2);
+  const watchingSite = JSON.parse(JSON.stringify(portalSite));
+  watchingSite.id = 5;
+  watchingSite.name = "Legacy portal";
+  watchingSite.hostnames = ["legacy.example.com"];
+  watchingSite.upstream = "http://10.0.0.15:8080";
+  watchingSite.policies = [portalSite.policies[0]];
+  watchingSite.protection_status = {
+    state: "watching",
+    reason: "Request inspection records matches and allows traffic for every client.",
+    scopes: [
+      {
+        addresses: [],
+        level: "watching",
+        reason: "Request inspection is in Observe mode.",
+        policies: [{ id: 7, name: "External traffic baseline", revision: 12, mode: "block", priority: 10000 }],
+      },
+    ],
+  };
+  f["/api/sites"].push(watchingSite);
+
+  // A configured AI provider and one saved search, so their dialogs open.
+  f["/api/ai/provider"] = {
+    configured: true,
+    base_url: "https://api.example.com/v1",
+    has_api_key: true,
+    model: "gpt-fixture",
+    models: ["gpt-fixture"],
+    checked_at: now,
+    revision: 2,
+  };
+  f["/api/saved-searches"] = [
+    { id: 9, name: "Owner's view", filters: { blocked: "true" } },
+  ];
+  f["/api/sessions"] = [
+    {
+      id: 9,
+      ip: "198.51.100.7",
+      user_agent: "Fixture browser",
+      created_at: now,
+      last_seen_at: now,
+      current: false,
+    },
+  ];
 }
 
 /* Every page route and the content its own data renders, so a slow render is
@@ -376,14 +627,27 @@ const ROUTES = [
   { route: "applications/2/protection", ready: "Office VPN bypass" },
   { route: "applications/2/traffic", ready: "Recent traffic" },
   { route: "cloudflare", ready: "Blocklist and allowlist" },
-  { route: "traffic", ready: "Captured samples appear here after capture is enabled" },
+  {
+    route: "cloudflare",
+    ready: "Turn on Under Attack mode",
+    reload: true,
+    setup: (state) => {
+      state.savedUnderAttack = state.fixtures["/api/cloudflare"].under_attack;
+      state.fixtures["/api/cloudflare"].under_attack = [];
+    },
+    teardown: (state) => {
+      state.fixtures["/api/cloudflare"].under_attack = state.savedUnderAttack || [];
+      delete state.savedUnderAttack;
+    },
+  },
+  { route: "traffic", ready: "POST /admin/export" },
   { route: "activity", ready: "Application requests" },
   { route: "activity/audit", ready: "Policy saved" },
   { route: "policies", ready: "External traffic baseline" },
   { route: "policies/7/edit", ready: "External traffic baseline · version 12", advanced: true },
   { route: "policies/new", ready: "New protection policy", advanced: true },
-  { route: "rules", ready: "Rules you create or import appear here" },
-  { route: "rule-feeds", ready: "appear here once you add a manifest URL" },
+  { route: "rules", ready: "Block /legacy/export" },
+  { route: "rule-feeds", ready: "Example mitigation feed" },
   { route: "signature-sets", ready: "OWASP CRS" },
   { route: "address-objects", ready: "Office VPN" },
   { route: "application-access", ready: "1. Identity providers" },
@@ -402,44 +666,261 @@ const ROUTES = [
 ];
 const READY = Object.fromEntries(ROUTES.map((entry) => [entry.route, entry.ready]));
 
-/* The shared dialogs, keyed by the page that opens them. Confirm dialogs use
-   the shared `.confirm-dialog` class instead of a named form. */
+/* The shared dialogs, keyed by the page that opens them. `action` is clicked in
+   `row` when given (a visible row button or an item in the row's More actions
+   menu). `form` is the dialog form to wait for; dialogs without a form wait on
+   their heading title instead. Confirm dialogs use the shared
+   `.confirm-dialog` class. `open` drives multi-step dialogs. */
 const DIALOGS = [
-  { name: "add-application", route: "applications", click: "Add application", form: "#site-form" },
-  { name: "edit-application", route: "applications/2", click: "Edit application", form: "#site-form" },
-  { name: "edit-declarations", route: "applications/2/declarations", click: "Edit declarations", form: "#declarations-form" },
-  { name: "delete-application", route: "applications/2", click: "Delete application", form: ".confirm-dialog" },
-  { name: "upload-certificate", route: "certificates", click: "Upload PEM", form: "#upload-form" },
-  { name: "request-certificate", route: "certificates", click: "Request certificate", form: "#issue-form" },
-  { name: "add-authority", route: "authorities", click: "Add authority", form: "#account-form" },
-  { name: "connect-cloudflare-dns", route: "authorities", click: "Connect Cloudflare", form: "#dns-form" },
-  { name: "create-api-key", route: "ai", click: "Create API key", form: "#agent-key-form" },
-  { name: "add-identity-provider", route: "application-access", click: "Add identity provider", form: "#identity-provider-form" },
-  { name: "configure-access", route: "application-access", click: "Configure access", form: "#application-access-form" },
-  { name: "revoke-session", route: "application-access", click: "Revoke", form: ".confirm-dialog" },
-  { name: "add-alert-rule", route: "alerts/rules", click: "Add alert rule", form: "#alert-rule-form" },
-  { name: "add-destination", route: "alerts/destinations", click: "Add destination", form: "#alert-channel-form" },
-  { name: "new-address-object", route: "address-objects", click: "New object", form: "#address-form" },
-  { name: "new-address-group", route: "address-objects", click: "New group", form: "#address-form" },
-  { name: "local-location", route: "address-objects", click: "Set local network location", form: "#local-location-form" },
-  { name: "cloudflare-disconnect", route: "cloudflare", click: "Disconnect", form: "#cloudflare-disconnect-form" },
-  { name: "restore-under-attack", route: "cloudflare", click: "Restore now", form: "#cloudflare-under-attack-cancel-form" },
-  { name: "protection-settings", route: "dashboard", click: "Protection settings", form: "#protection-form" },
-  { name: "geo-update", route: "dashboard", click: "Update database", form: "#geo-form" },
-  { name: "suggestion-dismiss", route: "suggestions", click: "Dismiss", form: "#suggestion-decision-form" },
-  { name: "create-rule", route: "rules", click: "Create rule", form: "#rule-form" },
-  { name: "import-rule", route: "rules", click: "Import JSON", form: "#import-rule-form" },
-  { name: "add-rule-source", route: "rule-feeds", click: "Add source", form: "#feed-form" },
-  { name: "create-curated-set", route: "signature-sets", click: "Create curated set", form: "#signature-builder-form" },
-  { name: "reject-proposal", route: "proposals", click: "Reject", form: "#proposal-reject-form" },
+  { name: "add-application", route: "applications", action: "Add application", title: "Connect an application", form: "#site-form" },
+  { name: "edit-application", route: "applications/2", action: "Edit application", title: "Edit application", form: "#site-form" },
+  { name: "edit-declarations", route: "applications/2/declarations", action: "Edit declarations", title: "Field declarations · Portal", form: "#declarations-form" },
+  { name: "delete-application", route: "applications/2", action: "Delete application", title: "Delete application", form: ".confirm-dialog" },
+  { name: "recovery", route: "applications/3", ready: "Recovery pending", action: "Waive missing dependencies", title: "Recovery · Admin", form: "#recovery-form" },
+  { name: "start-blocking", route: "applications", row: "Legacy portal", action: "Start blocking", title: "Start blocking", form: "#protection-fix-form" },
+
+  { name: "upload-certificate", route: "certificates", action: "Upload PEM", title: "Upload a PEM certificate", form: "#upload-form" },
+  { name: "request-certificate", route: "certificates", action: "Request certificate", title: "Request a certificate", form: "#issue-form" },
+  { name: "certificate-details", route: "certificates", action: "Portal certificate", title: "Portal certificate" },
+  {
+    name: "replace-certificate",
+    route: "certificates",
+    title: "Replace certificate",
+    form: "#upload-form",
+    open: async (page) => {
+      await clickAction(page, "Portal certificate");
+      await waitDialogTitle(page, "Portal certificate");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Replace PEM", exact: true }).click();
+    },
+  },
+  {
+    name: "delete-certificate",
+    route: "certificates",
+    title: "Delete certificate",
+    form: ".confirm-dialog",
+    open: async (page) => {
+      await clickAction(page, "Portal certificate");
+      await waitDialogTitle(page, "Portal certificate");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Delete certificate", exact: true }).click();
+    },
+  },
+  { name: "api-certificate-details", route: "certificates", action: "API certificate", title: "API certificate", form: "#renewal-form" },
+  { name: "add-authority", route: "authorities", action: "Add authority", title: "Connect a certificate authority", form: "#account-form" },
+  { name: "connect-cloudflare-dns", route: "authorities", action: "Connect Cloudflare", title: "Connect Cloudflare", form: "#dns-form" },
+  { name: "edit-cloudflare-credential", route: "authorities", row: "Cloudflare DNS", action: "Edit", title: "Edit Cloudflare credential", form: "#dns-form" },
+  { name: "delete-cloudflare-credential", route: "authorities", row: "Cloudflare DNS", action: "Delete", title: "Delete Cloudflare credential", form: ".confirm-dialog" },
+
+  { name: "create-api-key", route: "ai", action: "Create API key", title: "Create agent API key", form: "#agent-key-form" },
+  {
+    name: "save-api-key",
+    route: "ai",
+    title: "Save your API key",
+    open: async (page) => {
+      await clickAction(page, "Create API key");
+      await waitDialogTitle(page, "Create agent API key");
+      await page.locator('#agent-key-form input[name="name"]').fill("review agent");
+      await page.locator('#agent-key-form select[name="allowed"]').selectOption("o:1");
+      await page.locator('#agent-key-form button[type="submit"]').click();
+    },
+  },
+  { name: "revoke-agent-key", route: "ai", row: "nudge", action: "Revoke", title: "Revoke agent key", form: "#agent-revoke-form" },
+
+  { name: "add-identity-provider", route: "application-access", action: "Add identity provider", title: "Connect an identity provider", form: "#identity-provider-form" },
+  { name: "edit-identity-provider", route: "application-access", row: "Microsoft Entra ID", action: "Edit", title: "Edit identity provider", form: "#identity-provider-form" },
+  { name: "delete-identity-provider", route: "application-access", row: "Microsoft Entra ID", action: "Delete", title: "Delete identity provider", form: ".confirm-dialog" },
+  { name: "configure-access", route: "application-access", row: "^Portal", action: "Configure access", title: "Access for Portal", form: "#application-access-form" },
+  { name: "revoke-session", route: "application-access", action: "Revoke", title: "Revoke session", form: ".confirm-dialog" },
+  { name: "revoke-all-sessions", route: "application-access", row: "^Portal", action: "Revoke sessions", title: "Revoke sessions", form: ".confirm-dialog" },
+
+  { name: "alert-details", route: "alerts", row: "Blocked requests above threshold", action: "Details", title: "Alert details" },
+  { name: "add-alert-rule", route: "alerts/rules", action: "Add alert rule", title: "Add alert rule", form: "#alert-rule-form" },
+  { name: "edit-alert-rule", route: "alerts/rules", row: "Unusual blocked requests", action: "Edit", title: "Edit alert rule", form: "#alert-rule-form" },
+  { name: "delete-alert-rule", route: "alerts/rules", row: "Unusual blocked requests", action: "Delete", title: "Delete alert rule", form: ".confirm-dialog" },
+  { name: "add-destination", route: "alerts/destinations", action: "Add destination", title: "Add destination", form: "#alert-channel-form" },
+  { name: "edit-destination", route: "alerts/destinations", row: "Operations webhook", action: "Edit", title: "Edit destination", form: "#alert-channel-form" },
+  { name: "delete-destination", route: "alerts/destinations", row: "Operations webhook", action: "Delete", title: "Delete destination", form: ".confirm-dialog" },
+
+  { name: "new-address-object", route: "address-objects", action: "New object", title: "New address object", form: "#address-form" },
+  { name: "edit-address-object", route: "address-objects", row: "Office VPN", action: "Edit", title: "Edit address object", form: "#address-form" },
+  { name: "delete-address-object", route: "address-objects", row: "Office VPN", action: "Delete", title: "Delete object", form: "#address-form" },
+  { name: "new-address-group", route: "address-objects", action: "New group", title: "New address group", form: "#address-form" },
+  { name: "edit-address-group", route: "address-objects", row: "Trusted internal", action: "Edit", title: "Edit address group", form: "#address-form" },
+  { name: "delete-address-group", route: "address-objects", row: "Trusted internal", action: "Delete", title: "Delete group", form: "#address-form" },
+  { name: "local-location", route: "address-objects", action: "Set local network location", title: "Local network location", form: "#local-location-form" },
+
+  { name: "cloudflare-disconnect", route: "cloudflare", action: "Disconnect", title: "Disconnect Cloudflare", form: "#cloudflare-disconnect-form" },
+  { name: "restore-under-attack", route: "cloudflare", action: "Restore now", title: "Restore security level", form: "#cloudflare-under-attack-cancel-form" },
+
+  { name: "protection-settings", route: "dashboard", action: "Protection settings", title: "Application protection", form: "#protection-form" },
+  { name: "geo-update", route: "dashboard", action: "Update database", title: "Enable country locations", form: "#geo-form" },
+  { name: "geo-sync", route: "dashboard", action: "Database sync & regions", title: "Location databases and sync", form: "#geo-sync-form" },
+
+  { name: "policy-history", route: "policies", row: "External traffic baseline", action: "History", title: "External traffic baseline · history" },
+  {
+    name: "restore-policy-version",
+    route: "policies",
+    title: "Restore version 11",
+    form: ".confirm-dialog",
+    open: async (page) => {
+      await clickAction(page, "History", "External traffic baseline");
+      await waitDialogTitle(page, "External traffic baseline · history");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Restore", exact: true }).first().click();
+    },
+  },
+  { name: "rule-set-update", route: "policies", action: "Review switch", title: "Rule set update · External traffic baseline", form: "#rule-set-switch-form" },
+  { name: "rollback-rule-set", route: "policies", action: "Return to 4.28.0", title: "Return to 4.28.0", form: ".confirm-dialog" },
+  { name: "delete-policy", route: "policies", row: "External traffic baseline", action: "Delete", title: "Delete policy", form: ".confirm-dialog" },
+  { name: "add-emergency-rule", route: "policies", action: "Add emergency rule", title: "Add emergency rule", form: "#emergency-rule-form" },
+  { name: "extend-emergency-rule", route: "policies", row: "Virtual patch for CVE-2023-42793", action: "Extend", title: "Extend emergency rule", form: "#emergency-extend-form" },
+  { name: "make-emergency-rule-permanent", route: "policies", row: "Virtual patch for CVE-2023-42793", action: "Make permanent", title: "Make emergency rule permanent", form: ".confirm-dialog" },
+  { name: "cancel-emergency-rule", route: "policies", row: "Virtual patch for CVE-2023-42793", action: "Cancel", title: "Cancel emergency rule", form: ".confirm-dialog" },
+  { name: "create-temporary-block", route: "policies", action: "Create block", title: "Create temporary block", form: "#temporary-block-form" },
+  { name: "stop-temporary-block", route: "policies", row: "Live attack from scanner", action: "Cancel", title: "Stop temporary block", form: ".confirm-dialog" },
+
+  { name: "create-rule", route: "rules", action: "Create rule", title: "Create a rule", form: "#rule-form" },
+  { name: "import-rule", route: "rules", action: "Import JSON", title: "Import a rule proposal", form: "#import-rule-form" },
+  { name: "rule-details", route: "rules", row: "Block /legacy/export", action: "Details", title: "Block /legacy/export" },
+  {
+    name: "edit-rule-draft",
+    route: "rules",
+    title: "Edit rule draft",
+    form: "#rule-form",
+    open: async (page) => {
+      await clickAction(page, "Details", "Block /legacy/export");
+      await waitDialogTitle(page, "Block /legacy/export");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Edit draft", exact: true }).click();
+    },
+  },
+  { name: "test-rule-evidence", route: "rules", row: "Block /legacy/export", action: "Test", title: "Test a rule against evidence", form: "#replay-form" },
+  {
+    name: "enforce-blocking-rule",
+    route: "rules",
+    title: "Enforce blocking",
+    form: ".confirm-dialog",
+    open: async (page) => {
+      await clickAction(page, "Details", "Block /legacy/export");
+      await waitDialogTitle(page, "Block /legacy/export");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Enforce blocking", exact: true }).click();
+    },
+  },
+  {
+    name: "delete-rule",
+    route: "rules",
+    title: "Delete rule",
+    form: ".confirm-dialog",
+    open: async (page) => {
+      await clickAction(page, "Details", "Block /legacy/export");
+      await waitDialogTitle(page, "Block /legacy/export");
+      await page.locator("dialog[open]").last().getByRole("button", { name: "Delete rule", exact: true }).click();
+    },
+  },
+  { name: "traffic-capture", route: "traffic", row: "^Portal", action: "Configure", title: "Traffic capture · Portal", form: "#capture-form" },
+  { name: "captured-evidence", route: "traffic", row: "POST /admin/export", action: "Inspect", title: "Captured evidence" },
+
+  { name: "add-rule-source", route: "rule-feeds", action: "Add source", title: "Add rule source", form: "#feed-form" },
+  { name: "review-feed-site", route: "rule-feeds", row: "Example mitigation feed", action: "Review", title: "Example mitigation feed" },
+  { name: "review-feed-catalogue", route: "rule-feeds", row: "Workspace catalogue", action: "Review", title: "Workspace catalogue" },
+  { name: "remove-rule-source", route: "rule-feeds", row: "Example mitigation feed", action: "Remove", title: "Remove rule source", form: ".confirm-dialog" },
+
+  { name: "create-curated-set", route: "signature-sets", action: "Create curated set", title: "Create curated signature set", form: "#signature-builder-form" },
+  { name: "apply-signature-set", route: "signature-sets", row: "OWASP CRS", action: "Apply to policy", title: "Apply signature set to a policy", form: "#signature-policy-form" },
+  { name: "view-signature-browser", route: "signature-sets", row: "OWASP CRS", action: "View signatures", title: "OWASP CRS 4.30.0 · signatures", wait: "#signature-browser [data-signature-count]" },
+
+  { name: "suggestion-done", route: "suggestions", action: "Mark done", title: "Mark suggestion done", form: "#suggestion-decision-form" },
+  { name: "suggestion-dismiss", route: "suggestions", action: "Dismiss", title: "Dismiss suggestion", form: "#suggestion-decision-form" },
+  { name: "reject-proposal", route: "proposals", action: "Reject", title: "Reject proposal", form: "#proposal-reject-form" },
+  { name: "delete-saved-search", route: "activity", row: "Owner's view", action: "Delete", title: "Delete saved search", form: ".confirm-dialog" },
+  { name: "account-revoke-session", route: "account", row: "Session #9", action: "Revoke", title: "Revoke session", form: ".confirm-dialog" },
+  {
+    name: "save-signature-configuration",
+    route: "policies/7/edit",
+    ready: "External traffic baseline · version 12",
+    title: "Save a new signature configuration",
+    form: ".confirm-dialog",
+    open: async (page, state) => {
+      state.forceCapacity = "new";
+      await page.getByRole("button", { name: "Save policy", exact: true }).click();
+    },
+  },
+  {
+    name: "save-over-memory-budget",
+    route: "policies/7/edit",
+    ready: "External traffic baseline · version 12",
+    title: "Save over the engine memory budget",
+    form: ".confirm-dialog",
+    open: async (page, state) => {
+      state.forceCapacity = "blocked";
+      await page.getByRole("button", { name: "Save policy", exact: true }).click();
+    },
+  },
+  {
+    name: "save-with-observe-first",
+    route: "policies/7/edit",
+    ready: "External traffic baseline · version 12",
+    title: "Save with Observe first?",
+    form: ".confirm-dialog",
+    open: async (page) => {
+      await page.evaluate(() => {
+        document.querySelectorAll("#view details").forEach((details) => {
+          details.open = true;
+        });
+      });
+      await page
+        .locator('#policy-form textarea[name="signature_scoped_exclusions"]')
+        .fill(
+          JSON.stringify([
+            { rule_ids: [942100], path_prefix: "/search", parameters: ["q"] },
+            { rule_ids: [942200], path_prefix: "/admin", parameters: ["q"] },
+          ]),
+        );
+      await page.getByRole("button", { name: "Save policy", exact: true }).click();
+    },
+  },
 ];
+
+/* Clicks a page action by name, using the named table row when given, and
+   opening the row's More actions menu when the action is a menu item. */
+async function clickAction(page, label, rowText) {
+  const row = rowText
+    ? page
+        .getByRole("row", {
+          name: rowText instanceof RegExp ? rowText : new RegExp(rowText),
+        })
+        .first()
+    : null;
+  const scope = row || page;
+  const direct = scope.getByRole("button", { name: label, exact: true });
+  if (await direct.count()) {
+    await direct.first().click();
+    return;
+  }
+  const text = new RegExp("^\\s*" + label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*$");
+  const item = (row ? row.locator(".row-menu-item", { hasText: text }) : page.locator(".row-menu-item", { hasText: text })).first();
+  const toggle = item.locator("xpath=ancestor::tr[1]").locator("[data-row-menu]").first();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await page.getByRole("menuitem", { name: label, exact: true }).first().click();
+}
+
+async function waitDialogTitle(page, title) {
+  await page.waitForFunction(
+    (expected) => {
+      const open = [...document.querySelectorAll("dialog[open]")];
+      const dialog = open[open.length - 1];
+      const heading = dialog && dialog.querySelector("h2");
+      return Boolean(heading && heading.textContent.trim() === expected);
+    },
+    title,
+    { timeout: 15000 },
+  );
+}
 
 /* Measures the rendered view in the browser: text size, text contrast against
    the background chain, stacked-block and neighbouring-button overlap, page
    sideways overflow, the visible primary buttons, and, when a dialog is open,
    the dialog's own text, sideways scroll and viewport fit. */
 function auditView(options) {
-  const dialog = options && options.dialog ? document.querySelector("dialog[open]") : null;
+  const openDialogs = options && options.dialog ? [...document.querySelectorAll("dialog[open]")] : [];
+  const dialog = openDialogs.length ? openDialogs[openDialogs.length - 1] : null;
   if (options && options.dialog && !dialog) return { error: "no dialog open" };
   const root = dialog || document.body;
   const parse = (value) => {
@@ -660,15 +1141,19 @@ async function waitReady(page, marker) {
 }
 
 async function closeOpenDialog(page) {
-  await page.keyboard.press("Escape").catch(() => {});
-  await page
-    .locator("dialog[open]")
-    .waitFor({ state: "detached", timeout: 5000 })
-    .catch(async () => {
-      await page.evaluate(() => {
-        document.querySelector("dialog[open]")?.close();
-      });
+  for (let attempt = 0; attempt < 6; attempt++) {
+    if ((await page.locator("dialog[open]").count()) === 0) break;
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(60);
+    if ((await page.locator("dialog[open]").count()) === 0) break;
+    await page.evaluate(() => {
+      const open = [...document.querySelectorAll("dialog[open]")];
+      open[open.length - 1]?.close();
     });
+  }
+  await page.locator("dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  if ((await page.locator("[data-row-menu][aria-expanded='true']").count()) > 0)
+    await page.keyboard.press("Escape").catch(() => {});
 }
 
 async function pressTabFromStart(page) {
@@ -794,6 +1279,34 @@ async function auditAuthScreens(browser, base, failures) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message.slice(0, 200)));
     await attachApi(page, state);
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const pathname = new URL(request.url()).pathname;
+      if (request.method() === "POST" && pathname === "/api/agent-keys")
+        return route.fulfill({ json: { api_key: "ae_live_fixture_show_once" } });
+      if (
+        request.method() === "POST" &&
+        pathname === "/api/policy-capacity/check" &&
+        state.forceCapacity
+      ) {
+        const mode = state.forceCapacity;
+        state.forceCapacity = null;
+        return route.fulfill({
+          json: {
+            would_create_new: true,
+            blocked: mode === "blocked",
+            distinct: 1,
+            distinct_after: 2,
+            estimated_bytes: 600 * 1048576,
+            candidate_bytes: 300 * 1048576,
+            memory_budget: 536870912,
+            nearest_policy: "Office VPN bypass",
+            differing_fields: ["mode"],
+          },
+        });
+      }
+      return route.fallback();
+    });
 
     const failures = [];
     let auditedPages = 0;
@@ -824,66 +1337,83 @@ async function auditAuthScreens(browser, base, failures) {
       ]) {
         await page.setViewportSize(viewport);
         for (const entry of ROUTES) {
-          await page.evaluate((hash) => {
-            if (location.hash === "#" + hash) location.hash = "#dashboard";
-            location.hash = hash;
-          }, entry.route);
+          if (entry.setup) entry.setup(state);
           try {
-            await waitReady(page, entry.ready);
-          } catch {
-            failures.push(`${entry.route} ${theme} ${viewport.width}px: did not render "${entry.ready}"`);
-            continue;
-          }
-          await page.evaluate((value) => {
-            document.documentElement.dataset.theme = value;
-          }, theme);
-          if (entry.advanced)
-            await page.evaluate(() => {
-              document.querySelectorAll("#view details.advanced").forEach((details) => {
-                details.open = true;
+            await page.evaluate((hash) => {
+              if (location.hash === "#" + hash) location.hash = "#dashboard";
+              location.hash = hash;
+            }, entry.route);
+            if (entry.reload) await page.reload();
+            try {
+              await waitReady(page, entry.ready);
+            } catch {
+              failures.push(`${entry.route} ${theme} ${viewport.width}px: did not render "${entry.ready}"`);
+              continue;
+            }
+            await page.evaluate((value) => {
+              document.documentElement.dataset.theme = value;
+            }, theme);
+            if (entry.advanced)
+              await page.evaluate(() => {
+                document.querySelectorAll("#view details.advanced").forEach((details) => {
+                  details.open = true;
+                });
               });
-            });
-          const where = `${entry.route} ${theme} ${viewport.width}px`;
-          const audit = await page.evaluate(auditView);
-          textChecks += audit.textChecks;
-          if (audit.minRatio !== null)
-            perTheme[theme] =
-              perTheme[theme] === null ? audit.minRatio : Math.min(perTheme[theme], audit.minRatio);
-          for (const bad of audit.sizeBad)
-            failures.push(`${where}: text size ${bad.el} "${bad.text}" ${bad.size}px`);
-          for (const bad of audit.textBad)
-            failures.push(`${where}: text contrast ${bad.el} "${bad.text}" ${bad.ratio} < ${bad.required}`);
-          for (const bad of audit.overlapBad)
-            failures.push(`${where}: overlap ${bad.overlap}px ${bad.a} -> ${bad.b} in ${bad.where}`);
-          if (audit.overflow > 0) failures.push(`${where}: ${audit.overflow}px sideways overflow`);
-          if (audit.primaries.length > 1)
-            failures.push(`${where}: ${audit.primaries.length} main buttons: ${audit.primaries.join(", ")}`);
-          const focus = await pressTabFromStart(page);
-          if (!focus.ring || !focus.visible)
-            failures.push(`${where}: no visible focus ring on ${JSON.stringify(focus)}`);
-          auditedPages++;
+            const where = `${entry.route} ${theme} ${viewport.width}px`;
+            const audit = await page.evaluate(auditView);
+            textChecks += audit.textChecks;
+            if (audit.minRatio !== null)
+              perTheme[theme] =
+                perTheme[theme] === null ? audit.minRatio : Math.min(perTheme[theme], audit.minRatio);
+            for (const bad of audit.sizeBad)
+              failures.push(`${where}: text size ${bad.el} "${bad.text}" ${bad.size}px`);
+            for (const bad of audit.textBad)
+              failures.push(`${where}: text contrast ${bad.el} "${bad.text}" ${bad.ratio} < ${bad.required}`);
+            for (const bad of audit.overlapBad)
+              failures.push(`${where}: overlap ${bad.overlap}px ${bad.a} -> ${bad.b} in ${bad.where}`);
+            if (audit.overflow > 0) failures.push(`${where}: ${audit.overflow}px sideways overflow`);
+            if (audit.primaries.length > 1)
+              failures.push(`${where}: ${audit.primaries.length} main buttons: ${audit.primaries.join(", ")}`);
+            const focus = await pressTabFromStart(page);
+            if (!focus.ring || !focus.visible)
+              failures.push(`${where}: no visible focus ring on ${JSON.stringify(focus)}`);
+            auditedPages++;
+          } finally {
+            if (entry.teardown) entry.teardown(state);
+          }
         }
 
+        let dialogRoute = "";
         for (const dialog of DIALOGS) {
-          await page.evaluate((hash) => {
-            if (location.hash === "#" + hash) location.hash = "#dashboard";
-            location.hash = hash;
-          }, dialog.route);
-          try {
-            await waitReady(page, READY[dialog.route]);
-          } catch {
-            failures.push(`dialog ${dialog.name} ${theme} ${viewport.width}px: page ${dialog.route} did not render`);
-            continue;
+          if (dialogRoute !== dialog.route) {
+            await page.evaluate((hash) => {
+              if (location.hash === "#" + hash) location.hash = "#dashboard";
+              location.hash = hash;
+            }, dialog.route);
+            try {
+              await waitReady(page, dialog.ready || READY[dialog.route]);
+            } catch {
+              failures.push(`dialog ${dialog.name} ${theme} ${viewport.width}px: page ${dialog.route} did not render`);
+              continue;
+            }
+            dialogRoute = dialog.route;
           }
           await page.evaluate((value) => {
             document.documentElement.dataset.theme = value;
           }, theme);
           const where = `dialog ${dialog.name} (${dialog.route}) ${theme} ${viewport.width}px`;
           try {
-            await page.getByRole("button", { name: dialog.click, exact: false }).first().click();
-            await page.locator(dialog.form).waitFor({ state: "visible", timeout: 15000 });
-          } catch {
-            failures.push(`${where}: did not open ${dialog.form}`);
+            if (dialog.open) await dialog.open(page, state);
+            else await clickAction(page, dialog.action, dialog.row);
+            if (dialog.title) await waitDialogTitle(page, dialog.title);
+            if (dialog.form)
+              await page.locator(dialog.form).waitFor({ state: "visible", timeout: 15000 });
+            if (dialog.wait)
+              await page.locator(dialog.wait).waitFor({ state: "visible", timeout: 15000 });
+          } catch (error) {
+            failures.push(
+              `${where}: did not open ${dialog.title || dialog.form} (${String(error.message || error).split("\n")[0]})`,
+            );
             await closeOpenDialog(page);
             continue;
           }
@@ -908,7 +1438,8 @@ async function auditAuthScreens(browser, base, failures) {
             failures.push(`${where}: text contrast ${bad.el} "${bad.text}" ${bad.ratio} < ${bad.required}`);
           if (audit.primaries.length > 1)
             failures.push(`${where}: ${audit.primaries.length} main buttons: ${audit.primaries.join(", ")}`);
-          const focus = await pressTabFromStart(page);
+          let focus = await page.evaluate(focusState);
+          if (!focus.ring || !focus.visible || !focus.inDialog) focus = await pressTabFromStart(page);
           if (!focus.ring || !focus.visible || !focus.inDialog)
             failures.push(`${where}: no visible focus ring inside the dialog on ${JSON.stringify(focus)}`);
           await closeOpenDialog(page);
@@ -927,8 +1458,8 @@ async function auditAuthScreens(browser, base, failures) {
       [],
       `${failures.length} dashboard basics findings:\n` + failures.slice(0, 40).join("\n"),
     );
-    assert.ok(auditedPages >= 120, `every page was measured in both themes and widths (${auditedPages})`);
-    assert.ok(auditedDialogs >= 100, `every dialog was measured in both themes and widths (${auditedDialogs})`);
+    assert.ok(auditedPages >= ROUTES.length * 4, `every page was measured in both themes and widths (${auditedPages})`);
+    assert.ok(auditedDialogs >= DIALOGS.length * 4, `every dialog was measured in both themes and widths (${auditedDialogs})`);
     assert.ok(auditedAuth >= 16, `every sign-in screen was measured in both themes and widths (${auditedAuth})`);
     assert.ok(textChecks > 1000, `text elements were measured (${textChecks})`);
     assert.ok(perTheme.light >= 4.5, `light text contrast ${perTheme.light}:1`);
