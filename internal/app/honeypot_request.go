@@ -17,20 +17,20 @@ import (
 // the application, and a non-empty value records the honeypot_field risk
 // signal. Bodies of other requests pass through byte for byte.
 
-// honeypotRequestBodyLimit bounds the request body a form submission may carry
-// for the field to be recognized and removed; larger bodies pass through.
+// honeypotRequestBodyLimit bounds the request body a form submission may
+// carry for the field to be recognized and removed; larger bodies pass
+// through unmodified.
 const honeypotRequestBodyLimit = 1 << 20
 
 // evaluateHoneypotField inspects a POST form submission for this
 // installation's honeypot field, removes it from the forwarded body, and
-// records the honeypot_field client-risk signal when it was filled. The signal
-// never blocks on its own.
+// records the honeypot_field client-risk signal when it was filled. The
+// signal never blocks on its own.
 func (f *requestFlow) evaluateHoneypotField() {
 	if !f.honeypotSubmissionApplies() {
 		return
 	}
-	filled, changed, ok := stripHoneypotRequestBody(f.r, f.app.honeypotFieldName())
-	if ok && changed && filled {
+	if stripHoneypotRequestBody(f.r, f.app.honeypotFieldName()) {
 		f.signals = append(f.signals, "honeypot_field")
 	}
 }
@@ -48,44 +48,45 @@ func (f *requestFlow) honeypotSubmissionApplies() bool {
 }
 
 // stripHoneypotRequestBody removes the honeypot field from a urlencoded or
-// multipart form body. It reports whether the field was filled, whether the
-// body changed, and whether the body was handled; an unsupported or uncertain
-// body is left byte-identical.
-func stripHoneypotRequestBody(r *http.Request, field string) (filled, changed, ok bool) {
+// multipart form body and reports whether the honeypot_field signal applies:
+// the field was recognized carrying a value, or the body was left untouched
+// and still visibly carries the field with a value. Any other body is left
+// byte-identical and reports false.
+func stripHoneypotRequestBody(r *http.Request, field string) (signalled bool) {
 	contentType, applies := honeypotBodyApplies(r)
 	if !applies {
-		return false, false, false
+		return false
 	}
 	body, complete := readHoneypotRequestPrefix(r)
 	if !complete {
-		return false, false, false
+		return honeypotFieldVisiblyFilled(body, field)
 	}
 	if contentType == "application/x-www-form-urlencoded" {
-		updated, present, value := stripURLEncodedField(body, field)
+		updated, present, filled := stripURLEncodedField(body, field)
 		if !present {
 			restoreHoneypotBody(r, body)
-			return false, false, true
+			return false
 		}
 		replaceHoneypotBody(r, updated)
-		return value, true, true
+		return filled
 	}
-	updated, present, value, parsed := stripMultipartField(body, r.Header.Get("Content-Type"), field)
+	updated, present, filled, parsed := stripMultipartField(body, r.Header.Get("Content-Type"), field)
 	if !parsed {
 		restoreHoneypotBody(r, body)
-		return false, false, false
+		return honeypotFieldVisiblyFilled(body, field)
 	}
 	if !present {
 		restoreHoneypotBody(r, body)
-		return false, false, true
+		return false
 	}
 	replaceHoneypotBody(r, updated)
-	return value, true, true
+	return filled
 }
 
-// honeypotBodyApplies reports whether a request body is a bounded form body
-// type whose honeypot field can be removed safely.
+// honeypotBodyApplies reports whether a request body is a form body type
+// whose honeypot field can be removed safely.
 func honeypotBodyApplies(r *http.Request) (string, bool) {
-	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > honeypotRequestBodyLimit {
+	if r.Body == nil || r.Body == http.NoBody {
 		return "", false
 	}
 	contentType := requestContentType(r)
@@ -95,15 +96,16 @@ func honeypotBodyApplies(r *http.Request) (string, bool) {
 	return contentType, true
 }
 
-// readHoneypotRequestPrefix reads the full request body within the limit,
-// wrapping the unconsumed remainder for pass-through when reading fails or the
-// body exceeds the limit.
+// readHoneypotRequestPrefix reads the request body within the limit, wrapping
+// the unconsumed remainder for pass-through when reading fails or the body
+// exceeds the limit. The bytes read so far are returned even then, so a caller
+// can still inspect them.
 func readHoneypotRequestPrefix(r *http.Request) ([]byte, bool) {
 	original := r.Body
 	body, e := io.ReadAll(io.LimitReader(original, honeypotRequestBodyLimit+1))
 	if e != nil || len(body) > honeypotRequestBodyLimit {
 		r.Body = &replayResponseBody{prefix: bytes.NewReader(body), rest: original}
-		return nil, false
+		return body, false
 	}
 	if closeErr := original.Close(); closeErr != nil {
 		slog.Debug("closing request body", "error", closeErr)
@@ -320,11 +322,12 @@ func honeypotMultipartPartBounds(body []byte, marker, next multipartMarker) (hea
 	return headersStart, headersStart + headerEnd, headersStart + headerEnd + 4, true
 }
 
-// honeypotMultipartDispositionName extracts the form-data field name from a part's
-// Content-Disposition header.
+// honeypotMultipartDispositionName extracts the form-data field name from a
+// part's Content-Disposition header. Continuation lines are unfolded first,
+// so a header written over several lines reads as one.
 func honeypotMultipartDispositionName(headers []byte) (string, bool) {
 	value := ""
-	for _, line := range bytes.Split(headers, []byte("\r\n")) {
+	for _, line := range bytes.Split(unfoldHeaderLines(headers), []byte("\r\n")) {
 		key, rest, found := bytes.Cut(line, []byte(":"))
 		if !found || !strings.EqualFold(strings.TrimSpace(string(key)), "Content-Disposition") {
 			continue
@@ -343,6 +346,27 @@ func honeypotMultipartDispositionName(headers []byte) (string, bool) {
 	return name, ok
 }
 
+// unfoldHeaderLines joins each continuation line (a line starting with a
+// space or tab) onto the previous line, dropping the line break, so a header
+// folded over several lines reads as one logical line.
+func unfoldHeaderLines(headers []byte) []byte {
+	if !bytes.Contains(headers, []byte("\r\n ")) && !bytes.Contains(headers, []byte("\r\n	")) {
+		return headers
+	}
+	out := make([]byte, 0, len(headers))
+	for _, line := range bytes.Split(headers, []byte("\r\n")) {
+		if len(out) > 0 {
+			if len(line) > 0 && (line[0] == ' ' || line[0] == '	') {
+				out = append(out, line...)
+				continue
+			}
+			out = append(out, '\r', '\n')
+		}
+		out = append(out, line...)
+	}
+	return out
+}
+
 // removeMultipartParts rebuilds the body without the matched part spans,
 // dropping each matched part's own boundary marker and keeping the closer.
 func removeMultipartParts(body []byte, markers []multipartMarker, remove []bool) []byte {
@@ -356,4 +380,100 @@ func removeMultipartParts(body []byte, markers []multipartMarker, remove []bool)
 		cursor = markers[i+1].start
 	}
 	return append(out, body[cursor:]...)
+}
+
+// honeypotFieldVisiblyFilled reports whether raw bytes the rewriter leaves
+// untouched visibly carry the honeypot field with a value: an urlencoded pair
+// with a non-empty value, or a form-data part name whose part carries at
+// least one content byte. It keeps a submission that cannot be rewritten
+// scoring when its bytes still show the filled field.
+func honeypotFieldVisiblyFilled(body []byte, field string) bool {
+	if len(body) == 0 || len(field) == 0 {
+		return false
+	}
+	return urlencodedNameVisiblyFilled(body, field) || formdataNameVisiblyFilled(body, field)
+}
+
+// urlencodedNameVisiblyFilled reports whether the raw bytes carry the field
+// as an urlencoded pair with a non-empty value run.
+func urlencodedNameVisiblyFilled(body []byte, field string) bool {
+	pair := []byte(field + "=")
+	search := 0
+	for {
+		idx := bytes.Index(body[search:], pair)
+		if idx < 0 {
+			return false
+		}
+		at := search + idx
+		search = at + len(pair)
+		if at > 0 && body[at-1] != '&' {
+			continue
+		}
+		if search < len(body) && body[search] != '&' {
+			return true
+		}
+	}
+}
+
+// formdataNameVisiblyFilled reports whether the raw bytes carry the field as
+// a form-data part name whose part holds at least one content byte.
+func formdataNameVisiblyFilled(body []byte, field string) bool {
+	for _, spelling := range [][]byte{
+		[]byte("name=\"" + field + "\""),
+		[]byte("name=" + field),
+	} {
+		search := 0
+		for {
+			idx := bytes.Index(body[search:], spelling)
+			if idx < 0 {
+				break
+			}
+			at := search + idx
+			search = at + len(spelling)
+			if nameParameterStart(body, at) && formdataContentVisiblyFilled(body, search) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nameParameterStart reports whether a name occurrence at at starts a
+// parameter rather than continuing a longer word such as a file name.
+func nameParameterStart(body []byte, at int) bool {
+	if at == 0 {
+		return true
+	}
+	switch body[at-1] {
+	case ';', ' ', '	', '\r', '\n':
+		return true
+	}
+	return false
+}
+
+// formdataContentVisiblyFilled reports whether the part following a raw
+// field-name occurrence ending at at visibly holds content: the part's header
+// block ends at the next blank line and at least one byte follows before the
+// next boundary line or the end of the body. Line endings are read tolerantly.
+func formdataContentVisiblyFilled(body []byte, at int) bool {
+	rest := body[at:]
+	blankAt, blankLen := -1, 0
+	if idx := bytes.Index(rest, []byte("\r\n\r\n")); idx >= 0 {
+		blankAt, blankLen = idx, 4
+	}
+	if idx := bytes.Index(rest, []byte("\n\n")); idx >= 0 && (blankAt < 0 || idx < blankAt) {
+		blankAt, blankLen = idx, 2
+	}
+	if blankAt < 0 {
+		return false
+	}
+	content := rest[blankAt+blankLen:]
+	end := len(content)
+	if idx := bytes.Index(content, []byte("\r\n--")); idx >= 0 {
+		end = idx
+	}
+	if idx := bytes.Index(content, []byte("\n--")); idx >= 0 && idx < end {
+		end = idx
+	}
+	return end > 0
 }
