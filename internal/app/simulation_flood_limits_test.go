@@ -37,7 +37,8 @@ func floodCandidate(t *testing.T, state simulationConfigState) *snapshot {
 		sites = append(sites, site)
 	}
 	sort.Slice(sites, func(i, j int) bool { return sites[i] < sites[j] })
-	bindings := map[int64][]compiledPolicyBinding{}
+	next := &snapshot{policyBindings: map[int64][]compiledPolicyBinding{}}
+	bindings := next.policyBindings
 	for _, site := range sites {
 		rows := bySite[site]
 		sort.SliceStable(rows, func(i, j int) bool {
@@ -75,16 +76,16 @@ func floodCandidate(t *testing.T, state simulationConfigState) *snapshot {
 				scopes = append(scopes, policyScope{CIDRs: row.SourceCIDRs, Members: []scopeMember{member}})
 			}
 		}
-		total := 0
+		pool := next.compilePool()
 		for n := range scopes {
-			binding, e := compileScopeBinding(site, &scopes[n], addressCatalog{}, nil, &total)
+			binding, e := compileScopeBinding(site, &scopes[n], addressCatalog{}, nil, pool)
 			if e != nil {
 				t.Fatal(e)
 			}
 			bindings[site] = append(bindings[site], *binding)
 		}
 	}
-	return &snapshot{policyBindings: bindings}
+	return next
 }
 
 func floodAppSettings(t *testing.T) json.RawMessage {
@@ -271,6 +272,56 @@ func TestSimulationFloodLimitEffectsAssignedPolicyWinsPriority(t *testing.T) {
 	}
 	if len(effect.EffectivePolicies) != 0 || strings.Contains(effect.Message, "Existing scoped no-flood") {
 		t.Fatalf("shadowed policy reported: %+v message=%s", effect.EffectivePolicies, effect.Message)
+	}
+}
+
+// Two applications whose assignments share one rule snapshot compile the rule
+// once, and each application's reported effective flood limits still come from
+// its own compiled binding.
+func TestSimulationFloodLimitEffectsWithSharedRules(t *testing.T) {
+	t.Parallel()
+	rawApp := floodAppSettings(t)
+	rule := probeRule("path", "", "equals", "/shared")
+	sharedPolicy := func(name string, rate, burst, siteRate, siteBurst int) json.RawMessage {
+		raw, e := json.Marshal(policySpec{
+			Name: name, Mode: "block", FloodEnabled: true,
+			RequestsPerSecond: rate, Burst: burst,
+			SiteRequestsPerSecond: siteRate, SiteBurst: siteBurst,
+			Groups: []policyGroup{{Name: "Shared", Rules: []policyRule{{RuleID: 1, Spec: rule}}}},
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	first := sharedPolicy("Shared first", 10, 30, 100, 200)
+	second := sharedPolicy("Shared second", 5, 20, 80, 160)
+	state := simulationConfigState{
+		Protection: map[int64]json.RawMessage{1: rawApp, 2: rawApp},
+		Policies:   map[int64]json.RawMessage{7: first, 8: second},
+		Sites:      map[int64]simulationSiteRow{1: {ID: 1, Name: "First editor"}, 2: {ID: 2, Name: "Second editor"}},
+		Assignments: []simulationAssignmentRow{
+			{PolicyID: 7, SiteID: 1},
+			{PolicyID: 8, SiteID: 2},
+		},
+	}
+	before := simulationConfigState{Protection: state.Protection, Policies: state.Policies, Sites: state.Sites}
+	candidate := floodCandidate(t, state)
+	if candidate.rulePool == nil {
+		t.Fatal("candidate has no rule compile pool")
+	}
+	if got := candidate.rulePool.compiledRuleCount(); got != 1 {
+		t.Fatalf("pool compiled %d rule bodies, want 1 shared body", got)
+	}
+	effects, warnings, e := simulationFloodLimitEffects(before, state, candidate)
+	if e != nil || len(effects) != 2 || len(warnings) != 2 {
+		t.Fatalf("effects = %+v warnings = %v err = %v", effects, warnings, e)
+	}
+	if effects[0].SiteID != 1 || effects[0].Effective.RequestsPerSecond != 10 || effects[0].Effective.Burst != 30 || effects[0].Effective.SiteRequestsPerSecond != 100 || effects[0].Effective.SiteBurst != 200 {
+		t.Fatalf("first effect = %+v", effects[0])
+	}
+	if effects[1].SiteID != 2 || effects[1].Effective.RequestsPerSecond != 5 || effects[1].Effective.Burst != 20 || effects[1].Effective.SiteRequestsPerSecond != 80 || effects[1].Effective.SiteBurst != 160 {
+		t.Fatalf("second effect = %+v", effects[1])
 	}
 }
 
