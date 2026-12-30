@@ -591,7 +591,7 @@ const fixtures = {
   "/api/suggestions": suggestionRows,
   /* Routed request-details page (#requests/31): the detail shape the page
      reads from /api/access-logs/<id>, as documented for the investigation
-     fixture in tests/investigation-ui.cjs. */
+     fixture in tests/investigation-ui/. */
   "/api/access-logs/31": {
     event: {
       id: 31,
