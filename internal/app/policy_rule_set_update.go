@@ -288,6 +288,7 @@ type policyRuleSetPlan struct {
 
 func policyRuleSetCandidate(spec policySpec, target signatureSet) (policySpec, []policyExclusionDrop) {
 	known := signatureIDs(target.Files)
+	categories := signatureRuleCategoryIndex(target.Files)
 	next := spec
 	next.ManagedSignatures = spec.ManagedSignatures
 	next.ManagedSignatures.SetID = target.ID
@@ -311,7 +312,12 @@ func policyRuleSetCandidate(spec policySpec, target signatureSet) (policySpec, [
 			}
 			dropped = append(dropped, policyExclusionDrop{RuleID: id, PathPrefix: exception.PathPrefix, Parameters: exception.Parameters, ClientCIDRs: exception.ClientCIDRs})
 		}
-		if len(filtered.RuleIDs) > 0 {
+		for _, category := range exception.RuleCategories {
+			if _, ok := categories.byCategory[normalizeRuleCategoryKey(category)]; ok {
+				filtered.RuleCategories = append(filtered.RuleCategories, category)
+			}
+		}
+		if len(filtered.RuleIDs) > 0 || len(filtered.RuleCategories) > 0 {
 			keptScopes = append(keptScopes, filtered)
 		}
 	}

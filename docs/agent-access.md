@@ -100,6 +100,8 @@ Tool calls use `id` for an existing resource and `input` for the corresponding m
 `save_policy` requires the current policy revision and complete intended assignments and answers with the stored id, revision, applications, their protection status and the rollback revision.
 `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` for one change or `{revision, edits}` for 1–20 changes applied together under one revision and receipt; each edit names only a scoped exclusion, the policy or signature mode (or `set_enforcement_mode` to move both together), a managed threshold, paranoia level, body limit and action, flood limits, the detection pack or one group rule, answering with the new revision and changed fields instead of the whole policy.
 `GET /api/protection-settings` lists every application in scope with `default: true` when its settings are the built-in defaults.
+`POST /api/protection-settings/batch` takes `{site_ids, settings}` and applies the same partial settings overlay to every listed application in one simulated, all-or-nothing transaction, returning `results` with each application's normalized saved settings.
+Scoped exclusions accept `rule_categories` naming a signature inventory category (for example `APPLICATION ATTACK SQLI`), resolved to the selected set's rule ids like explicit `rule_ids`.
 Consult [the management API reference](management-api/README.md).
 SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
