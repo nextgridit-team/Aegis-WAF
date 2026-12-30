@@ -15,15 +15,14 @@ import (
 
 // Per-socket message inspection (issue #900, stage 2 and 3). Every text
 // message passes the cheap first check, which sends on every message it
-// cannot positively read as plain text; each such message spends one slot of
-// the socket's full-check budget on the policy's managed signatures and
-// custom rules; the message content is never stored or logged. In Observe a
-// match is recorded on the access row and signals without closing the
-// socket; in Block a match, an unavailable or limited inspection and an
-// exhausted budget close the socket with a standard close code. Messages
-// that were not fully checked are counted.
+// cannot positively read as plain text; each such message spends part of the
+// socket's full-check processing-time allowance on the policy's managed
+// signatures and custom rules; the message content is never stored or logged.
+// In Observe a match is recorded on the access row and signals without
+// closing the socket; in Block a match, an unavailable or limited inspection
+// and an exhausted allowance close the socket with a standard close code.
+// Messages that were not fully checked are counted.
 const (
-	websocketFullChecksPerSecond    = 10
 	websocketMaxSessionDecoded      = 16
 	websocketMaxSessionCustomResult = 64
 	websocketMaxSessionTargets      = 16
@@ -48,6 +47,13 @@ type websocketInspectOutcome struct {
 	decoded     []decodedField
 	targets     map[int][]string
 	custom      []RuleResult
+}
+
+// websocketPreparedMessage carries one text message's signature-engine
+// arguments and whether building them hit an inspection bound.
+type websocketPreparedMessage struct {
+	candidates []decodeCandidate
+	limited    bool
 }
 
 // newWebsocketInspector captures the policy inputs a socket's message
@@ -86,17 +92,23 @@ func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) *
 	if websocketMessagePlain(payload) {
 		return nil
 	}
-	if !s.reserveFullCheck(now) {
+	candidates, _, limited := websocketMessageCandidates(payload)
+	prepared := websocketPreparedMessage{candidates: candidates, limited: limited}
+	reservation, level := s.reserveFullCheck(now, websocketEstimateWork(len(payload), len(candidates)))
+	if level != "" {
 		s.noteUnchecked()
-		s.signal("websocket_inspection_budget_exceeded")
-		return s.blockViolation(1008, "inspection budget exceeded")
+		s.signal(websocketBudgetSignal(level))
+		return s.blockViolation(1008, websocketBudgetReason(level))
 	}
 	if s.inspector == nil {
+		reservation.settle(0)
 		s.noteUnchecked()
 		s.signal("websocket_inspection_unavailable")
 		return s.blockViolation(1011, "inspection unavailable")
 	}
-	outcome := s.inspector.inspect(payload)
+	started := time.Now()
+	outcome := s.inspector.inspectPrepared(payload, prepared)
+	reservation.settle(time.Since(started))
 	if outcome.unavailable {
 		s.noteUnchecked()
 		s.signal("websocket_inspection_unavailable")
@@ -139,12 +151,19 @@ func (s *websocketSession) inspectionFailureViolation(outcome websocketInspectOu
 // message. Both passes still run when the other is unavailable so matches are
 // recorded as completely as the configuration allows.
 func (in *websocketInspector) inspect(payload []byte) websocketInspectOutcome {
-	out := websocketInspectOutcome{ruleIDs: []int{}}
 	candidates, _, limited := websocketMessageCandidates(payload)
-	if limited {
+	return in.inspectPrepared(payload, websocketPreparedMessage{candidates: candidates, limited: limited})
+}
+
+// inspectPrepared runs the signature and custom-rule passes over a message
+// prepared by the caller, so a socket's budget can price the message before
+// the check starts.
+func (in *websocketInspector) inspectPrepared(payload []byte, prepared websocketPreparedMessage) websocketInspectOutcome {
+	out := websocketInspectOutcome{ruleIDs: []int{}}
+	if prepared.limited {
 		out.limited = true
 	}
-	signature := in.checkSignatures(candidates)
+	signature := in.checkSignatures(prepared.candidates)
 	out.unavailable = out.unavailable || signature.unavailable
 	out.limited = out.limited || signature.limited
 	if signature.matched {
@@ -315,24 +334,6 @@ func (in *websocketInspector) messageRequest(payload []byte) *http.Request {
 		copied.ContentLength = int64(len(payload))
 	}
 	return &copied
-}
-
-// reserveFullCheck spends one full-check budget slot in the current one-second
-// window and counts the check. It reports false once the window's budget is
-// spent; the caller records the message as not fully checked.
-func (s *websocketSession) reserveFullCheck(now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	second := now.Unix()
-	if s.checkSec != second {
-		s.checkSec, s.checkN = second, 0
-	}
-	if s.checkN >= websocketFullChecksPerSecond {
-		return false
-	}
-	s.checkN++
-	s.fullChecks++
-	return true
 }
 
 func (s *websocketSession) noteUnchecked() {

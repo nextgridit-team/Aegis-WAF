@@ -139,6 +139,7 @@ type App struct {
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
 	websockets                    websocketSocketLimiter
+	websocketChecks               websocketCheckBudgets
 	upstreamTests                 chan struct{}
 	prom                          *gatewayTelemetry
 	publicIPHTTP                  http.RoundTripper
