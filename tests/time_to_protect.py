@@ -119,7 +119,8 @@ def wait_for_upstream(address, port, timeout=30):
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"http://{address}:{port}/", timeout=5) as response:
-                if response.status == 200 and UPSTREAM_BODY.encode() in response.read():
+                status_code = response.getcode()
+                if status_code == 200 and UPSTREAM_BODY.encode() in response.read():
                     return
         except OSError as error:
             last = error
@@ -143,9 +144,29 @@ def call(opener, method, url, payload=None, csrf=""):
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener.open(request, timeout=30) as response:
-            return response.status, response.read().decode("utf-8", "replace")
+            return response.getcode(), response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
         return error.code, error.read().decode("utf-8", "replace")
+
+
+def install_readme(home_dir, fixture_dir):
+    """Run the README install command and return its folder, dashboard base and secret."""
+    env = os.environ.copy()
+    env["HOME"] = str(home_dir)
+    env["TMPDIR"] = str(fixture_dir)
+    started = time.monotonic()
+    result = run(["/bin/sh", "-c", INSTALL_COMMAND], cwd=home_dir, env=env, timeout=900)
+    elapsed = round(time.monotonic() - started, 2)
+    output = result.stdout + result.stderr
+    install_dir = home_dir / "aegis-waf"
+    if result.returncode != 0:
+        scrubbed = re.sub(r"Setup code:\s+\S+", "Setup code: ***", output)
+        raise AssertionError(f"README install failed ({result.returncode}): {scrubbed[-1200:]}")
+    scheme, host, dashboard_port = dashboard_from_output(output)
+    secret_file = install_dir / "secrets" / "bootstrap_secret"
+    if not secret_file.is_file():
+        raise AssertionError("install folder is missing secrets/bootstrap_secret")
+    return install_dir, f"{scheme}://{host}:{dashboard_port}", secret_file.read_text(encoding="utf-8").strip(), elapsed
 
 
 def create_administrator(opener, base, bootstrap_secret):
@@ -162,6 +183,33 @@ def create_administrator(opener, base, bootstrap_secret):
     return json.loads(body).get("csrf", "")
 
 
+def upload_certificate(opener, base, csrf, cert, key):
+    status, body = call(opener, "POST", base + "/api/certificates", {
+        "name": "Trial certificate",
+        "chain_pem": cert.read_text(encoding="utf-8"),
+        "private_key_pem": key.read_text(encoding="utf-8"),
+    }, csrf)
+    if status not in (200, 201):
+        raise AssertionError(f"certificate upload answered {status}: {body[:300]}")
+    return json.loads(body)["id"]
+
+
+def create_application(opener, base, csrf, certificate_id, upstream):
+    status, body = call(opener, "POST", base + "/api/sites", {
+        "name": "Trial application",
+        "hostnames": [HOSTNAME],
+        "technologies": [],
+        "upstream": upstream,
+        "certificate_id": certificate_id,
+        "redirect_https": False,
+        "preserve_host": True,
+        "enabled": True,
+    }, csrf)
+    if status not in (200, 201):
+        raise AssertionError(f"application create answered {status}: {body[:400]}")
+    return json.loads(body)["id"]
+
+
 def wait_for_protected(opener, base, site_id, timeout=30):
     deadline = time.monotonic() + timeout
     state = ""
@@ -176,22 +224,57 @@ def wait_for_protected(opener, base, site_id, timeout=30):
     raise AssertionError(f"application did not reach protected state (last {state!r})")
 
 
+def start_blocking(opener, base, csrf, site_id):
+    status, body = call(opener, "GET", base + "/api/policies")
+    if status != 200:
+        raise AssertionError(f"policy list answered {status}")
+    revisions = [{"id": policy["id"], "revision": policy["revision"]} for policy in json.loads(body)]
+    status, body = call(opener, "POST", base + f"/api/sites/{site_id}/protection/fix", {"action": "block", "revisions": revisions}, csrf)
+    if status != 200:
+        raise AssertionError(f"Start blocking answered {status}: {body[:300]}")
+    wait_for_protected(opener, base, site_id)
+
+
 def wait_for_block_page(timeout=30):
     deadline = time.monotonic() + timeout
-    status = None
+    status_code = None
     while time.monotonic() < deadline:
         try:
             request = urllib.request.Request(f"http://127.0.0.1:80{ATTACK_PATH}", headers={"Host": HOSTNAME, "User-Agent": "Aegis-scorecard-ttpa"})
             with urllib.request.urlopen(request, timeout=10) as response:
                 response.read()
-                status = response.status
+                status_code = response.getcode()
         except urllib.error.HTTPError as error:
             error.read()
-            status = error.code
-        if status == 403:
+            status_code = error.code
+        if status_code == 403:
             return
         time.sleep(0.5)
-    raise AssertionError(f"the README test request did not get the block page (last status {status})")
+    raise AssertionError(f"the README test request did not get the block page (last status {status_code})")
+
+
+def installed_image(install_dir):
+    app_container = docker("compose", "ps", "-q", "app", cwd=install_dir).splitlines()[0].strip()
+    return {
+        "reference": docker("inspect", "--format", "{{.Config.Image}}", app_container),
+        "image_id": docker("inspect", "--format", "{{.Image}}", app_container),
+        "source_revision": docker("inspect", "--format", "{{index .Config.Labels \"org.opencontainers.image.revision\"}}", app_container),
+    }
+
+
+def build_report(steps, total_seconds, image):
+    return {
+        "metric": "time_to_protect",
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "command": "python3 tests/time_to_protect.py",
+        "install_command": INSTALL_COMMAND,
+        **summarize_steps(steps, total_seconds),
+        "steps": steps,
+        "installed_image": image,
+        "fixtures": {"upstream_image": UPSTREAM_IMAGE, "hostname": HOSTNAME, "certificate": "self-signed, generated before the timer"},
+        "not_exercised": "public DNS delegation and ACME issuance (synthetic local host mapping and uploaded certificate)",
+        "passed": True,
+    }
 
 
 def main():
@@ -203,28 +286,15 @@ def main():
     upstream_name = None
     install_dir = None
     steps = []
-    bootstrap_secret = ""
     try:
         cert, key = prepare_certificate(fixture_dir, HOSTNAME)
         port = free_port(address)
         upstream_name = start_upstream(address, port)
         wait_for_upstream(address, port)
-        install_dir = home_dir / "aegis-waf"
-        env = os.environ.copy()
-        env["HOME"] = str(home_dir)
-        env["TMPDIR"] = str(fixture_dir)
         started = time.monotonic()
-        result = run(["/bin/sh", "-c", INSTALL_COMMAND], cwd=home_dir, env=env, timeout=900)
-        output = result.stdout + result.stderr
-        if result.returncode != 0:
-            raise AssertionError(f"README install failed ({result.returncode}): {redact(output[-1200:], bootstrap_secret)}")
-        scheme, host, dashboard_port = dashboard_from_output(output)
-        if not (install_dir / "secrets" / "bootstrap_secret").is_file():
-            raise AssertionError("install folder is missing secrets/bootstrap_secret")
-        bootstrap_secret = (install_dir / "secrets" / "bootstrap_secret").read_text(encoding="utf-8").strip()
-        steps.append({"name": "run the README install command", "seconds": round(time.monotonic() - started, 2)})
+        install_dir, base, bootstrap_secret, install_seconds = install_readme(home_dir, fixture_dir)
+        steps.append({"name": "run the README install command", "seconds": install_seconds})
 
-        base = f"{scheme}://{host}:{dashboard_port}"
         opener = opener_for()
         step_started = time.monotonic()
         csrf = create_administrator(opener, base, bootstrap_secret)
@@ -234,66 +304,22 @@ def main():
         steps.append({"name": "open the dashboard and create the administrator", "seconds": round(time.monotonic() - step_started, 2)})
 
         step_started = time.monotonic()
-        status, body = call(opener, "POST", base + "/api/certificates", {
-            "name": "Trial certificate",
-            "chain_pem": cert.read_text(encoding="utf-8"),
-            "private_key_pem": key.read_text(encoding="utf-8"),
-        }, csrf)
-        if status not in (200, 201):
-            raise AssertionError(f"certificate upload answered {status}: {body[:300]}")
-        certificate_id = json.loads(body)["id"]
+        certificate_id = upload_certificate(opener, base, csrf, cert, key)
         steps.append({"name": "upload the certificate", "seconds": round(time.monotonic() - step_started, 2)})
 
         step_started = time.monotonic()
-        status, body = call(opener, "POST", base + "/api/sites", {
-            "name": "Trial application",
-            "hostnames": [HOSTNAME],
-            "technologies": [],
-            "upstream": f"http://{address}:{port}",
-            "certificate_id": certificate_id,
-            "redirect_https": False,
-            "preserve_host": True,
-            "enabled": True,
-        }, csrf)
-        if status not in (200, 201):
-            raise AssertionError(f"application create answered {status}: {body[:400]}")
-        site_id = json.loads(body)["id"]
+        site_id = create_application(opener, base, csrf, certificate_id, f"http://{address}:{port}")
         steps.append({"name": "add the application", "seconds": round(time.monotonic() - step_started, 2)})
 
         step_started = time.monotonic()
-        status, body = call(opener, "GET", base + "/api/policies")
-        if status != 200:
-            raise AssertionError(f"policy list answered {status}")
-        revisions = [{"id": policy["id"], "revision": policy["revision"]} for policy in json.loads(body)]
-        status, body = call(opener, "POST", base + f"/api/sites/{site_id}/protection/fix", {"action": "block", "revisions": revisions}, csrf)
-        if status != 200:
-            raise AssertionError(f"Start blocking answered {status}: {body[:300]}")
-        wait_for_protected(opener, base, site_id)
+        start_blocking(opener, base, csrf, site_id)
         steps.append({"name": "choose Start blocking", "seconds": round(time.monotonic() - step_started, 2)})
 
         step_started = time.monotonic()
         wait_for_block_page()
         steps.append({"name": "send the README test request and get the block page", "seconds": round(time.monotonic() - step_started, 2)})
         total_seconds = time.monotonic() - started
-
-        app_container = docker("compose", "ps", "-q", "app", cwd=install_dir).splitlines()[0].strip()
-        report = {
-            "metric": "time_to_protect",
-            "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "command": "python3 tests/time_to_protect.py",
-            "install_command": INSTALL_COMMAND,
-            **summarize_steps(steps, total_seconds),
-            "steps": steps,
-            "installed_image": {
-                "reference": docker("inspect", "--format", "{{.Config.Image}}", app_container),
-                "image_id": docker("inspect", "--format", "{{.Image}}", app_container),
-                "source_revision": docker("inspect", "--format", "{{index .Config.Labels \"org.opencontainers.image.revision\"}}", app_container),
-            },
-            "fixtures": {"upstream_image": UPSTREAM_IMAGE, "hostname": HOSTNAME, "certificate": "self-signed, generated before the timer"},
-            "not_exercised": "public DNS delegation and ACME issuance (synthetic local host mapping and uploaded certificate)",
-            "passed": True,
-        }
-        print(json.dumps(report, indent=2))
+        print(json.dumps(build_report(steps, total_seconds, installed_image(install_dir)), indent=2))
     finally:
         if install_dir is not None and install_dir.is_dir():
             run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=install_dir, timeout=180)
