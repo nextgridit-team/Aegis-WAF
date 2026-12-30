@@ -204,7 +204,19 @@ const EMPTY_ROUTES = [
   },
   {
     route: "applications",
-    descriptions: ["Applications you connect appear here."],
+    // The empty Applications page keeps main's three-step first-application
+    // guide; the shared empty state is still used for "no match" filters.
+    descriptions: [],
+    guide: {
+      heading: "Connect it. Choose protection. Verify traffic.",
+      text: [
+        "YOUR FIRST APPLICATION",
+        "Bring your domain, upstream address and certificate together, then review what your application receives.",
+        "Prepare TLS",
+        "Connect your application",
+        "Verify and tune",
+      ],
+    },
   },
   {
     route: "cloudflare",
@@ -470,6 +482,31 @@ const EMPTY_ROUTES = [
     ]) {
       for (const entry of EMPTY_ROUTES) {
         await open(entry.route, combo.width, combo.theme);
+        if (entry.guide) {
+          const guide = page.locator("#view .application-start");
+          await guide.waitFor({ timeout: 15000 });
+          await guide
+            .getByRole("heading", { name: entry.guide.heading, exact: true })
+            .waitFor();
+          const guideText = await guide.innerText();
+          for (const value of entry.guide.text) {
+            assert.ok(
+              guideText.includes(value),
+              `${entry.route} at ${combo.width}: first-application guide says ${value}`,
+            );
+          }
+          for (const name of ["Request certificate", "Add application"]) {
+            assert.ok(
+              (await guide.getByRole("button", { name, exact: true }).count()) > 0,
+              `${entry.route} at ${combo.width}: first-application guide keeps ${name}`,
+            );
+          }
+          assert.equal(
+            await page.locator("#view [data-empty-state]").count(),
+            0,
+            `${entry.route} at ${combo.width}: empty Applications page keeps the guide instead of the shared empty state`,
+          );
+        }
         if (entry.descriptions.length) {
           await page
             .locator("#view [data-empty-state]")

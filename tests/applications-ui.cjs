@@ -1675,10 +1675,9 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
           );
           if (count === 0) {
             await page
-              .getByRole("heading", { name: "Nothing yet", exact: true })
-              .waitFor();
-            await page
-              .getByText("Applications you connect appear here", { exact: false })
+              .getByRole("heading", {
+                name: "Connect it. Choose protection. Verify traffic.",
+              })
               .waitFor();
             assert.equal(await page.locator(".application-list-region").count(), 0);
             assert.ok(
@@ -1887,19 +1886,13 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     await page.goto(url + "#applications");
     await page.reload();
     await page
-      .getByRole("heading", { name: "Nothing yet", exact: true })
+      .getByRole("heading", {
+        name: "Connect it. Choose protection. Verify traffic.",
+      })
       .waitFor();
-    await page
-      .getByText("Applications you connect appear here", { exact: false })
-      .waitFor();
-    assert.equal(
-      await page.locator("#view [data-empty-state]").count(),
-      1,
-      "the empty applications page uses the shared empty state",
-    );
     assert.equal(
       await page
-        .getByRole("button", { name: "Add application", exact: true })
+        .getByRole("button", { name: "Request certificate", exact: true })
         .count(),
       1,
     );
