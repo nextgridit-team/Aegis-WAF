@@ -30,6 +30,7 @@ Use the dashboard for interactive management, or a cookie jar for automation:
 - `GET /sites/{id}/api-contract`: the application's current imported API contract — import id, endpoint count, actor and timestamp.
   `GET /sites/{id}/api-contract/endpoints`: the current contract's endpoint inventory (method, path template, parameters with name/location/required, request content types) plus observed undeclared endpoints, ordered by path then method.
   Each entry carries `declared`, `request_count`, `first_seen` and `last_seen`; statistics survive contract re-imports and at most 256 undeclared endpoints are retained per application.
+  `GET /sites/{id}/api-contract/summary`, `GET /sites/{id}/api-contract/violations` and `GET /sites/{id}/api-contract/undeclared` are compact agent reads for the inventory totals, top violations by endpoint and retained undeclared endpoints.
   `POST /sites/{id}/api-contract` (`document`): import an OpenAPI 3.0/3.1 document as JSON or YAML text; the parse is strict and bounded — no external reference fetching, no code execution, hard caps on paths, endpoints, parameters and content types — and a malformed document is rejected with 400 before anything is stored.
   YAML anchors and aliases are refused with 400: storing shared values would expand them, so reuse belongs to `$ref`, which the resolver bounds.
   Each import is versioned and audited (`api_contract.imported`) and replaces the endpoint inventory wholesale.
