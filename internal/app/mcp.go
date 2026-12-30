@@ -556,6 +556,9 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				}
 			case "explain_request":
 				path = "/api/request-explanations"
+			case "check_protection":
+				path = "/api/protection-check"
+				pattern = "POST /api/protection-check"
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)
@@ -626,6 +629,7 @@ func (a *App) agentTools() []agentTool {
 		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
 		{"get_changes", "Read what changed since the returned cursor, in time order: configuration changes from the audit trail with actor and action, new alerts as incidents, rule and feed updates, and certificate, ACME and geolocation state changes. Input keys: cursor, minutes (1–1440, default 60, only without a cursor), limit (1–200 per kind, default 20), site_id. Take the returned cursor on the next call; delivery is at least once while rows settle, so deduplicate on type and id. A cursor older than the retained history is refused with a clear message instead of an incomplete list. Requires read permission.", "read", "GET", a.listChanges, false, true},
 		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts, parts that are unknown offline (such as live rate state), and, for a block decided by managed signatures, the suggested scoped exception ready to simulate. Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
+		{"check_protection", "Run the built-in protection check for one application. Input: {site_id}. A maintained set of harmless attack samples and ordinary requests is evaluated offline against the application's effective policy: nothing is sent to the application, stored or changed. Returns samples counts (attacks, ordinary, caught, missed, false_alarms), the caught, missed and false-alarm findings with each decision, deciding layer, rule ids and sample path, and warnings such as an application with no policy assigned or a disabled application. Compare the counts before and after a change. Requires read permission.", "read", "POST", a.protectionCheck, false, true},
 		{"list_evidence", "Read opt-in retained traffic samples, at most the 100 newest unexpired samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},

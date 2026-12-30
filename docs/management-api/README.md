@@ -53,3 +53,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `31-suggestions.md` | Attack-stopping suggestions: list, dismiss and done decisions, prepared limit changes and content by type |
 | `32-api-contract-enforcement.md` | Optional per-application API contract enforcement, endpoint-scoped exceptions and audit |
 | `33-api-contract-agent-reads.md` | Compact per-application API contract reads for agents: inventory summary, top violations by endpoint and undeclared endpoints |
+| `34-protection-check.md` | Built-in protection check: maintained attack and ordinary samples evaluated against an application's effective policy |

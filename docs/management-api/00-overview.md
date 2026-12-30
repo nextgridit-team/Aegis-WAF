@@ -88,6 +88,9 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   Read-only: no upstream request, storage or counting.
   Requires `evidence` and request-details application limits.
   See [request decision explanation](24-request-explanations.md).
+- `POST /protection-check` (`check_protection` in MCP): run the maintained set of harmless attack samples and ordinary requests against one application's effective policy without sending anything to it, returning `samples` counts and the `caught`, `missed` and `false_alarms` findings with each deciding layer and rule ids.
+  Read-only: no upstream request, storage or counting; requires `read`.
+  See [built-in protection check](34-protection-check.md).
 - `GET /saved-searches`, `POST /saved-searches`, `GET /saved-searches/{id}/apply`, `PUT /saved-searches/{id}`, `DELETE /saved-searches/{id}`: named `GET /access-logs` filter sets for the investigation view, private to the calling administrator or agent key — owners never see each other's sets.
   `POST` takes `{name,filters}` using the listing filter vocabulary (`from`, `to`, `site_id`, `client_ip`, `blocked`, `status`, `rule_id`, `request_id`, `host`, `policy_id` and `path_class`); the shared live filters (`country`, `source`, `kind`, `result`, `q`), pagination (`limit`, `cursor`, `after_id`), `method` and `min_risk_tier` are not saved.
   Values are validated by the listing parser at save time, so a saved search can only reproduce a filter set the listing itself accepts, and NUL bytes in a name or a string filter value are rejected with a 400 naming the field (PostgreSQL cannot store them, so they would otherwise surface as a database failure).

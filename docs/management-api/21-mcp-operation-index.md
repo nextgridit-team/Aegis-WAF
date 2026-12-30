@@ -147,6 +147,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/switch` | enforce |
+| `POST /api/protection-check` | read |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |

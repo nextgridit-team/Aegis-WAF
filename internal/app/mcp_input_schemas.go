@@ -35,6 +35,8 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: changesFilterSchema(), optional: true}
 	case "explain_request":
 		return agentInputSpec{schema: explainRequestInputSchema()}
+	case "check_protection":
+		return agentInputSpec{schema: protectionCheckInputSchema()}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
 	case "block_temporary":
@@ -340,6 +342,19 @@ func explainRequestInputSchema() map[string]any {
 				},
 			},
 		},
+	}
+}
+
+// protectionCheckInputSchema publishes check_protection input: the single
+// application the built-in protection check runs against.
+func protectionCheckInputSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"site_id": map[string]any{"type": "integer", "minimum": 1, "description": "Application id from list_applications or GET /api/sites"},
+		},
+		"required": []string{"site_id"},
 	}
 }
 
