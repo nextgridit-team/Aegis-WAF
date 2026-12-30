@@ -15,6 +15,7 @@ When more than half of the sampled requests are unknown and no `test_payloads` w
 A simulation without a receipt reports `receipt_withheld` with `code` `no_evaluable_evidence` when nothing could be judged, or `failed_tests` when one or more expected outcomes did not hold, plus `failed_test_indexes` naming the 0-based test positions that did not pass.
 Each `test_results` entry carries the test's 0-based `index`, its optional `name` when the payload sent one, its `outcome` next to the `expected` value, `passed`, `rule_ids`, `evaluable` and the `explanation`.
 A test payload's optional `name` is at most 128 bytes and is echoed in its result, so an agent can match a failed result to the check it sent.
+A simulation accepts at most 100 `test_payloads`; each body is capped separately at 64 KiB, so a larger check fits one receipt within the same bounds.
 A `block` decided by managed signatures carries `suggested_exception` in the same explanation object: `{rule_ids, path_prefix?, parameters?}` in the exact scoped-exclusion input shape, naming the matched detection rules and the request path and argument names (never values) that would allow the request.
 A failed test result's explanation therefore says which rule matched, the matched request field and the narrowest exception to try next; a block from another layer carries no scoped-exclusion suggestion.
 `expires_at` is present only when a receipt was issued and is omitted otherwise; `simulation_id` is omitted the same way.

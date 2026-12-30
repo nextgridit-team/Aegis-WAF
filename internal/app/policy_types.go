@@ -147,6 +147,7 @@ type policySaveResult struct {
 	Changed          []string
 	Applications     []policyAssignment
 	ProtectionStatus []protectionApplication
+	Warnings         []string
 }
 
 // policySavePrior carries the stored state one policy save builds on: the
