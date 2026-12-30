@@ -38,7 +38,7 @@ The generated files below are written by `npm run build` from the locked `web/pa
 Files that stay in the repository:
 
 - `internal/app/assets/placeholder.html` and `internal/app/assets/placeholder.css` — the small placeholder page the management console serves until the dashboard is built, styled from the shared design tokens; the Docker build removes both files and the image checks refuse a release image that contains or serves the placeholder
-- `web/index.html`, `web/src/` (including `style.css`, `help.css` and the help topics in `help-topics/`, one file per topic), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
+- `web/index.html`, `web/src/` (including `style.css`, `help.css`, the help topics in `help-topics/`, one file per topic, and the activity view modules in `activity/`, one file per view), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
 - `docs/glossary.md` — generated from `web/src/help-topics/` by `node web/scripts/build-help.mjs --docs` and checked with `--check`; it stays committed as documentation
 
 In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page and its stylesheet. Every workflow that needs the real dashboard files builds them first from the locked packages.
