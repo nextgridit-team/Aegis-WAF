@@ -103,11 +103,11 @@ Google ID tokens do not include Workspace group membership.
 Configure tenant/account restrictions at the provider.
 
 `exceptions` is empty by default and accepts at most 32 entries.
-`exceptions` are compared with the same normalized path, method and expanded source addresses as the live gate, so a simulated open path matches the live decision.
+`exceptions` are compared with the same path, method and expanded source-address matcher as the live gate, so a simulated open path matches the live decision.
 Each entry has `match` (`exact` or `prefix`), a canonical `path`, 1–16 distinct uppercase `methods`, and optional `sources` (`object_ids`, `group_ids`, at most 128 references total; empty means any client address).
 The root path `/` and reserved `/__aegis` paths are refused; a prefix ends at a path separator, so `/public` never opens `/publicity`.
 Exceptions skip only the login; inspection, rate limits, bot checks, network policy and rules stay on, `X-Aegis-Identity-*` headers and session cookies are still stripped, and an allowed request logs the `application_access_exception` signal.
-The comparison uses the normalized path the application receives (dot segments removed, duplicate slashes merged, case preserved). Percent-encoded paths, path parameters (`;x=y`), trailing dot segments, backslashes, control characters and path/method override headers such as `X-HTTP-Method-Override` or `X-Original-URL` keep the login.
+The comparison uses the literal path the application receives, with case preserved. Any spelling a path normalizer would rewrite (dot segments, duplicate slashes), percent-encoded paths, path parameters (`;x=y`), trailing dot segments, backslashes, control characters and path/method override headers such as `X-HTTP-Method-Override` or `X-Original-URL` keep the login.
 A WebSocket on a protected path still needs the login.
 Exceptions are stored in the access settings JSON; no schema change is needed.
 Version 3 configuration bundles carry `access_exceptions`; a restore applies them only when the source required access and the target already has an enabled gate, never opening more than the bundle described.

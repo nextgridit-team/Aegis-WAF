@@ -109,7 +109,15 @@ func (u *accessExceptionUpstream) handler(w http.ResponseWriter, r *http.Request
 	u.mu.Unlock()
 	u.count.Add(1)
 	w.WriteHeader(http.StatusOK)
-	if _, e := io.WriteString(w, "open path response"); e != nil {
+	// The upstream routes on the literal path it received, the way an
+	// application that does not rewrite dot segments does: only a canonical
+	// open path gets the open response; any other spelling falls through to
+	// its protected handler.
+	body := "open path response"
+	if r.URL.Path != matchPath(r.URL.Path) || r.URL.Path == "/private" {
+		body = "protected content"
+	}
+	if _, e := io.WriteString(w, body); e != nil {
 		return
 	}
 }
@@ -175,6 +183,10 @@ func TestApplicationAccessExceptionsLiveAndSimulation(t *testing.T) {
 		"initial_policy_id": 0, "name": "Open paths app", "hostnames": []string{"open.test"}, "upstream": upstreamServer.URL,
 		"enabled": true, "redirect_https": false,
 	}, 200))
+	literalSite := mustID(t, api.call("POST", "/api/sites", map[string]any{
+		"initial_policy_id": 0, "name": "Literal paths app", "hostnames": []string{"literal.test"}, "upstream": upstreamServer.URL,
+		"enabled": true, "redirect_https": false,
+	}, 200))
 	provider := mustID(t, api.call("POST", "/api/identity-providers", identityProviderInput{identityProviderSettings: identityProviderSettings{
 		Name: "Open paths login", Type: "oidc", Enabled: true,
 		OIDC: &oidcSettings{Issuer: "https://identity.example.test", ClientID: "aegis"},
@@ -208,6 +220,11 @@ func TestApplicationAccessExceptionsLiveAndSimulation(t *testing.T) {
 		Exceptions: []applicationAccessException{{Match: "prefix", Path: "/public", Methods: []string{"GET"}}},
 	}}
 	api.call("PUT", fmt.Sprintf("/api/application-access/%d", botSite), botAccess, 200)
+	literalAccess := applicationAccessInput{applicationAccessSettings: applicationAccessSettings{
+		Enabled: true, ProviderID: provider, PublicOrigin: "https://literal.test", AllowedGroups: []string{"finance"}, SessionMinutes: 30,
+		Exceptions: []applicationAccessException{{Match: "prefix", Path: "/public", Methods: []string{"GET"}}},
+	}}
+	api.call("PUT", fmt.Sprintf("/api/application-access/%d", literalSite), literalAccess, 200)
 	for _, replica := range []*App{a, b} {
 		if e := replica.refresh(ctx); e != nil {
 			t.Fatal(e)
@@ -311,6 +328,32 @@ func TestApplicationAccessExceptionsLiveAndSimulation(t *testing.T) {
 			t.Fatalf("spelling %q reached protected path: status=%d forwarded=%d signals=%v", spelling, w.Code, botForwarded.Load()-before, event.signals)
 		}
 	}
+	// Spellings whose normalized form falls inside an open path still keep the
+	// login: the upstream routes on the literal path it receives, so only a
+	// path already in that form may open. Before the gate checked the literal
+	// path, each of these was forwarded and the upstream answered with its
+	// protected content.
+	openSpellings := []string{
+		"/public/.", "/public/./page", "/public/page/.", "/public//page", "/public//",
+		"//public/page", "//public//page", "/./public/page", "/x/../public/page",
+		"/public/page/../page", "/public/page/..", "/public/./page/",
+	}
+	for index, spelling := range openSpellings {
+		before = upstreamCount.Load()
+		ip := fmt.Sprintf("198.51.190.%d", index+1)
+		w, event = accessExceptionProbe(t, a, exceptionProbeRequest{Method: "GET", Host: "literal.test", Path: spelling, IP: ip, UA: ""})
+		if w.Code == 200 || strings.Contains(w.Body.String(), "protected content") || upstreamCount.Load() != before || hasApplicationAccessExceptionSignal(event) {
+			t.Fatalf("normalized-into-open spelling %q reached the literal upstream: status=%d body=%q forwarded=%d signals=%v", spelling, w.Code, w.Body.String(), upstreamCount.Load()-before, event.signals)
+		}
+	}
+	for index, spelling := range []string{"/public/page", "/public/"} {
+		before = upstreamCount.Load()
+		ip := fmt.Sprintf("198.51.191.%d", index+1)
+		w, event = accessExceptionProbe(t, a, exceptionProbeRequest{Method: "GET", Host: "literal.test", Path: spelling, IP: ip, UA: ""})
+		if w.Code != 200 || w.Body.String() != "open path response" || upstreamCount.Load() != before+1 || !hasApplicationAccessExceptionSignal(event) {
+			t.Fatalf("canonical open path %q did not pass: status=%d body=%q", spelling, w.Code, w.Body.String())
+		}
+	}
 
 	// Override headers keep the login.
 	for index, headers := range []map[string]string{
@@ -355,6 +398,8 @@ func TestApplicationAccessExceptionsLiveAndSimulation(t *testing.T) {
 		{Host: "open.test", Method: "POST", Path: "/webhooks/hook", ClientIP: "198.51.100.9", Headers: map[string]string{"X-Original-URL": "/private"}, Expected: "block"},
 		{Host: "open.test", Method: "GET", Path: "/public/page", ClientIP: "198.51.100.64", Headers: map[string]string{"X-HTTP-Method-Override": "POST"}, Expected: "block"},
 		{Host: "open.test", Method: "GET", Path: "/healthz/x", ClientIP: "198.51.100.65", Expected: "block"},
+		{Host: "open.test", Method: "GET", Path: "/public/./page", ClientIP: "198.51.100.66", Expected: "block"},
+		{Host: "open.test", Method: "GET", Path: "/x/../public/page", ClientIP: "198.51.100.67", Expected: "block"},
 	}
 	mux := http.NewServeMux()
 	for _, register := range routeRegistrars {

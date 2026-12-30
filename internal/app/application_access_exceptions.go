@@ -98,8 +98,7 @@ func normalizeApplicationAccessExceptionPath(raw, field string) (string, error) 
 	if raw == "/" {
 		return "", refused("the root path / cannot be a sign-in exception; turn off sign-in to make the application public", refusalProblem{Code: codeInvalidValue, Field: field, Received: raw, Hint: "use a specific path such as /health or a prefix such as /public, or turn off sign-in"})
 	}
-	normalized, ok := clearApplicationRequestPath(raw)
-	if !ok || raw == "" || normalized != raw || strings.HasSuffix(raw, "/") {
+	if _, ok := clearApplicationRequestPath(raw); !ok || strings.HasSuffix(raw, "/") {
 		return "", refused("exception paths must be plain canonical paths", refusalProblem{Code: codeInvalidValue, Field: field, Received: raw, Hint: "use one exact path or prefix without encoding, query, path parameters, dot segments or a trailing slash"})
 	}
 	if strings.HasPrefix(strings.ToLower(raw), "/__aegis") {
@@ -108,15 +107,19 @@ func normalizeApplicationAccessExceptionPath(raw, field string) (string, error) 
 	return raw, nil
 }
 
-// clearApplicationRequestPath normalizes dot segments and duplicate slashes
-// and refuses ambiguous spellings: path parameters, percent escapes, trailing
-// dot segments, backslashes, whitespace and control characters. A false result
-// means the path is not clear and the login applies.
+// clearApplicationRequestPath accepts only a plain path already in the form
+// the application receives: no path parameters, percent escapes, trailing dot
+// segments, backslashes, whitespace, control characters, dot segments or
+// duplicate slashes. The upstream receives the literal request path, so a
+// spelling matchPath would rewrite is not clear and the login applies.
 func clearApplicationRequestPath(raw string) (string, bool) {
 	if !plainApplicationPath(raw) || !clearApplicationPathSegments(raw) {
 		return "", false
 	}
-	return matchPath(raw), true
+	if matchPath(raw) != raw {
+		return "", false
+	}
+	return raw, true
 }
 
 func plainApplicationPath(raw string) bool {
@@ -255,8 +258,9 @@ func validateApplicationAccessExceptionSources(ctx context.Context, q addressCat
 	return e
 }
 
-// applicationAccessExceptionPath returns the normalized request path when it is
-// unambiguous, or false when the login must apply.
+// applicationAccessExceptionPath returns the request path when it is
+// unambiguous and already in the form the application receives, or false when
+// the login must apply.
 func applicationAccessExceptionPath(r *http.Request) (string, bool) {
 	for _, name := range applicationExceptionOverrideHeaders {
 		if len(r.Header.Values(name)) > 0 {
