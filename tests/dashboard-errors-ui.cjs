@@ -567,7 +567,7 @@ const rawException =
     faults.delete("/api/identity-providers");
     await providersFailure.getByRole("button", { name: /Retry/ }).click();
     await page
-      .getByRole("heading", { name: "Connect your identity provider", exact: true })
+      .getByText("Identity providers you connect appear here", { exact: false })
       .waitFor();
     await noSectionError();
 
@@ -679,7 +679,7 @@ const rawException =
     const setsFailure = sectionError("gateway", "Loaded signature sets").first();
     await setsFailure.waitFor();
     await page
-      .getByRole("region", { name: "Available signature sets" })
+      .getByText("Signature sets available in this build appear here.", { exact: false })
       .waitFor();
     await assertNoRawText("signature sets abort");
     faults.delete("/api/signature-sets");
@@ -707,7 +707,7 @@ const rawException =
     faults.delete("/api/rules");
     await rulesFailure.getByRole("button", { name: /Retry/ }).click();
     await page
-      .getByRole("heading", { name: "No rules yet", exact: true })
+      .getByText("Rules you create or import appear here", { exact: false })
       .waitFor();
     await noSectionError();
 
@@ -760,7 +760,7 @@ const rawException =
     faults.delete("/api/policies");
     await policiesFailure.getByRole("button", { name: /Retry/ }).click();
     await page
-      .getByRole("heading", { name: "No policies yet", exact: true })
+      .getByText("Policies you create appear here", { exact: false })
       .waitFor();
     await noSectionError();
 
@@ -796,7 +796,7 @@ const rawException =
       .getByRole("heading", { name: "Temporary blocks", exact: true })
       .waitFor();
     await page
-      .getByRole("heading", { name: "No policies yet", exact: true })
+      .getByText("Policies you create appear here", { exact: false })
       .waitFor();
     await assertNoRawText("emergency rules 500");
     faults.clear();
@@ -856,7 +856,7 @@ const rawException =
     await assertNoRawText("proposals refusal");
     faults.delete("/api/agent-proposals");
     await proposalsFailure.getByRole("button", { name: /Retry/ }).click();
-    await page.getByText(/No change proposals yet/).waitFor();
+    await page.getByText(/Change proposals from agents appear here/).waitFor();
     await noSectionError();
     faults.clear();
 
@@ -934,7 +934,7 @@ const rawException =
     await assertNoRawText("rule feeds 500");
     faults.delete("/api/rule-feeds");
     await feedsFailure.getByRole("button", { name: /Retry/ }).click();
-    await page.getByText(/No rule sources yet/).waitFor();
+    await page.getByText(/Rule sources appear here once you add a manifest URL/).waitFor();
     await noSectionError();
     faults.clear();
 

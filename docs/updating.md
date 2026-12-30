@@ -150,6 +150,10 @@ Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode
 
 Schema 70 adds the `api_contract_enforcement` table for optional per-application API contract enforcement; it is additive and existing applications have no row, so they keep the Observe-only behavior and require no operator action. Sealed recovery caches move to format 16 (per-application API contract enforcement settings): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Cloudflare edge blocklist (schema 71)
+
+Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudflare_blocklist_entries` and `cloudflare_zone_rules` tables for the shared Cloudflare blocklist and allowlist; it is additive and existing connections keep no blocklist configured, so they change no traffic until an operator saves one. Sealed recovery caches move to format 18 (Cloudflare edge blocklists): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.
@@ -158,7 +162,7 @@ The protection state is derived from the gateway's own policy selection, stackin
 
 ## Restore recovery state (schema 45)
 
-Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. Version 3 exports also carry `access_exceptions` for each application, applied on restore only when the source required access and the target already has an enabled gate. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
 
 ## Traffic-log retention default (schema 48)
 

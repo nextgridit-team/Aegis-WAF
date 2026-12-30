@@ -200,20 +200,46 @@ func sentenceStarterAhead(rule int, files signatureFS, word, rest string) bool {
 	return sentenceStarterListedNameAhead(files, word, rest)
 }
 
+// sentenceStarterBoundary are the characters that end a command name in the
+// rule's own boundary class and read as shell syntax when one of them
+// stands glued to a word: separators, redirections and the further
+// characters a command name can be followed by in a value.
+const sentenceStarterBoundary = ";&=?/@:<>"
+
+// sentenceStarterListedRestWord returns the first word of rest the way
+// the rule's boundary class reads the name behind a command-starting
+// word: leading white space, punctuation and quotes are stripped as
+// sentenceTimeWord does, and the word ends at the first boundary
+// character glued to it, so a name followed by such a character is
+// read as the name at a boundary. separated reports whether a
+// boundary character ended the word.
+func sentenceStarterListedRestWord(rest string) (word string, separated bool) {
+	first := sentenceTimeWord(rest)
+	if at := strings.IndexAny(first, sentenceStarterBoundary); at >= 0 {
+		return first[:at], true
+	}
+	return first, false
+}
+
 // sentenceStarterListedNameAhead reports whether word, one of the words
 // that can start another command standing at the start of a line, is
-// followed in rest by a shell command name of the rule set, read as one
-// plain word. Such a word keeps its weight there: the word is set aside as
-// a sentence opening only where no command name follows it, whatever case
-// the line is written in. A name of a command that with plain-word
-// arguments only reads or prints counts as an ordinary word.
+// followed in rest by a shell command name of the rule set, or by a
+// shell boundary character glued to the first word of the rest. Such a
+// word keeps its weight there (sentence_confirmation.go): the word is
+// set aside as a sentence opening only where the rest of the line
+// reads as plain text, whatever case the line is written in. A name of
+// a command that with plain-word arguments only reads or prints counts
+// as an ordinary word.
 func sentenceStarterListedNameAhead(files signatureFS, word, rest string) bool {
 	if !sentenceStarterWordSet[sentenceTimeFolded(word)] {
 		return false
 	}
-	first := sentenceTimeWord(rest)
+	first, separated := sentenceStarterListedRestWord(rest)
 	if first == "" {
 		return false
+	}
+	if separated {
+		return true
 	}
 	names := starterWordWeightedNames(files)
 	if len(names) == 0 {
