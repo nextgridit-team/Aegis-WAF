@@ -116,6 +116,8 @@ type accessEvent struct {
 	upstreamUS                                           int64
 	peer                                                 string
 	pathClass                                            string
+	userAgent                                            string
+	includeUserAgent                                     bool
 	results                                              []RuleResult
 	violations                                           []contractViolation
 	contractMethod, contractPath                         string
