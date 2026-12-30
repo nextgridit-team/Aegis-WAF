@@ -110,6 +110,7 @@ var adminObjectSiteRoutes = map[string]string{
 // assignments in the object map above instead.
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
+	"POST /api/protection-settings/batch":    true,
 	"POST /api/temporary-blocks":             true,
 	"POST /api/emergency-rules":              true,
 	"POST /api/protection-check":             true,
@@ -364,6 +365,7 @@ var scopeBodySiteResolvers = map[string]func(*http.Request, []int64) ([]int64, b
 	"POST /api/rules":                        func(r *http.Request, _ []int64) ([]int64, bool) { return scopeRuleBodySite(r) },
 	"POST /api/rule-feeds":                   func(r *http.Request, _ []int64) ([]int64, bool) { return scopeFeedBodySite(r) },
 	"POST /api/policies":                     func(r *http.Request, _ []int64) ([]int64, bool) { return scopePolicyBodyTargets(r) },
+	"POST /api/protection-settings/batch":    scopeProtectionBatchBodySites,
 	"POST /api/temporary-blocks":             scopeTemporaryBlockBodyTargets,
 	"POST /api/emergency-rules":              scopeEmergencyRuleBodySite,
 	"POST /api/protection-check":             scopeProtectionCheckBodySite,
@@ -389,6 +391,21 @@ func scopeTemporaryBlockBodyTargets(r *http.Request, scope []int64) ([]int64, bo
 		return nil, false
 	}
 	return temporaryBlockScopeTargets(input, scope)
+}
+
+// scopeProtectionBatchBodySites resolves every application a batch protection
+// settings change names; an empty or malformed list fails closed.
+func scopeProtectionBatchBodySites(r *http.Request, _ []int64) ([]int64, bool) {
+	var input protectionSettingsBatchRequest
+	if !scopeDecodeBody(r, &input) || len(input.SiteIDs) == 0 {
+		return nil, false
+	}
+	for _, id := range input.SiteIDs {
+		if id < 1 {
+			return nil, false
+		}
+	}
+	return input.SiteIDs, true
 }
 
 // scopeEmergencyRuleBodySite resolves an emergency-rule creation body.

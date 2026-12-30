@@ -478,6 +478,7 @@ func exclusionKey(e signatureException) string {
 	for _, id := range ruleIDs {
 		ruleText = append(ruleText, fmt.Sprintf("%d", id))
 	}
+	categoryText := uniqueSorted(exceptionRuleCategoryKeys(e))
 	parameters := append([]string{}, e.Parameters...)
 	sort.Strings(parameters)
 	cidrs := make([]string, 0, len(e.ClientCIDRs))
@@ -485,7 +486,7 @@ func exclusionKey(e signatureException) string {
 		cidrs = append(cidrs, canonicalExclusionCIDR(cidr))
 	}
 	cidrs = uniqueSorted(cidrs)
-	return strings.Join(ruleText, ",") + "|" + e.PathPrefix + "|" + strings.Join(parameters, ",") + "|" + strings.Join(cidrs, ",")
+	return strings.Join(ruleText, ",") + "|" + strings.Join(categoryText, ",") + "|" + e.PathPrefix + "|" + strings.Join(parameters, ",") + "|" + strings.Join(cidrs, ",")
 }
 
 // canonicalExclusionCIDR returns the form a policy save stores for one client
