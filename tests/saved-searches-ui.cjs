@@ -116,6 +116,7 @@ const assert = require("node:assert/strict"),
     await page.locator("#access-filters [name=from]").fill("2026-11-17T11:00");
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("blocked=true"));
+    await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     // Saving captures exactly the filters in the URL, timestamps included.
     await page.locator("#saved-search-form input[name=name]").fill("Blocked POSTs");
     await page.locator("#saved-search-form button[type=submit]").click();
