@@ -102,27 +102,38 @@ const path = require("node:path");
       );
     assert.deepEqual(
       headers,
-      ["Name", "Permissions", "Allowed addresses", "Expires", "Status", "Actions"],
-      "the table ends with Status and an Actions column",
+      ["Name", "Permissions", "Allowed addresses", "Expires", "Status", ""],
+      "the table ends with Status and an unlabeled action column",
+    );
+    assert.equal(
+      await table.locator("thead th").last().evaluate((th) => th.classList.contains("table-actions")),
+      true,
+      "the last column is the right-aligned row action column",
     );
     const row = (name) => table.locator("tbody tr").filter({ hasText: name });
     assert.match(await row("nudge").innerText(), /Active/);
     assert.equal(
-      await row("nudge").getByRole("button", { name: "Revoke", exact: true }).count(),
+      await row("nudge").locator("[data-row-menu]").count(),
       1,
-      "an active key offers Revoke as its action",
+      "an active key offers a row menu",
+    );
+    await row("nudge").locator("[data-row-menu]").click();
+    assert.equal(
+      await row("nudge").getByRole("menuitem", { name: "Revoke", exact: true }).count(),
+      1,
+      "an active key offers Revoke in its row menu",
     );
     assert.match(await row("old reporter").innerText(), /Expired/);
     assert.equal(
-      await row("old reporter").getByRole("button", { name: "Revoke", exact: true }).count(),
+      await row("old reporter").locator("[data-row-menu]").count(),
       0,
-      "an expired key shows its state without a revoke action",
+      "an expired key shows its state without a row menu",
     );
     assert.match(await row("retired").innerText(), /Revoked/);
     assert.equal(
-      await row("retired").getByRole("button", { name: "Revoke", exact: true }).count(),
+      await row("retired").locator("[data-row-menu]").count(),
       0,
-      "a revoked key shows its state without a revoke action",
+      "a revoked key shows its state without a row menu",
     );
     const statusCell = row("nudge").locator("td").nth(4);
     assert.equal(
@@ -131,7 +142,7 @@ const path = require("node:path");
       "the status column carries the state, not the action",
     );
     // Revoke asks for confirmation before any request is sent.
-    await row("nudge").getByRole("button", { name: "Revoke", exact: true }).click();
+    await row("nudge").getByRole("menuitem", { name: "Revoke", exact: true }).click();
     const dialog = page.locator("dialog[open]");
     await dialog.getByRole("heading", { name: "Revoke agent key", exact: true }).waitFor();
     assert.deepEqual(writes, [], "opening the confirmation sends no request");

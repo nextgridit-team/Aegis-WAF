@@ -42,6 +42,7 @@ import type { ManagedSignatureResult } from "./signature-sets";
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
+import type { Column, TableRowInput, TableOptions } from "./ui";
 import {
   countProtectionTotals,
   protectionFixButtons,
@@ -118,6 +119,7 @@ export type Report = {
     at: string;
     site_id: number;
     method: string;
+    path_class?: string;
     status: number;
     peer: string;
     client_objects?: string[];
@@ -160,7 +162,12 @@ type Deps = {
     options?: ReadOptions,
   ) => Promise<T>;
   esc: (v: unknown) => string;
-  table: (headers: string[], rows: string[][], label: string) => string;
+  table: (
+    headers: Column[],
+    rows: TableRowInput[],
+    label: string,
+    options?: TableOptions,
+  ) => string;
   openEditor: (title: string, html: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
@@ -222,10 +229,10 @@ function costPanel(
       ? table(
           [
             "Endpoint",
-            "Requests",
-            "Blocked",
-            "Total p50 / p95",
-            "WAF-added p50 / p95",
+            { label: "Requests", align: "right" },
+            { label: "Blocked", align: "right" },
+            { label: "Total p50 / p95", align: "right" },
+            { label: "WAF-added p50 / p95", align: "right" },
             "Top rules",
           ],
           costs.endpoints.map((e) => [
@@ -421,7 +428,12 @@ export function makeDashboardUI(d: Deps) {
       const resources = `<section class="dashboard-panel resources-panel"><div class="section-heading"><h2>System performance</h2><span class="muted">All replicas · live</span></div><div class="resource-body"><div class="resource-metrics"><div><small>CPU usage</small><strong>${cpu === null ? "Unavailable" : `${format(cpu)}%`}</strong></div><div><small>RAM usage</small><strong>${systems.some((s) => typeof s.memory_bytes === "number") ? bytes(memory) : "Unavailable"}</strong></div></div><details class="advanced" data-replica-resources ${resourcesOpen ? "open" : ""}><summary>Per-replica resources</summary>${
         systems.length
           ? table(
-              ["Replica", "CPU", "RAM", "Memory limit"],
+              [
+                "Replica",
+                { label: "CPU", align: "right" },
+                { label: "RAM", align: "right" },
+                { label: "Memory limit", align: "right" },
+              ],
               systems.map((s) => [
                 esc(s.id),
                 typeof s.cpu_percent !== "number"

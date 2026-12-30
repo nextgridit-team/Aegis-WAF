@@ -387,6 +387,7 @@ const consoleErrors = [];
     await shot("13-audit-agent-changes");
     await goto("policies", "job5-list");
     try {
+      await page.locator('[aria-label="Protection policies"] [data-row-menu]').first().click({ timeout: 4000 });
       await page.locator('[data-action="policy-history"]').first().click({ timeout: 4000 });
       await page.waitForTimeout(700);
       label = "job5-history";

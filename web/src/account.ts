@@ -1,6 +1,7 @@
 import qrcode from "qrcode-generator";
 import { esc, field, button, badge, table } from "./ui";
 import { pageHeader } from "./page-header";
+import { confirmDialog } from "./confirm-dialog";
 import { emptyState } from "./empty-state";
 import { APIError } from "./api-error";
 import {
@@ -146,21 +147,30 @@ export function makeAccountPage(c: Context) {
       rows.length
         ? `${table(
             ["Session", "Address", "User agent", "Created", "Last seen", ""],
-            rows.map((s) => [
-              s.current ? "<strong>This session</strong>" : `Session #${s.id}`,
-              esc(s.ip),
-              `<span class="mono">${esc(s.user_agent)}</span>`,
-              esc(new Date(s.created_at).toLocaleString()),
-              esc(new Date(s.last_seen_at).toLocaleString()),
-              s.current
-                ? ""
-                : `<button type="button" class="secondary" data-revoke="${s.id}">Revoke</button>`,
-            ]),
+            rows.map((s) => ({
+              cells: [
+                s.current
+                  ? "<strong>This session</strong>"
+                  : `Session #${s.id}`,
+                esc(s.ip),
+                `<span class="mono">${esc(s.user_agent)}</span>`,
+                esc(new Date(s.created_at).toLocaleString()),
+                esc(new Date(s.last_seen_at).toLocaleString()),
+              ],
+              actions: s.current
+                ? []
+                : [
+                    {
+                      label: "Revoke",
+                      attrs: { "data-revoke": String(s.id) },
+                      danger: true,
+                    },
+                  ],
+            })),
             "Active sessions",
           )}<div class="form-actions"><button type="button" class="secondary" id="revoke-all-sessions">Revoke all sessions</button></div>`
         : emptyState({
-            description:
-              "Signed-in browsers for your account appear here.",
+            description: "Signed-in browsers for your account appear here.",
           })
     }</section>`;
   }
@@ -272,6 +282,12 @@ export function makeAccountPage(c: Context) {
       .querySelectorAll<HTMLButtonElement>("[data-revoke]")
       .forEach((button) => {
         button.addEventListener("click", async () => {
+          const confirmed = await confirmDialog({
+            title: "Revoke session",
+            body: "<p>Revoke this session? Its browser must sign in again.</p>",
+            action: "Revoke session",
+          });
+          if (!confirmed) return;
           button.disabled = true;
           try {
             await c.api(`/sessions/${button.dataset.revoke}`, "DELETE");

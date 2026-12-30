@@ -59,7 +59,12 @@ const reportMarkup = (report: ImportReport) => {
     `<h3>${report.dry_run ? "Bundle check · nothing applied" : "Bundle restored"}</h3>` +
     (rows.length
       ? table(
-          ["Section", "Created", "Updated", "Skipped"],
+          [
+            "Section",
+            { label: "Created", align: "right" },
+            { label: "Updated", align: "right" },
+            { label: "Skipped", align: "right" },
+          ],
           rows,
           "Bundle import summary",
         )
