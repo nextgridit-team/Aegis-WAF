@@ -29,4 +29,5 @@ export type ActivityState = {
   auditFailure: FailureKind | null;
   accessFailure: FailureKind | null;
   searchesFailure: FailureKind | null;
+  moreOpen: boolean;
 };

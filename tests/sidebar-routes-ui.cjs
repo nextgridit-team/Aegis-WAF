@@ -409,6 +409,7 @@ const groupCurrentValue = (group, id) =>
       ["#proposals", "Proposals"],
       ["#traffic", "Traffic"],
       ["#activity", "Audit & requests"],
+      ["#activity/audit", "Audit & requests"],
       ["#alerts", "Alerts"],
       ["#suggestions", "Suggestions"],
       ["#system", "System"],
@@ -429,6 +430,7 @@ const groupCurrentValue = (group, id) =>
         "#rule-feeds": "rules",
         "#signature-sets": "rules",
         "#live-map": "dashboard",
+        "#activity/audit": "activity",
       };
       const expectedPage = alias[hash] ?? hash.slice(1);
       const expectedGroup = groupOf(expectedPage);

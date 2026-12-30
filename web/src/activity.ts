@@ -1,7 +1,7 @@
 import type { AgentKeyName } from "./actor-name";
 import { confirmDialog } from "./confirm-dialog";
 import { esc } from "./ui";
-import { pageHeader } from "./page-header";
+import { pageHeader, viewTabs, type ViewTab } from "./page-header";
 import { drawSection, loadArray, loadSection } from "./failure";
 import type { Site } from "./types";
 import {
@@ -9,8 +9,12 @@ import {
   applyFilters,
   auditFilters,
   buildQuery,
+  extraFiltersActive,
+  filterChips,
   filterForm,
+  removeFilterHash,
   savedSearchQuery,
+  type Filter,
 } from "./activity/filters";
 import { accessMarkup } from "./activity/requests";
 import { auditMarkup } from "./activity/audit";
@@ -20,6 +24,7 @@ import {
   saveCurrentSearch,
   savedSearchesMarkup,
 } from "./activity/saved-searches";
+import { activityViews, viewBase, viewFromAddress } from "./activity/views";
 import type {
   AccessPage,
   ActivityContext,
@@ -29,12 +34,16 @@ import type {
 } from "./activity/types";
 
 /* Activity: investigation history over access logs and the administrative
-   audit trail. Filters live in the URL hash (#activity?site_id=2&blocked=true)
-   so an investigation view survives reload and sharing; "Load more" follows
-   the stable (at,id) cursor so new traffic never shifts the window. Saved
-   searches persist the current request filters under a name, private to the
-   signed-in administrator; applying one re-enters the filters into the URL
-   hash, so the view is identical to typing them by hand. */
+   audit trail. The request search and the audit trail are two addressed
+   views (#activity and #activity/audit) so each keeps its own filters, data
+   and first screen. Filters live in the URL hash (#activity?site_id=2)
+   so an investigation view survives reload and sharing; the common filters
+   stay in one row, the rest open on demand, and active filters show as
+   removable chips. "Load more" follows the stable (at,id) cursor so new
+   traffic never shifts the window. Saved searches persist the current
+   request filters under a name, private to the signed-in administrator;
+   applying one re-enters the filters into the URL hash, so the view is
+   identical to typing them by hand. */
 export function makeActivityPage(c: ActivityContext) {
   const state: ActivityState = {
     accessRows: [],
@@ -49,6 +58,7 @@ export function makeActivityPage(c: ActivityContext) {
     auditFailure: null,
     accessFailure: null,
     searchesFailure: null,
+    moreOpen: false,
   };
   let serial = 0;
   let currentView: HTMLElement | null = null;
@@ -82,26 +92,55 @@ export function makeActivityPage(c: ActivityContext) {
     }
   }
 
-  // viewMarkup composes the full activity view: filter forms, both tables and
-  // the saved-search panel. paint() re-renders this same composition so a
-  // mid-view refresh (load more, saved-search changes) never drops the filter
-  // forms from the page.
-  function viewMarkup(): string {
+  async function loadRequests(): Promise<void> {
+    const [accessResult, searchesResult] = await Promise.all([
+      loadSection("Application requests", () =>
+        c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
+      ),
+      loadSection("Saved searches", () =>
+        c.api<SavedSearch[]>("/saved-searches"),
+      ),
+    ]);
+    state.accessFailure = accessResult.ok ? null : accessResult.kind;
+    state.searchesFailure = searchesResult.ok ? null : searchesResult.kind;
+    state.accessRows = accessResult.ok ? accessResult.value.rows : [];
+    state.accessCursor = accessResult.ok ? accessResult.value.next_cursor : "";
+    state.savedSearches = searchesResult.ok ? searchesResult.value : [];
+  }
+
+  async function loadAudit(): Promise<void> {
+    const [auditResult, keysResult, policiesResult] = await Promise.all([
+      loadSection("Administrative audit", () =>
+        c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
+      ),
+      loadArray("Agent API keys", () => c.api<AgentKeyName[]>("/agent-keys")),
+      loadArray("Protection policies", () =>
+        c.api<{ id: number; spec: { name: string } }[]>("/policies"),
+      ),
+    ]);
+    state.auditFailure = auditResult.ok ? null : auditResult.kind;
+    state.auditRows = auditResult.ok ? auditResult.value.rows : [];
+    state.auditCursor = auditResult.ok ? auditResult.value.next_cursor : "";
+    state.agentKeys = keysResult.ok ? keysResult.value : [];
+    state.policyNames = policiesResult.ok
+      ? policiesResult.value.map((policy) => ({
+          id: policy.id,
+          name: policy.spec?.name || `Policy ${policy.id}`,
+        }))
+      : [];
+  }
+
+  function filterSection(
+    id: string,
+    label: string,
+    filters: readonly Filter[],
+  ): string {
+    return `<section class="section activity-filters" aria-label="${label}">${filterForm(id, filters, state.sites, state.moreOpen)}${filterChips(filters, state.sites)}</section>`;
+  }
+
+  function requestsViewMarkup(): string {
     return (
-      pageHeader({
-        title: "Audit & requests",
-        description:
-          "Administrative changes and requests to your applications, filtered by the investigation view.",
-        refresh: true,
-      }) +
-      `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters, state.sites)}</section>` +
-      drawSection(
-        "Administrative audit",
-        state.auditRows,
-        () => auditMarkup(state),
-        "section",
-      ) +
-      `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters, state.sites)}</section>` +
+      filterSection("access-filters", "Request filters", accessFilters) +
       drawSection(
         "Application requests",
         state.accessRows,
@@ -116,12 +155,107 @@ export function makeActivityPage(c: ActivityContext) {
       )
     );
   }
+
+  function auditViewMarkup(): string {
+    return (
+      filterSection("audit-filters", "Audit trail filters", auditFilters) +
+      drawSection(
+        "Administrative audit",
+        state.auditRows,
+        () => auditMarkup(state),
+        "section",
+      )
+    );
+  }
+
+  // viewMarkup composes the active view: the shared header and addressed
+  // tabs, then the request search or the audit trail. paint() re-renders this
+  // same composition so a mid-view refresh (load more, saved-search changes)
+  // never drops the filter forms from the page.
+  function viewMarkup(): string {
+    const view = viewFromAddress();
+    const tabs: ViewTab[] = activityViews.map((item) => ({
+      href: item.href,
+      label: item.label,
+      current: item.key === view,
+    }));
+    return (
+      pageHeader({
+        title: "Audit & requests",
+        description:
+          "Administrative changes and requests to your applications.",
+        refresh: true,
+      }) +
+      viewTabs("Activity views", tabs) +
+      (view === "audit" ? auditViewMarkup() : requestsViewMarkup())
+    );
+  }
+
   function paint() {
     if (!currentView || !currentView.isConnected) return;
     currentView.innerHTML = viewMarkup();
     wire();
   }
-  function wire() {
+
+  function toggleFilters(button: HTMLButtonElement) {
+    const panel = document.getElementById(
+      button.getAttribute("aria-controls") || "",
+    );
+    if (!panel) return;
+    state.moreOpen = panel.hidden;
+    panel.hidden = !panel.hidden;
+    button.setAttribute("aria-expanded", String(state.moreOpen));
+  }
+
+  async function savedSearchAction(action: string, id: number): Promise<void> {
+    if (action === "saved-search-apply") {
+      const search = state.savedSearches.find((s) => s.id === id);
+      if (!search) return;
+      const query = savedSearchQuery(search);
+      const next = "activity" + (query ? `?${query}` : "");
+      if (location.hash === "#" + next) void render();
+      else location.hash = next;
+    }
+    if (action === "saved-search-rename") {
+      state.renamingId = id;
+      paint();
+    }
+    if (action === "saved-search-rename-cancel") {
+      state.renamingId = 0;
+      paint();
+    }
+    if (action === "saved-search-delete") {
+      const search = state.savedSearches.find((s) => s.id === id);
+      if (!search) return;
+      const confirmed = await confirmDialog({
+        title: "Delete saved search",
+        body: `<p>Delete saved search <strong>${esc(search.name)}</strong>? Other saved searches and the request history stay as they are.</p>`,
+        action: "Delete saved search",
+      });
+      if (confirmed) void deleteSavedSearch(c, state, id, paint);
+    }
+  }
+
+  async function handleAction(target: HTMLButtonElement): Promise<void> {
+    const action = target.dataset.activityAction || "";
+    const id = Number(target.dataset.id);
+    if (action === "clear") {
+      const base = viewBase();
+      if (location.hash === "#" + base) void render();
+      else location.hash = base;
+    }
+    if (action === "remove-filter") {
+      const next = removeFilterHash(target.dataset.filter || "");
+      if (location.hash === "#" + next) void render();
+      else location.hash = next;
+    }
+    if (action === "toggle-filters") toggleFilters(target);
+    if (action === "access-load-more" || action === "audit-load-more")
+      void loadMore(action === "access-load-more" ? "access" : "audit");
+    if (action.startsWith("saved-search-")) await savedSearchAction(action, id);
+  }
+
+  function wireFilters() {
     const forms =
       document.querySelectorAll<HTMLFormElement>("form[id$=-filters]");
     forms.forEach((form) => {
@@ -134,47 +268,9 @@ export function makeActivityPage(c: ActivityContext) {
         applyFilters(form, keys, () => void render());
       };
     });
-    if (currentView)
-      currentView.onclick = async (event) => {
-        const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
-          "[data-activity-action]",
-        );
-        if (!target) return;
-        const action = target.dataset.activityAction;
-        const id = Number(target.dataset.id);
-        if (action === "clear") {
-          if (location.hash === "#activity") void render();
-          else location.hash = "activity";
-        }
-        if (action === "access-load-more" || action === "audit-load-more")
-          void loadMore(action === "access-load-more" ? "access" : "audit");
-        if (action === "saved-search-apply") {
-          const search = state.savedSearches.find((s) => s.id === id);
-          if (!search) return;
-          const query = savedSearchQuery(search);
-          const next = "activity" + (query ? `?${query}` : "");
-          if (location.hash === "#" + next) void render();
-          else location.hash = next;
-        }
-        if (action === "saved-search-rename") {
-          state.renamingId = id;
-          paint();
-        }
-        if (action === "saved-search-rename-cancel") {
-          state.renamingId = 0;
-          paint();
-        }
-        if (action === "saved-search-delete") {
-          const search = state.savedSearches.find((s) => s.id === id);
-          if (!search) return;
-          const confirmed = await confirmDialog({
-            title: "Delete saved search",
-            body: `<p>Delete saved search <strong>${esc(search.name)}</strong>? Other saved searches and the request history stay as they are.</p>`,
-            action: "Delete saved search",
-          });
-          if (confirmed) void deleteSavedSearch(c, state, id, paint);
-        }
-      };
+  }
+
+  function wireSavedSearches() {
     const saveForm =
       document.querySelector<HTMLFormElement>("#saved-search-form");
     if (saveForm)
@@ -192,12 +288,27 @@ export function makeActivityPage(c: ActivityContext) {
       };
   }
 
+  function wire() {
+    wireFilters();
+    if (currentView)
+      currentView.onclick = (event) => {
+        const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
+          "[data-activity-action]",
+        );
+        if (!target) return;
+        void handleAction(target);
+      };
+    wireSavedSearches();
+  }
+
   async function render(view?: HTMLElement, siteList?: Site[]) {
     if (view) currentView = view;
     if (siteList) state.sites = siteList;
     if (!currentView) return;
     const stamp = ++serial;
     const target = currentView;
+    const tab = viewFromAddress();
+    const filters = tab === "audit" ? auditFilters : accessFilters;
     target.innerHTML =
       pageHeader({
         title: "Audit & requests",
@@ -206,46 +317,11 @@ export function makeActivityPage(c: ActivityContext) {
         refresh: true,
       }) + '<div class="loading">Loading activity…</div>';
     try {
-      const [
-        auditResult,
-        accessResult,
-        searchesResult,
-        keysResult,
-        policiesResult,
-      ] = await Promise.all([
-        loadSection("Administrative audit", () =>
-          c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
-        ),
-        loadSection("Application requests", () =>
-          c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
-        ),
-        loadSection("Saved searches", () =>
-          c.api<SavedSearch[]>("/saved-searches"),
-        ),
-        loadArray("Agent API keys", () => c.api<AgentKeyName[]>("/agent-keys")),
-        loadArray("Protection policies", () =>
-          c.api<{ id: number; spec: { name: string } }[]>("/policies"),
-        ),
-      ]);
+      if (tab === "audit") await loadAudit();
+      else await loadRequests();
       if (stamp !== serial || !target.isConnected) return;
-      state.auditFailure = auditResult.ok ? null : auditResult.kind;
-      state.accessFailure = accessResult.ok ? null : accessResult.kind;
-      state.searchesFailure = searchesResult.ok ? null : searchesResult.kind;
-      state.auditRows = auditResult.ok ? auditResult.value.rows : [];
-      state.auditCursor = auditResult.ok ? auditResult.value.next_cursor : "";
-      state.accessRows = accessResult.ok ? accessResult.value.rows : [];
-      state.accessCursor = accessResult.ok
-        ? accessResult.value.next_cursor
-        : "";
-      state.savedSearches = searchesResult.ok ? searchesResult.value : [];
-      state.agentKeys = keysResult.ok ? keysResult.value : [];
-      state.policyNames = policiesResult.ok
-        ? policiesResult.value.map((policy) => ({
-            id: policy.id,
-            name: policy.spec?.name || `Policy ${policy.id}`,
-          }))
-        : [];
       state.renamingId = 0;
+      state.moreOpen = extraFiltersActive(filters);
       target.innerHTML = viewMarkup();
       wire();
     } catch (error) {

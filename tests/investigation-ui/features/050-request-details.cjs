@@ -4,6 +4,9 @@ module.exports = async function (fixture) {
   const { page, state } = fixture;
   // Request details are a routed page: deep-linkable, reload-stable and
   // back navigation returns to the filtered list with focus restored.
+  await page
+    .getByRole("button", { name: "More filters", exact: true })
+    .click();
   await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
   await page.locator("#access-filters button[type=submit]").click();
   await page.waitForFunction(() => location.hash.includes("client_ip=198.51.100.0"));
