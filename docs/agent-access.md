@@ -310,7 +310,7 @@ The [agent defence drills](agent-defence-drills.md) apply the same harness patte
 OIDC and LDAP setup is fully available through the management catalog.
 Configuration permits provider creation, connectivity tests and LDAP group lookup.
 Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation.
-Optional identity header forwarding for an application is part of those access settings; its values come from the signed-in session and the application must be reachable only through Aegis.
+Optional identity header forwarding and the signed identity token for an application are part of those access settings; their values come from the signed-in session, the token is verified with the published keys at `/__aegis/auth/jwks`, and an application that relies on unsigned headers must be reachable only through Aegis.
 Read exposes redacted configuration, presets and active-session metadata.
 The dashboard adds no hidden configuration steps.
 Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads.

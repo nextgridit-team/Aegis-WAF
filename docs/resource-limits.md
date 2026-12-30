@@ -39,6 +39,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Bot-challenge submission body | 4 KiB | fixed |
 | Application-access (OIDC/LDAP) callback bodies | 16 KiB and 4 KiB | fixed |
 | Forwarded identity headers | at most 100 groups; 8 KiB per field value and 8 KiB combined groups; custom header names at most 128 bytes; over a limit the request is refused with 403 | fixed |
+| Signed identity token | lifetime 15–300 s (default 60); ES256 signing key rotated every 24 h and retained in the JWKS for at least 2 h after rotation; 8 KiB each for subject, user name and email, 100 groups and 8 KiB of JSON groups, 16 KiB per serialized token; over a limit the request is refused with 403 | `identity_token.ttl_seconds`; key lifetimes fixed |
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 
@@ -109,7 +110,7 @@ is in [body inspection controls](body-inspection.md).
 | Per-client request rate / burst | policy default 20/s, burst 60 (site defaults 1,000/s, burst 2,000); range 1–100,000/s, burst up to 1,000,000 | policy or application protection settings (UI: Bot & flood protection) |
 | Application-wide request rate / burst | 1,000/s, burst 2,000; range 1–1,000,000/s, burst up to 2,000,000 | same |
 | Concurrent upstream requests (connection limits) | disabled by default; when enabled 100 per application / 10 per client (1–10,000, per client no more than the application cap) | policy `connection_limits` |
-| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000); 10 full message checks/s per socket | policy `websocket` (UI: WebSocket protection) |
+| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000); full-check work budget: 2 s/s per socket, 4 s/s per client, a quarter of the replica's CPU cores per second (at least 1 s) | policy `websocket` (UI: WebSocket protection) |
 | Maximum upstream request duration / idle time | 900 s (1–86,400) / 60 s (1–3,600) | policy `connection_limits` |
 | Trusted proxies, flood exemptions, bot exemptions | 32 / 128 / 128 CIDR entries | application protection settings |
 | Forwarded `X-Forwarded-For` parts parsed | 32 | fixed |

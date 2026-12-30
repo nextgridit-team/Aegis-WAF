@@ -351,9 +351,9 @@ func (l *websocketSocketLimiter) acquire(key connectionBucketKey, client netip.A
 // access row. It carries counts and the close reason, never message content.
 // FullChecks counts suspicious text messages sent to the full engine; Unchecked
 // counts text messages that were not fully checked (message-size or
-// decompression bound, decode or UTF-8 error, spend of the per-socket
-// full-check budget, unavailable engine or inspection limit); Binary counts
-// binary messages, which are limited by size and rate only.
+// decompression bound, decode or UTF-8 error, spend of the socket, client or
+// replica full-check work window, unavailable engine or inspection limit);
+// Binary counts binary messages, which are limited by size and rate only.
 type websocketLog struct {
 	Opened          bool   `json:"opened"`
 	CloseReason     string `json:"close_reason"`
@@ -389,8 +389,9 @@ type websocketSession struct {
 	signals         []string
 	rateSec         int64
 	rateN           int
-	checkSec        int64
-	checkN          int
+	checkWindow     websocketWorkWindow
+	budgets         *websocketCheckBudgets
+	clientWork      *websocketClientWork
 	fullChecks      int
 	unchecked       int
 	binary          int
@@ -513,7 +514,7 @@ func (f *requestFlow) evaluateWebsocketPolicy() bool {
 	if policy == nil || policy.websocket == nil || !isWebsocketHandshake(f.r) {
 		return false
 	}
-	session := &websocketSession{settings: *policy.websocket, started: time.Now(), inspector: f.newWebsocketInspector()}
+	session := &websocketSession{settings: *policy.websocket, started: time.Now(), inspector: f.newWebsocketInspector(), budgets: &f.app.websocketChecks}
 	f.websocket = session
 	f.r = f.r.WithContext(context.WithValue(f.r.Context(), websocketSessionKey{}, session))
 	if !policy.websocket.Allow {
@@ -555,6 +556,8 @@ func (f *requestFlow) websocketAcquire(session *websocketSession) {
 		session.signal("websocket_limit_exceeded")
 	}
 	f.websocketRelease = release
+	f.websocketClient = f.app.websocketChecks.open(key, f.clientIP)
+	session.clientWork = f.websocketClient
 }
 
 // finishWebsocket releases the open-socket lease and folds the session's
@@ -567,6 +570,10 @@ func (f *requestFlow) finishWebsocket() {
 	if f.websocketRelease != nil {
 		f.websocketRelease()
 		f.websocketRelease = nil
+	}
+	if f.websocketClient != nil {
+		f.app.websocketChecks.close(f.websocketClient)
+		f.websocketClient = nil
 	}
 	if session.isBlocked() {
 		f.websocketBlocked = true

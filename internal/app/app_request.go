@@ -127,6 +127,10 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		a.serveACMEChallenge(w, r, started, requestID)
 		return
 	}
+	if r.URL.Path == applicationJWKSPath {
+		a.serveApplicationJWKS(w, r, started, requestID)
+		return
+	}
 	f := &requestFlow{app: a, w: w, r: r, started: started, requestID: requestID}
 	if f.resolveRoute() {
 		return
@@ -275,6 +279,7 @@ type requestFlow struct {
 
 	websocket             *websocketSession
 	websocketRelease      func()
+	websocketClient       *websocketClientWork
 	websocketRefused      bool
 	websocketBlocked      bool
 	websocketRefuseReason string
@@ -327,7 +332,7 @@ func (f *requestFlow) applyRequestContext(r *http.Request) bool {
 		secureApplication = secureApplication || protection.forwardedProto(r) == "https"
 		r = r.WithContext(context.WithValue(r.Context(), applicationClientIPKey{}, protection.clientIP(r).String()))
 	}
-	identityState := &applicationIdentityHeaderState{Configured: identityHeaderNames(s.applicationAccess[rt.site.ID].Settings.IdentityHeaders)}
+	identityState := &applicationIdentityHeaderState{Configured: applicationIdentityHeaderNames(s.applicationAccess[rt.site.ID].Settings)}
 	r = withApplicationIdentityHeaderState(r, identityState)
 	stripIdentityHeaders(r, identityState.Configured)
 	mark := &applicationAccessExceptionMark{}
