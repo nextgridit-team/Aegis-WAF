@@ -66,6 +66,8 @@ type cloudflareMock struct {
 	itemAdds    int
 	itemDeletes int
 	writeStatus int
+	security    map[string]string
+	levelWrites int
 }
 
 func newCloudflareMock(t *testing.T) *cloudflareMock {
@@ -87,6 +89,7 @@ func newCloudflareMock(t *testing.T) *cloudflareMock {
 		deny:      map[string]bool{},
 		lists:     map[string]*mockCloudflareList{},
 		zoneRules: map[string]*mockCloudflareZoneRuleset{},
+		security:  map[string]string{zoneID: "medium"},
 	}
 	m.server = httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(m.server.Close)
@@ -201,6 +204,27 @@ func (m *cloudflareMock) setWriteStatus(status int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.writeStatus = status
+}
+
+func (m *cloudflareMock) securityLevel(zoneID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if level := m.security[zoneID]; level != "" {
+		return level
+	}
+	return "medium"
+}
+
+func (m *cloudflareMock) setSecurityLevel(level string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.security[cloudflareBlocklistTestZone] = level
+}
+
+func (m *cloudflareMock) securityWrites() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.levelWrites
 }
 
 func (m *cloudflareMock) counts() (int, int, int) {
@@ -329,6 +353,13 @@ func (m *cloudflareMock) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		m.write(w, http.StatusOK, m.envelope(m.rulesetPayload(ruleset)))
+	case strings.HasPrefix(path, "/zones/") && strings.HasSuffix(path, "/settings/security_level"):
+		if deny["zone_settings"] {
+			m.write(w, http.StatusForbidden, m.denied())
+			return
+		}
+		zoneID := strings.Split(strings.TrimPrefix(path, "/zones/"), "/")[0]
+		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": "security_level", "value": m.securityLevel(zoneID)}))
 	case strings.HasPrefix(path, "/zones/") && strings.HasSuffix(path, "/dns_records"):
 		if deny["dns"] {
 			m.write(w, http.StatusForbidden, m.denied())
@@ -686,6 +717,8 @@ func (m *cloudflareMock) serveWrite(w http.ResponseWriter, r *http.Request, deny
 		m.serveWriteList(w, r, deny, parts)
 	case len(parts) >= 3 && parts[0] == "zones" && parts[2] == "rulesets":
 		m.serveWriteRule(w, r, deny, parts)
+	case len(parts) == 4 && parts[0] == "zones" && parts[2] == "settings" && parts[3] == "security_level":
+		m.serveWriteSecurityLevel(w, r, deny, parts[1])
 	default:
 		m.write(w, http.StatusNotFound, map[string]any{"success": false, "errors": []map[string]any{{"code": 7003, "message": "no route"}}})
 	}
@@ -761,6 +794,27 @@ func (m *cloudflareMock) serveWriteItems(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	m.write(w, http.StatusMethodNotAllowed, map[string]any{"success": false})
+}
+
+func (m *cloudflareMock) serveWriteSecurityLevel(w http.ResponseWriter, r *http.Request, deny map[string]bool, zoneID string) {
+	if deny["zone_settings"] {
+		m.write(w, http.StatusForbidden, m.denied())
+		return
+	}
+	if r.Method != http.MethodPatch {
+		m.write(w, http.StatusMethodNotAllowed, map[string]any{"success": false})
+		return
+	}
+	var body struct {
+		Value string `json:"value"`
+	}
+	if e := json.NewDecoder(r.Body).Decode(&body); e != nil || !cloudflareSecurityLevels[body.Value] {
+		m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+		return
+	}
+	m.security[zoneID] = body.Value
+	m.levelWrites++
+	m.write(w, http.StatusOK, m.envelope(map[string]any{"id": "security_level", "value": body.Value}))
 }
 
 func (m *cloudflareMock) serveWriteRule(w http.ResponseWriter, r *http.Request, deny map[string]bool, parts []string) {

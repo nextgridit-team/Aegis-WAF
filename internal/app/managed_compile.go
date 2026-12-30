@@ -26,6 +26,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if e != nil {
 		return nil, options, e
 	}
+	options, e = expandScopedExclusionCategories(set, options)
+	if e != nil {
+		return nil, options, e
+	}
 	// Selected application presets expand to additional scoped exclusions
 	// here, after operator entries were checked, so preset rules missing
 	// from a curated set are skipped instead of failing the policy.
