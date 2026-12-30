@@ -245,6 +245,7 @@ select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
 .table-wrap:focus-visible,
+.json-view:focus-visible,
 .page-heading h1:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--space-1);
