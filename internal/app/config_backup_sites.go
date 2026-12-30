@@ -382,6 +382,19 @@ func (s *importScope) storeSiteHostnames(id int64, hostnames []string) error {
 	return nil
 }
 
+// importSiteRefusal names the application in a refusal raised while importing
+// it, so an operator sees which site of the bundle was refused. The code,
+// field, received value and hint stay those the dashboard save reports.
+func importSiteRefusal(e error, siteName string) error {
+	var re *refusalError
+	if !errors.As(e, &re) {
+		return e
+	}
+	out := *re
+	out.message = "site '" + siteName + "': " + re.message
+	return &out
+}
+
 // storeImportedSiteSettings persists the optional per-site JSON sections —
 // protection, headers, traffic — re-marshaled from the validated structs so
 // the import cannot persist keys the dashboard API itself refuses to write.
@@ -396,6 +409,9 @@ func (s *importScope) storeImportedSiteSettings(item exportSite, site Site, id i
 		}
 	}
 	if present(item.Headers) {
+		if e := validateSiteIdentityHeaderConflicts(s.ctx, s.tx, id, *site.Headers); e != nil {
+			return importSiteRefusal(e, site.Name)
+		}
 		raw, e := json.Marshal(site.Headers)
 		if e != nil {
 			return e

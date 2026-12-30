@@ -199,6 +199,10 @@ const assert = require("node:assert/strict"),
     await page
       .getByLabel("Allowed groups / roles (one per line)")
       .fill("Finance.Reader\nFinance.Admin");
+    await page.getByLabel("Forward identity to the application").check();
+    await page.getByLabel("User name", { exact: true }).check();
+    await page.getByLabel("User name header name").fill("Remote-User");
+    await page.getByLabel("Subject", { exact: true }).check();
     const openPaths = page.getByLabel("Open paths (sign-in skipped)");
     await openPaths.fill("prefix / GET");
     assert.match(
@@ -218,6 +222,15 @@ const assert = require("node:assert/strict"),
       "Finance.Reader",
       "Finance.Admin",
     ]);
+    assert.equal(applications[0].settings.identity_headers.enabled, true);
+    assert.equal(
+      applications[0].settings.identity_headers.username.header,
+      "Remote-User",
+    );
+    assert.equal(
+      applications[0].settings.identity_headers.subject.enabled,
+      true,
+    );
     assert.deepEqual(
       applications[0].settings.exceptions.map((e) => [e.match, e.path, e.methods]),
       [
