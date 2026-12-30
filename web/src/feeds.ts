@@ -1,5 +1,6 @@
 import { ruleTabs } from "./rule-tabs";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { drawSection, loadArray, sectionFailure } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 type Source = {
@@ -104,7 +105,10 @@ export function makeFeedsUI(c: Context) {
                     ]),
                     "Rule sources",
                   )
-                : '<section class="empty-state"><h2>No rule sources yet</h2><p>Add a public HTTPS manifest to share independently versioned rules across policies.</p></section>') +
+                : emptyState({
+                    description:
+                      "Rule sources appear here once you add a manifest URL. Use Add source to subscribe to one.",
+                  })) +
               (sources.some((s) => s.error)
                 ? `<div class="notice error" role="alert"><span><strong>Rule feed problems.</strong> Feeds marked as needing attention keep retrying every 12 hours and protection stays on the last synced rules. <a href="#alerts">Create a feed-stale alert rule</a> to be notified instead of checking here.</span></div>`
                 : "")
@@ -161,13 +165,13 @@ export function makeFeedsUI(c: Context) {
     }
     c.openEditor(
       source.name,
-      `<p class="muted">New and changed candidates can be imported as drafts. Existing local rules remain unchanged, including rules that were imported previously. Disable older rules yourself after reviewing a replacement.</p>${items.length ? items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>${esc(item.entry_id)} · ${!item.available ? "Removed from source" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : item.pending ? "Pending import" : "Imported"}${item.rule_id ? ` · local rule #${item.rule_id}` : ""}</small><details class="advanced"><summary>View rule JSON</summary><pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") : "<p>No candidates available. Sync the source first.</p>"}<div class="form-actions">${button("cancel", "Close")}${items.some((item) => item.available && item.pending) ? button("import-feed", "Import pending as drafts", id) : ""}</div>`,
+      `<p class="muted">New and changed candidates can be imported as drafts. Existing local rules remain unchanged, including rules that were imported previously. Disable older rules yourself after reviewing a replacement.</p>${items.length ? items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>${esc(item.entry_id)} · ${!item.available ? "Removed from source" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : item.pending ? "Pending import" : "Imported"}${item.rule_id ? ` · local rule #${item.rule_id}` : ""}</small><details class="advanced"><summary>View rule JSON</summary><pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") : emptyState({ description: "No candidates available. Sync the source first." })}<div class="form-actions">${button("cancel", "Close")}${items.some((item) => item.available && item.pending) ? button("import-feed", "Import pending as drafts", id) : ""}</div>`,
     );
   }
   function catalogueReview(source: Source, items: Candidate[]) {
     c.openEditor(
       source.name,
-      `<p class="muted">This page manages subscriptions and shows downloaded rules. Enable mitigations and choose individual rules in the policy editor.</p><p>Configure selections under Policies → Edit → Community mitigations.</p>${items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>r${item.revision} · ${!item.available ? "Removed from feed" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : "Available"} · ${esc((item.metadata?.cves || []).join(", "))}</small><p>${esc(item.metadata?.description)}</p><p><strong>Compatibility:</strong> ${esc(item.metadata?.false_positive_risk)}</p><small>${(item.policies || []).map((p) => `${esc(p.name)}: pinned r${p.revision}${p.update_available ? " · Update available" : ""}`).join(" · ")}</small><details class="advanced"><summary>Coverage, advisories and rule definition</summary><p><strong>Affected versions:</strong> ${esc(item.metadata?.affected_versions)}</p><p>${esc(item.metadata?.coverage)}</p><p>${esc(item.metadata?.limitations)}</p>${(item.metadata?.references || []).map((url) => `<p><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></p>`).join("")}<pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") || "<p>No candidates available.</p>"}<div class="form-actions">${button("cancel", "Close")}</div>`,
+      `<p class="muted">This page manages subscriptions and shows downloaded rules. Enable mitigations and choose individual rules in the policy editor.</p><p>Configure selections under Policies → Edit → Community mitigations.</p>${items.length ? items.map((item) => `<article class="feed-candidate"><strong>${esc(item.spec.name)}</strong><small>r${item.revision} · ${!item.available ? "Removed from feed" : item.retired ? `Retired · replaced by ${esc(item.replaced_by || "")}` : "Available"} · ${esc((item.metadata?.cves || []).join(", "))}</small><p>${esc(item.metadata?.description)}</p><p><strong>Compatibility:</strong> ${esc(item.metadata?.false_positive_risk)}</p><small>${(item.policies || []).map((p) => `${esc(p.name)}: pinned r${p.revision}${p.update_available ? " · Update available" : ""}`).join(" · ")}</small><details class="advanced"><summary>Coverage, advisories and rule definition</summary><p><strong>Affected versions:</strong> ${esc(item.metadata?.affected_versions)}</p><p>${esc(item.metadata?.coverage)}</p><p>${esc(item.metadata?.limitations)}</p>${(item.metadata?.references || []).map((url) => `<p><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(url)}</a></p>`).join("")}<pre>${esc(JSON.stringify(item.spec, null, 2))}</pre></details></article>`).join("") : emptyState({ description: "No candidates available." })}<div class="form-actions">${button("cancel", "Close")}</div>`,
     );
   }
   async function handle(action: string | undefined, id: number) {

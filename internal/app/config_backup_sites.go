@@ -55,6 +55,9 @@ func (s *importScope) importSite(item exportSite) (Site, bool, error) {
 	if e != nil {
 		return Site{}, false, e
 	}
+	if e = s.restoreSiteAccessExceptions(item, id); e != nil {
+		return Site{}, false, e
+	}
 	if e = s.storeSiteRecovery(id, deps, item.Enabled); e != nil {
 		return Site{}, false, e
 	}

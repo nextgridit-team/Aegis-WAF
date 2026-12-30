@@ -30,6 +30,7 @@ func (a *App) StartWorkers(ctx context.Context) func() {
 		{"log-maintenance", a.LogMaintenanceWorker},
 		{"traffic-minutes", a.TrafficMinuteWorker},
 		{"suggestions", a.SuggestionWorker},
+		{"cloudflare-sync", a.CloudflareSyncWorker},
 	}
 	var wg sync.WaitGroup
 	for _, worker := range workers {

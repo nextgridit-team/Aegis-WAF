@@ -242,7 +242,7 @@ const baseSuggestions = () => [
     await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
     await page.getByText("Suggestion dismissed.").waitFor();
     assert.deepEqual(posts[1], { path: "/api/suggestions/2/dismiss", body: { reason: "Expected load test" } });
-    await view.getByText("No open suggestions.").waitFor();
+    await view.getByText("No suggestions are open.").waitFor();
 
     // Read-only administrators read the list without decision buttons.
     rows = baseSuggestions();
@@ -256,7 +256,7 @@ const baseSuggestions = () => [
     // Empty state.
     rows = [];
     await page.reload();
-    await page.getByText("No suggestions right now.", { exact: false }).waitFor();
+    await page.getByText("Suggestions appear here when an attack needs action outside Aegis", { exact: false }).waitFor();
 
     rows = baseSuggestions();
     role = "operator";

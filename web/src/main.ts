@@ -42,6 +42,7 @@ import {
   table,
 } from "./ui";
 import { pageHeader } from "./page-header";
+import { emptyState } from "./empty-state";
 import { createDataStore, type ReadOptions } from "./data-store";
 import { APIError, GatewayUnavailableError } from "./api-error";
 import {
@@ -503,7 +504,10 @@ function renewalSourceLabel(c: Certificate) {
 }
 function certificateList() {
   if (!state.certs.length)
-    return `<section class="empty-state"><div class="empty-icon">${icon("certificate")}</div><h2>Your first certificate starts here</h2><p>Request a certificate with automatic renewal,<br class="desktop-only"> or bring your own certificate and private key.</p><div class="empty-note">${icon("key")}Private keys stay encrypted and never leave the server.</div></section>`;
+    return emptyState({
+      description:
+        "Certificates you request or upload appear here with their status and renewal. Use Request certificate or Upload PEM to add one.",
+    });
   return table(
     ["Certificate", "Status", "Expires", "Renewal", ""],
     state.certs.map((c) => {
@@ -630,7 +634,10 @@ async function render() {
         primary: button("new-account", `${icon("plus")}Add authority`),
       }) +
       (!state.accounts.length
-        ? `<section class="empty-state"><div class="empty-icon">${icon("key")}</div><h2>Choose your certificate authority</h2><p>Connect to Let’s Encrypt or a custom ACME server.<br class="desktop-only"> You’ll review its terms before creating an account.</p>${button("new-account", "Set up ACME", "secondary")}</section>`
+        ? emptyState({
+            description:
+              "Certificate authority accounts appear here. Use Add authority to connect Let’s Encrypt or a custom ACME server; you’ll review its terms before creating an account.",
+          })
         : `<div class="authority-list">${state.accounts.map((a) => `<article class="authority-card"><span class="resource-icon">${icon("key")}</span><div><h2>${esc(authority(a))}</h2><p>${esc(a.email)}</p><span class="domain muted">${esc(a.directory)}</span><small>Terms accepted ${esc(date(a.tos_accepted_at))}</small></div>${badge(a.directory.includes("staging") ? "Test certificates" : "Registered", a.directory.includes("staging") ? "warning" : "success")}</article>`).join("")}</div>`) +
       `<div class="info-panel"><h3>Start with staging</h3><p>Use Let’s Encrypt staging to check DNS and HTTP-01 reachability. Switch to production for certificates trusted by browsers.</p></div><section class="section"><div class="section-heading"><div><h2>DNS providers</h2><p>Cloudflare DNS-01 verifies domains without inbound port 80.</p></div>${button("new-dns", "Connect Cloudflare", "secondary")}</div>${
         state.dns.length
@@ -643,7 +650,10 @@ async function render() {
               ]),
               "DNS providers",
             )
-          : '<div class="simple-empty">Connect a scoped Cloudflare API token, then select DNS-01 when requesting a certificate.</div>'
+          : emptyState({
+              description:
+                "Cloudflare DNS credentials appear here. Use Connect Cloudflare to verify domains without inbound port 80.",
+            })
       }</section>`;
   if (page === "activity") await activityPage.render(view, state.sites);
   if (page === "rules" || page === "traffic") {

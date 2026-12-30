@@ -32,6 +32,11 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 	if f.policy != nil {
 		f.network = f.policy.network.evaluate(f.clientIP, f.reliableIdentity, func() string { return countryFor(f.s.geo, f.clientIP) })
 	}
+	if edge := s.edgeBlocks[rt.site.ID]; edge != nil {
+		if decision := edge.evaluate(f.clientIP); decision.Blocked {
+			f.network = decision
+		}
+	}
 	f.applyClientFingerprint(f.r)
 	// Field learning (#326, stage 1): arm the inspection's field capture
 	// when the effective policy observes. The capture itself is bounded and
