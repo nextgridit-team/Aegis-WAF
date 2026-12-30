@@ -222,6 +222,65 @@ func TestIdentityHeaderSettingsNormalization(t *testing.T) {
 	}
 }
 
+// TestIdentityHeaderConflictCoversEveryConfiguredName pins that a header
+// operation naming any field's configured identity header is refused, whether
+// the field is selected for forwarding or not, because the runtime strips the
+// configured name of every field from incoming requests.
+func TestIdentityHeaderConflictCoversEveryConfiguredName(t *testing.T) {
+	settings := allIdentityFields()
+	settings.Username.Enabled = false
+	settings.Username.Header = "Remote-User"
+	collide := HeaderSettings{RequestSet: map[string]string{"Remote-User": "fixed"}}
+	if e := validateIdentityHeaderConflicts(settings, collide); e == nil {
+		t.Fatal("disabled identity field name colliding with request_set accepted")
+	}
+	if e := validateIdentityHeaderSiteSettings(settings, collide); e == nil {
+		t.Fatal("site header setting colliding with a disabled identity field name accepted")
+	}
+	if e := validateIdentityHeaderConflicts(settings, HeaderSettings{RequestSet: map[string]string{"X-Other": "fixed"}}); e != nil {
+		t.Fatalf("unrelated header settings refused: %v", e)
+	}
+	if e := validateIdentityHeaderSiteSettings(identityHeaderSettings{}, HeaderSettings{RequestSet: map[string]string{"X-Aegis-Identity-User": "fixed"}}); e == nil {
+		t.Fatal("default identity header name colliding with header settings accepted")
+	}
+	settings.Enabled = false
+	if e := validateIdentityHeaderConflicts(settings, collide); e == nil {
+		t.Fatal("identity field name colliding while forwarding is off accepted")
+	}
+	if e := validateIdentityHeaderSiteSettings(settings, collide); e == nil {
+		t.Fatal("site header setting colliding while forwarding is off accepted")
+	}
+}
+
+// TestIdentityHeaderConflictRefusedOnSave covers both save paths through the
+// management API: a disabled field's custom name cannot be paired with a
+// header operation that the runtime strip would silently remove.
+func TestIdentityHeaderConflictRefusedOnSave(t *testing.T) {
+	t.Parallel()
+	f := newIdentityHeadersFixture(t)
+	sitePath := fmt.Sprintf("/api/sites/%d", f.site)
+	body := func(headers HeaderSettings) map[string]any {
+		return map[string]any{
+			"name": "Identity app", "hostnames": []string{"bot.test"}, "upstream": f.upstream.URL,
+			"enabled": true, "redirect_https": false, "protection": defaultProtection(), "headers": headers,
+		}
+	}
+	collide := HeaderSettings{RequestSet: map[string]string{"Remote-User": "fixed"}}
+	f.api.call("PUT", sitePath, body(collide), 200)
+	settings := allIdentityFields()
+	settings.Username.Enabled = false
+	settings.Username.Header = "Remote-User"
+	accessPath := fmt.Sprintf("/api/application-access/%d", f.site)
+	if resp := string(f.api.call("PUT", accessPath, f.accessInput(settings), 400)); !strings.Contains(resp, "already used by another header setting") {
+		t.Fatalf("access save refusal = %s", resp)
+	}
+	f.api.call("PUT", sitePath, body(HeaderSettings{}), 200)
+	f.configure(settings)
+	if resp := string(f.api.call("PUT", sitePath, body(collide), 400)); !strings.Contains(resp, "conflicts with an identity header name") {
+		t.Fatalf("site header save refusal = %s", resp)
+	}
+}
+
 func TestIdentityHeaderValueEncodingAndLimits(t *testing.T) {
 	settings := allIdentityFields()
 	settings.Username.Header = "Remote-User"

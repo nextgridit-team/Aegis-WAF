@@ -129,24 +129,43 @@ func identityHeaderForbidden(name string) bool {
 	return false
 }
 
-// validateIdentityHeaderConflicts rejects a custom name that the application's
-// configured request or response header operations also name.
-func validateIdentityHeaderConflicts(s identityHeaderSettings, h HeaderSettings) error {
-	if !s.Enabled {
-		return nil
+// identityHeaderFieldSetting pairs one identity field with its setting key and
+// fixed default header name.
+type identityHeaderFieldSetting struct {
+	key      string
+	field    identityHeaderField
+	fallback string
+}
+
+func identityHeaderFieldSettings(s identityHeaderSettings) []identityHeaderFieldSetting {
+	defaults := defaultIdentityHeaderSettings()
+	return []identityHeaderFieldSetting{
+		{"subject", s.Subject, defaults.Subject.Header},
+		{"username", s.Username, defaults.Username.Header},
+		{"email", s.Email, defaults.Email.Header},
+		{"groups", s.Groups, defaults.Groups.Header},
 	}
+}
+
+// identityHeaderEffectiveName is the header name a field forwards under and
+// the runtime strips from incoming requests, whether the field is selected for
+// forwarding or not.
+func identityHeaderEffectiveName(field identityHeaderField, fallback string) string {
+	if field.Header == "" {
+		return fallback
+	}
+	return field.Header
+}
+
+// validateIdentityHeaderConflicts rejects a configured identity header name
+// that the application's request or response header operations also name,
+// including names of fields the application does not forward.
+func validateIdentityHeaderConflicts(s identityHeaderSettings, h HeaderSettings) error {
 	used := headerSettingNames(h)
-	for _, item := range []struct {
-		key   string
-		field identityHeaderField
-	}{
-		{"subject", s.Subject}, {"username", s.Username}, {"email", s.Email}, {"groups", s.Groups},
-	} {
-		if !item.field.Enabled {
-			continue
-		}
-		if side, ok := used[strings.ToLower(item.field.Header)]; ok {
-			return refused("an identity header name is already used by another header setting", refusalProblem{Code: codeConflict, Field: "identity_headers." + item.key + ".header", Received: item.field.Header, Hint: "remove " + item.field.Header + " from headers." + side + " or choose another header name"})
+	for _, item := range identityHeaderFieldSettings(s) {
+		name := identityHeaderEffectiveName(item.field, item.fallback)
+		if side, ok := used[strings.ToLower(name)]; ok {
+			return refused("an identity header name is already used by another header setting", refusalProblem{Code: codeConflict, Field: "identity_headers." + item.key + ".header", Received: name, Hint: "remove " + name + " from headers." + side + " or choose another header name"})
 		}
 	}
 	return nil
@@ -172,67 +191,33 @@ func headerSettingNames(h HeaderSettings) map[string]string {
 }
 
 // validateIdentityHeaderSiteSettings rejects application header operations
-// that would collide with an identity header the application forwards.
+// that would collide with a configured identity header name the runtime strips
+// from requests, whether the field is selected for forwarding or not.
 func validateIdentityHeaderSiteSettings(s identityHeaderSettings, h HeaderSettings) error {
-	if !s.Enabled {
-		return nil
-	}
 	used := headerSettingNames(h)
-	for _, name := range enabledIdentityHeaderNames(s) {
-		if side, ok := used[strings.ToLower(http.CanonicalHeaderKey(name))]; ok {
+	for _, item := range identityHeaderFieldSettings(s) {
+		name := http.CanonicalHeaderKey(identityHeaderEffectiveName(item.field, item.fallback))
+		if side, ok := used[strings.ToLower(name)]; ok {
 			return refused("a header operation conflicts with an identity header name", refusalProblem{Code: codeConflict, Field: "headers." + side, Received: name, Hint: "remove " + name + " from headers." + side + " or change the application's identity header name"})
 		}
 	}
 	return nil
 }
 
-// enabledIdentityHeaderNames lists the effective names of the selected fields.
-func enabledIdentityHeaderNames(s identityHeaderSettings) []string {
-	defaults := defaultIdentityHeaderSettings()
-	out := make([]string, 0, 4)
-	for _, item := range []struct {
-		field    identityHeaderField
-		fallback string
-	}{
-		{s.Subject, defaults.Subject.Header}, {s.Username, defaults.Username.Header},
-		{s.Email, defaults.Email.Header}, {s.Groups, defaults.Groups.Header},
-	} {
-		if !item.field.Enabled {
-			continue
-		}
-		name := item.field.Header
-		if name == "" {
-			name = item.fallback
-		}
-		out = append(out, http.CanonicalHeaderKey(name))
-	}
-	return out
-}
-
 func normalizeIdentityHeaderName(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
 }
 
-// identityHeaderNames lists the configured header names that must be stripped
-// from incoming requests in every spelling, including the underscore variants
+// identityHeaderNames lists the effective header names of every identity
+// field — selected for forwarding or not — that must be stripped from
+// incoming requests in every spelling, including the underscore variants
 // proxies may map to the hyphen spelling.
 func identityHeaderNames(s identityHeaderSettings) []string {
-	defaults := defaultIdentityHeaderSettings()
-	out := make([]string, 0, 4)
-	for _, item := range []struct {
-		field    identityHeaderField
-		fallback string
-	}{
-		{s.Subject, defaults.Subject.Header}, {s.Username, defaults.Username.Header},
-		{s.Email, defaults.Email.Header}, {s.Groups, defaults.Groups.Header},
-	} {
-		name := item.field.Header
-		if name == "" {
-			name = item.fallback
-		}
-		if item.field.Header != "" {
-			out = append(out, http.CanonicalHeaderKey(name))
-		}
+	fields := identityHeaderFieldSettings(s)
+	out := make([]string, 0, len(fields))
+	for _, item := range fields {
+		name := identityHeaderEffectiveName(item.field, item.fallback)
+		out = append(out, http.CanonicalHeaderKey(name))
 	}
 	return out
 }
