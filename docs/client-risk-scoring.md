@@ -174,6 +174,7 @@ already record.
 | Deception trap hit (a matched decoy route from the policy's [deception](policies.md#stacking-and-composition) traps; the answer is a decoy, not a block) | 8 | `evaluateTrapPolicy`, answered before managed inspection |
 | Hidden-link visit (a request for the installation's hidden-link trap path while the policy enables hidden link injection; the answer is the policy's decoy, not a block) | 8 (`trap_path`) | `evaluateTrapPolicy`, answered before managed inspection |
 | Robots.txt-disallowed path (`robots_ignored`: a request for a path the application's own robots.txt declares `Disallow`, when the policy opts into honoring it; the answer is the same decoy, not a block) | 4 | the robots.txt merge inside `evaluateTrapPolicy`, answered before managed inspection |
+| Honeypot form field submission (`honeypot_field`: a POST form submission carrying the installation's injected hidden field with a non-empty value; the field is removed before forwarding and the signal never blocks alone) | 8 | the honeypot submission check before managed inspection |
 | Rate-limit denial (`client_rate`, `endpoint_rate`, `fingerprint_rate`; the per-application `application_rate` signal does **not** score — it is not client-attributable) | 1 | flood budget decisions in `protectResolved` |
 | Harvested canary-credential trip (a request carrying a canary credential the policy minted as decoy content; the strongest signal — the value exists nowhere but the planted content) | 100 | `canaryMatches` on the compiled binding, `canary_trip:<id>` access-row signals |
 
@@ -255,7 +256,7 @@ Tier thresholds apply to the decayed score of the record §1.1 evaluates:
   refused request is counted: when the request-time tier evaluation does not
   run because an earlier stage refused the request, the deferred update after
   the response still applies its request-time contributions — managed-signature
-  rule hits, scanner paths, rate denials, deception-trap/robots signals and
+  rule hits, scanner paths, rate denials, deception-trap/robots/honeypot signals and
   canary trips — once per request, and the original refusal is unchanged. The
   score only affects later requests: repeated refused attacks build the record
   to the block tier, and the next ordinary request from that client receives
@@ -342,6 +343,7 @@ holds. The evidence shape (also the `explain` API response):
     "rate_denials": {"count": 2, "points": 2},
     "trap_paths": {"count": 0, "points": 0},
     "robots_ignored": {"count": 0, "points": 0},
+    "honeypot_fields": {"count": 0, "points": 0},
     "canary_trips": {"count": 1, "points": 100},
     "session_behaviour": {"count": 0, "points": 0},
     "endpoint_sequences": {"count": 0, "points": 0},
@@ -402,7 +404,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the eight
+`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the nine
 single-request signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
@@ -417,15 +419,16 @@ classes come from the bot intelligence stage 2 signals (#366, see
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
  "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1,
- "trap_path":8,"canary_trip":100,"robots_ignored":4},
+ "trap_path":8,"canary_trip":100,"robots_ignored":4,"honeypot_field":8},
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```
 
 A policy saved earlier with only the five original weight keys could store
 `trap_path` and `canary_trip` at 0. A stored weights object without
-`robots_ignored` defaults that weight to 4 at compile instead of disabling the
-signal, while an explicit 0 stays off. The Policies page flags such a policy and
+`robots_ignored` defaults that weight to 4 at compile and one without
+`honeypot_field` defaults it to 8 instead of disabling the signal, while an
+explicit 0 stays off. The Policies page flags such a policy and
 offers **Restore defaults** (the normal policy save with 8 and 100) or **Keep
 them off** (a remembered per-policy choice recorded by
 `POST /api/policies/{id}/client-risk-zero-weights/keep-off` without changing
@@ -571,7 +574,8 @@ and small, 4 follow precedent):
   conventions if it ships.
 - Signal set and default weights — weak spoofable signals at 1, challenge
   failure 8, rule hits 2, robots.txt-disallowed paths 4 (between weak signals
-  and a hand-picked trap); per-policy tunability (principles 1 and 4 — the
+  and a hand-picked trap), honeypot form field submissions 8 (comparable to a
+  deception trap hit); per-policy tunability (principles 1 and 4 — the
   bot-suspicion table's calibration logic).
 - Lazy exponential decay, 30-minute default half-life, 10-half-life TTL
   (principles 3 and 4 — the token bucket's lazy refill).

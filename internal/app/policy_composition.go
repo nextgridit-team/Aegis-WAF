@@ -306,6 +306,7 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
 		CanaryTrip:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.CanaryTrip })),
 		RobotsIgnored:    intPointer(maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.robotsIgnored() }))),
+		HoneypotField:    intPointer(maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.honeypotField() }))),
 	}
 	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
 	out.Thresholds = &clientRiskThresholds{

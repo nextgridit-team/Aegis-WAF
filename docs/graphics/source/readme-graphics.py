@@ -121,11 +121,11 @@ def states(p):
         o+=card(x,428,564,64,'transparent',p['ln'],f'<b style="font-size: 22px; white-space: nowrap; color: {p["ink"]}">{t}</b><span style="font-size: 20px; white-space: nowrap; color: {p["mu"]}">{s}</span>','padding: 0 20px; display: flex; align-items: center; gap: 14px')
     return o
 # Measured results. docs/benchmarks.md ("README results") holds the same numbers: change both together.
-ACCURACY_DATE='December\u00a028,\u00a02026'
+ACCURACY_DATE='December\u00a030,\u00a02026'
 ACCURACY=[('Attacks stopped','Longer is better','674 of 675',99.9,90,'90% or more'),
           ('Harmless tests stopped','Shorter is better','7 of 141',5.0,5,'5% or less'),
           ('Everyday requests stopped','Shorter is better','41 of 1,247',3.3,3,'3% or less')]
-SPEED=[('Straight to the app','without Aegis',1.03,'15,450'),('Through Aegis','no attack rules',1.22,'13,029'),('Through Aegis','with attack rules on',1.47,'10,808')]
+SPEED=[('Straight to the app','without Aegis',0.83,'19,207'),('Through Aegis','no attack rules',1.76,'9,087'),('Through Aegis','with attack rules on',1.76,'9,043')]
 def results(p):
     o=title(p,'What gets stopped, and what gets stopped by mistake','Out of every 100 requests in the test. The line marks our goal.')
     for i,(t,h,s,g,m,goal) in enumerate(ACCURACY):
@@ -135,13 +135,13 @@ def results(p):
         o+=tx(1030,y-6,190,42,c,f'{g:g}%' if g!=int(g) else f'{g:.1f}%',700,lh=1)+tx(1030,y+40,210,19,p['mu'],f'Goal: {goal}'+('' if met else '<br><b>Not met yet</b>'),lh=1.25)
     return o+tx(64,498,1152,19,p['mu'],f'Default protection, tested {ACCURACY_DATE} with GoTestWAF and our own set of everyday requests.')
 def speed(p):
-    o=title(p,f'Adds about half a thousandth of a second','Time for one small request. Shorter is better.')
+    o=title(p,f'Adds about a thousandth of a second','Time for one small request. Shorter is better.')
     for i,(t,s,ms,rps) in enumerate(SPEED):
         y=172+i*88; c=p['mu'] if i==0 else p['ac']
         o+=tx(64,y,330,25,p['ink'],t,600)+tx(64,y+32,330,20,p['mu'],s)
-        o+=f'<div style="position: absolute; left: 380px; top: {y+8}px; width: {ms/1.47*500:.0f}px; height: 36px; border-radius: 8px; background: {c}"></div>'
-        o+=tx(380+ms/1.47*500+16,y+10,130,26,p['ink'],f'{ms} ms',700)+tx(1040,y+3,200,24,p['ink'],rps,600)+tx(1040,y+33,200,18,p['mu'],'requests a second')
-    return o+tx(64,446,1152,19,p['mu'],'One test on one PC, October\u00a025,\u00a02026. Your machine and your traffic will give other numbers.')
+        o+=f'<div style="position: absolute; left: 380px; top: {y+8}px; width: {ms/1.762*500:.0f}px; height: 36px; border-radius: 8px; background: {c}"></div>'
+        o+=tx(380+ms/1.762*500+16,y+10,130,26,p['ink'],f'{ms} ms',700)+tx(1040,y+3,200,24,p['ink'],rps,600)+tx(1040,y+33,200,18,p['mu'],'requests a second')
+    return o+tx(64,446,1152,19,p['mu'],'One test on one PC, December\u00a030,\u00a02026. Your machine and your traffic will give other numbers.')
 OUT = pathlib.Path(__file__).resolve().parent.parent
 GRAPHICS = [('banner', banner, 400), ('agent-loop', agent, 650), ('request-path', request, 620), ('features', features, 652), ('states', states, 536), ('results', results, 548), ('speed', speed, 496), ('social-preview', social, 640)]
 HEAD = ('<!doctype html><meta charset="utf-8"><link rel="stylesheet" '

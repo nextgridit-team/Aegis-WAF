@@ -71,6 +71,9 @@ async function openFixture() {
       hidden_link: {
         routes: [{ path_pattern: "/docs/", match: "prefix" }],
       },
+      honeypot_field: {
+        routes: [{ path_pattern: "/contact", match: "exact" }],
+      },
     },
     bot_challenge: {
       enabled: false,
@@ -89,6 +92,7 @@ async function openFixture() {
         rate_denial: 3,
         trap_path: 6,
         robots_ignored: 4,
+        honeypot_field: 7,
         canary_trip: 95,
       },
       half_life_s: 3600,

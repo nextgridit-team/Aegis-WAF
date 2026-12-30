@@ -33,9 +33,14 @@ module.exports = async function (fixture) {
     "saved canary-trip weight must be restored",
   );
   assert.equal(
+    await form().locator("[name=client_risk_weight_honeypot_field]").inputValue(),
+    "7",
+    "saved honeypot-field weight must be restored",
+  );
+  assert.equal(
     await form().locator("[data-client-risk] input[type=number]").count(),
-    8,
-    "the scorer accumulates eight signals, so eight weight fields are offered",
+    9,
+    "the scorer accumulates nine signals, so nine weight fields are offered",
   );
   for (const name of [
     "client_risk_weight_trap_path",
@@ -55,8 +60,8 @@ module.exports = async function (fixture) {
       })
       .locator("p.muted")
       .innerText(),
-    /robots\.txt-disallowed paths and canary-credential trips/,
-    "help text must name all eight signal classes",
+    /robots\.txt-disallowed paths, canary-credential trips and honeypot-field submissions/,
+    "help text must name all nine signal classes",
   );
   assert.equal(
     await form().locator("[name=client_risk_threshold_log]").inputValue(),

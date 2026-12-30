@@ -1,0 +1,174 @@
+{
+  "image": "aegis-waf:efficacy",
+  "workload": "HTTP/1.1 keep-alive GET, small fixed body; local closed-loop client and Docker ports",
+  "phases": [
+    {
+      "name": "direct_upstream",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 3.332,
+      "requests_per_second": 19206.9,
+      "mean_ms": 0.826,
+      "p50_ms": 0.687,
+      "p95_ms": 1.928,
+      "p99_ms": 2.783
+    },
+    {
+      "name": "gateway_0_rules",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.043,
+      "requests_per_second": 9086.7,
+      "mean_ms": 1.755,
+      "p50_ms": 1.681,
+      "p95_ms": 2.486,
+      "p99_ms": 3.285
+    },
+    {
+      "name": "gateway_10_rules",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.068,
+      "requests_per_second": 9054.9,
+      "mean_ms": 1.762,
+      "p50_ms": 1.689,
+      "p95_ms": 2.509,
+      "p99_ms": 3.274
+    },
+    {
+      "name": "gateway_100_rules",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.078,
+      "requests_per_second": 9042.1,
+      "mean_ms": 1.766,
+      "p50_ms": 1.691,
+      "p95_ms": 2.497,
+      "p99_ms": 3.282
+    },
+    {
+      "name": "gateway_crs_baseline",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.078,
+      "requests_per_second": 9042.7,
+      "mean_ms": 1.762,
+      "p50_ms": 1.683,
+      "p95_ms": 2.508,
+      "p99_ms": 3.359
+    },
+    {
+      "name": "gateway_contract_observe",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.127,
+      "requests_per_second": 8979.6,
+      "mean_ms": 1.773,
+      "p50_ms": 1.699,
+      "p95_ms": 2.519,
+      "p99_ms": 3.288
+    },
+    {
+      "name": "gateway_contract_enforce",
+      "requests": 64000,
+      "concurrency": 16,
+      "seconds": 7.093,
+      "requests_per_second": 9023.1,
+      "mean_ms": 1.766,
+      "p50_ms": 1.695,
+      "p95_ms": 2.51,
+      "p99_ms": 3.275
+    }
+  ],
+  "crs_policy": {
+    "mode": "block",
+    "set_id": "owasp-crs-v4.32.0-857a3d415354",
+    "declarations": "on",
+    "response_mode": "off",
+    "argument_limit": 1000,
+    "detection_pack": true,
+    "paranoia_level": 1,
+    "xml_inspection": "on",
+    "path_inspection": "on",
+    "xml_media_types": "on",
+    "body_limit_bytes": 1048576,
+    "text_media_types": "on",
+    "body_limit_action": "reject",
+    "decode_inspection": "on",
+    "excluded_rule_ids": [],
+    "header_inspection": "on",
+    "inbound_threshold": 5,
+    "saml_confirmation": "on",
+    "image_confirmation": "on",
+    "odata_confirmation": "on",
+    "outbound_threshold": 4,
+    "prose_confirmation": "on",
+    "domain_confirmation": "on",
+    "markup_confirmation": "on",
+    "graphql_confirmation": "on",
+    "template_confirmation": "on",
+    "xml_inspection_strict": "off",
+    "upload_name_confirmation": "on",
+    "response_body_limit_bytes": 262144,
+    "xml_document_confirmation": "on",
+    "prose_confirmation_decoded": "on",
+    "response_body_limit_action": "reject",
+    "prose_confirmation_structured": "on"
+  },
+  "image_id": "sha256:09ca9f650ee696901de18890e72461ccf6e87c21eee3c83d3fb7496e73a0bdf7",
+  "source_revision": "local working tree",
+  "host": {
+    "cpu_model": "AMD Ryzen 9 7950X3D 16-Core Processor",
+    "available_cpus": 32,
+    "platform": "Linux-7.4.0-3-cachyos-x86_64-with-glibc2.44"
+  },
+  "status_after_load": {
+    "access_events_generated": 384307,
+    "access_spool": {
+      "enabled": false,
+      "bytes": 0,
+      "pending_events": 0,
+      "max_bytes": 0,
+      "max_age_seconds": 0
+    },
+    "background_worker_panics": 0,
+    "configuration_version": 212,
+    "connections": {
+      "open": 0,
+      "limit": 4096,
+      "per_address_limit": 512,
+      "refused": 0,
+      "refused_by_reason": {
+        "memory": 0,
+        "per_address": 0,
+        "total": 0
+      },
+      "memory_pressure": false
+    },
+    "database_available": true,
+    "dropped_access_logs": 0,
+    "dropped_access_logs_by_cause": {
+      "queue_full": 0,
+      "database_unavailable": 0,
+      "crash_recovery": 0,
+      "total": 0
+    },
+    "dropped_evidence_samples": 0,
+    "dropped_spool_corrupt": 0,
+    "dropped_spool_expired": 0,
+    "dropped_spool_overflow": 0,
+    "dropped_spool_write_failed": 0,
+    "dropped_stdout_logs": 0,
+    "management_plaintext_non_loopback": true,
+    "propagation_seconds": 2,
+    "snapshot_cache_available": false,
+    "snapshot_cache_enabled": false,
+    "snapshot_cache_restored": false,
+    "storage": {
+      "database_bytes": 289617599,
+      "volume": "unavailable",
+      "state": "unavailable",
+      "sampled_at": "2026-12-30T20:19:40.39887Z"
+    }
+  }
+}

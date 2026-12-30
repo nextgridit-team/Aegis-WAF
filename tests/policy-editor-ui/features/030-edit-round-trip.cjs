@@ -30,6 +30,9 @@ module.exports = async function (fixture) {
     hidden_link: {
       routes: [{ path_pattern: "/docs/", match: "prefix" }],
     },
+    honeypot_field: {
+      routes: [{ path_pattern: "/contact", match: "exact" }],
+    },
   };
   expected.groups = original.groups.map(({ rules, ...g }) => ({
     ...g,

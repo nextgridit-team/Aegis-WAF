@@ -130,6 +130,7 @@ const assert = require("node:assert/strict"),
         !document.querySelector("#view .loading")
       );
     });
+    await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     // Saving captures exactly the filters in the URL, timestamps included.
     await page.locator("#saved-search-form input[name=name]").fill("Blocked POSTs");
     await page.locator("#saved-search-form button[type=submit]").click();
