@@ -35,7 +35,7 @@ func websocketMessageTestRule(t *testing.T, value string, action string) compile
 		t.Fatal(err)
 	}
 	rule.ID = 7101
-	rule.Spec.Action = action
+	rule.Action = action
 	rule.Expires = time.Now().Add(time.Hour)
 	return rule
 }

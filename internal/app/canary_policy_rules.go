@@ -34,20 +34,21 @@ type canaryShadowCompile struct {
 // application's technology labels. A stored revision is not tied to one
 // application and rule evaluation never reads the rule's scope site, so the
 // site argument compileRule requires is a constant.
-func canaryShadowRuleSet(spec policySpec, policyID, revision int64, siteLabels []string) ([]compiledRule, bool) {
+func canaryShadowRuleSet(spec policySpec, policyID, revision int64, siteLabels []string, pool *ruleCompilePool) ([]compiledRule, bool) {
 	deception, ok := canaryShadowDeception(spec)
 	if !ok {
 		return nil, false
 	}
-	return compileCanaryShadowRules(canaryShadowCompile{Spec: spec, PolicyID: policyID, Revision: revision, SiteLabels: siteLabels, Deception: deception})
+	return compileCanaryShadowRules(canaryShadowCompile{Spec: spec, PolicyID: policyID, Revision: revision, SiteLabels: siteLabels, Deception: deception}, pool)
 }
 
 // compileCanaryShadowRules compiles the pending revision's policy rules the
 // way a binding compiles them: a policy in off mode enforces no rule,
 // community rules follow the policy's mode and the application's technology
 // labels, and a deception action whose settings cannot execute it degrades to
-// a plain block.
-func compileCanaryShadowRules(c canaryShadowCompile) ([]compiledRule, bool) {
+// a plain block. Distinct snapshots share the snapshot's compile pool with
+// the active bindings and other canaries.
+func compileCanaryShadowRules(c canaryShadowCompile, pool *ruleCompilePool) ([]compiledRule, bool) {
 	if c.Spec.Mode == "off" {
 		return []compiledRule{}, true
 	}
@@ -59,7 +60,7 @@ func compileCanaryShadowRules(c canaryShadowCompile) ([]compiledRule, bool) {
 				continue
 			}
 			seen[rule.RuleID] = true
-			compiled, ok := compileCanaryShadowRule(c, rule)
+			compiled, ok := compileCanaryShadowRule(c, rule, pool)
 			if !ok {
 				return nil, false
 			}
@@ -73,21 +74,16 @@ func compileCanaryShadowRules(c canaryShadowCompile) ([]compiledRule, bool) {
 }
 
 // compileCanaryShadowRule compiles one pending rule the way a binding does.
-func compileCanaryShadowRule(c canaryShadowCompile, rule policyRule) (compiledRule, bool) {
-	ruleSpec := rule.Spec
-	ruleSpec.Scope.SiteID = 1
-	ruleSpec.Action = effectivePolicyRuleActionForSite(c.Spec, rule, c.SiteLabels)
-	if deceptionAction(ruleSpec.Action) && !deceptionReady(c.Deception, ruleSpec.Action) {
-		ruleSpec.Action = "block"
+func compileCanaryShadowRule(c canaryShadowCompile, rule policyRule, pool *ruleCompilePool) (compiledRule, bool) {
+	action := effectivePolicyRuleActionForSite(c.Spec, rule, c.SiteLabels)
+	if deceptionAction(action) && !deceptionReady(c.Deception, action) {
+		action = "block"
 	}
-	compiled, e := compileRule(ruleSpec)
+	body, e := pool.intern(rule.Spec, action)
 	if e != nil {
-		return compiled, false
+		return compiledRule{}, false
 	}
-	compiled.ID = rule.RuleID
-	compiled.PolicyID = c.PolicyID
-	compiled.PolicyRevision = c.Revision
-	return compiled, true
+	return compiledRule{compiledRuleBody: body, ID: rule.RuleID, SiteID: 1, Action: action, PolicyID: c.PolicyID, PolicyRevision: c.Revision}, true
 }
 
 // canaryShadowDeception resolves the pending revision's deception settings the
@@ -117,6 +113,7 @@ func canaryShadowSiteRules(next *snapshot, spec policySpec, policyID, revision i
 	if !ok {
 		return nil, false
 	}
+	pool := next.compilePool()
 	byLabels := map[string][]compiledRule{}
 	bySite := map[int64][]compiledRule{}
 	for _, route := range next.routes {
@@ -128,7 +125,7 @@ func canaryShadowSiteRules(next *snapshot, spec policySpec, policyID, revision i
 		compiled, shared := byLabels[key]
 		if !shared {
 			var compiledOK bool
-			compiled, compiledOK = compileCanaryShadowRules(canaryShadowCompile{Spec: spec, PolicyID: policyID, Revision: revision, SiteLabels: site.Technologies, Deception: deception})
+			compiled, compiledOK = compileCanaryShadowRules(canaryShadowCompile{Spec: spec, PolicyID: policyID, Revision: revision, SiteLabels: site.Technologies, Deception: deception}, pool)
 			if !compiledOK {
 				return nil, false
 			}

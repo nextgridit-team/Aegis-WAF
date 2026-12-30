@@ -3,16 +3,19 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// maxAssignedRuleInstances bounds effective rule instances across every
-// assigned policy and application. It is checked when a policy is saved and
+// maxDistinctAssignedRules bounds the distinct rule snapshots assigned across
+// every policy and application. It is checked when a policy is saved and
 // when the configuration loads; each policy still holds at most 100 rules.
-const maxAssignedRuleInstances = 10000
+// Applications sharing a policy share its compiled rules, so the ceiling
+// counts distinct rules once, not one instance per application.
+const maxDistinctAssignedRules = 10000
 
 func policyRuleCount(s policySpec) int {
 	count := 0
@@ -101,10 +104,12 @@ func normalizeAssignments(assignments []policyAssignment) ([]policyAssignment, e
 	return assignments, nil
 }
 
-// Count the same effective rule instances that snapshot loading compiles. An
-// optional replacement lets bootstrap upgrades check their change before saving.
+// Count the distinct rule snapshots assigned across the workspace — the
+// resource one compiled body per snapshot actually holds — rather than one
+// instance per application. An optional replacement lets bootstrap upgrades
+// check their change before saving.
 func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int64, replacement *policySpec) error {
-	var total int64
+	capacity := newAssignedRuleCapacity(maxDistinctAssignedRules)
 	assigned, e := tx.Query(ctx, "SELECT p.id,p.spec,count(*) FROM policy_assignments b JOIN policies p ON p.id=b.policy_id GROUP BY p.id")
 	if e != nil {
 		return e
@@ -124,7 +129,15 @@ func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int
 			return e
 		}
 		for _, group := range effectivePolicyGroups(spec) {
-			total += int64(len(group.Rules)) * instances
+			for _, rule := range group.Rules {
+				if e := capacity.add(rule.Spec); errors.Is(e, errAssignedRuleCapacity) {
+					assigned.Close()
+					return capacityRefusal()
+				} else if e != nil {
+					assigned.Close()
+					return e
+				}
+			}
 		}
 	}
 	e = assigned.Err()
@@ -132,10 +145,12 @@ func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int
 	if e != nil {
 		return e
 	}
-	if total > maxAssignedRuleInstances {
-		return refusedAt(409, fmt.Sprintf("policy capacity exceeded: at most %d assigned rule instances", maxAssignedRuleInstances), refusalProblem{Code: codeTooMany, Field: "applications", Limit: maxLimit(maxAssignedRuleInstances, "assigned rule instances"), Hint: fmt.Sprintf("reduce assigned rules or scope so the workspace holds at most %d assigned rule instances", maxAssignedRuleInstances)})
-	}
 	return nil
+}
+
+// capacityRefusal is the policy-save refusal naming the distinct-rule ceiling.
+func capacityRefusal() error {
+	return refusedAt(409, fmt.Sprintf("policy capacity exceeded: at most %d distinct assigned rules", maxDistinctAssignedRules), refusalProblem{Code: codeTooMany, Field: "applications", Limit: maxLimit(maxDistinctAssignedRules, "distinct assigned rules"), Hint: fmt.Sprintf("reduce assigned rules or scope so the workspace holds at most %d distinct assigned rules", maxDistinctAssignedRules)})
 }
 func checkPolicyAssignments(ctx context.Context, tx pgx.Tx) error {
 	if e := checkAssignedRuleCapacity(ctx, tx, 0, nil); e != nil {
