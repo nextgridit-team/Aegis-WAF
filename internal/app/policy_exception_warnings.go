@@ -17,8 +17,9 @@ import (
 const maxStackedExceptionWarnings = 20
 
 // stackedExceptionWarning groups the rules one saved exception leaves
-// unexcluded in another policy whose client scope policy selection can choose
-// on the same application.
+// unexcluded in another client scope's composed binding that policy selection
+// can choose on the same application. policyID and policyName are the scope's
+// lead policy, the identity the composed binding carries.
 type stackedExceptionWarning struct {
 	siteID      int64
 	siteName    string
@@ -88,10 +89,13 @@ func stackedExceptionWarnings(check stackedExceptionCheck) ([]string, error) {
 	return formatStackedExceptionWarnings(warnings), nil
 }
 
-// siteStackedWarnings reports the other policies on one application whose
-// client scope policy selection can still choose and whose managed signatures
-// leave a saved exception's rules unexcluded. Policies sharing the saved
-// policy's client scope compose with it, so they are skipped.
+// siteStackedWarnings reports the other client scopes on one application whose
+// binding policy selection can still choose leaves a saved exception's rules
+// unexcluded. Every scope composes into one binding the way the snapshot
+// compiles it — the saved policy's own scope includes the saved exception, and
+// another scope's enforcing members union their exclusions — so a scope is
+// named only when its composed options leave the rule unexcluded, once per
+// scope under the lead policy's name.
 func siteStackedWarnings(siteScopes []policyScope, check siteScopeCheck) []stackedExceptionWarning {
 	saved := savedScopeIndex(siteScopes, check.policyID)
 	if saved < 0 {
@@ -103,23 +107,37 @@ func siteStackedWarnings(siteScopes []policyScope, check siteScopeCheck) []stack
 		if n == saved || !reachable[n] {
 			continue
 		}
-		clients := scopeClientText(siteScopes[n].CIDRs)
-		for _, member := range siteScopes[n].Members {
-			ruleIDs := memberCollisionRules(member.managed, check.added, check.now)
-			if len(ruleIDs) == 0 {
-				continue
-			}
-			out = append(out, stackedExceptionWarning{
-				siteID:      check.siteID,
-				siteName:    check.siteName,
-				policyID:    member.ID,
-				policyName:  member.Name,
-				ruleIDs:     ruleIDs,
-				clientScope: clients,
-			})
+		ruleIDs := composedScopeCollisionRules(siteScopes[n].Members, check.added, check.now)
+		if len(ruleIDs) == 0 {
+			continue
 		}
+		lead := siteScopes[n].Members[0]
+		out = append(out, stackedExceptionWarning{
+			siteID:      check.siteID,
+			siteName:    check.siteName,
+			policyID:    lead.ID,
+			policyName:  lead.Name,
+			ruleIDs:     ruleIDs,
+			clientScope: scopeClientText(siteScopes[n].CIDRs),
+		})
 	}
 	return out
+}
+
+// composedScopeCollisionRules composes one other client scope's enforcing
+// members the way the snapshot compiles them (composeManagedOptions unions
+// every enforcing member's exclusions and scoped exclusions) and lists the
+// saved rules that composed binding leaves unexcluded. A scope that cannot
+// compose produces no composed binding, so it reports nothing.
+func composedScopeCollisionRules(members []scopeMember, added []signatureException, now time.Time) []int {
+	if len(members) == 0 {
+		return nil
+	}
+	options, e := composeManagedOptions(members)
+	if e != nil {
+		return nil
+	}
+	return optionsCollisionRules(options, added, now)
 }
 
 // savedScopeIndex finds the client scope a policy's assignment occupies.
@@ -173,10 +191,10 @@ func loadPolicySiteNames(ctx context.Context, tx pgx.Tx, sites []int64) (map[int
 	return names, rows.Err()
 }
 
-// memberCollisionRules lists the rules the saved exceptions name that one
-// other policy's effective managed signatures leave unexcluded for the same
+// optionsCollisionRules lists the rules the saved exceptions name that one
+// composed binding's managed signature options leave unexcluded for the same
 // scope.
-func memberCollisionRules(options managedSignatureOptions, added []signatureException, now time.Time) []int {
+func optionsCollisionRules(options managedSignatureOptions, added []signatureException, now time.Time) []int {
 	if options.Mode == "off" {
 		return nil
 	}

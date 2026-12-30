@@ -133,6 +133,82 @@ func TestStackedExceptionWarningSameClientScope(t *testing.T) {
 	}
 }
 
+func TestStackedExceptionWarningOtherScopeUnion(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	site := f.site(t, "Union scope")
+	defaultPolicy := stackedWarningPolicyInput(f.setID, defaultStackedAssignment(site), "Default excluder", nil, []int{942100})
+	f.api.call("POST", "/api/policies", defaultPolicy, 200)
+	// One client scope stacks a plain policy ahead of an excluder; its
+	// composed binding unions their exclusions, so the rule is already exempt
+	// there even though the lead member does not exclude it.
+	plain := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "198.51.100.0/24", 210), "Union plain", nil, nil)
+	f.api.call("POST", "/api/policies", plain, 200)
+	excluder := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "198.51.100.0/24", 220), "Union excluder", nil, []int{942100})
+	f.api.call("POST", "/api/policies", excluder, 200)
+	exception := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}}}
+	raw := f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "203.0.113.0/24", 100), "Exception policy", exception, nil), 200)
+	if warnings, ok := decodePolicyWarnings(t, raw); ok {
+		t.Fatalf("a stacked other scope whose excluder unions must not warn: %v", warnings)
+	}
+
+	// A stacked scope where no member excludes the rule warns once, under the
+	// scope's lead policy, not once per member.
+	lead := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "192.0.2.0/24", 250), "Plain lead", nil, nil)
+	f.api.call("POST", "/api/policies", lead, 200)
+	sibling := stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "192.0.2.0/24", 260), "Plain sibling", nil, nil)
+	f.api.call("POST", "/api/policies", sibling, 200)
+	raw = f.api.call("POST", "/api/policies", stackedWarningPolicyInput(f.setID, scopedStackedAssignment(site, "203.0.113.0/24", 120), "Second exception policy", exception, nil), 200)
+	warnings, ok := decodePolicyWarnings(t, raw)
+	if !ok || len(warnings) != 1 {
+		t.Fatalf("a stacked other scope that leaves the rule unexcluded should warn once: %s", raw)
+	}
+	if !strings.Contains(warnings[0], `"Plain lead"`) || !strings.Contains(warnings[0], "192.0.2.0/24") || !strings.Contains(warnings[0], "rule 942100") {
+		t.Fatalf("warning does not name the scope's lead, clients and rule: %v", warnings)
+	}
+	if strings.Contains(warnings[0], "Plain sibling") || strings.Contains(warnings[0], "Union excluder") {
+		t.Fatalf("warning names a non-lead member or the excluded scope: %v", warnings)
+	}
+}
+
+func TestSiteStackedWarningsComposeOtherScope(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	added := []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}}}
+	member := func(id int64, name string, managed managedSignatureOptions) scopeMember {
+		managed.SetID = "stacked-set"
+		managed.Mode = "observe"
+		return scopeMember{ID: id, Name: name, managed: managed}
+	}
+	scopes := []policyScope{
+		{CIDRs: []string{"203.0.113.0/24"}, Members: []scopeMember{
+			member(4, "Exception policy", managedSignatureOptions{ScopedExclusions: added}),
+		}},
+		{CIDRs: []string{"198.51.100.0/24"}, Members: []scopeMember{
+			member(2, "Union plain", managedSignatureOptions{}),
+			member(3, "Union excluder", managedSignatureOptions{Exclusions: []int{942100}}),
+		}},
+		{CIDRs: []string{"192.0.2.0/24"}, Members: []scopeMember{
+			member(5, "Plain lead", managedSignatureOptions{}),
+			member(6, "Plain sibling", managedSignatureOptions{}),
+		}},
+	}
+	check := siteScopeCheck{policyID: 4, siteID: 1, siteName: "Probe app", added: added, now: now}
+	got := siteStackedWarnings(scopes, check)
+	if len(got) != 1 {
+		t.Fatalf("one warning expected for the stacked scope that leaves the rule unexcluded, got %+v", got)
+	}
+	if got[0].policyID != 5 || got[0].policyName != "Plain lead" {
+		t.Fatalf("warning should name the scope's lead policy, got %+v", got[0])
+	}
+	if len(got[0].ruleIDs) != 1 || got[0].ruleIDs[0] != 942100 {
+		t.Fatalf("warning should carry rule 942100: %+v", got[0])
+	}
+	if got[0].clientScope != "clients in 192.0.2.0/24" {
+		t.Fatalf("warning should name the scope's clients: %q", got[0].clientScope)
+	}
+}
+
 func TestStackedExceptionWarningShadowedScope(t *testing.T) {
 	t.Parallel()
 	f := newProtectionTestFixture(t)
