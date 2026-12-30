@@ -69,7 +69,7 @@ This makes the route and the agent access documentation agree.
   Access records include stored `response_source` (empty for legacy records) and management-read `client_objects` (up to eight names from the most specific currently matching objects).
   They also carry `observed`: true for a request let in although a policy in Observe would have blocked it (the network access would-block decision, an observing managed signature set with matched rule ids, an observing custom rule, or the recorded method and bot observe signals).
   `observed` appears on `GET /dashboard`, `GET /dashboard/regions`, `GET /access-logs`, `GET /access-logs/{id}` and `GET /live-traffic`; it is the classification the live summary counts and the shared status component draws.
-  Original peer IPs remain unchanged.
+  Original peer IPs remain unchanged. Recent request entries on `GET /dashboard` and `GET /dashboard/regions` include the recorded bounded `path_class` alongside `method`.
 
 `GET /live-traffic?site_id=1` returns up to 200 recorded requests from the last minute with current application names, client-object names, country/region, block decision and response source.
 Each event carries `id`, `at`, `site_id`, `site_name`, `method`, `status`, `blocked`, `peer`, `country`, `region_code`, `region_name`, `path_class`, `kind`, `kind_name`, `rule_ids`, `result`, `observed`, `signals`, `rule_results`, `client_objects`, `response_source`, `bot_decision` (the recorded bot verification decision, empty when none), `location_source`, `location_reference_ip` and `source_network` (plus `map_point` when cached City data has it).

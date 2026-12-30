@@ -5,6 +5,7 @@ import { chooseDialog, confirmDialog } from "./confirm-dialog";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { emptyState } from "./empty-state";
 import { modeBadge } from "./status";
+import type { Column, TableRowInput } from "./ui";
 import { plural } from "./plain-labels";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
@@ -162,7 +163,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: (h: Column[], r: TableRowInput[], label: string) => string;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void | Promise<void>;
   navigate: (hash: string, state?: unknown) => void;
@@ -420,13 +421,38 @@ export function makePoliciesPage(c: C) {
             policies.length
               ? c.table(
                   ["Policy", "Mode", "Groups / rules", "Applications", ""],
-                  policies.map((p) => [
-                    `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
-                    modeBadge(p.spec.mode),
-                    `${p.spec.community_mitigations?.enabled ? `${plural(p.spec.community_mitigations.rules.length, "community mitigation")} · ` : ""}${plural(p.spec.groups.length, "group")} · ${plural(p.spec.groups.reduce((n, g) => n + g.rules.length, 0), "rule")}${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
-                    `<span>${p.applications.length} assigned</span>`,
-                    `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
-                  ]),
+                  policies.map((p) => ({
+                    cells: [
+                      `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
+                      modeBadge(p.spec.mode),
+                      `${p.spec.community_mitigations?.enabled ? `${plural(p.spec.community_mitigations.rules.length, "community mitigation")} · ` : ""}${plural(p.spec.groups.length, "group")} · ${plural(p.spec.groups.reduce((n, g) => n + g.rules.length, 0), "rule")}${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                      `<span>${p.applications.length} assigned</span>`,
+                    ],
+                    actions: [
+                      {
+                        label: "Edit",
+                        action: "edit-policy",
+                        id: p.id,
+                        visible: true,
+                      },
+                      {
+                        label: "Assign applications",
+                        action: "assign-policy",
+                        id: p.id,
+                      },
+                      {
+                        label: "History",
+                        action: "policy-history",
+                        id: p.id,
+                      },
+                      {
+                        label: "Delete",
+                        action: "delete-policy",
+                        id: p.id,
+                        danger: true,
+                      },
+                    ],
+                  })),
                   "Protection policies",
                 )
               : emptyState({
@@ -688,16 +714,37 @@ export function makePoliciesPage(c: C) {
     const keys = keysResult.ok ? keysResult.value : [];
     c.openEditor(
       `${p.spec.name} · history`,
-      `<div class="table-wrap" tabindex="0" role="region" aria-label="Policy versions"><table class="policy-history-table"><thead><tr><th scope="col">Version</th><th scope="col">Saved</th><th scope="col">Changed by</th><th scope="col"></th></tr></thead><tbody>${versions
-        .map(
-          (v) =>
-            `<tr><td><strong>${esc(v.revision)}</strong> ${modeBadge(v.spec.mode)}</td><td>${esc(new Date(v.at).toLocaleString())}</td><td>${actorLabel(v.actor, keys)}</td><td>${
-              v.revision === p.revision
-                ? "Current"
-                : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`
-            }</td></tr>`,
-        )
-        .join("")}</tbody></table></div>` +
+      c.table(
+        ["Version", "Mode", "Saved", "Changed by", ""],
+        versions.map((v) =>
+          v.revision === p.revision
+            ? [
+                String(v.revision),
+                modeBadge(v.spec.mode),
+                esc(new Date(v.at).toLocaleString()),
+                actorLabel(v.actor, keys),
+                '<span class="muted">Current</span>',
+              ]
+            : {
+                cells: [
+                  String(v.revision),
+                  modeBadge(v.spec.mode),
+                  esc(new Date(v.at).toLocaleString()),
+                  actorLabel(v.actor, keys),
+                ],
+                actions: [
+                  {
+                    label: "Restore",
+                    action: "rollback-policy",
+                    attrs: { "data-version": String(v.revision) },
+                    id,
+                    visible: true,
+                  },
+                ],
+              },
+        ),
+        "Policy versions",
+      ) +
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
     );
     document.getElementById("editor")?.addEventListener(
