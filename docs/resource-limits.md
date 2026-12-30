@@ -38,6 +38,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | MCP concurrent requests | 64 admitted per replica with 24 per key and 16 authorization checks; a request waits up to 2 s for a slot, then HTTP 429 with `Retry-After: 1`; simulations keep 2 per replica | fixed |
 | Bot-challenge submission body | 4 KiB | fixed |
 | Application-access (OIDC/LDAP) callback bodies | 16 KiB and 4 KiB | fixed |
+| Forwarded identity headers | at most 100 groups; 8 KiB per field value and 8 KiB combined groups; custom header names at most 128 bytes; over a limit the request is refused with 403 | fixed |
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
 | Upstream TLS handshake / response-header timeout | 10 s / 30 s (streaming profiles: 2 min response headers) | fixed |
 

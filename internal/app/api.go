@@ -620,6 +620,9 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.Headers != nil {
+			if e := validateSiteIdentityHeaderConflicts(r.Context(), tx, s.ID, *s.Headers); e != nil {
+				return e
+			}
 			raw, _ := json.Marshal(s.Headers)
 			if e := storeHeaderSettings(r.Context(), tx, s.ID, raw); e != nil {
 				return e
