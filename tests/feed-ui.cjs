@@ -272,7 +272,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove source", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
       .waitFor();
     await page
       .getByRole("button", { name: "Use Aegis community feed", exact: true })
@@ -336,7 +336,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Remove source", exact: true })
       .click();
     await page
-      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
       .waitFor();
     // The published schema-3/4 channel for v1.0 installations is also an
     // official, signature-verified source.

@@ -634,62 +634,36 @@ main {
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
+/* One shared empty state for every list (web/src/empty-state.ts). */
 .empty-state {
   display: flex;
   align-items: center;
   flex-direction: column;
   text-align: center;
-  padding: var(--space-7) var(--space-5) var(--space-7);
+  padding: var(--space-5) var(--space-4);
   background: var(--surface-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
 .inventory .empty-state {
-  border: 0;
-  border-radius: 0;
-  min-height: 330px;
+  margin: var(--space-5);
 }
-.empty-icon {
-  display: grid;
-  place-items: center;
-  width: 58px;
-  height: 58px;
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius-lg);
-  background: var(--accent-tint);
-  color: var(--accent);
-  margin-bottom: var(--space-5);
-  box-shadow: var(--shadow-raised);
-}
-.empty-icon svg {
-  height: 26px;
-  width: 26px;
-}
-.empty-state h2 {
-  font-size: var(--text-lg);
+/* The two-class selector keeps this size inside page panels, whose own h2
+   rule has lower specificity only because it sits later in the stylesheet. */
+.empty-state .empty-state-title {
+  font-size: var(--text-md);
   font-weight: 600;
-  letter-spacing: -0.4px;
-  margin-bottom: var(--space-3);
+  letter-spacing: -0.2px;
 }
 .empty-state p {
   font-size: var(--text-sm);
   color: var(--text-muted);
-  max-width: 510px;
+  max-width: 560px;
 }
-.empty-state > .primary {
-  margin-top: var(--space-5);
-}
-.empty-note {
-  display: flex;
-  gap: var(--space-2);
+.empty-state .empty-link {
+  display: inline-flex;
   align-items: center;
-  color: var(--text-muted);
-  margin-top: var(--space-6);
-  font-size: var(--text-xs);
-}
-.empty-note svg {
-  height: 14px;
-  width: 14px;
+  min-height: var(--space-5);
 }
 .page-note {
   display: flex;
@@ -1061,10 +1035,12 @@ td small {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.simple-empty {
-  padding: var(--space-6);
-  border: 1px dashed var(--line);
+/* Inline status or error note for one section (not an empty list). */
+.section-notice {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  background: var(--surface-raised);
   text-align: center;
   color: var(--text-muted);
 }
@@ -1825,24 +1801,11 @@ summary {
   .inventory-heading > .muted {
     font-size: var(--text-xs);
   }
-  .empty-state,
+  .empty-state {
+    padding: var(--space-4);
+  }
   .inventory .empty-state {
-    padding: var(--space-7) var(--space-5);
-    min-height: 290px;
-  }
-  .empty-state h2 {
-    font-size: var(--text-lg);
-  }
-  .empty-state p {
-    font-size: var(--text-xs);
-  }
-  .empty-note {
-    font-size: var(--text-xs);
-    align-items: flex-start;
-    text-align: left;
-  }
-  .empty-note svg {
-    flex-shrink: 0;
+    margin: var(--space-4);
   }
   .section-heading {
     align-items: flex-start;
@@ -1993,8 +1956,7 @@ summary {
 @media (forced-colors: active) {
   .badge,
   .resource-icon,
-  .onboarding,
-  .empty-icon {
+  .onboarding {
     border: 1px solid CanvasText;
   }
   .badge-dot,
@@ -2241,7 +2203,6 @@ input[type="file"]::file-selector-button { margin-right:var(--space-3); min-heig
 .chart-legend { display:flex; flex-wrap:wrap; gap:var(--space-4); color:var(--accent); font-size:var(--text-xs); }
 .chart-legend span { white-space:nowrap; }
 .chart-legend > :last-child { color:var(--danger); }
-.dashboard-empty { color:var(--text-muted); text-align:center; font-size:var(--text-xs); }
 @media(min-width:1200px) { .metric-grid { grid-template-columns:repeat(6,minmax(0,1fr)); } }
 @media(max-width:1150px) { .dashboard-columns { grid-template-columns:1fr; gap:var(--space-4); } .system-grid { grid-template-columns:1fr; } }
 @media(max-width:600px) {
@@ -2598,8 +2559,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 .application-start button { margin: var(--space-1) var(--space-1) var(--space-1) 0; }
 .request-context { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .application-activity-summary { color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-relaxed); }
-.application-panel .simple-empty h3 { margin-bottom: var(--space-3); }
-.application-panel .simple-empty button { margin-top: var(--space-4); }
+
 @media (max-width: 1150px) {
   .application-detail-grid { grid-template-columns: 1fr; gap: var(--space-5); }
   .application-components { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2828,7 +2788,7 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
   margin-left: auto;
 }
 .protection-row-actions > a,
-.simple-empty > a,
+.section-notice > a,
 p > a:only-child {
   display: inline-flex;
   align-items: center;
@@ -3174,7 +3134,7 @@ p > a:only-child {
 .application-attention > * + *,
 .info-panel > * + *,
 .empty-state > * + *,
-.simple-empty > * + *,
+.section-notice > * + *,
 .section > * + *,
 .request-detail > * + *,
 .policy-editor-section > * + * {

@@ -10,6 +10,7 @@ import {
 import { pageHeader } from "./page-header";
 import { drawSection, loadArray, sectionFailure } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
 
 type ProviderSettings = {
   name: string;
@@ -162,7 +163,10 @@ export function makeApplicationAccess(c: Context) {
                     ]),
                     "Identity providers",
                   )
-                : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider", "", "secondary")}</div>`
+                : emptyState({
+                    description:
+                      "Identity providers you connect appear here. Use Add identity provider to start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory or a custom OIDC provider.",
+                  })
             }</section>`,
         )
       : sectionFailure(providersResult.kind, "Identity providers");
@@ -209,7 +213,11 @@ export function makeApplicationAccess(c: Context) {
                     ]),
                     "Application assignments",
                   )
-                : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
+                : emptyState({
+                    description:
+                      "Applications appear here once connected. Add an application before assigning access.",
+                    link: { href: "#applications", label: "Open applications" },
+                  })
             }</section>`,
         )
       : sectionFailure(applicationsResult.kind, "Application assignments");
@@ -237,7 +245,10 @@ export function makeApplicationAccess(c: Context) {
                     ]),
                     "Application sessions",
                   )
-                : '<div class="simple-empty">No active application sessions.</div>'
+                : emptyState({
+                    description:
+                      "Active sign-in sessions appear here after a client signs in through an assigned provider.",
+                  })
             }</section>`,
         )
       : sectionFailure(sessionsResult.kind, "Active sessions");

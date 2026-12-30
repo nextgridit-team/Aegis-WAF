@@ -171,7 +171,7 @@ function policyCard(
     (item) => item.id === binding.id && item.revision === binding.revision,
   );
   if (!policy)
-    return `<div class="simple-empty">${esc(binding.name)} changed while loading. Refresh for its current protection.</div>`;
+    return `<div class="section-notice">${esc(binding.name)} changed while loading. Refresh for its current protection.</div>`;
   const network = policy.spec.network_access;
   const allowCount =
     (network?.allow_cidrs?.length || 0) +
@@ -202,7 +202,7 @@ export function policyScopePanel(
   const link = `<a class="application-link" href="#policies">Manage assignments${icon("arrow")}</a>`;
   const head = `<div class="section-heading"><div><h2>Who gets which policy</h2><p class="muted">Smallest priority matches first; policies sharing a client scope stack and compose.</p></div>${link}</div>`;
   if (policies === null)
-    return `<section class="application-panel" id="application-protection" tabindex="-1">${head}<div class="simple-empty" data-section-state="error" data-failure-kind="${failure ?? "internal"}" role="alert">Protection could not be loaded. ${failureDetail(failure ?? "internal")} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div></section>`;
+    return `<section class="application-panel" id="application-protection" tabindex="-1">${head}<div class="section-notice" data-section-state="error" data-failure-kind="${failure ?? "internal"}" role="alert">Protection could not be loaded. ${failureDetail(failure ?? "internal")} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div></section>`;
   const local = site.protection || defaultLocal();
   const assignments = site.policies || [];
   const groups = groupByScope(assignments);
