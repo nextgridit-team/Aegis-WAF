@@ -89,6 +89,7 @@ var (
 type honeypotPlan struct {
 	name   string
 	host   string
+	port   string
 	limit  int
 	cancel context.CancelFunc
 	timeUS *int64
@@ -302,7 +303,7 @@ func (f *requestFlow) honeypotFieldPlan() *honeypotPlan {
 	if limit <= 0 {
 		limit = honeypotFieldLimit
 	}
-	return &honeypotPlan{name: f.app.honeypotFieldName(), host: requestHost(f.r.Host), limit: limit, timeUS: &f.honeypotUS}
+	return &honeypotPlan{name: f.app.honeypotFieldName(), host: requestHost(f.r.Host), port: requestPort(f.r, f.policy.forwardedProto(f.r)), limit: limit, timeUS: &f.honeypotUS}
 }
 
 // honeypotPlanApplies reports whether this request may receive the injected
@@ -345,7 +346,7 @@ func (p *honeypotPlan) apply(response *http.Response) {
 	if !ok {
 		return
 	}
-	updated, changed, ok := injectHoneypotFields(original, p.name, p.host)
+	updated, changed, ok := injectHoneypotFields(original, p.name, p.host, p.port)
 	if !ok || !changed || len(updated) > p.limit {
 		response.Body = io.NopCloser(bytes.NewReader(original))
 		return

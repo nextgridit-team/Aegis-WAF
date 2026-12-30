@@ -97,6 +97,19 @@ func requestHost(raw string) string {
 	return strings.ToLower(strings.TrimSuffix(h, "."))
 }
 
+// requestPort returns the port a request reached the gateway on: the port in
+// its Host header when present, otherwise the scheme default for the
+// request's protocol.
+func requestPort(r *http.Request, proto string) string {
+	if _, port, e := net.SplitHostPort(r.Host); e == nil && port != "" {
+		return port
+	}
+	if proto == "https" {
+		return "443"
+	}
+	return "80"
+}
+
 // TLSConfig serves the gateway's TLS listeners: certificates resolve per SNI
 // from the active snapshot and must be currently valid.
 func (a *App) TLSConfig() *tls.Config {

@@ -315,7 +315,7 @@ func TestHoneypotFieldFormEligibility(t *testing.T) {
 	}
 	for _, form := range eligible {
 		page := "<!doctype html><html><body>" + form + "</body></html>"
-		updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test")
+		updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test", "443")
 		if !ok || !changed {
 			t.Fatalf("eligible form was not changed: %q", form)
 		}
@@ -329,6 +329,9 @@ func TestHoneypotFieldFormEligibility(t *testing.T) {
 		`<form method="dialog"><input name="name"></form>`,
 		`<form method="post" action="https://other.example/contact"><input name="name"></form>`,
 		`<form method="post" action="//other.example/contact"><input name="name"></form>`,
+		`<form method="post" action="https://managed.test:8443/contact"><input name="name"></form>`,
+		`<form method="post" action="https://managed.test:8080/contact"><input name="name"></form>`,
+		`<form method="post" action="//managed.test:9000/contact"><input name="name"></form>`,
 		`<form method="post" action="javascript:void(0)"><input name="name"></form>`,
 		`<form method="post" action="\\other.example/contact"><input name="name"></form>`,
 		`<form method="post" action="/contact" enctype="text/plain"><input name="name"></form>`,
@@ -355,7 +358,7 @@ func TestHoneypotFieldFormEligibility(t *testing.T) {
 	}
 	for _, form := range ineligible {
 		page := "<!doctype html><html><body>" + form + "</body></html>"
-		updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test")
+		updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test", "443")
 		if changed || (ok && !bytes.Equal(updated, []byte(page))) {
 			t.Fatalf("ineligible form was changed (ok=%v): %q -> %q", ok, form, updated)
 		}
@@ -363,10 +366,44 @@ func TestHoneypotFieldFormEligibility(t *testing.T) {
 	for _, uncertain := range []string{
 		"<html><body><form method=\"post\"><p>x</p><plaintext></form></body></html>",
 		"<html><body><base href=\"/\"><form method=\"post\"></form></body></html>",
+		"<html><body><form id=\"a\" method=\"post\" action=\"/contact\"><input type=\"password\" name=\"secret\" form=\"b\"></form><form id=\"b\" method=\"post\" action=\"/contact\"><input name=\"name\"></form></body></html>",
 	} {
-		if _, changed, ok := injectHoneypotFields([]byte(uncertain), name, "managed.test"); ok || changed {
+		if _, changed, ok := injectHoneypotFields([]byte(uncertain), name, "managed.test", "443"); ok || changed {
 			t.Fatalf("uncertain page must be left unchanged: %q", uncertain)
 		}
+	}
+}
+
+// TestHoneypotFieldSameApplicationPort pins the same-application check on the
+// request's own port: an explicit action port must match it, an absent port is
+// the action scheme's default, and a scheme-relative URL inherits the request
+// port.
+func TestHoneypotFieldSameApplicationPort(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		action string
+		host   string
+		port   string
+		want   bool
+	}{
+		{name: "https default matches https request", action: "https://managed.test/contact", host: "managed.test", port: "443", want: true},
+		{name: "explicit default port matches", action: "https://managed.test:443/contact", host: "managed.test", port: "443", want: true},
+		{name: "leading zero port spelling", action: "https://managed.test:0443/contact", host: "managed.test", port: "443", want: true},
+		{name: "https default against http request", action: "https://managed.test/contact", host: "managed.test", port: "80", want: false},
+		{name: "http default against https request", action: "http://managed.test/contact", host: "managed.test", port: "443", want: false},
+		{name: "http default against http request", action: "http://managed.test/contact", host: "managed.test", port: "80", want: true},
+		{name: "other https port refused", action: "https://managed.test:8443/contact", host: "managed.test", port: "443", want: false},
+		{name: "explicit port matches request", action: "https://managed.test:8443/contact", host: "managed.test", port: "8443", want: true},
+		{name: "scheme relative port matches", action: "//managed.test:8443/contact", host: "managed.test", port: "8443", want: true},
+		{name: "scheme relative other port refused", action: "//managed.test:9000/contact", host: "managed.test", port: "443", want: false},
+		{name: "scheme relative inherits request port", action: "//managed.test/contact", host: "managed.test", port: "8443", want: true},
+		{name: "relative action is same application", action: "/contact", host: "managed.test", port: "8443", want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := sameApplicationFormAction(test.action, test.host, test.port); got != test.want {
+				t.Fatalf("sameApplicationFormAction(%q, %q, %q) = %v, want %v", test.action, test.host, test.port, got, test.want)
+			}
+		})
 	}
 }
 
@@ -379,7 +416,7 @@ func TestHoneypotFieldMultipleFormsAndBound(t *testing.T) {
 <form method="get" action="/skip"><input name="q"></form>
 <form method="post" action="/b"><input name="email"></form>
 </body></html>`
-	updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test")
+	updated, changed, ok := injectHoneypotFields([]byte(page), name, "managed.test", "443")
 	if !ok || !changed {
 		t.Fatal("eligible forms were not changed")
 	}
@@ -397,7 +434,7 @@ func TestHoneypotFieldMultipleFormsAndBound(t *testing.T) {
 		fmt.Fprintf(&many, "<form method=\"post\" action=\"/f%d\"></form>", i)
 	}
 	many.WriteString("</body></html>")
-	bounded, changed, ok := injectHoneypotFields([]byte(many.String()), name, "managed.test")
+	bounded, changed, ok := injectHoneypotFields([]byte(many.String()), name, "managed.test", "443")
 	if !ok || !changed {
 		t.Fatal("bounded page was not changed")
 	}
@@ -411,7 +448,7 @@ func TestHoneypotFieldMultipleFormsAndBound(t *testing.T) {
 // autocomplete off, no inline script or style, and inside the form.
 func TestHoneypotFieldAccessibility(t *testing.T) {
 	name := honeypotFieldNameFor([]byte("accessibility-key"))
-	updated, changed, ok := injectHoneypotFields([]byte(honeypotTestHTML), name, "managed.test")
+	updated, changed, ok := injectHoneypotFields([]byte(honeypotTestHTML), name, "managed.test", "443")
 	if !ok || !changed {
 		t.Fatal("eligible page was not injected")
 	}

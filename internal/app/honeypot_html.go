@@ -66,10 +66,10 @@ func (s *honeypotScan) opaque() bool {
 // injectHoneypotFields adds the hidden field to eligible forms in body. It
 // returns the updated bytes and changed=true only when at least one form was
 // changed; ok=false means the page's form structure is not certain and the
-// caller must send the original page. The request host selects the forms that
-// post to the same application. The result is bounded to maxHoneypotForms
-// fields per page.
-func injectHoneypotFields(body []byte, name, host string) ([]byte, bool, bool) {
+// caller must send the original page. The request host and port select the
+// forms that post to the same application. The result is bounded to
+// maxHoneypotForms fields per page.
+func injectHoneypotFields(body []byte, name, host, port string) ([]byte, bool, bool) {
 	if lastBodyCloseIndex(body) < 0 {
 		return nil, false, false
 	}
@@ -77,7 +77,7 @@ func injectHoneypotFields(body []byte, name, host string) ([]byte, bool, bool) {
 	if !ok {
 		return nil, false, false
 	}
-	offsets := honeypotInsertionOffsets(forms, name, host)
+	offsets := honeypotInsertionOffsets(forms, name, host, port)
 	if len(offsets) == 0 {
 		return body, false, true
 	}
@@ -142,6 +142,9 @@ func (s *honeypotScan) consumeStart(tt xhtml.TokenType, name string, attrs []xht
 		return true
 	}
 	if len(s.stack) > 0 {
+		if hasHoneypotFormAttribute(attrs) {
+			s.uncertain = true
+		}
 		s.observeControl(name, attrs)
 		return true
 	}
@@ -352,13 +355,13 @@ func canonicalHoneypotEnctype(value string) string {
 
 // honeypotInsertionOffsets selects the closing-tag offsets of the eligible
 // forms, in source order and bounded to maxHoneypotForms fields per page.
-func honeypotInsertionOffsets(forms []honeypotForm, name, host string) []int {
+func honeypotInsertionOffsets(forms []honeypotForm, name, host, port string) []int {
 	offsets := make([]int, 0, maxHoneypotForms)
 	for _, form := range forms {
 		if len(offsets) >= maxHoneypotForms {
 			break
 		}
-		if honeypotFormEligible(form, name, host) {
+		if honeypotFormEligible(form, name, host, port) {
 			offsets = append(offsets, form.closeOffset)
 		}
 	}
@@ -368,7 +371,7 @@ func honeypotInsertionOffsets(forms []honeypotForm, name, host string) []int {
 // honeypotFormEligible reports whether one complete form may receive the hidden
 // field: same-application POST, urlencoded or multipart, no sensitive fields,
 // and no existing field with the installation's name.
-func honeypotFormEligible(form honeypotForm, name, host string) bool {
+func honeypotFormEligible(form honeypotForm, name, host, port string) bool {
 	if form.invalid || form.sensitive || form.names[name] || form.method != "post" {
 		return false
 	}
@@ -377,14 +380,14 @@ func honeypotFormEligible(form honeypotForm, name, host string) bool {
 	default:
 		return false
 	}
-	return sameApplicationFormAction(form.action, host)
+	return sameApplicationFormAction(form.action, host, port)
 }
 
 // sameApplicationFormAction reports whether a form action targets this
-// application: empty, relative, or an absolute http(s) URL on the same host.
-// Backslashes and control characters are refused because browsers treat them
-// as URL syntax.
-func sameApplicationFormAction(action, host string) bool {
+// application: empty, relative, or an absolute http(s) URL on the same host
+// and port. An absent port is the action scheme's default. Backslashes and
+// control characters are refused because browsers treat them as URL syntax.
+func sameApplicationFormAction(action, host, port string) bool {
 	action = strings.TrimSpace(action)
 	if action == "" {
 		return true
@@ -396,13 +399,42 @@ func sameApplicationFormAction(action, host string) bool {
 	if e != nil {
 		return false
 	}
-	if parsed.Scheme != "" && !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "" && scheme != "http" && scheme != "https" {
 		return false
 	}
 	if parsed.Host == "" {
 		return true
 	}
-	return strings.EqualFold(parsed.Hostname(), host)
+	if !strings.EqualFold(parsed.Hostname(), host) {
+		return false
+	}
+	return honeypotActionPort(parsed, port) == canonicalHoneypotPort(port)
+}
+
+// honeypotActionPort returns the canonical port a form action targets: its
+// explicit port, the action scheme's default, or the request's own port when
+// the action inherits the request scheme.
+func honeypotActionPort(parsed *url.URL, requestPort string) string {
+	if explicit := parsed.Port(); explicit != "" {
+		return canonicalHoneypotPort(explicit)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return canonicalHoneypotPort(requestPort)
+}
+
+// canonicalHoneypotPort strips leading zeroes from a decimal port spelling.
+func canonicalHoneypotPort(port string) string {
+	port = strings.TrimLeft(strings.TrimSpace(port), "0")
+	if port == "" {
+		return "0"
+	}
+	return port
 }
 
 // honeypotFieldMarkup renders the injected field: hidden, aria-hidden,
