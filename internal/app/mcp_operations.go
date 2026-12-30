@@ -201,6 +201,7 @@ func agentOperations() []agentOperation {
 		"POST /api/rules/replay",
 		"POST /api/request-explanations",
 		"POST /api/protection-check",
+		"POST /api/protection-settings/batch",
 		"POST /api/rules/{id}/activate",
 		"POST /api/rules/{id}/disable",
 		"POST /api/rules/{id}/rollback",
