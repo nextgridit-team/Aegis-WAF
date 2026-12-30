@@ -13,6 +13,8 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
 
 - `GET /api/cloudflare`: returns `{configured, account_id, account_name, token_status, token_expires_on, verified_at, revision, application_ids, applications, required_permissions, create_token_url, block_group_ids, allow_group_ids, allowlist_only, blocklist_entry_count, blocklist_synced_at, blocklist_sync_error, address_groups, auto_block_mode, auto_blocks, auto_block_active_count, auto_block_hourly_count, auto_block_max_active, auto_block_max_per_hour, auto_block_warning, under_attack, under_attack_warning}`.
   An unconfigured installation returns `configured:false`, revision `0` and empty lists.
+  Each `required_permissions` entry is `{key, name, purpose, prefilled}`, where `prefilled` is true when `create_token_url` pre-selects that permission in Cloudflare's token form.
+  `create_token_url` is Cloudflare's token creation link with the token name `Aegis` and the permissions Cloudflare's template link accepts filled in; a permission with `prefilled:false` must be added by hand, and the form still has to be scoped to the account and zones.
   Each application object is `{site_id, name, hostnames, proxied, zone_id, zone_name}` and records the last verified proxied state.
   Each address group choice is `{id, name, description, object_count}`.
   `blocklist_entry_count` is the number of entries Aegis last pushed to the Cloudflare list; `blocklist_sync_error` explains a failed sync while Aegis keeps blocking locally.
@@ -21,7 +23,7 @@ A certificate DNS-01 token is separate and is never reused as the connection tok
   The API token is never returned and has no read-back field.
 - `POST /api/cloudflare/test`: `{api_token}` tests a pasted token, or an empty or omitted `api_token` retests the stored connection token.
   It calls Cloudflare read-only: verifies the token, lists accessible zones and probes the required permissions on the zones and account those applications use, then reads DNS records to classify each application.
-  Returns 200 with `{ok, token_status, token_expires_on, account, permissions, applications, problems, create_token_url}` so a missing permission or an expired token is explained instead of hidden.
+  Returns 200 with `{ok, token_status, token_expires_on, account, permissions, applications, problems, create_token_url}` so a missing permission or an expired token is explained instead of hidden; `create_token_url` is the same pre-filled token link the read view returns.
   `permissions` lists each required permission with status `ok`, `missing` or `unchecked` and a detail sentence; `applications` lists each application with per-host statuses (`proxied`, `not_proxied`, `no_dns_record`, `not_in_zone`, `zone_inactive`, `dns_unavailable`, `not_checked`).
   `ok` is true only for an active token, every permission present, a single Cloudflare account and at most 500 accessible zones.
   The token must reach exactly one Cloudflare account; a token that reaches several returns `ok:false` naming the accounts and the save refuses it.

@@ -13,6 +13,7 @@ export type CloudflarePermissionDef = {
   key: string;
   name: string;
   purpose: string;
+  prefilled?: boolean;
 };
 export type CloudflarePermission = CloudflarePermissionDef & {
   status: string;
@@ -172,10 +173,13 @@ function permissionsTable(permissions: CloudflarePermission[]) {
 
 function requiredPermissionsTable(permissions: CloudflarePermissionDef[]) {
   return table(
-    ["Permission", "Why Aegis needs it"],
+    ["Permission", "Why Aegis needs it", "Token link"],
     permissions.map((permission) => [
       `<strong>${esc(permission.name)}</strong>`,
       esc(permission.purpose),
+      permission.prefilled
+        ? `<span class="muted">Pre-filled</span>`
+        : "Add by hand",
     ]),
     "Required Cloudflare permissions",
   );
@@ -333,7 +337,7 @@ export function makeCloudflarePage(c: Context) {
         title: "Cloudflare",
         description: "Enforce Aegis blocks at Cloudflare's edge.",
       }) +
-      `<section class="dashboard-panel"><h2>Required permissions</h2><p>Create a separate Cloudflare API token with only these permissions:</p>${requiredPermissionsTable(state.required_permissions)}<p><a href="${tokenUrl}" target="_blank" rel="noopener noreferrer">Create a Cloudflare API token ↗</a></p><p class="muted">Use a separate token, not your certificate DNS token: that one only has DNS permissions.</p></section>` +
+      `<section class="dashboard-panel"><h2>Required permissions</h2><p>Create a separate Cloudflare API token with only these permissions:</p>${requiredPermissionsTable(state.required_permissions)}<p><a href="${tokenUrl}" target="_blank" rel="noopener noreferrer">Create a Cloudflare API token ↗</a></p><p class="muted">The link fills in the rows marked Pre-filled; add the others and choose your account and zones. Use a separate token, not your certificate DNS token.</p></section>` +
       `<section class="dashboard-panel"><h2>Connect the edge token</h2>${connectForm}<p class="muted">Checking the token reads zones, DNS records and permissions only. Aegis creates its Cloudflare list and rule only after you save a blocklist.</p></section>` +
       connectResult()
     );

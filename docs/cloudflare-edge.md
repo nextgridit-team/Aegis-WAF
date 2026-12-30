@@ -10,19 +10,25 @@ Checking the token lists zones, reads DNS records and probes the required permis
 
 ## Create a token
 
-Create a user API token in the Cloudflare dashboard with exactly these permissions, scoped to the zones Aegis should protect:
+Open **Cloudflare** in the dashboard and follow **Create a Cloudflare API token**. The link opens Cloudflare's token form with the token name `Aegis` and the permissions Cloudflare's template link can carry already filled in; the required-permissions table on the page marks those rows **Pre-filled**. Add the permissions marked **Add by hand** yourself, and choose your account under Account Resources and only the zones Aegis should protect under Zone Resources, because the form starts on all accounts and all zones.
 
-| Permission | Why Aegis needs it |
-| --- | --- |
-| Zone → Zone → Read | Find the zones that hold your applications. |
-| Zone → DNS → Read | Tell whether an application hostname is proxied by Cloudflare. |
-| Zone → Zone WAF → Edit | Write the block rule Aegis creates in each zone. |
-| Zone → Zone Settings → Edit | Turn on Under Attack mode for a zone in an emergency. |
-| Account → Account Filter Lists → Edit | Create and maintain the Aegis blocklist. |
+Create a user API token with exactly these permissions:
 
-Open **Cloudflare → Create a Cloudflare API token** for the direct link to Cloudflare's token form. Aegis tests the token by calling each permission's read endpoint; a missing permission, an expired or disabled token and a token that reaches several accounts are explained on the page. The test cannot distinguish Read from Edit on a read-only probe, so create the token with Edit for the Edit permissions.
+| Permission                            | Why Aegis needs it                                             | Token link  |
+| ------------------------------------- | -------------------------------------------------------------- | ----------- |
+| Zone → Zone → Read                    | Find the zones that hold your applications.                    | Pre-filled  |
+| Zone → DNS → Read                     | Tell whether an application hostname is proxied by Cloudflare. | Pre-filled  |
+| Zone → Zone WAF → Edit                | Write the block rule Aegis creates in each zone.               | Add by hand |
+| Zone → Zone Settings → Edit           | Turn on Under Attack mode for a zone in an emergency.          | Pre-filled  |
+| Account → Account Filter Lists → Edit | Create and maintain the Aegis blocklist.                       | Add by hand |
+
+Aegis tests the token by calling each permission's read endpoint; a missing permission, an expired or disabled token and a token that reaches several accounts are explained on the page. The test cannot distinguish Read from Edit on a read-only probe, so create the token with Edit for the Edit permissions.
 
 Use a separate token for this connection. Your certificate DNS-01 token only has Zone Read and DNS Edit permissions and is never reused here. An existing token needs Zone Settings Edit added before the connection test passes again and before the emergency switch can be used; the rest of the connection keeps working meanwhile.
+
+### Why an API token and not Cloudflare sign-in
+
+Cloudflare offers OAuth sign-in only as the authorization code flow for a client registered in Cloudflare with fixed return addresses. A self-hosted Aegis answers at its own address, so one registered client cannot return to every installation without a central service in the middle, and Aegis makes no outbound connection except to the services you configure. A client registered per installation would mean registering the exact return address, copying a client ID and secret and granting the scopes, which is no easier than one token. The connection therefore keeps the API token: create it from the pre-filled link and revoke it at Cloudflare whenever you like.
 
 ## Choose applications
 
