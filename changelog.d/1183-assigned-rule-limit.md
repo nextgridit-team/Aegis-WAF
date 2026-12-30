@@ -1,0 +1,7 @@
+---
+category: Changed
+title: Raise the assigned rule instance limit to 10,000
+---
+- **More applications on the standard policies.** A workspace now holds up to 10,000 assigned rule instances, shared by policy saves and configuration loads through one constant; each policy still holds at most 100 rules. The standard policy's 100 community rules can be assigned to 100 applications instead of filling the workspace at 10, and the refusal above the limit names 10,000.
+- **Measured at the limit.** A full configuration load of 10,000 assigned rule instances took 0.65 s, and the sealed recovery cache for it was 4.5 MiB against the 64 MiB cache limit. Tests cover saving, loading and restoring 11 and 100 applications on a 100-rule policy, refusal with rollback of the next application, and the load refusal retaining the active snapshot for running traffic.
+- **Upgrade note.** A release before this change refuses to load a stored configuration above 1,000 assigned rule instances with `stored policy rule capacity exceeded`. A running replica downgraded with more than 1,000 instances keeps serving its last active snapshot and stops applying configuration changes; restarted with an expired or missing sealed recovery cache (24 hours), it fails readiness and answers public traffic with 503. Reduce the workspace to 1,000 assigned rule instances or fewer before downgrading, or upgrade back to a release that allows 10,000. [Update guide](docs/updating.md#assigned-rule-instances-10000).

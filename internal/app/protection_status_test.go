@@ -381,9 +381,9 @@ func TestProtectionCreationCapacityRollback(t *testing.T) {
 	if e := json.Unmarshal(baselineRaw, &baselineSpec); e != nil {
 		t.Fatal(e)
 	}
-	// 1000 assigned rule instances is the ceiling; each assignment of the
+	// maxAssignedRuleInstances is the ceiling; each assignment of the
 	// baseline consumes its rule count, so size the loop from that count.
-	attempts := 1000/max(1, policyRuleCount(baselineSpec)) + 10
+	attempts := maxAssignedRuleInstances/max(1, policyRuleCount(baselineSpec)) + 10
 	failed := false
 	for n := 0; n < attempts && !failed; n++ {
 		before := countRows(t, f.a, "sites")
