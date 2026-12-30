@@ -193,14 +193,16 @@ func (a *App) Management() http.Handler {
 		m.ServeHTTP(w, r)
 	})
 }
+
 func (a *App) throttle(ctx context.Context, bucket string, limit int, window time.Duration) error {
 	var n int
-	e := a.db.QueryRow(ctx, `INSERT INTO login_limits(bucket,attempts,expires_at) VALUES($1,1,now()+$2::interval) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN login_limits.expires_at<now() THEN 1 ELSE login_limits.attempts+1 END,expires_at=CASE WHEN login_limits.expires_at<now() THEN excluded.expires_at ELSE login_limits.expires_at END RETURNING attempts`, bucket, fmt.Sprintf("%d seconds", int(window.Seconds()))).Scan(&n)
+	var remaining int64
+	e := a.db.QueryRow(ctx, `INSERT INTO login_limits(bucket,attempts,expires_at) VALUES($1,1,now()+$2::interval) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN login_limits.expires_at<now() THEN 1 ELSE login_limits.attempts+1 END,expires_at=CASE WHEN login_limits.expires_at<now() THEN excluded.expires_at ELSE login_limits.expires_at END RETURNING attempts,GREATEST(1,CEIL(EXTRACT(EPOCH FROM (expires_at-now()))))::bigint`, bucket, fmt.Sprintf("%d seconds", int(window.Seconds()))).Scan(&n, &remaining)
 	if e != nil {
 		return e
 	}
 	if n > limit {
-		return apiError{429, "too many attempts; try again later"}
+		return throttleError{retryAfter: time.Duration(remaining) * time.Second}
 	}
 	return nil
 }

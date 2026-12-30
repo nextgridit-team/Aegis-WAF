@@ -6,12 +6,19 @@ set. It builds ``tests/loadgen`` once and runs the four normal request shapes
 Every result carries its throughput, p50, p95 and p99 latency, and the direct
 upstream result for the same shape is attached as the client limit so a
 client-bound run is visible beside every gateway figure.
+
+``measure()`` is the shared Python latency client that
+``tests/api-contract-benchmark.py`` imports for its interleaved contract
+phases.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 import json
 import math
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -39,6 +46,33 @@ class Result(NamedTuple):
     status: bool
     output: Any = None
     error: str | None = None
+
+
+def measure(port, requests=64000, concurrency=16, host="container.example.com"):
+    def client(count):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        samples = []
+        try:
+            for _ in range(count):
+                start = time.perf_counter_ns()
+                conn.request("GET", "/healthy", headers={"Host": host, "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
+                response = conn.getresponse()
+                body = response.read()
+                samples.append((time.perf_counter_ns() - start) / 1e6)
+                if response.status != 200 or body != b"container verified upstream":
+                    raise RuntimeError("Benchmark returned an unexpected response")
+        finally:
+            conn.close()
+        return samples
+
+    client(50)  # Warm up connections and snapshot code before measuring.
+    start = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        results = list(pool.map(client, [requests // concurrency] * concurrency))
+    seconds = time.perf_counter() - start
+    samples = sorted(value for part in results for value in part)
+    percentile = lambda fraction: samples[min(len(samples) - 1, math.ceil(len(samples) * fraction) - 1)]
+    return {"requests": len(samples), "concurrency": concurrency, "seconds": round(seconds, 3), "requests_per_second": round(len(samples) / seconds, 1), "mean_ms": round(sum(samples)/len(samples),3), "p50_ms": round(percentile(.5), 3), "p95_ms": round(percentile(.95), 3), "p99_ms": round(percentile(.99), 3)}
 
 
 class MeasureConfig(NamedTuple):

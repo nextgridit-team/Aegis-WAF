@@ -26,6 +26,7 @@ func TestSealedSnapshotCache(t *testing.T) {
 	p, _ := compileProtection(defaultProtection())
 	p.budgetScope = 3
 	p.hiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/docs/", Exact: false}}}
+	p.honeypotField = &compiledHoneypotField{Routes: []compiledHoneypotRoute{{Pattern: "/contact", Exact: true}}}
 	spec := probeRule("path", "", "equals", "/.env")
 	rule, e := compileRule(spec)
 	if e != nil {
@@ -69,6 +70,9 @@ func TestSealedSnapshotCache(t *testing.T) {
 	}
 	if link := restored.policyBindings[1][0].Protection.hiddenLink; link == nil || len(link.Routes) != 1 || link.Routes[0].Pattern != "/docs/" || link.Routes[0].Exact {
 		t.Fatalf("restored hidden link routes lost: %+v", link)
+	}
+	if field := restored.policyBindings[1][0].Protection.honeypotField; field == nil || len(field.Routes) != 1 || field.Routes[0].Pattern != "/contact" || !field.Routes[0].Exact {
+		t.Fatalf("restored honeypot field routes lost: %+v", field)
 	}
 	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequest("GET", "http://cached.test/.env", nil)), now)
 	if len(results) != 0 {
@@ -134,6 +138,27 @@ func TestSealedSnapshotCache(t *testing.T) {
 				t.Fatal(e)
 			}
 			cached.Bindings[1][0].HiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/", Exact: false}}}
+			raw, e = json.Marshal(cached)
+			if e != nil {
+				t.Fatal(e)
+			}
+			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = a.decodeSnapshot(old, now)
+			return e
+		},
+		"corrupt honeypot field": func() error {
+			raw, e := open(a.cfg.Key, a.cacheAAD(), sealed)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var cached cachedSnapshot
+			if e = json.Unmarshal(raw, &cached); e != nil {
+				t.Fatal(e)
+			}
+			cached.Bindings[1][0].HoneypotField = &compiledHoneypotField{Routes: []compiledHoneypotRoute{{Pattern: "/", Exact: false}}}
 			raw, e = json.Marshal(cached)
 			if e != nil {
 				t.Fatal(e)

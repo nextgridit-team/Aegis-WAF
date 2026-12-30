@@ -88,7 +88,7 @@ func (a *App) startOIDC(w http.ResponseWriter, r *http.Request, access applicati
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	applicationCookie(w, applicationFlowCookie, browser, 600)
+	setApplicationFlowCookies(w, applicationFlowKey(state), browser)
 	http.Redirect(w, r, config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 	return nil
 }
@@ -98,9 +98,9 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e != nil {
 		return e
 	}
-	cookie, e := r.Cookie(applicationFlowCookie)
-	if e != nil || cookie.Value == "" || len(cookie.Value) > 128 {
-		return apiError{400, "invalid sign-in callback; start again"}
+	cookie, e := applicationFlowCookieForRequest(r, applicationFlowKey(query.Get("state")))
+	if e != nil {
+		return e
 	}
 	if e := a.applicationLoginLimit(r, p.ID, ""); e != nil {
 		return e
@@ -112,7 +112,7 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e != nil {
 		return apiError{400, "sign-in request expired or already used; start again"}
 	}
-	applicationCookie(w, applicationFlowCookie, "", -1)
+	applicationCookie(w, cookie.Name, "", -1)
 	if issuerRequired && !query.Has("iss") {
 		return apiError{400, "identity provider omitted its required callback issuer"}
 	}

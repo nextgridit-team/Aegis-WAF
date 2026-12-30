@@ -151,6 +151,31 @@ class RemovableImageTest(unittest.TestCase):
         self.assertIsNone(trial.removable_image({}))
 
 
+class FalsePositiveRowTest(unittest.TestCase):
+    """The trial waits for the documented false positive, not a retry or probe."""
+
+    def test_skips_routing_retry_and_returns_the_sqli_block(self):
+        rows = [
+            {"id": 3, "path_class": "/search", "status": 421, "managed_signatures": {}},
+            {"id": 2, "path_class": "/search", "status": 403,
+             "managed_signatures": {"rule_ids": [942190, 949110]}},
+        ]
+        self.assertEqual(trial.false_positive_row(rows)["id"], 2)
+
+    def test_skips_the_reflected_xss_probe(self):
+        rows = [
+            {"id": 4, "path_class": "/search", "status": 403,
+             "managed_signatures": {"rule_ids": [941100, 941110, 949110]}},
+            {"id": 3, "path_class": "/search", "status": 403,
+             "managed_signatures": {"rule_ids": [942190, 949110]}},
+        ]
+        self.assertEqual(trial.false_positive_row(rows)["id"], 3)
+
+    def test_returns_none_while_only_retry_rows_exist(self):
+        rows = [{"id": 3, "path_class": "/search", "status": 421, "managed_signatures": {}}]
+        self.assertIsNone(trial.false_positive_row(rows))
+
+
 class CmdTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="trial-selftest-")
