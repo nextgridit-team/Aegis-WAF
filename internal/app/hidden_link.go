@@ -434,6 +434,11 @@ func scanOpeningTag(body []byte, index, templateDepth int) (htmlScanResult, bool
 		return htmlScanResult{}, false
 	}
 	lower := strings.ToLower(name)
+	if lower == "plaintext" {
+		// A <plaintext> start tag makes the rest of the document raw text: no
+		// real </body> can follow, so the placement is never certain.
+		return htmlScanResult{}, false
+	}
 	if lower == "template" {
 		return htmlScanResult{index: end + 1, depth: templateDepth + 1}, true
 	}

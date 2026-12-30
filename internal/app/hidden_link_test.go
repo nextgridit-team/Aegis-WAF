@@ -310,6 +310,8 @@ func TestHiddenLinkPlacementSkipsScriptCommentTemplate(t *testing.T) {
 		"<html><body><script>unclosed </body></html>",
 		"<html><body><template><div></body></html>",
 		"<html><body><script>\"</body>\"</script></html>",
+		"<html><body><p>x</p><plaintext></body></html>",
+		"<html><body><p>x</p><PLAINTEXT></body></html>",
 	}
 	for _, page := range uncertain {
 		if _, ok := injectHiddenLink([]byte(page), "/_aegis/link/x"); ok {
