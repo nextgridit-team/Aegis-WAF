@@ -1,0 +1,13 @@
+{
+  "id": "anomaly-score",
+  "title": "Anomaly score threshold",
+  "summary": "Several suspicious matches can add up to a score. A lower threshold blocks with less evidence, while a higher threshold needs more evidence.",
+  "detail": "Inbound scores describe the request sent to your application; outbound scores describe inspected responses. Scores are not probabilities or percentages. Their effect depends on the selected rules, sensitivity and Observe/Block modes. Sparse curated sets may need different thresholds from the full bundle.",
+  "guide": "managed-signatures.md",
+  "labels": [
+    "CRS inbound anomaly threshold",
+    "CRS outbound anomaly threshold",
+    "Inbound anomaly threshold",
+    "Outbound anomaly threshold"
+  ]
+}

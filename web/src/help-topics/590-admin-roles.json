@@ -1,0 +1,8 @@
+{
+  "id": "admin-roles",
+  "title": "Administrator roles",
+  "summary": "Owners manage accounts and credential minting, operators run the workspace, read-only accounts can view everything but change nothing.",
+  "detail": "The role is enforced by the gateway on every request, not by the dashboard: read-only is refused for every mutation, operators are refused administrator management and MCP key minting, and only owners manage accounts. Password, MFA and own-session management stay self-service for every administrator. The bootstrapped administrator is an owner; a workspace always keeps at least one.",
+  "guide": "security.md",
+  "labels": ["Roles", "Owner", "Operator", "Read-only", "Administrator"]
+}

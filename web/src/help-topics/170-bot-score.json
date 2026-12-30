@@ -1,0 +1,8 @@
+{
+  "id": "bot-score",
+  "title": "Bot suspicion threshold",
+  "summary": "This is the suspicion score needed before Aegis asks for a CAPTCHA. Lower values challenge sooner; higher values need stronger signs of automation.",
+  "detail": "The score is not a percentage chance of being a bot. Selective CAPTCHA must be enabled, and enforcement is limited by the application or policy mode. Observe first, especially for APIs and legitimate automated clients.",
+  "guide": "bot-protection.md",
+  "labels": ["Bot suspicion threshold"]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "cidr",
+  "title": "IP addresses, CIDRs and subnets",
+  "summary": "A CIDR describes a group of IP addresses, such as 192.168.1.0/24 for a typical local subnet. Use one IP when you mean one device, or a subnet when you mean a whole network.",
+  "detail": "The suffix describes how much of the address identifies the network; a larger suffix generally means a smaller range. Aegis normalizes saved address objects. Adding a range does not automatically make it trusted: the block, allow, exemption or policy-assignment setting determines its effect.",
+  "guide": "address-objects.md",
+  "labels": [
+    "CIDR access and Geo blocking",
+    "CIDR block list",
+    "CIDR allow list",
+    "Client IP ranges",
+    "Client IPs / CIDRs",
+    "Policy client IPs / CIDRs",
+    "IP address or subnet",
+    "Access & location"
+  ]
+}

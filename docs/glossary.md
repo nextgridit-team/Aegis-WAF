@@ -2,7 +2,7 @@
 
 Plain-language explanations for settings shown in the dashboard. Click the **?** beside a setting for a short explanation, then **Read detailed explanation** for the built-in glossary. The same glossary is available at the management listener’s **/help.html** and works without Internet access. Full configuration-guide links open GitHub and require Internet access.
 
-This file and the embedded glossary are generated from [the help catalogue](../web/src/help-topics.json). Update that source and run **node web/scripts/build-help.mjs --docs**; check consistency with **node web/scripts/build-help.mjs --check**.
+This file and the embedded glossary are generated from [the help catalogue](../web/src/help-topics/). Update that source and run **node web/scripts/build-help.mjs --docs**; check consistency with **node web/scripts/build-help.mjs --check**.
 
 - [Protection policy](#policy)
 - [Off, Observe and Block](#observe-block)

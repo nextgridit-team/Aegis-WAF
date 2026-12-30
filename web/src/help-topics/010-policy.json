@@ -1,0 +1,13 @@
+{
+  "id": "policy",
+  "title": "Protection policy",
+  "summary": "A policy is a saved collection of protection settings that you can reuse across applications. Assign it to an application to choose how that application handles traffic.",
+  "detail": "An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). New applications start with the built-in Baseline protection (Observe), which records matches without blocking; choose another policy or no policy before saving. Assigning a policy replaces local bot/flood and standalone-rule activation, and later assignments are managed in Policies. The application still controls routing, headers and trusted proxies.",
+  "guide": "policies.md",
+  "labels": [
+    "Policy basics",
+    "Application protection",
+    "Initial protection policy",
+    "Policy"
+  ]
+}

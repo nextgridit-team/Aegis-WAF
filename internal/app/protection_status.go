@@ -147,7 +147,7 @@ func protectionStatusesTx(ctx context.Context, tx pgx.Tx, scope []int64, technol
 	if e != nil {
 		return nil, protectionTotals{}, e
 	}
-	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}}
+	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}, compilePool: newRuleCompilePool()}
 	out := make([]protectionApplication, 0, len(sites))
 	totals := protectionTotals{}
 	for _, site := range sites {
@@ -176,10 +176,11 @@ type localProtectionState struct {
 }
 
 type protectionEvaluator struct {
-	ctx     context.Context
-	tx      pgx.Tx
-	catalog addressCatalog
-	sets    map[string]managedSetLoad
+	ctx         context.Context
+	tx          pgx.Tx
+	catalog     addressCatalog
+	sets        map[string]managedSetLoad
+	compilePool *ruleCompilePool
 }
 
 func loadStatusSites(ctx context.Context, tx pgx.Tx, scope []int64, technology string) ([]statusSite, error) {
@@ -288,9 +289,8 @@ func loadLocalProtectionActive(ctx context.Context, tx pgx.Tx, scope []int64) (m
 
 func (e *protectionEvaluator) application(site statusSite, inputs []protectionScopeInput, local localProtectionState) protectionStatus {
 	scopes := []protectionScopeStatus{}
-	total := 0
 	for n := range inputs {
-		scopes = append(scopes, e.scope(site.id, &inputs[n], &total, site.technologies))
+		scopes = append(scopes, e.scope(site.id, &inputs[n], site.technologies))
 	}
 	if !site.enabled {
 		return protectionStatus{State: protectionStateOff, Reason: "Application is disabled.", Scopes: scopes, WebSocket: summarizeWebsocketScopes(scopes)}
@@ -344,7 +344,7 @@ func hasDefaultScope(scopes []protectionScopeStatus) bool {
 	return false
 }
 
-func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, total *int, technologies []string) protectionScopeStatus {
+func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, technologies []string) protectionScopeStatus {
 	status := protectionScopeStatus{Addresses: append([]string{}, input.cidrs...), Policies: scopePolicySummaries(input.members), Level: protectionStateUnprotected, WebSocket: protectionWebsocketStatus{Mode: "off"}}
 	scope := policyScope{CIDRs: input.cidrs, Technologies: technologies, Members: make([]scopeMember, 0, len(input.members))}
 	for n := range input.members {
@@ -355,7 +355,7 @@ func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, tot
 		}
 		scope.Members = append(scope.Members, input.members[n].member)
 	}
-	binding, err := compileScopeBinding(site, &scope, e.catalog, nil, total)
+	binding, err := compileScopeBinding(site, &scope, e.catalog, nil, e.compilePool)
 	if err != nil {
 		status.Reason = "The scope policy could not be evaluated."
 		status.evalError = true
@@ -447,7 +447,7 @@ func scopeProtectionLevel(binding *compiledPolicyBinding) (string, string) {
 
 func rulesBlock(rules []compiledRule) bool {
 	for _, rule := range rules {
-		if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
+		if rule.Action == "block" || deceptionAction(rule.Action) {
 			return true
 		}
 	}

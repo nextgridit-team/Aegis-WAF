@@ -53,7 +53,7 @@ func orderedSnapshotSections() []snapshotSection {
 // buildSnapshot compiles a complete candidate without committing database state
 // or changing the active pointer. Refresh and offline simulation share it.
 func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*snapshot, error) {
-	next := &snapshot{version: version, routes: map[string]*route{}, certificates: map[int64]*tls.Certificate{}}
+	next := &snapshot{version: version, routes: map[string]*route{}, certificates: map[int64]*tls.Certificate{}, rulePool: newRuleCompilePool()}
 	for _, section := range orderedSnapshotSections() {
 		if e := section.build(a, ctx, tx, next); e != nil {
 			return nil, e

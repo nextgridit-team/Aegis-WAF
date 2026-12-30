@@ -1,0 +1,19 @@
+{
+  "id": "webhook",
+  "title": "Webhooks and alert destinations",
+  "summary": "A webhook sends an alert to a URL that you configure, so another system can notify a person or start an investigation. It does not automatically give the receiver permission to change Aegis.",
+  "detail": "Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive. Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads the inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions. Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.",
+  "guide": "alerts.md",
+  "labels": [
+    "Notification destinations",
+    "Webhook URL",
+    "Signing secret",
+    "Delivery history",
+    "Trigger rules",
+    "Alert inbox",
+    "Destination URL (write only)",
+    "Signing secret / token (write only)",
+    "Notification cooldown (minutes)",
+    "Traffic window (minutes)"
+  ]
+}

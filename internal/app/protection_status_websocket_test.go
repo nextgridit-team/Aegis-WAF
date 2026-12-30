@@ -57,7 +57,7 @@ func TestProtectionWebsocketStatusShape(t *testing.T) {
 func TestProtectionWebsocketStatusErrorScopeReportsOff(t *testing.T) {
 	evaluator := protectionEvaluator{}
 	message := "policy could not be evaluated"
-	scope := evaluator.scope(1, &protectionScopeInput{members: []protectionScopeMember{{err: errors.New(message)}}}, new(int), nil)
+	scope := evaluator.scope(1, &protectionScopeInput{members: []protectionScopeMember{{err: errors.New(message)}}}, nil)
 	if !scope.evalError || scope.Reason != message || scope.WebSocket.Mode != "off" || scope.WebSocket.MessagesChecked {
 		t.Fatalf("error scope status = %+v", scope)
 	}

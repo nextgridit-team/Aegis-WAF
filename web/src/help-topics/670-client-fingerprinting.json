@@ -1,0 +1,8 @@
+{
+  "id": "client-fingerprinting",
+  "title": "Client TLS fingerprinting",
+  "summary": "Computes a JA4 TLS fingerprint on direct HTTPS connections for shared flood budgets; off by default.",
+  "detail": "Aegis stores only an application-scoped keyed hash on access rows and keys one shared flood budget by it, so the same client stack shares a bucket across IPs. Fingerprints are more identifying than IP addresses: behind a proxy or CDN the fingerprint is the proxy's, NAT clients sharing one browser share the budget (any busy homogeneous population collectively shares one budget at your per-client rate — size it for the shared bucket), and browser updates change it. Off by default; no reputation scoring yet.",
+  "guide": "applications.md",
+  "labels": ["Client TLS fingerprinting (opt-in)"]
+}

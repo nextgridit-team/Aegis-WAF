@@ -1,0 +1,16 @@
+{
+  "id": "feed",
+  "title": "Rule feeds and pinned snapshots",
+  "summary": "A feed is a subscription that downloads available rule definitions. A pinned snapshot is the saved version a policy keeps using until you explicitly refresh it.",
+  "detail": "Scheduled and manual sync update the local catalogue. Enabled policies following the official Aegis source also receive new policy revisions automatically. Pinned selections and custom sources require explicit refresh. Failed validation or capacity checks retain the entire previous release and protection. Removing the official source pins its followers.",
+  "guide": "rule-feeds.md",
+  "labels": [
+    "Rule feeds",
+    "Aegis community mitigation feed",
+    "Rule source URL",
+    "Feed URL",
+    "Manifest URL",
+    "Source URL",
+    "Sync interval (hours)"
+  ]
+}

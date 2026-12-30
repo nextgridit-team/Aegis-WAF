@@ -109,7 +109,7 @@ func evaluateSiteProtectionTx(ctx context.Context, tx pgx.Tx, site statusSite) (
 	if e != nil {
 		return protectionStatus{}, nil, e
 	}
-	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}}
+	evaluator := protectionEvaluator{ctx: ctx, tx: tx, catalog: catalog, sets: map[string]managedSetLoad{}, compilePool: newRuleCompilePool()}
 	return evaluator.application(site, inputs[site.id], local[site.id]), inputs, nil
 }
 

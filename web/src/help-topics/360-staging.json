@@ -1,0 +1,8 @@
+{
+  "id": "staging",
+  "title": "Certificate staging and production",
+  "summary": "Staging is a practice certificate service that avoids spending production issuance limits. Its certificates are for testing and are not trusted by normal browsers.",
+  "detail": "Use staging to verify account registration, DNS/HTTP validation and renewal flow, then use a production directory for publicly trusted certificates. Changing a directory does not turn an already issued staging certificate into a trusted production certificate.",
+  "guide": "certificates.md",
+  "labels": ["Start with staging", "ACME environment", "Environment"]
+}
