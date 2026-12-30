@@ -576,7 +576,7 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     assert.equal(await page.locator("#application-list tbody tr").count(), 1);
     await page.getByLabel("Find an application").fill("no match");
     await page
-      .getByRole("heading", { name: "No applications match" })
+      .getByRole("heading", { name: "No match for these filters" })
       .waitFor();
     await page.getByLabel("Find an application").fill("");
     await page
@@ -852,7 +852,7 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     await page.waitForFunction(() => location.hash === "#applications/1/traffic");
     await go("applications/2/traffic");
     await page
-      .getByRole("heading", { name: "No requests recorded in this window" })
+      .getByText("No requests recorded in this window", { exact: false })
       .waitFor();
     await go("applications/4");
     await page.waitForFunction(() =>

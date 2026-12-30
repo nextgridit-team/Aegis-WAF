@@ -335,7 +335,7 @@ function measurePage() {
     ".application-attention",
     ".info-panel",
     ".section",
-    ".simple-empty",
+    ".section-notice",
     ".empty-state",
     ".request-detail",
     ".stack",

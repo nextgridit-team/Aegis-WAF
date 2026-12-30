@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -17,6 +18,28 @@ const (
 	cloudflareTestToken  = "cf_test_token_abcdefghijklmnopqrstuvwxyz0123456789"
 	cloudflareTestToken2 = "cf_test_token_abcdefghijklmnopqrstuvwxyz012345678B"
 )
+
+type mockCloudflareList struct {
+	ID          string
+	Name        string
+	Description string
+	Kind        string
+	Items       map[string]string
+}
+
+type mockCloudflareRuleState struct {
+	ID          string
+	Ref         string
+	Description string
+	Expression  string
+	Action      string
+	Enabled     bool
+}
+
+type mockCloudflareZoneRuleset struct {
+	ID    string
+	Rules []mockCloudflareRuleState
+}
 
 type cloudflareMock struct {
 	t           *testing.T
@@ -32,6 +55,17 @@ type cloudflareMock struct {
 	rateLimit   bool
 	unreachable bool
 	lastAuth    string
+	lists       map[string]*mockCloudflareList
+	zoneRules   map[string]*mockCloudflareZoneRuleset
+	nextID      int
+	listCreates int
+	listDeletes int
+	ruleCreates int
+	ruleUpdates int
+	ruleDeletes int
+	itemAdds    int
+	itemDeletes int
+	writeStatus int
 }
 
 func newCloudflareMock(t *testing.T) *cloudflareMock {
@@ -50,7 +84,9 @@ func newCloudflareMock(t *testing.T) *cloudflareMock {
 			zoneID + "/direct.example.com": {{Proxied: false}},
 			zoneID + "/second.example.com": {{Proxied: true}},
 		},
-		deny: map[string]bool{},
+		deny:      map[string]bool{},
+		lists:     map[string]*mockCloudflareList{},
+		zoneRules: map[string]*mockCloudflareZoneRuleset{},
 	}
 	m.server = httptest.NewServer(http.HandlerFunc(m.serve))
 	t.Cleanup(m.server.Close)
@@ -86,6 +122,91 @@ func (m *cloudflareMock) setUnreachable(value bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.unreachable = value
+}
+
+func (m *cloudflareMock) nextCloudflareID(prefix string) string {
+	m.nextID++
+	return fmt.Sprintf("%s%028d", prefix, m.nextID)
+}
+
+func (m *cloudflareMock) addOwnerList(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.nextCloudflareID("ownerlist")
+	m.lists[id] = &mockCloudflareList{ID: id, Name: name, Description: "Owner list", Kind: "ip", Items: map[string]string{}}
+}
+
+func (m *cloudflareMock) addRecord(zoneID, hostname string, proxied bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.records[zoneID+"/"+hostname] = []cloudflareDNSRecord{{Proxied: proxied}}
+}
+
+func (m *cloudflareMock) listSnapshot() []mockCloudflareList {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []mockCloudflareList{}
+	for _, list := range m.lists {
+		copied := mockCloudflareList{ID: list.ID, Name: list.Name, Description: list.Description, Kind: list.Kind, Items: map[string]string{}}
+		for id, ip := range list.Items {
+			copied.Items[id] = ip
+		}
+		out = append(out, copied)
+	}
+	return out
+}
+
+func (m *cloudflareMock) zoneRuleset(zoneID string) (mockCloudflareZoneRuleset, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ruleset, ok := m.zoneRules[zoneID]
+	if !ok {
+		return mockCloudflareZoneRuleset{}, false
+	}
+	return mockCloudflareZoneRuleset{ID: ruleset.ID, Rules: append([]mockCloudflareRuleState(nil), ruleset.Rules...)}, true
+}
+
+func (m *cloudflareMock) corruptList() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, list := range m.lists {
+		list.Items[m.nextCloudflareID("extra")] = "203.0.113.99"
+	}
+}
+
+func (m *cloudflareMock) addOwnerRule(zoneID string) {
+	m.addRule(zoneID, "owner_rule", "Owner rule")
+}
+
+func (m *cloudflareMock) addRule(zoneID, ref, description string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ruleset, ok := m.zoneRules[zoneID]
+	if !ok {
+		ruleset = &mockCloudflareZoneRuleset{ID: m.nextCloudflareID("ruleset")}
+		m.zoneRules[zoneID] = ruleset
+	}
+	ruleset.Rules = append(ruleset.Rules, mockCloudflareRuleState{ID: m.nextCloudflareID("rule"), Ref: ref, Description: description, Expression: "true", Action: "block", Enabled: true})
+}
+
+func (m *cloudflareMock) corruptRule(zoneID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ruleset, ok := m.zoneRules[zoneID]; ok && len(ruleset.Rules) > 0 {
+		ruleset.Rules[0].Expression = "true"
+	}
+}
+
+func (m *cloudflareMock) setWriteStatus(status int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.writeStatus = status
+}
+
+func (m *cloudflareMock) counts() (int, int, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.listCreates, m.ruleCreates, m.ruleUpdates
 }
 
 func (m *cloudflareMock) assertReadOnly(t *testing.T) {
@@ -155,6 +276,10 @@ func (m *cloudflareMock) serve(w http.ResponseWriter, r *http.Request) {
 		m.write(w, http.StatusUnauthorized, map[string]any{"success": false, "errors": []map[string]any{{"code": 1000, "message": "Invalid API Token"}}})
 		return
 	}
+	if r.Method != http.MethodGet {
+		m.serveWrite(w, r, deny)
+		return
+	}
 	path := r.URL.Path
 	switch {
 	case path == "/user/tokens/verify":
@@ -179,13 +304,31 @@ func (m *cloudflareMock) serve(w http.ResponseWriter, r *http.Request) {
 			m.write(w, http.StatusForbidden, m.denied())
 			return
 		}
-		m.write(w, http.StatusOK, m.envelope([]any{}))
+		m.write(w, http.StatusOK, m.envelope(m.listPayload()))
+	case strings.HasPrefix(path, "/accounts/") && strings.Contains(path, "/rules/lists/") && strings.HasSuffix(path, "/items"):
+		if deny["lists"] {
+			m.write(w, http.StatusForbidden, m.denied())
+			return
+		}
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		list, ok := m.getList(parts[4])
+		if !ok {
+			m.write(w, http.StatusNotFound, m.denied())
+			return
+		}
+		m.write(w, http.StatusOK, m.envelope(m.itemsPayload(list)))
 	case strings.HasPrefix(path, "/zones/") && strings.Contains(path, "/rulesets/phases/http_request_firewall_custom/entrypoint"):
 		if deny["waf"] {
 			m.write(w, http.StatusForbidden, m.denied())
 			return
 		}
-		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": "ruleset0000000000000000000000000001"}))
+		zoneID := strings.Split(strings.TrimPrefix(path, "/zones/"), "/")[0]
+		ruleset, ok := m.zoneRuleset(zoneID)
+		if !ok {
+			m.write(w, http.StatusNotFound, map[string]any{"success": false, "errors": []map[string]any{{"code": 10003, "message": "not found"}}})
+			return
+		}
+		m.write(w, http.StatusOK, m.envelope(m.rulesetPayload(ruleset)))
 	case strings.HasPrefix(path, "/zones/") && strings.HasSuffix(path, "/dns_records"):
 		if deny["dns"] {
 			m.write(w, http.StatusForbidden, m.denied())
@@ -203,8 +346,49 @@ func (m *cloudflareMock) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (m *cloudflareMock) listPayload() []map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []map[string]any{}
+	for _, list := range m.lists {
+		out = append(out, map[string]any{"id": list.ID, "name": list.Name, "description": list.Description, "kind": list.Kind, "num_items": len(list.Items)})
+	}
+	return out
+}
+
+func (m *cloudflareMock) getList(listID string) (mockCloudflareList, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list, ok := m.lists[listID]
+	if !ok || list == nil {
+		return mockCloudflareList{}, false
+	}
+	items := map[string]string{}
+	for id, ip := range list.Items {
+		items[id] = ip
+	}
+	return mockCloudflareList{ID: list.ID, Name: list.Name, Description: list.Description, Kind: list.Kind, Items: items}, true
+}
+
+func (m *cloudflareMock) itemsPayload(list mockCloudflareList) []map[string]any {
+	out := []map[string]any{}
+	for id, ip := range list.Items {
+		out = append(out, map[string]any{"id": id, "ip": ip})
+	}
+	return out
+}
+
+func (m *cloudflareMock) rulesetPayload(ruleset mockCloudflareZoneRuleset) map[string]any {
+	rules := []map[string]any{}
+	for _, rule := range ruleset.Rules {
+		rules = append(rules, map[string]any{"id": rule.ID, "ref": rule.Ref, "description": rule.Description, "expression": rule.Expression, "action": rule.Action, "enabled": rule.Enabled})
+	}
+	return map[string]any{"id": ruleset.ID, "rules": rules}
+}
+
 type cloudflareFixture struct {
 	a      *App
+	cfg    Config
 	api    testAPI
 	mock   *cloudflareMock
 	portal int64
@@ -235,7 +419,7 @@ func newCloudflareFixture(t *testing.T) cloudflareFixture {
 		return mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{host}, "upstream": "http://127.0.0.1:9", "enabled": true, "redirect_https": false}, 200))
 	}
 	return cloudflareFixture{
-		a: a, api: api, mock: mock,
+		a: a, cfg: cfg, api: api, mock: mock,
 		portal: create("Portal", "portal.example.com"),
 		direct: create("Direct", "direct.example.com"),
 		second: create("Second", "second.example.com"),
@@ -478,4 +662,181 @@ func TestCloudflareEdgeTokenRotationRevisionAndDisconnect(t *testing.T) {
 		t.Fatal("disconnect left the connection configured")
 	}
 	f.mock.assertReadOnly(t)
+}
+
+type mockCloudflareRuleBody struct {
+	Ref         string                   `json:"ref"`
+	Description string                   `json:"description"`
+	Expression  string                   `json:"expression"`
+	Action      string                   `json:"action"`
+	Enabled     bool                     `json:"enabled"`
+	Rules       []mockCloudflareRuleBody `json:"rules"`
+}
+
+func (m *cloudflareMock) serveWrite(w http.ResponseWriter, r *http.Request, deny map[string]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.writeStatus != 0 {
+		m.write(w, m.writeStatus, map[string]any{"success": false, "errors": []map[string]any{{"code": 12000, "message": "write refused"}}})
+		return
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	switch {
+	case len(parts) >= 4 && parts[0] == "accounts" && parts[2] == "rules" && parts[3] == "lists":
+		m.serveWriteList(w, r, deny, parts)
+	case len(parts) >= 3 && parts[0] == "zones" && parts[2] == "rulesets":
+		m.serveWriteRule(w, r, deny, parts)
+	default:
+		m.write(w, http.StatusNotFound, map[string]any{"success": false, "errors": []map[string]any{{"code": 7003, "message": "no route"}}})
+	}
+}
+
+func (m *cloudflareMock) serveWriteList(w http.ResponseWriter, r *http.Request, deny map[string]bool, parts []string) {
+	if deny["lists"] {
+		m.write(w, http.StatusForbidden, m.denied())
+		return
+	}
+	switch {
+	case len(parts) == 4 && r.Method == http.MethodPost:
+		var body struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Kind        string `json:"kind"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+			m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+			return
+		}
+		id := m.nextCloudflareID("list")
+		m.lists[id] = &mockCloudflareList{ID: id, Name: body.Name, Description: body.Description, Kind: body.Kind, Items: map[string]string{}}
+		m.listCreates++
+		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": id, "name": body.Name, "description": body.Description, "kind": body.Kind}))
+	case len(parts) == 5 && r.Method == http.MethodDelete:
+		delete(m.lists, parts[4])
+		m.listDeletes++
+		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": parts[4]}))
+	case len(parts) == 6 && parts[5] == "items":
+		m.serveWriteItems(w, r, parts[4])
+	default:
+		m.write(w, http.StatusNotFound, map[string]any{"success": false, "errors": []map[string]any{{"code": 7003, "message": "no route"}}})
+	}
+}
+
+func (m *cloudflareMock) serveWriteItems(w http.ResponseWriter, r *http.Request, listID string) {
+	list, ok := m.lists[listID]
+	if !ok {
+		m.write(w, http.StatusNotFound, m.denied())
+		return
+	}
+	if r.Method == http.MethodPost {
+		var items []struct {
+			IP string `json:"ip"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&items); e != nil {
+			m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+			return
+		}
+		for _, item := range items {
+			list.Items[m.nextCloudflareID("item")] = item.IP
+			m.itemAdds++
+		}
+		m.write(w, http.StatusOK, m.envelope(map[string]any{}))
+		return
+	}
+	if r.Method == http.MethodDelete {
+		var body struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+			m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+			return
+		}
+		for _, item := range body.Items {
+			delete(list.Items, item.ID)
+			m.itemDeletes++
+		}
+		m.write(w, http.StatusOK, m.envelope(map[string]any{}))
+		return
+	}
+	m.write(w, http.StatusMethodNotAllowed, map[string]any{"success": false})
+}
+
+func (m *cloudflareMock) serveWriteRule(w http.ResponseWriter, r *http.Request, deny map[string]bool, parts []string) {
+	if deny["waf"] {
+		m.write(w, http.StatusForbidden, m.denied())
+		return
+	}
+	zoneID := parts[1]
+	switch {
+	case len(parts) == 3 && r.Method == http.MethodPost:
+		var body mockCloudflareRuleBody
+		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+			m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+			return
+		}
+		ruleset := &mockCloudflareZoneRuleset{ID: m.nextCloudflareID("ruleset")}
+		rules := []map[string]any{}
+		for _, rule := range body.Rules {
+			stored := mockCloudflareRuleState{ID: m.nextCloudflareID("rule"), Ref: rule.Ref, Description: rule.Description, Expression: rule.Expression, Action: rule.Action, Enabled: rule.Enabled}
+			ruleset.Rules = append(ruleset.Rules, stored)
+			m.ruleCreates++
+			rules = append(rules, map[string]any{"id": stored.ID})
+		}
+		m.zoneRules[zoneID] = ruleset
+		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": ruleset.ID, "rules": rules}))
+	case len(parts) == 5 && parts[4] == "rules" && r.Method == http.MethodPost:
+		ruleset, ok := m.zoneRules[zoneID]
+		if !ok {
+			m.write(w, http.StatusNotFound, m.denied())
+			return
+		}
+		var body mockCloudflareRuleBody
+		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+			m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+			return
+		}
+		stored := mockCloudflareRuleState{ID: m.nextCloudflareID("rule"), Ref: body.Ref, Description: body.Description, Expression: body.Expression, Action: body.Action, Enabled: body.Enabled}
+		ruleset.Rules = append(ruleset.Rules, stored)
+		m.ruleCreates++
+		m.write(w, http.StatusOK, m.envelope(map[string]any{"id": stored.ID}))
+	case len(parts) == 6 && parts[4] == "rules":
+		ruleset, ok := m.zoneRules[zoneID]
+		if !ok {
+			m.write(w, http.StatusNotFound, m.denied())
+			return
+		}
+		ruleID := parts[5]
+		if r.Method == http.MethodDelete {
+			kept := ruleset.Rules[:0]
+			for _, rule := range ruleset.Rules {
+				if rule.ID != ruleID {
+					kept = append(kept, rule)
+				}
+			}
+			ruleset.Rules = kept
+			m.ruleDeletes++
+			m.write(w, http.StatusOK, m.envelope(map[string]any{"id": ruleID}))
+			return
+		}
+		if r.Method == http.MethodPatch {
+			var body mockCloudflareRuleBody
+			if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+				m.write(w, http.StatusBadRequest, map[string]any{"success": false})
+				return
+			}
+			for i := range ruleset.Rules {
+				if ruleset.Rules[i].ID == ruleID {
+					ruleset.Rules[i] = mockCloudflareRuleState{ID: ruleID, Ref: body.Ref, Description: body.Description, Expression: body.Expression, Action: body.Action, Enabled: body.Enabled}
+				}
+			}
+			m.ruleUpdates++
+			m.write(w, http.StatusOK, m.envelope(map[string]any{"id": ruleID}))
+			return
+		}
+		m.write(w, http.StatusMethodNotAllowed, map[string]any{"success": false})
+	default:
+		m.write(w, http.StatusNotFound, map[string]any{"success": false, "errors": []map[string]any{{"code": 7003, "message": "no route"}}})
+	}
 }

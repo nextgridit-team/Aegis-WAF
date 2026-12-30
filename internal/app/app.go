@@ -81,6 +81,7 @@ type snapshot struct {
 	rules             map[int64][]compiledRule
 	capture           map[int64]*capturePolicy
 	protection        map[int64]*protectionPolicy
+	edgeBlocks        map[int64]*edgeBlockPolicy
 	geo               *maxminddb.Reader
 
 	contractEnforcement map[int64]contractEnforcementSettings
