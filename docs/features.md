@@ -22,7 +22,7 @@ Aegis sits between your visitors and the applications you host, and decides what
 
 **Manage certificates in the browser.** Request and renew ACME certificates through Cloudflare DNS-01 (including wildcards) or HTTP-01, upload PEM certificates, or request an early renewal without restarting. [Certificates](certificates.md) · [Cloudflare DNS-01](cloudflare.md).
 
-**Enforce blocks at Cloudflare's edge.** Connect a Cloudflare API token, choose which proxied applications take part, then set one blocklist and allowlist of address groups for both Aegis and Cloudflare. Aegis creates and repairs only its own IP list and per-zone rule, previews changes before saving and keeps blocking when Cloudflare cannot be reached. [Cloudflare edge connection](cloudflare-edge.md).
+**Enforce blocks at Cloudflare's edge.** Connect a Cloudflare API token, choose which proxied applications take part, then set one blocklist and allowlist of address groups for both Aegis and Cloudflare. Aegis creates and repairs only its own IP list and per-zone rule, previews changes before saving and keeps blocking when Cloudflare cannot be reached. Automatic blocks during an attack are off by default and can be watched before they are sent, each with an end time and bounded limits. [Cloudflare edge connection](cloudflare-edge.md).
 
 **Own the deployment and your data.** The app runs as non-root with a read-only root filesystem and encrypts private keys and saved credentials with an external key that rotates online. There is no analytics, telemetry or phone-home; outbound requests go only to integrations you configure. [Security boundaries](security.md) · [Encryption at rest](encryption-at-rest.md) · [Deployment](deployment.md#encryption-key-rotation).
 
