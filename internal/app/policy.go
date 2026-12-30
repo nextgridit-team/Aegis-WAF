@@ -545,7 +545,7 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 		for _, group := range effectivePolicyGroups(member.Spec) {
 			for _, rule := range group.Rules {
 				*total++
-				if *total > 1000 {
+				if *total > maxAssignedRuleInstances {
 					return nil, errors.New("stored policy rule capacity exceeded")
 				}
 				if member.Spec.Mode == "off" {

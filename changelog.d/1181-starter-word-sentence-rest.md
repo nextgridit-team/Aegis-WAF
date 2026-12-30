@@ -1,0 +1,8 @@
+---
+category: Security
+title: A command-starting word that opens a line is set aside only where the text after it positively reads as a sentence
+---
+
+- **The sentence confirmation behind a line-opening command-starting word (time, watch, command, spelled with a capital first letter) now confirms a sentence positively.** The word's weight is removed only when the text after it reads as the rest of a sentence: the next word must stand on the word's own line, must be one whole word of the rule's own name class, and must not be a shell command name of the rule set's weighted lists. A line that ends at the word, white space only, a next word behind a line break, or a character of the rule's own boundary class before the end of the next word keeps the command rules' weight. The boundary characters come from the same definition the rule's own pattern is built from, so the check and the rule cannot drift apart.
+- **Ordinary sentences keep passing.** Sentences with the same words on one line and over two lines keep passing, including a second word that carries an ampersand or a quoted ordinary word, and a separator in a later word.
+- **Evidence and measurement.** Engine tests build their cases from a table — every starter word, in the three case spellings, with every gap and every boundary character, against a two-letter and a longer command name — beside ordinary sentences over two lines, and fail without the change; the stored rule-set bytes are asserted unchanged. The new `command-starters-line-rest` held-out set blocks its recorded attacks with its benign look-alikes allowed, and every other recorded held-out set blocks the same attacks with the same benign look-alikes allowed.

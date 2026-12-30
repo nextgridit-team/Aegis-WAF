@@ -280,21 +280,24 @@ func ruleActivationSchema() map[string]any {
 }
 
 // temporaryBlockInputSchema publishes the body block_temporary sends to
-// POST /api/temporary-blocks. At least one of source_cidrs and path_prefix
-// must be supplied (checked by the handler); the lifetime bound matches the
-// API's 60–86400 second limit.
+// POST /api/temporary-blocks. Exactly one of site_id, site_ids and
+// all_applications selects the applications (checked by the handler); at least
+// one of source_cidrs and path_prefix must be supplied; the lifetime bound
+// matches the API's 60–86400 second limit.
 func temporaryBlockInputSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"site_id":      map[string]any{"type": "integer", "minimum": 1},
-			"source_cidrs": map[string]any{"type": "array", "maxItems": maxTemporaryBlockCIDRs, "items": map[string]any{"type": "string", "maxLength": 128}},
-			"path_prefix":  map[string]any{"type": "string", "maxLength": maxTemporaryBlockPathPrefix},
-			"ttl_seconds":  map[string]any{"type": "integer", "minimum": minTemporaryBlockSeconds, "maximum": maxTemporaryBlockSeconds},
-			"reason":       map[string]any{"type": "string", "minLength": 1, "maxLength": maxTemporaryBlockReason},
+			"site_id":          map[string]any{"type": "integer", "minimum": 1, "description": "One application id; mutually exclusive with site_ids and all_applications"},
+			"site_ids":         map[string]any{"type": "array", "minItems": 1, "maxItems": maxTemporaryBlockSites, "items": map[string]any{"type": "integer", "minimum": 1}, "description": "Applications the block applies to; mutually exclusive with site_id and all_applications"},
+			"all_applications": map[string]any{"type": "boolean", "description": "Apply to every application this key may manage; mutually exclusive with site_id and site_ids"},
+			"source_cidrs":     map[string]any{"type": "array", "maxItems": maxTemporaryBlockCIDRs, "items": map[string]any{"type": "string", "maxLength": 128}},
+			"path_prefix":      map[string]any{"type": "string", "maxLength": maxTemporaryBlockPathPrefix},
+			"ttl_seconds":      map[string]any{"type": "integer", "minimum": minTemporaryBlockSeconds, "maximum": maxTemporaryBlockSeconds},
+			"reason":           map[string]any{"type": "string", "minLength": 1, "maxLength": maxTemporaryBlockReason},
 		},
-		"required": []string{"site_id", "ttl_seconds", "reason"},
+		"required": []string{"ttl_seconds", "reason"},
 	}
 }
 

@@ -9,6 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// maxAssignedRuleInstances bounds effective rule instances across every
+// assigned policy and application. It is checked when a policy is saved and
+// when the configuration loads; each policy still holds at most 100 rules.
+const maxAssignedRuleInstances = 10000
+
 func policyRuleCount(s policySpec) int {
 	count := 0
 	grouped := map[int64]bool{}
@@ -127,8 +132,8 @@ func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int
 	if e != nil {
 		return e
 	}
-	if total > 1000 {
-		return refusedAt(409, "policy capacity exceeded: at most 1000 assigned rule instances", refusalProblem{Code: codeTooMany, Field: "applications", Limit: maxLimit(1000, "assigned rule instances"), Hint: "reduce assigned rules or scope so the workspace holds at most 1000 assigned rule instances"})
+	if total > maxAssignedRuleInstances {
+		return refusedAt(409, fmt.Sprintf("policy capacity exceeded: at most %d assigned rule instances", maxAssignedRuleInstances), refusalProblem{Code: codeTooMany, Field: "applications", Limit: maxLimit(maxAssignedRuleInstances, "assigned rule instances"), Hint: fmt.Sprintf("reduce assigned rules or scope so the workspace holds at most %d assigned rule instances", maxAssignedRuleInstances)})
 	}
 	return nil
 }

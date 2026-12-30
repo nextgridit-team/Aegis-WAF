@@ -52,16 +52,27 @@ func (f *requestFlow) requestTeachesNothing() bool {
 // scoring (stage 2, docs/client-risk-scoring.md) once the response is
 // complete. The update runs off the response path; its signals join the
 // access row (risk_elevated at the log tier, plus availability and capacity
-// degradation) before the event is built. In enforce mode the request-time
-// contributions were already applied by the tier evaluation, so the deferred
-// update carries the response-time contributions only: the upstream 4xx and
-// the bot-challenge failure (the same evidence the observe path reads — the
-// challenge's outcome is known only once the response is written, and the
-// weight-8 failure is what escalates a challenge-ignoring bot to the block
-// tier; riskMarkChallengeFailure attributes it once per challenge id).
+// degradation) before the event is built. In enforce mode, when the
+// request-time tier evaluation ran it applied the request-time contributions
+// already, so the deferred update carries the response-time contributions
+// only: the upstream 4xx and the bot-challenge failure (the same evidence the
+// observe path reads — the challenge's outcome is known only once the
+// response is written, and the weight-8 failure is what escalates a
+// challenge-ignoring bot to the block tier; riskMarkChallengeFailure
+// attributes it once per challenge id). When the tier evaluation did not run
+// — an earlier stage refused the request — the deferred update also carries
+// that request's request-time contributions once, as the branch below
+// records.
 func (f *requestFlow) appendClientRiskSignals() {
 	policy := f.policy
 	if policy == nil || policy.ClientRisk == nil {
+		return
+	}
+	// A request refused by a country or address-list block, or by the
+	// temporary-block overlay, contributes nothing: those are standing
+	// decisions, and scoring their refused traffic would let a standing
+	// block keep feeding the client's record in both modes.
+	if f.network.Blocked || f.temporaryBlocked {
 		return
 	}
 	switch policy.ClientRisk.Mode {
@@ -69,7 +80,15 @@ func (f *requestFlow) appendClientRiskSignals() {
 		contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
 		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
 	case "enforce":
-		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)})...)
+		counts := clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)
+		if !f.riskEvaluated {
+			// The request-time ladder did not run (an earlier stage refused
+			// or bypassed it), so the deferred update carries the
+			// request-time contributions too: the refused attack still
+			// counts once, like observe mode counts it.
+			counts = addRiskCounts(counts, clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals))
+		}
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: counts})...)
 	}
 }
 

@@ -185,3 +185,37 @@ func TestAdministratorApplicationScopeReassignment(t *testing.T) {
 	ownerID := adminScopeID(t, admins, "owner-admin")
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(ownerID)+"/scope", map[string]any{"application_scope": []int64{siteA}}, 400)
 }
+
+// A scoped administrator naming more applications than one temporary block
+// accepts gets the handler's structured too-many refusal, not a scope denial:
+// the list is inside the caller's scope and only its length is wrong.
+func TestAdministratorTemporaryBlockTooManySites(t *testing.T) {
+	t.Parallel()
+	cfg, _, s := adminFixture(t)
+	owner := adminClient(t, s)
+	owner.call("POST", "/api/setup", map[string]string{"username": "owner-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
+	owner.csrf = adminScopeCSRF(t, adminLogin(t, owner, "owner-admin", adminOwnerPW))
+	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Scoped block app", "hostnames": []string{"scoped-block.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Other block app", "hostnames": []string{"other-block.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	owner.call("POST", "/api/administrators", map[string]any{"username": "blocker", "password": adminOperatorPW, "role": "operator", "application_scope": []int64{siteA}}, 201)
+	scoped := adminClient(t, s)
+	scoped.csrf = adminScopeCSRF(t, adminLogin(t, scoped, "blocker", adminOperatorPW))
+
+	tooMany := make([]int64, maxTemporaryBlockSites+1)
+	for n := range tooMany {
+		tooMany[n] = siteA
+	}
+	body := map[string]any{"site_ids": tooMany, "path_prefix": "/x", "ttl_seconds": 60, "reason": "too many"}
+	got := decodeRefusalBody(t, string(scoped.call("POST", "/api/temporary-blocks", body, 400)))
+	if got.Code != codeTooMany || got.Field != "site_ids" {
+		t.Fatalf("over-long in-scope site_ids refusal = %+v, want code=%s field=site_ids", got, codeTooMany)
+	}
+
+	// A list that also names an out-of-scope application stays a scope denial.
+	foreign := make([]int64, maxTemporaryBlockSites+1)
+	for n := range foreign {
+		foreign[n] = siteA
+	}
+	foreign[0] = siteB
+	scoped.call("POST", "/api/temporary-blocks", map[string]any{"site_ids": foreign, "path_prefix": "/x", "ttl_seconds": 60, "reason": "foreign"}, 403)
+}

@@ -230,7 +230,7 @@ func (a *App) proposalScopeAllowed(ctx context.Context, who identity, mux *http.
 	if e != nil || pattern == "" {
 		return false
 	}
-	targets, ok := a.scopeTargets(ctx, request, pattern)
+	targets, ok := a.scopeTargets(ctx, request, pattern, who.ApplicationScope)
 	return ok && scopeCovers(who.ApplicationScope, targets)
 }
 

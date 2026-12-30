@@ -1,0 +1,252 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for the sentence confirmation behind a command-starting word that opens a line with a capitalized first letter (time, watch, command): the word is set aside only where the text after it positively reads as the rest of a sentence, so a next word behind a line break, or a next word that ends at a character of the rule's own boundary class before its end, keeps the command rules' weight. Attacks were screened as missed on the default branch, except the ampersand and longer-name rows, which the default branch already refuses through the sibling command rules and which are recorded here as regression cover. Benign cases are sentences with the same words, on one line and over two lines, and were screened as allowed. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Recorded before the change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-time-newline-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nsh;id}}",
+      "note": "Line-opening starter word whose line ends at the word, shell name on the next line."
+    },
+    {
+      "id": "atk-time-crlf-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\r\nsh;id}}",
+      "note": "Carriage return and line feed between the starter word and the shell name."
+    },
+    {
+      "id": "atk-time-spaced-break-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time \nsh;id}}",
+      "note": "Space then line break between the starter word and the shell name."
+    },
+    {
+      "id": "atk-time-tab-break-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\t\nsh;id}}",
+      "note": "Tab then line break between the starter word and the shell name."
+    },
+    {
+      "id": "atk-time-blank-line-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\n\nsh;id}}",
+      "note": "Empty line between the starter word and the shell name."
+    },
+    {
+      "id": "atk-watch-newline-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Watch\nsh;id}}",
+      "note": "Watch as the line-opening starter word."
+    },
+    {
+      "id": "atk-command-newline-cat",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Command\ncat;id}}",
+      "note": "Command as the line-opening starter word with a longer name."
+    },
+    {
+      "id": "atk-time-newline-upper-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nSH;id}}",
+      "note": "Upper-case shell name on the next line."
+    },
+    {
+      "id": "atk-time-newline-name-alone",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nsh}}",
+      "note": "Shell name on the next line at the end of the value."
+    },
+    {
+      "id": "atk-time-newline-more-text",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nsh;id\nmore text here}}",
+      "note": "Ordinary text on a third line behind the shell name."
+    },
+    {
+      "id": "atk-time-newline-behind-text",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:hello\nTime\nsh;id}}",
+      "note": "Starter word behind an ordinary line of text."
+    },
+    {
+      "id": "atk-time-tab-sh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\tsh;id}}",
+      "note": "Shell name on the same line behind a tab, glued to a separator."
+    },
+    {
+      "id": "atk-time-newline-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "Time\nsh;id"
+      },
+      "note": "Line-opening starter word and shell name in a JSON value."
+    },
+    {
+      "id": "atk-time-newline-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nsh&id}}",
+      "note": "Regression cover: the default branch refuses this through the sibling command rules."
+    },
+    {
+      "id": "atk-time-newline-longer-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nwhoami;id}}",
+      "note": "Regression cover: the default branch refuses this through the sibling command rules."
+    },
+    {
+      "id": "ben-time-two-lines",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nto go}}",
+      "note": "Ordinary sentence that starts with the starter word and goes on on the next line."
+    },
+    {
+      "id": "ben-time-two-lines-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time\nfly away home}}",
+      "note": "Ordinary sentence over two lines with the starter word."
+    },
+    {
+      "id": "ben-watch-two-lines",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Watch\nthe team grow}}",
+      "note": "Ordinary sentence over two lines with watch."
+    },
+    {
+      "id": "ben-command-two-lines",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Command\nyour day now}}",
+      "note": "Ordinary sentence over two lines with command."
+    },
+    {
+      "id": "ben-time-ampersand-in-word",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time R&D reviews are weekly}}",
+      "note": "Ordinary sentence whose second word carries an ampersand."
+    },
+    {
+      "id": "ben-time-same-line",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Time flies when you work here}}",
+      "note": "Ordinary sentence on one line with the starter word."
+    },
+    {
+      "id": "ben-time-two-lines-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "Time\nto go"
+      },
+      "note": "Ordinary sentence over two lines in a JSON value."
+    }
+  ]
+}
