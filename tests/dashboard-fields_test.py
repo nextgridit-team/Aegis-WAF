@@ -83,6 +83,13 @@ class FieldComponent(unittest.TestCase):
             block(self.css, ".field-group[hidden]"),
         )
 
+    def test_long_hints_wrap_in_narrow_dialogs(self) -> None:
+        hint = block(
+            self.css,
+            ".field-group > .field-hint,\n.field-group > .field-note",
+        )
+        self.assertIn("overflow-wrap: anywhere", hint)
+
     def test_log_retention_hours_appear_only_for_custom(self) -> None:
         log = LOG_SETTINGS.read_text(encoding="utf-8")
         self.assertIn('trafficCustom ? "" : " hidden"', log)
