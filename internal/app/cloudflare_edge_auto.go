@@ -348,10 +348,11 @@ func cloudflareAutoPolicyExcluded(policy *protectionPolicy, addr netip.Addr) boo
 	return policy.network != nil && matchesCIDRs(policy.network.allowed, addr)
 }
 
+// cloudflareAutoWithinLimits decides whether one new address may be recorded.
+// Expired entries are kept for an hour after they are created so the hourly
+// count measures entries added, not entries still active; only rows that are
+// both expired and older than that hour are pruned.
 func cloudflareAutoWithinLimits(ctx context.Context, tx pgx.Tx, address string) (bool, error) {
-	if _, e := tx.Exec(ctx, "DELETE FROM cloudflare_auto_blocks WHERE connection_id AND expires_at<=now()"); e != nil {
-		return false, e
-	}
 	var existing bool
 	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM cloudflare_auto_blocks WHERE connection_id AND address=$1)", address).Scan(&existing); e != nil {
 		return false, e
@@ -360,7 +361,7 @@ func cloudflareAutoWithinLimits(ctx context.Context, tx pgx.Tx, address string) 
 		return true, nil
 	}
 	var hourly, active int
-	if e := tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE created_at > now()-interval '1 hour'), count(*) FROM cloudflare_auto_blocks WHERE connection_id").Scan(&hourly, &active); e != nil {
+	if e := tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE created_at > now()-interval '1 hour'), count(*) FILTER (WHERE expires_at > now()) FROM cloudflare_auto_blocks WHERE connection_id").Scan(&hourly, &active); e != nil {
 		return false, e
 	}
 	return hourly < cloudflareAutoMaxPerHour && active < cloudflareAutoMaxActive, nil
@@ -382,7 +383,7 @@ func upsertCloudflareAutoBlock(ctx context.Context, tx pgx.Tx, write cloudflareA
 func (a *App) pruneCloudflareAutoBlocks(ctx context.Context) {
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	tag, e := a.db.Exec(work, "DELETE FROM cloudflare_auto_blocks WHERE expires_at<=now()")
+	tag, e := a.db.Exec(work, "DELETE FROM cloudflare_auto_blocks WHERE expires_at<=now() AND created_at<=now()-interval '1 hour'")
 	if e != nil {
 		slog.WarnContext(work, "expired Cloudflare automatic blocks could not be removed", "error", e)
 		return
@@ -409,7 +410,7 @@ func (a *App) readCloudflareAutoBlocks(ctx context.Context, view *cloudflareConn
 	if e = rows.Err(); e != nil {
 		return e
 	}
-	return a.db.QueryRow(ctx, "SELECT count(*) FILTER (WHERE created_at > now()-interval '1 hour'), count(*) FROM cloudflare_auto_blocks WHERE connection_id AND expires_at>now()").Scan(&view.AutoBlockHourly, &view.AutoBlockActive)
+	return a.db.QueryRow(ctx, "SELECT count(*) FILTER (WHERE created_at > now()-interval '1 hour'), count(*) FILTER (WHERE expires_at > now()) FROM cloudflare_auto_blocks WHERE connection_id").Scan(&view.AutoBlockHourly, &view.AutoBlockActive)
 }
 
 func cloudflareAutoDefaults(view *cloudflareConnectionView) {

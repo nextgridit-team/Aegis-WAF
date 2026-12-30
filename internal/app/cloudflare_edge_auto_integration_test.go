@@ -152,7 +152,7 @@ func TestCloudflareAutoBlocksOnSendsAndExpires(t *testing.T) {
 	if !strings.Contains(rule.Expression, "portal.example.com") || rule.Action != "block" {
 		t.Fatalf("zone rule = %+v", rule)
 	}
-	if _, e := f.a.db.Exec(context.Background(), "UPDATE cloudflare_auto_blocks SET expires_at=now()-interval '1 minute' WHERE connection_id"); e != nil {
+	if _, e := f.a.db.Exec(context.Background(), "UPDATE cloudflare_auto_blocks SET expires_at=now()-interval '1 minute',created_at=now()-interval '2 hours' WHERE connection_id"); e != nil {
 		t.Fatal(e)
 	}
 	if e := f.a.syncCloudflareBlocklist(context.Background(), "admin"); e != nil {
@@ -292,6 +292,48 @@ func TestCloudflareAutoBlocksCaps(t *testing.T) {
 	f.a.storeCloudflareAutoCandidate(ctx, cloudflareAutoCandidate{SiteID: f.portal, Address: "198.51.100.98", Reason: cloudflareAutoReasonFlood, ExpiresAt: expires})
 	if count := cloudflareAutoCountRows(t, f.a, "AND address='198.51.100.98'"); count != 0 {
 		t.Fatal("total cap did not refuse a new address")
+	}
+}
+
+func TestCloudflareAutoBlocksHourlyCapCountsExpiredEntries(t *testing.T) {
+	t.Parallel()
+	f := newCloudflareFixture(t)
+	ctx := context.Background()
+	cloudflareAutoConnect(t, f)
+	cloudflareAutoBe(t, f, f.portal, []string{"173.245.48.0/20"})
+	cloudflareAutoSetMode(t, f.api, "on", 1, 200)
+	// Sixty entries added in the last hour that have already ended: they stay
+	// out of the list but still spend the hourly budget.
+	if _, e := f.a.db.Exec(ctx, "INSERT INTO cloudflare_auto_blocks(connection_id,address,site_id,reason,sent,created_at,expires_at) SELECT true,'203.1.3.'||g,0,'flood',true,now(),now()-interval '1 minute' FROM generate_series(1,60) g"); e != nil {
+		t.Fatal(e)
+	}
+	candidate := cloudflareAutoCandidate{SiteID: f.portal, Address: "203.0.113.99", Reason: cloudflareAutoReasonFlood, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	f.a.storeCloudflareAutoCandidate(ctx, candidate)
+	if count := cloudflareAutoCountRows(t, f.a, "AND address='203.0.113.99'"); count != 0 {
+		t.Fatal("the hourly cap counted only active entries")
+	}
+	f.a.pruneCloudflareAutoBlocks(ctx)
+	if count := cloudflareAutoCountRows(t, f.a, ""); count != 60 {
+		t.Fatalf("recent expired entries after prune = %d", count)
+	}
+	f.a.storeCloudflareAutoCandidate(ctx, candidate)
+	if count := cloudflareAutoCountRows(t, f.a, "AND address='203.0.113.99'"); count != 0 {
+		t.Fatal("pruning freed the hourly budget inside the window")
+	}
+	current := decodeCloudflareView(t, f.api.call("GET", "/api/cloudflare", nil, 200))
+	if current.AutoBlockActive != 0 || current.AutoBlockHourly != 60 {
+		t.Fatalf("view counts active=%d hourly=%d", current.AutoBlockActive, current.AutoBlockHourly)
+	}
+	if _, e := f.a.db.Exec(ctx, "UPDATE cloudflare_auto_blocks SET created_at=now()-interval '2 hours' WHERE connection_id"); e != nil {
+		t.Fatal(e)
+	}
+	f.a.pruneCloudflareAutoBlocks(ctx)
+	if count := cloudflareAutoCountRows(t, f.a, ""); count != 0 {
+		t.Fatalf("expired entries older than the window after prune = %d", count)
+	}
+	f.a.storeCloudflareAutoCandidate(ctx, candidate)
+	if count := cloudflareAutoCountRows(t, f.a, "AND address='203.0.113.99'"); count != 1 {
+		t.Fatal("the hourly budget did not free after the window passed")
 	}
 }
 
