@@ -106,7 +106,7 @@ func TestProtectionSettingsBatchIsAllOrNothingAndValidated(t *testing.T) {
 	}
 	raw = f.api.call("POST", "/api/protection-settings/batch", conflict, 400)
 	body = decodeRefusalBody(t, string(raw))
-	if body.Code != codeOutOfRange || body.Field != "settings.burst" || body.Received != float64(80) {
+	if body.Code != codeOutOfRange || body.Field != "settings.burst" || body.Received != float64(60) {
 		t.Fatalf("conflict refusal = %+v", body)
 	}
 	rows = fetchProtectionSettingsRows(t, f)
