@@ -52,13 +52,17 @@ func (f *requestFlow) requestTeachesNothing() bool {
 // scoring (stage 2, docs/client-risk-scoring.md) once the response is
 // complete. The update runs off the response path; its signals join the
 // access row (risk_elevated at the log tier, plus availability and capacity
-// degradation) before the event is built. In enforce mode the request-time
-// contributions were already applied by the tier evaluation, so the deferred
-// update carries the response-time contributions only: the upstream 4xx and
-// the bot-challenge failure (the same evidence the observe path reads — the
-// challenge's outcome is known only once the response is written, and the
-// weight-8 failure is what escalates a challenge-ignoring bot to the block
-// tier; riskMarkChallengeFailure attributes it once per challenge id).
+// degradation) before the event is built. In enforce mode, when the
+// request-time tier evaluation ran it applied the request-time contributions
+// already, so the deferred update carries the response-time contributions
+// only: the upstream 4xx and the bot-challenge failure (the same evidence the
+// observe path reads — the challenge's outcome is known only once the
+// response is written, and the weight-8 failure is what escalates a
+// challenge-ignoring bot to the block tier; riskMarkChallengeFailure
+// attributes it once per challenge id). When the tier evaluation did not run
+// — an earlier stage refused the request — the deferred update also carries
+// that request's request-time contributions once, as the branch below
+// records.
 func (f *requestFlow) appendClientRiskSignals() {
 	policy := f.policy
 	if policy == nil || policy.ClientRisk == nil {
