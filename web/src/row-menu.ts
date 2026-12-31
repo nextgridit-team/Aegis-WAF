@@ -1,6 +1,10 @@
 /* Row action menus and row-open keyboard handling for shared tables.
    Menus are fixed-position panels so a scrolling table cannot clip them. */
 
+/* Moves whenever the visitor closes a row menu, so a repaint started before
+   that dismissal does not reopen the menu over the visitor's input. */
+let dismissGeneration = 0;
+
 function closeMenus(except?: HTMLElement) {
   document
     .querySelectorAll<HTMLElement>("[data-row-menu][aria-expanded='true']")
@@ -10,6 +14,11 @@ function closeMenus(except?: HTMLElement) {
       toggle.setAttribute("aria-expanded", "false");
       if (menu) menu.hidden = true;
     });
+}
+
+function dismissMenus() {
+  dismissGeneration += 1;
+  closeMenus();
 }
 
 function positionMenu(toggle: HTMLElement, menu: HTMLElement) {
@@ -38,6 +47,7 @@ function openMenu(toggle: HTMLButtonElement) {
 
 function toggleMenu(toggle: HTMLButtonElement) {
   if (toggle.getAttribute("aria-expanded") === "true") {
+    dismissGeneration += 1;
     toggle.setAttribute("aria-expanded", "false");
     const menu = toggle.nextElementSibling as HTMLElement | null;
     if (menu) menu.hidden = true;
@@ -51,6 +61,7 @@ export type RowMenuSnapshot = {
   items: { action: string; id: string; label: string }[];
   row: string;
   focus: "toggle" | { item: number } | null;
+  dismissGeneration: number;
 };
 
 function menuItems(toggle: HTMLElement): HTMLElement[] {
@@ -103,7 +114,25 @@ export function captureRowMenu(
     const index = elements.indexOf(active);
     if (index >= 0) focus = { item: index };
   }
-  return { items: elements.map(itemKey), row: rowText(toggle), focus };
+  return {
+    items: elements.map(itemKey),
+    row: rowText(toggle),
+    focus,
+    dismissGeneration,
+  };
+}
+
+/** True when the toggle's own box intersects the viewport. */
+function anchorOnScreen(toggle: HTMLElement) {
+  const rect = toggle.getBoundingClientRect();
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.right > 0 &&
+    rect.left < window.innerWidth &&
+    rect.bottom > 0 &&
+    rect.top < window.innerHeight
+  );
 }
 
 /** Reopens the captured row menu and restores its focus when its row is still shown. */
@@ -112,6 +141,7 @@ export function restoreRowMenu(
   scope: ParentNode = document,
 ): void {
   if (!snapshot) return;
+  if (snapshot.dismissGeneration !== dismissGeneration) return;
   const matches = Array.from(
     scope.querySelectorAll<HTMLElement>("[data-row-menu]"),
   ).filter((toggle) => matchesItems(toggle, snapshot.items));
@@ -119,6 +149,10 @@ export function restoreRowMenu(
     matches.find((candidate) => rowText(candidate) === snapshot.row) ??
     matches[0];
   if (!toggle) return;
+  // A repaint resets a sideways-scrolled table, which can move the row's
+  // button off-screen. A menu with no visible trigger would sit over rows it
+  // does not act on, so leave it closed instead.
+  if (!anchorOnScreen(toggle)) return;
   openMenu(toggle as HTMLButtonElement);
   if (snapshot.focus === "toggle") {
     toggle.focus({ preventScroll: true });
@@ -169,7 +203,7 @@ export function installRowMenus() {
     )
       return;
     if (!target.isConnected) return;
-    closeMenus();
+    dismissMenus();
   });
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
@@ -181,7 +215,7 @@ export function installRowMenus() {
       );
       if (open) {
         event.preventDefault();
-        closeMenus();
+        dismissMenus();
         open.focus();
       }
       return;
@@ -208,7 +242,7 @@ export function installRowMenus() {
       }
     }
   });
-  window.addEventListener("resize", () => closeMenus());
+  window.addEventListener("resize", () => dismissMenus());
   document.addEventListener(
     "scroll",
     () => {
