@@ -24,6 +24,14 @@ func withBundledRelease(t *testing.T, manifest ruleManifest) {
 	t.Cleanup(func() { bundledReleaseManifestLoader = previous })
 }
 
+// catalogueState records the release identity and configuration version a sync
+// must leave alone when it installs nothing.
+type catalogueState struct {
+	Revision int
+	Digest   string
+	Version  int64
+}
+
 // unsignedDescriptor renders a schema-5 descriptor without a signature.
 func unsignedDescriptor(t *testing.T, manifest ruleManifest) []byte {
 	t.Helper()
@@ -44,7 +52,7 @@ func TestUnsignedBuildReleaseIsCalm(t *testing.T) {
 	withBundledRelease(t, manifest)
 	descriptor := unsignedDescriptor(t, manifest)
 	var downloads atomic.Int64
-	app := &App{feedHTTP: dnsTestTransport(func(r *http.Request) (*http.Response, error) {
+	app := &App{feedHTTP: dnsTestTransport(func(*http.Request) (*http.Response, error) {
 		downloads.Add(1)
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(descriptor))}, nil
 	})}
@@ -130,13 +138,11 @@ func TestUnsignedBuildReleaseSyncState(t *testing.T) {
 	manifest.Signature = nil
 	withBundledRelease(t, manifest)
 	var feedID int64
-	var revisionBefore int
-	var digestBefore string
-	var versionBefore int64
-	if e := a.db.QueryRow(ctx, "SELECT f.id,f.manifest_revision,f.manifest_digest FROM rule_feeds f JOIN built_in_rule_feeds b ON b.feed_id=f.id WHERE b.key='aegis-community'").Scan(&feedID, &revisionBefore, &digestBefore); e != nil {
+	var before catalogueState
+	if e := a.db.QueryRow(ctx, "SELECT f.id,f.manifest_revision,f.manifest_digest FROM rule_feeds f JOIN built_in_rule_feeds b ON b.feed_id=f.id WHERE b.key='aegis-community'").Scan(&feedID, &before.Revision, &before.Digest); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&versionBefore); e != nil {
+	if e := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&before.Version); e != nil {
 		t.Fatal(e)
 	}
 	serve := func(descriptor, packageBytes []byte) {
@@ -152,7 +158,7 @@ func TestUnsignedBuildReleaseSyncState(t *testing.T) {
 		t.Fatalf("sync notice = %q, want the calm sentence", summary.Notice)
 	}
 	assertFeedCalmState(t, a, feedID)
-	assertCatalogueUnchanged(t, a, feedID, revisionBefore, digestBefore, versionBefore)
+	assertCatalogueUnchanged(t, a, feedID, before)
 	rows := api.call("GET", "/api/rule-feeds", nil, 200)
 	var sources []map[string]any
 	if e := json.Unmarshal(rows, &sources); e != nil {
@@ -176,7 +182,7 @@ func TestUnsignedBuildReleaseSyncState(t *testing.T) {
 		t.Fatalf("unsigned changed release was not refused: %v", e)
 	}
 	assertFeedFailureState(t, a, feedID)
-	assertCatalogueUnchanged(t, a, feedID, revisionBefore, digestBefore, versionBefore)
+	assertCatalogueUnchanged(t, a, feedID, before)
 
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
@@ -230,7 +236,7 @@ func assertFeedFailureState(t *testing.T, a *App, feedID int64) {
 }
 
 // assertCatalogueUnchanged proves no unsigned release was installed.
-func assertCatalogueUnchanged(t *testing.T, a *App, feedID int64, revision int, digest string, version int64) {
+func assertCatalogueUnchanged(t *testing.T, a *App, feedID int64, before catalogueState) {
 	t.Helper()
 	ctx := context.Background()
 	var revisionAfter int
@@ -242,8 +248,8 @@ func assertCatalogueUnchanged(t *testing.T, a *App, feedID int64, revision int, 
 	if e := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&versionAfter); e != nil {
 		t.Fatal(e)
 	}
-	if revisionAfter != revision || digestAfter != digest || versionAfter != version {
-		t.Fatalf("catalogue changed: revision %d->%d digest %s->%s version %d->%d", revision, revisionAfter, digest, digestAfter, version, versionAfter)
+	if revisionAfter != before.Revision || digestAfter != before.Digest || versionAfter != before.Version {
+		t.Fatalf("catalogue changed: revision %d->%d digest %s->%s version %d->%d", before.Revision, revisionAfter, before.Digest, digestAfter, before.Version, versionAfter)
 	}
 }
 
