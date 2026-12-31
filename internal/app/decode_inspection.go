@@ -306,10 +306,14 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 	// The joined element text of XML request values (issues #738, #747,
 	// #755 and #756) is a derived value like a decoded layer: it rides the
 	// same inspection, including the values the decode pass unwrapped.
-	// The values a kept top-level join carries — the nested joins of a
-	// request value, whatever carrier it arrived through — are read inside
-	// the join the decode engine inspects; the anchored-rule engine reads
-	// them once more, as their own values, so the rules whose pattern
+	// Both readings of such a value stay — the raw spelling the main pass
+	// reads and this joined text — because each finds matches the other
+	// does not: the raw spelling carries the document as sent, while the
+	// joined text reassembles what a DOM reader concatenates across the
+	// markup. The values a kept top-level join carries — the nested joins
+	// of a request value, whatever carrier it arrived through — are read
+	// inside the join the decode engine inspects; the anchored-rule engine
+	// reads them once more, as their own values, so the rules whose pattern
 	// anchors at a value start keep matching at their start.
 	joined, carried, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
 	if xmlLimit {
