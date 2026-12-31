@@ -361,7 +361,7 @@ func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	if ip := net.ParseIP(h); ip != nil {
 		loopback = ip.IsLoopback()
 	}
-	return &http.Cookie{Name: "aegis_waf_session", Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || !loopback, MaxAge: maxAge}
+	return &http.Cookie{Name: "aegis_waf_session", Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || !loopback, MaxAge: maxAge} //nolint:gosec // G124: Secure is set for TLS requests and for non-loopback plain HTTP, matching the session-cookie policy
 }
 func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
 	c, _ := r.Cookie("aegis_waf_session")

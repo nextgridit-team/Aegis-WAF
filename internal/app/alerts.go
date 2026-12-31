@@ -147,6 +147,7 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 			if in.Provider == "automation" && len(in.Config.Secret) < 32 {
 				return invalid("automation signing secret must contain at least 32 bytes")
 			}
+			//nolint:gosec // G117: the marshaled config is sealed with AES-GCM immediately after marshaling and never logged or returned raw
 			raw, _ := json.Marshal(in.Config)
 			cipher, err = seal(a.cfg.Key, a.cfg.KeyID+":notification-channel-v1", raw)
 			if err != nil {

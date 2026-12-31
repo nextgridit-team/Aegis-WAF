@@ -435,7 +435,7 @@ func (p *graphqlParser) unicodeEscape() (rune, bool) {
 		}
 		v, e := strconv.ParseUint(p.src[p.pos:p.pos+4], 16, 32)
 		p.pos += 4
-		return rune(v), e == nil
+		return rune(v), e == nil //nolint:gosec // G115: four hex digits read here are at most 0xFFFF and fit in a rune
 	}
 	r, ok := read()
 	if !ok {
