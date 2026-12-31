@@ -564,3 +564,29 @@ func TestSimulationRuleImpactInternalErrorAudit(t *testing.T) {
 		t.Fatalf("internal error audit row = %q, want %q", row, wantRow)
 	}
 }
+
+func TestSimulationRuleImpactPanicLeavesAuditRow(t *testing.T) {
+	t.Parallel()
+	f := newImpactFixture(t)
+	ctx := context.Background()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/rules/{id}/activate", func(http.ResponseWriter, *http.Request) {
+		panic("candidate handler panic")
+	})
+	// A candidate handler that panics unwinds the run: the panic still
+	// reaches the caller and the run leaves its audit row on the way out.
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != "candidate handler panic" {
+				t.Errorf("recovered %v, want the candidate handler's panic", recovered)
+			}
+		}()
+		if _, e := f.a.simulateRuleImpact(ctx, f.principal, mux, impactActivate(f)); e != nil {
+			t.Errorf("panicking run returned error: %v", e)
+		}
+	}()
+	wantRow := "POST /api/rules/{id}/activate receipt=none eligible_for_enforcement=false newly_blocked=0 newly_unblocked=0 unknown=0 tests_passed=0 tests_failed=0"
+	if row := f.lastSimulationAudit(t); row != wantRow {
+		t.Fatalf("panic audit row = %q, want %q", row, wantRow)
+	}
+}

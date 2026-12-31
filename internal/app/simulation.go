@@ -604,10 +604,21 @@ func newSimulationRun(a *App, principal agentPrincipal, mux *http.ServeMux, inpu
 	}
 }
 
-func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (simulationSummary, error) {
+func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (result simulationSummary, err error) {
 	run := newSimulationRun(a, principal, mux, input)
 	run.noReceipt = parent.Value(simulationNoReceiptKey{}) != nil
-	err := a.evaluateSimulation(parent, run)
+	defer func() {
+		result, err = a.settleSimulationAudit(parent, run, err)
+	}()
+	err = a.evaluateSimulation(parent, run)
+	return run.result, err
+}
+
+// settleSimulationAudit writes the agent.simulation_run audit row for a run
+// that issued no receipt and returns the outcome to hand back. The caller
+// runs it from a defer so a run that unwinds through a panic still leaves its
+// row. A row that cannot be written replaces the run's error.
+func (a *App) settleSimulationAudit(parent context.Context, run *simulationRun, err error) (simulationSummary, error) {
 	if run.issued {
 		return run.result, err
 	}
