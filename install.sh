@@ -66,6 +66,7 @@ set_defaults() {
     AEGIS_DOWNLOAD_REASON=""
     AEGIS_DOWNLOAD_ATTEMPTS=4
     AEGIS_DOWNLOAD_FIRST_WAIT=1
+    AEGIS_IMAGE_ATTEMPTS=4
 }
 
 usage() {
@@ -85,8 +86,9 @@ usage() {
         "  --dry-run                 Show what would happen and change nothing" \
         "  -h, --help                Show this help" \
         "" \
-        "With Docker it downloads compose.yaml for one build into the folder, creates the" \
-        "keys in secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
+        "With Docker it downloads compose.yaml for one build into the folder, downloads the Aegis and" \
+        "database images, creates the keys in secrets/ and starts Aegis. It does not install Docker" \
+        "and never uses sudo." \
         "The docker dashboard is served over HTTPS on a private network address, or on" \
         "localhost when there is no private address or the chosen release has no" \
         "automatic HTTPS; it is never published on a public address." \
@@ -1406,13 +1408,95 @@ show_start_failure() {
     printf 'To read more of the log: cd %s && docker compose logs app\n' "$AEGIS_INSTALL_DIR" >&2
 }
 
+image_registry_label() {
+    case "$1" in
+        app) printf 'the GitHub Container Registry (ghcr.io)' ;;
+        db) printf 'Docker Hub' ;;
+        *) printf 'the image registry' ;;
+    esac
+}
+
+image_pull_failure_kind() {
+    # Prints limit, missing, disk or transient for a failed pull log $1.
+    if grep -Eqi 'toomanyrequests|pull rate limit|download limit|too many requests' "$1"; then
+        printf 'limit'
+    elif grep -Eqi 'manifest unknown|manifest for .* not found|: not found|pull access denied|repository does not exist' "$1"; then
+        printf 'missing'
+    elif grep -Eqi 'no space left on device|disk quota exceeded' "$1"; then
+        printf 'disk'
+    else
+        printf 'transient'
+    fi
+}
+
+show_image_download_failure() {
+    # $1 compose service, $2 failure kind, $3 tries made.
+    registry=$(image_registry_label "$1")
+    continue_command="cd $AEGIS_INSTALL_DIR && docker compose up -d --wait"
+    case "$1" in
+        app) image_label="the Aegis image" ;;
+        db) image_label="the database image" ;;
+        *) image_label="the image" ;;
+    esac
+    case "$2" in
+        limit)
+            printf 'Aegis install: Docker Hub refused the download of %s because this computer has reached the Docker Hub download limit, and nothing is lost: wait for the limit to reset, then continue the installation with %s\n' "$image_label" "$continue_command" >&2
+            ;;
+        missing)
+            if [ "$1" = "app" ]; then
+                printf 'Aegis install: The image tag %s does not exist in %s, and nothing is lost: choose a published version, then continue the installation with %s\n' "$AEGIS_VERSION" "$registry" "$continue_command" >&2
+            else
+                printf 'Aegis install: The database image does not exist in %s, and nothing is lost: check the release files, then continue the installation with %s\n' "$registry" "$continue_command" >&2
+            fi
+            ;;
+        disk)
+            printf 'Aegis install: Downloading %s from %s stopped because the disk is full, and nothing is lost: free some space, then continue the installation with %s\n' "$image_label" "$registry" "$continue_command" >&2
+            ;;
+        *)
+            printf 'Aegis install: Downloading %s from %s failed after %s tries, and nothing is lost: continue the installation with %s\n' "$image_label" "$registry" "$3" "$continue_command" >&2
+            ;;
+    esac
+}
+
+pull_service_image() {
+    # Downloads the image of compose service $1, trying again after a
+    # temporary registry failure. Exits with a plain message when docker
+    # cannot download it.
+    pull_log="$AEGIS_DOWNLOAD_DIR/image-${1}.log"
+    pull_attempt=1
+    while [ "$pull_attempt" -le "$AEGIS_IMAGE_ATTEMPTS" ]; do
+        if ( cd "$AEGIS_INSTALL_DIR" && docker compose pull "$1" ) > "$pull_log" 2>&1; then
+            rm -f "$pull_log" 2>/dev/null || true
+            return 0
+        fi
+        pull_kind=$(image_pull_failure_kind "$pull_log")
+        if [ "$pull_kind" != "transient" ]; then
+            show_image_download_failure "$1" "$pull_kind" "$pull_attempt"
+            exit 1
+        fi
+        if [ "$pull_attempt" -lt "$AEGIS_IMAGE_ATTEMPTS" ]; then
+            download_wait "$pull_attempt"
+        fi
+        pull_attempt=$((pull_attempt + 1))
+    done
+    show_image_download_failure "$1" transient "$AEGIS_IMAGE_ATTEMPTS"
+    exit 1
+}
+
+download_images() {
+    download_dir
+    printf 'Downloading the Aegis and database images (about 143 MB)...\n'
+    pull_service_image app
+    pull_service_image db
+}
+
 start_and_wait() {
     compose_up_and_wait "$AEGIS_STAGE/up.log"
 }
 
 compose_up_and_wait() {
     up_log=$1
-    if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 ) >"$up_log" 2>&1; then
+    if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 --pull never ) >"$up_log" 2>&1; then
         show_start_failure "$up_log"
         exit 1
     fi
@@ -1424,6 +1508,7 @@ compose_up_and_wait() {
 
 start_existing() {
     download_dir
+    download_images
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
 }
 
@@ -1460,6 +1545,7 @@ install_docker_platform() {
     create_secrets
     write_env
     move_into_place
+    download_images
     start_and_wait
 }
 

@@ -92,6 +92,44 @@ case "${1:-}" in
         echo "Container aegis-app Started"
         exit 0
         ;;
+      pull)
+        shift
+        pull_service="${1:-all}"
+        if [ -n "${STUB_PULL_FAIL_TIMES:-}" ]; then
+          case "${STUB_PULL_FAIL_SERVICE:-any}" in
+            any|"$pull_service")
+              pull_counter="${STUB_COUNTER_DIR:?}/docker-pull-${pull_service}"
+              pull_count=0
+              if [ -f "$pull_counter" ]; then pull_count=$(cat "$pull_counter"); fi
+              pull_count=$((pull_count + 1))
+              echo "$pull_count" > "$pull_counter"
+              if [ "$pull_count" -le "$STUB_PULL_FAIL_TIMES" ]; then
+                case "${STUB_PULL_FAIL_MODE:-transient}" in
+                  limit)
+                    echo "Error response from daemon: toomanyrequests: You have reached your pull rate limit." >&2
+                    ;;
+                  missing)
+                    if [ "$pull_service" = "db" ]; then
+                      echo "manifest for postgres:18-alpine not found: manifest unknown" >&2
+                    else
+                      echo "failed to resolve reference ghcr.io/nextgridit-team/aegis-waf:no-such-tag: not found" >&2
+                    fi
+                    ;;
+                  disk)
+                    echo "Error response from daemon: write /var/lib/docker/tmp/pull: no space left on device" >&2
+                    ;;
+                  *)
+                    echo "Error response from daemon: Get https://registry-1.docker.io/v2/: authentication required" >&2
+                    ;;
+                esac
+                exit 1
+              fi
+              ;;
+          esac
+        fi
+        echo "$pull_service Image pulled"
+        exit 0
+        ;;
       logs)
         echo "aegis app log line"
         exit 0
@@ -922,6 +960,97 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("docker volume rm", log)
         self.assertNotIn("--wait-timeout", log)
 
+    def test_image_download_retries_after_a_registry_failure(self):
+        target = self.root / "install-pull-retry"
+        result = self.run_script(
+            "--dir", str(target),
+            "--management-port", "19101",
+            extra_env={
+                "STUB_PULL_FAIL_TIMES": "1",
+                "STUB_PULL_FAIL_SERVICE": "app",
+                "STUB_SLEEP_ZERO": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("Downloading the Aegis and database images (about 143 MB)...", result.stdout)
+        log = self.log.read_text(encoding="utf-8")
+        lines = log.splitlines()
+        pulls = [line for line in lines if line.startswith("docker compose pull")]
+        self.assertEqual(pulls, ["docker compose pull app", "docker compose pull app", "docker compose pull db"])
+        up_index = next(i for i, line in enumerate(lines) if line.startswith("docker compose up -d --wait --wait-timeout"))
+        last_pull_index = max(i for i, line in enumerate(lines) if line.startswith("docker compose pull"))
+        self.assertLess(last_pull_index, up_index)
+        self.assertIn("docker compose up -d --wait --wait-timeout 300 --pull never", log)
+        sleeps = [line for line in lines if line.startswith("sleep ")]
+        self.assertEqual(sleeps, ["sleep 1"])
+
+    def test_image_download_failure_after_all_tries_is_not_a_start_failure(self):
+        for service, registry in (("app", "GitHub Container Registry"), ("db", "Docker Hub")):
+            with self.subTest(service=service):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"install-pull-fail-{service}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--management-port", "19102",
+                    extra_env={
+                        "STUB_PULL_FAIL_TIMES": "99",
+                        "STUB_PULL_FAIL_SERVICE": service,
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads("docker", f"compose pull {service}"), 4, result.stderr)
+                self.assertIn("Downloading the Aegis and database images (about 143 MB)...", result.stdout)
+                self.assertIn(registry, result.stderr)
+                self.assertIn("nothing is lost", result.stderr)
+                self.assertIn(
+                    f"continue the installation with cd {target} && docker compose up -d --wait",
+                    result.stderr,
+                )
+                self.assertNotIn("did not start", result.stderr)
+                self.assertNotIn("Docker Compose said", result.stderr)
+                self.assertTrue((target / "compose.yaml").is_file())
+                self.assertTrue((target / "secrets" / "bootstrap_secret").is_file())
+                self.assert_no_calls("compose up")
+                sleeps = [line for line in self.log.read_text(encoding="utf-8").splitlines() if line.startswith("sleep ")]
+                self.assertEqual(sleeps, ["sleep 1", "sleep 2", "sleep 4"])
+
+    def test_image_download_does_not_retry_a_missing_tag_a_full_disk_or_a_download_limit(self):
+        cases = (
+            ("missing", "app", ("does not exist", "GitHub Container Registry")),
+            ("disk", "app", ("disk is full", "GitHub Container Registry")),
+            ("limit", "db", ("Docker Hub download limit", "Docker Hub")),
+        )
+        for mode, service, messages in cases:
+            with self.subTest(mode=mode):
+                if self.log.exists():
+                    self.log.unlink()
+                target = self.root / f"install-pull-{mode}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    "--management-port", "19103",
+                    extra_env={
+                        "STUB_PULL_FAIL_TIMES": "99",
+                        "STUB_PULL_FAIL_SERVICE": service,
+                        "STUB_PULL_FAIL_MODE": mode,
+                        "STUB_SLEEP_ZERO": "1",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(self.count_downloads("docker", f"compose pull {service}"), 1, result.stderr)
+                self.assert_no_calls("compose up")
+                sleeps = [line for line in self.log.read_text(encoding="utf-8").splitlines() if line.startswith("sleep ")]
+                self.assertEqual(sleeps, [])
+                self.assertIn("nothing is lost", result.stderr)
+                self.assertIn(
+                    f"continue the installation with cd {target} && docker compose up -d --wait",
+                    result.stderr,
+                )
+                for message in messages:
+                    self.assertIn(message, result.stderr)
+
     def test_local_only_keeps_dashboard_on_localhost(self):
         target = self.root / "install-local"
         result = self.run_script("--dir", str(target), "--local-only", "--management-port", "19091")
@@ -1691,6 +1820,8 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot(target))
         log = self.log.read_text(encoding="utf-8")
         self.assertIn("compose up -d --wait", log)
+        self.assertIn("compose pull app", log)
+        self.assertIn("compose pull db", log)
         self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
         self.assertEqual(self.count_downloads("curl", "/releases"), 0)
         with self.subTest(case="start still fails"):
