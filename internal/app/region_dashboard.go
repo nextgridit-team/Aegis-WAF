@@ -36,7 +36,7 @@ func (a *App) regionDashboard(w http.ResponseWriter, r *http.Request, _ identity
 		return invalid("invalid region code")
 	}
 	for _, c := range selected {
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || selected == "unknown") {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && selected != "unknown" {
 			return invalid("invalid region code")
 		}
 	}

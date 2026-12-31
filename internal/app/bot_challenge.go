@@ -191,7 +191,7 @@ func (a *App) pendingBotChallenge(ctx context.Context, r *http.Request, b botReq
 	e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM bot_challenges WHERE id=$1 AND scope=$2 AND binding=$3 AND NOT used AND attempts<5 AND expires_at>now())", claims.ID, b.scope, b.binding).Scan(&exists)
 	return claims, true, exists, e
 }
-func (a *App) renderBotChallenge(w http.ResponseWriter, r *http.Request, b botRequest, claims botClaims, message string, status int) {
+func (a *App) renderBotChallenge(w http.ResponseWriter, b botRequest, claims botClaims, message string, status int) {
 	nonce := token()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "strict-origin")
@@ -214,7 +214,7 @@ func (a *App) renderBotChallenge(w http.ResponseWriter, r *http.Request, b botRe
 func (a *App) requireBotChallenge(w http.ResponseWriter, r *http.Request, b botRequest) bool {
 	challengeFailed := false
 	if !b.secure || !b.identityReliable {
-		http.Error(w, "verification requires HTTPS and reliable client identity", 503)
+		http.Error(w, "verification requires HTTPS and reliable client identity", http.StatusServiceUnavailable)
 		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -235,7 +235,7 @@ func (a *App) requireBotChallenge(w http.ResponseWriter, r *http.Request, b botR
 		return challengeFailed
 	}
 	if r.Method == "GET" && strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
-		a.renderBotChallenge(w, r, b, claims, "Complete this verification to continue.", 403)
+		a.renderBotChallenge(w, b, claims, "Complete this verification to continue.", 403)
 		return challengeFailed
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -252,7 +252,7 @@ func botChallengeFailure(w http.ResponseWriter, e error) {
 		http.Error(w, api.message, api.status)
 		return
 	}
-	http.Error(w, "verification temporarily unavailable", 503)
+	http.Error(w, "verification temporarily unavailable", http.StatusServiceUnavailable)
 }
 func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequest, p *protectionPolicy, reliable bool) botResult {
 	result := botResult{Threshold: p.BotChallenge.Threshold, Decision: "failed"}
@@ -264,7 +264,7 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 		return result
 	}
 	if !b.secure || !reliable {
-		http.Error(w, "verification requires HTTPS and reliable client identity", 503)
+		http.Error(w, "verification requires HTTPS and reliable client identity", http.StatusServiceUnavailable)
 		return result
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
@@ -286,15 +286,15 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 	case botChallengePrefix:
 		if r.Method != "GET" {
 			w.Header().Set("Allow", "GET")
-			http.Error(w, "method not allowed", 405)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return result
 		}
 		result.Decision = "challenge"
-		a.renderBotChallenge(w, r, b, claims, "Complete this verification to continue.", 200)
+		a.renderBotChallenge(w, b, claims, "Complete this verification to continue.", 200)
 	case botChallengePrefix + "/image", botChallengePrefix + "/audio":
 		if r.Method != "GET" {
 			w.Header().Set("Allow", "GET")
-			http.Error(w, "method not allowed", 405)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return result
 		}
 		a.botMedia(w, r, ctx, b, claims)
@@ -302,15 +302,15 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 	case botChallengePrefix + "/verify":
 		if r.Method != "POST" {
 			w.Header().Set("Allow", "POST")
-			http.Error(w, "method not allowed", 405)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return result
 		}
 		if r.Header.Get("Origin") != "https://"+r.Host {
-			http.Error(w, "verification origin rejected", 403)
+			http.Error(w, "verification origin rejected", http.StatusForbidden)
 			return result
 		}
 		if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/x-www-form-urlencoded" {
-			http.Error(w, "invalid verification form", 415)
+			http.Error(w, "invalid verification form", http.StatusUnsupportedMediaType)
 			return result
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -320,7 +320,7 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 		}
 		csrf := a.botMAC("csrf", claims.ID+":"+b.binding)
 		if len(r.PostForm["csrf"]) != 1 || subtle.ConstantTimeCompare([]byte(csrf), []byte(r.PostForm.Get("csrf"))) != 1 {
-			http.Error(w, "verification token rejected", 403)
+			http.Error(w, "verification token rejected", http.StatusForbidden)
 			return result
 		}
 		if r.PostForm.Get("refresh") == "1" {
@@ -337,7 +337,7 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 				return result
 			}
 			result.Decision = "challenge"
-			a.renderBotChallenge(w, r, b, claims, "Try this new verification.", 200)
+			a.renderBotChallenge(w, b, claims, "Try this new verification.", 200)
 			return result
 		}
 		answer := r.PostForm.Get("answer")
@@ -352,7 +352,7 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 			return result
 		}
 		if clearance.ID == "" {
-			a.renderBotChallenge(w, r, b, claims, "The answer was incorrect. Try again or request a new challenge.", 400)
+			a.renderBotChallenge(w, b, claims, "The answer was incorrect. Try again or request a new challenge.", 400)
 			return result
 		}
 		if e = a.setBotCookie(w, botClearanceCookie, clearance, p.BotChallenge.ClearanceMinutes*60); e != nil {
@@ -361,7 +361,7 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 		}
 		clearBotPending(w)
 		result.Decision = "passed"
-		http.Redirect(w, r, safeBotReturn(claims.ReturnTo), 303)
+		http.Redirect(w, r, safeBotReturn(claims.ReturnTo), http.StatusSeeOther)
 	default:
 		http.NotFound(w, r)
 	}
@@ -372,14 +372,14 @@ func (a *App) botMedia(w http.ResponseWriter, r *http.Request, ctx context.Conte
 	case a.botWork <- struct{}{}:
 		defer func() { <-a.botWork }()
 	default:
-		http.Error(w, "verification busy; retry shortly", 503)
+		http.Error(w, "verification busy; retry shortly", http.StatusServiceUnavailable)
 		return
 	}
 	var encrypted []byte
 	var keyID string
 	e := a.db.QueryRow(ctx, "UPDATE bot_challenges SET media_reads=media_reads+1 WHERE id=$1 AND scope=$2 AND binding=$3 AND NOT used AND expires_at>now() AND media_reads<20 RETURNING answer_cipher,key_id", claims.ID, b.scope, b.binding).Scan(&encrypted, &keyID)
 	if errors.Is(e, pgx.ErrNoRows) {
-		http.Error(w, "verification expired or temporarily rate limited", 429)
+		http.Error(w, "verification expired or temporarily rate limited", http.StatusTooManyRequests)
 		return
 	}
 	if e != nil {
