@@ -121,8 +121,7 @@ func TestAttachFamilyEnginesClosesPartialFamilyOnError(t *testing.T) {
 			literal: func() (coraza.WAF, coraza.WAF, error) {
 				return nil, nil, invalid("decode inspection configuration could not compile")
 			},
-			stream:   func() (coraza.WAF, error) { return nil, nil },
-			anchored: func() (coraza.WAF, error) { return nil, nil },
+			stream: func() (coraza.WAF, error) { return nil, nil },
 		})
 		if e == nil {
 			t.Fatal("attachFamilyEngines accepted a failing literal stage")
@@ -139,7 +138,6 @@ func TestAttachFamilyEnginesClosesPartialFamilyOnError(t *testing.T) {
 			stream: func() (coraza.WAF, error) {
 				return nil, invalid("streaming signature configuration could not compile")
 			},
-			anchored: func() (coraza.WAF, error) { return nil, nil },
 		})
 		if e == nil {
 			t.Fatal("attachFamilyEngines accepted a failing stream stage")
@@ -150,38 +148,18 @@ func TestAttachFamilyEnginesClosesPartialFamilyOnError(t *testing.T) {
 			}
 		}
 	})
-	t.Run("anchored stage fails", func(t *testing.T) {
-		mainWAF, streamWAF, decodeWAF := &closeRecorder{}, &closeRecorder{}, &closeRecorder{}
-		runtime := &managedSignatureRuntime{WAF: mainWAF}
-		e := attachFamilyEngines(runtime, managedCompileStages{
-			literal: func() (coraza.WAF, coraza.WAF, error) { return decodeWAF, nil, nil },
-			stream:  func() (coraza.WAF, error) { return streamWAF, nil },
-			anchored: func() (coraza.WAF, error) {
-				return nil, invalid("anchored-rule configuration could not compile")
-			},
-		})
-		if e == nil {
-			t.Fatal("attachFamilyEngines accepted a failing anchored stage")
-		}
-		for name, waf := range map[string]*closeRecorder{"main": mainWAF, "stream": streamWAF, "decode": decodeWAF} {
-			if waf.closed.Load() != 1 {
-				t.Fatalf("%s WAF close count = %d, want 1", name, waf.closed.Load())
-			}
-		}
-	})
 	t.Run("success compiles without closing", func(t *testing.T) {
-		mainWAF, streamWAF, anchoredWAF := &closeRecorder{}, &closeRecorder{}, &closeRecorder{}
+		mainWAF, streamWAF := &closeRecorder{}, &closeRecorder{}
 		runtime := &managedSignatureRuntime{WAF: mainWAF}
 		e := attachFamilyEngines(runtime, managedCompileStages{
-			literal:  func() (coraza.WAF, coraza.WAF, error) { return nil, nil, nil },
-			stream:   func() (coraza.WAF, error) { return streamWAF, nil },
-			anchored: func() (coraza.WAF, error) { return anchoredWAF, nil },
+			literal: func() (coraza.WAF, coraza.WAF, error) { return nil, nil, nil },
+			stream:  func() (coraza.WAF, error) { return streamWAF, nil },
 		})
 		if e != nil {
 			t.Fatal(e)
 		}
-		if runtime.StreamWAF != streamWAF || runtime.AnchoredTextWAF != anchoredWAF || mainWAF.closed.Load() != 0 || streamWAF.closed.Load() != 0 || anchoredWAF.closed.Load() != 0 {
-			t.Fatal("successful attach closed an engine or dropped a family engine")
+		if runtime.StreamWAF != streamWAF || mainWAF.closed.Load() != 0 || streamWAF.closed.Load() != 0 {
+			t.Fatal("successful attach closed an engine or dropped the stream engine")
 		}
 	})
 }
