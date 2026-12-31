@@ -68,7 +68,7 @@ func (a *App) startOIDC(w http.ResponseWriter, r *http.Request, access applicati
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "OIDC sign-in start")
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700041)"); e != nil {
 		return e
 	}
@@ -145,7 +145,15 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e = verified.Claims(&claims); e != nil {
 		return apiError{401, "invalid identity claims"}
 	}
-	claimString := func(key string) string { var value string; _ = json.Unmarshal(claims[key], &value); return value }
+	claimString := func(key string) string {
+		var value string
+		if e := json.Unmarshal(claims[key], &value); e != nil {
+			// A missing or non-string optional claim is treated as absent;
+			// required identity fields fall back below or fail validation.
+			return ""
+		}
+		return value
+	}
 	// A token with several audiences must explicitly identify this client.
 	authorizedParty := claimString("azp")
 	if (len(verified.Audience) > 1 && authorizedParty == "") || (authorizedParty != "" && authorizedParty != config.ClientID) {

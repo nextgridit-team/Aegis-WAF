@@ -232,7 +232,7 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		d.guard = &aegisXMLStartTagGuard{r: reader}
 		reader = d.guard
 	}
-	dec := xml.NewDecoder(reader)
+	dec := xml.NewDecoder(reader) //nolint:gosec // G709: untrusted XML is the input this scanner inspects; the decoder resolves no external entities and its limits bound the pass
 	dec.Strict = false
 	// No AutoClose: HTML auto-close rejects balanced XML such as an RSS
 	// link element with text content as "unexpected end element".

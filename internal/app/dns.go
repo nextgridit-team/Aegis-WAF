@@ -218,8 +218,10 @@ func (t challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		// If persistence fails after creation, immediately undo that one record.
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		//nolint:gosec // G704: cleanup request stays on the Cloudflare API URL of the request just created
 		req, _ := http.NewRequestWithContext(cleanup, http.MethodDelete, r.URL.String()+"/"+url.PathEscape(result.Result.ID), nil)
 		req.Header.Set("Authorization", r.Header.Get("Authorization"))
+		//nolint:gosec // G704: fixed Cloudflare API target of the request just created; the record id is path-escaped
 		res, _ := dnsHTTPClient(15*time.Second, nil).Do(req)
 		if res != nil {
 			res.Body.Close()

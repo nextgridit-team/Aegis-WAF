@@ -3,6 +3,7 @@ package app
 import (
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -98,7 +99,11 @@ code{font-family:ui-monospace,monospace;font-size:.875rem;word-break:break-all}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	io.WriteString(w, b.String())
+	if _, e := io.WriteString(w, b.String()); e != nil {
+		// The status and headers have already been written; record the
+		// truncated error page instead of discarding the failure.
+		slog.Warn("writing the block page failed", "status", status, "error", e)
+	}
 }
 
 // validateBlockPageText enforces the per-site block page contract: bounded
