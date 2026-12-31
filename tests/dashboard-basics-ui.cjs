@@ -1215,9 +1215,10 @@ async function auditAuthScreens(browser, base, failures) {
         if (screen.after)
           await page.getByRole("heading", { name: screen.after, exact: true }).waitFor({ timeout: 30000 });
         await page.emulateMedia({ colorScheme: theme });
-        await page.evaluate((value) => {
-          document.documentElement.dataset.theme = value;
-        }, theme);
+        await page.waitForFunction(
+          (expected) => document.documentElement.dataset.theme === expected,
+          theme,
+        );
         const where = `${screen.name} ${theme} ${viewport.width}px`;
         const audit = await page.evaluate(auditView);
         checkedText += audit.textChecks;
