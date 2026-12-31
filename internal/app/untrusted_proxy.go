@@ -204,8 +204,16 @@ func clientAddressHeaderSpelling(name string) string {
 	return http.CanonicalHeaderKey(name)
 }
 
+// hasHeaderValue reports whether the request holds a non-empty value for
+// the header, reading every value a repeated header carries: a blank line
+// never hides the values behind it.
 func hasHeaderValue(r *http.Request, name string) bool {
-	return strings.TrimSpace(r.Header.Get(name)) != ""
+	for _, value := range r.Header.Values(name) {
+		if strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // protectionTrafficSample is the bounded traffic sample one application's
