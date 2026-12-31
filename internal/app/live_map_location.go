@@ -47,17 +47,28 @@ func liveEventPoints(raw []byte, db *maxminddb.Reader) ([]byte, error) {
 		return nil, e
 	}
 	for _, event := range events {
-		var peer, country, source, reference string
-		json.Unmarshal(event["peer"], &peer)
-		json.Unmarshal(event["country"], &country)
-		json.Unmarshal(event["location_source"], &source)
-		json.Unmarshal(event["location_reference_ip"], &reference)
+		peer := liveEventString(event, "peer")
+		country := liveEventString(event, "country")
+		source := liveEventString(event, "location_source")
+		reference := liveEventString(event, "location_reference_ip")
 		if source == "local_reference" {
 			peer = reference
 		}
 		if point := livePointFor(db, country, peer); point != nil {
-			event["map_point"], _ = json.Marshal(point)
+			if encoded, e := json.Marshal(point); e == nil {
+				event["map_point"] = encoded
+			}
 		}
 	}
 	return json.Marshal(events)
+}
+
+// liveEventString reads an optional string member from a raw JSON event
+// object. A missing or non-string member is absent metadata, not a map failure.
+func liveEventString(event map[string]json.RawMessage, key string) string {
+	var value string
+	if e := json.Unmarshal(event[key], &value); e != nil {
+		return ""
+	}
+	return value
 }
