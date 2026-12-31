@@ -6,7 +6,7 @@ Nothing updates itself. The one-line install uses `latest`, the newest build: it
 cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
 ```
 
-`--version stable` installs the newest finished release instead; it changes only when a final release is published, not for release candidates, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start. A version tag such as `v1.0.0` stays on that version until you choose another. Both update with the same one command, which pulls the newest build of the tag you installed. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, not for release candidates, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker the installer refuses `--version stable` and a version tag unless `--local-only` is given, which keeps the dashboard on this computer over plain HTTP. A version tag such as `v1.0.0` stays on that version until you choose another. Both update with the same one command, which pulls the newest build of the tag you installed. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
 
 | Tag | What you get |
 | --- | --- |

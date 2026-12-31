@@ -33,7 +33,7 @@ The quickstart runs `latest`, which follows every change on main as soon as it i
 docker compose up -d --pull always --no-deps --wait app
 ```
 
-`--version stable` installs the newest finished release instead; it changes only when a final release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start. A version tag (`--version v1.0.0`) stays on that version until you choose another. To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker the installer refuses `--version stable` and a version tag such as `v1.0.0` unless `--local-only` is given. A version tag (`--version v1.0.0`) stays on that version until you choose another. To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
