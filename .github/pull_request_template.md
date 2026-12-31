@@ -19,6 +19,10 @@ Closes #
 
 ```
 
+## Generated-request comparison
+
+- [ ] This change lets a rule, a pass or a cache read less: `python3 tests/compare-generated.py --before-image <before> --after-image <after> --out <dir>` was run and the report is attached (see `docs/development.md`). Otherwise not applicable.
+
 ## Risk and rollback
 
 <!-- Migrations, config/env changes, behaviour changes visible to operators, how to revert. -->
