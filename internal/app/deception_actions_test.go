@@ -290,9 +290,9 @@ func TestDeceptionObserveModeDoesNotExecute(t *testing.T) {
 		t.Fatal(e)
 	}
 	policy.connectionMode = "observe"
-	// effectivePolicyRuleAction downgrades a deception action under an
+	// effectivePolicyRuleActionForSite downgrades a deception action under an
 	// observe-mode policy, exactly as it does for block.
-	if action := effectivePolicyRuleAction(policySpec{Mode: "observe"}, policyRule{Spec: spec}); action != "observe" {
+	if action := effectivePolicyRuleActionForSite(policySpec{Mode: "observe"}, policyRule{Spec: spec}, nil); action != "observe" {
 		t.Fatalf("observe policy kept deception action %q", action)
 	}
 	rule.Action = "observe"

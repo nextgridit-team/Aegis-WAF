@@ -13,11 +13,11 @@ func bundledUnixCommands(tb testing.TB) (signatureSet, func(string) bool, func(.
 	if e != nil {
 		tb.Fatal(e)
 	}
-	pattern := unixCommandPattern(set)
+	pattern := unixCommandPatterns(set)[unixCommandRule]
 	if pattern == nil {
 		tb.Fatal("the pattern of 932235 was not found in the rule set")
 	}
-	return set, pattern.MatchString, func(values ...string) bool { return onlySentences(pattern, set.Files, values) }
+	return set, pattern.MatchString, func(values ...string) bool { return onlySentencesFor(unixCommandRule, pattern, set.Files, values) }
 }
 
 func TestSentences(t *testing.T) {
@@ -73,18 +73,18 @@ func TestUnixCommandPatternFailsClosed(t *testing.T) {
 		"no rule": strings.ReplaceAll(rule, "id:932235,", "id:1,"),
 		"invalid": "SecRule ARGS \"@rx (a\" \\\n \"id:932235,\\",
 	} {
-		if unixCommandPattern(signatureSet{Files: signatureFS{unixCommandFile: []byte(text)}}) != nil {
+		if unixCommandPatterns(signatureSet{Files: signatureFS{unixCommandFile: []byte(text)}})[unixCommandRule] != nil {
 			t.Errorf("%s: found a pattern", name)
 		}
 	}
-	other := unixCommandPattern(signatureSet{Files: signatureFS{unixCommandFile: []byte("SecRule ARGS \"@rx a\\\"b.c$" + "\" \\\n \"id:932235,\"")}})
+	other := unixCommandPatterns(signatureSet{Files: signatureFS{unixCommandFile: []byte("SecRule ARGS \"@rx a\\\"b.c$" + "\" \\\n \"id:932235,\"")}})[unixCommandRule]
 	if other == nil || !other.MatchString("a\"b\nc") || other.MatchString("a\"b\nc\nd") {
 		t.Error("the pattern must be read and compiled as the engine does")
 	}
 	if (&waiverContext{}).waiveSentence(nil, unixCommandRule, nil, 5) {
 		t.Error("confirmed without a pattern")
 	}
-	if again := unixCommandPattern(set); again == nil || !again.MatchString("x;find a") {
+	if again := unixCommandPatterns(set)[unixCommandRule]; again == nil || !again.MatchString("x;find a") {
 		t.Error("the pattern of another rule set was returned")
 	}
 }

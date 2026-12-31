@@ -107,12 +107,6 @@ func decodePercent(value string) (string, bool) {
 	}), true
 }
 
-// matchesJSONSQL applies the bundled rule 942550 expression to a decoded
-// value, which it reads without white space.
-func matchesJSONSQL(decoded string) bool {
-	return matchesJSONSQLWith(decoded, jsonSQL)
-}
-
 func matchesJSONSQLWith(decoded string, pattern *regexp.Regexp) bool {
 	if pattern == nil {
 		pattern = jsonSQL
@@ -160,12 +154,6 @@ func usableInSQL(text string) bool {
 	return false
 }
 
-// onlyPlaceholders reports whether rule 942550 matches nothing in a decoded
-// value except quoted placeholders.
-func onlyPlaceholders(decoded string) bool {
-	return onlyPlaceholdersWith(decoded, jsonSQL)
-}
-
 func onlyPlaceholdersWith(decoded string, pattern *regexp.Regexp) bool {
 	var text, neutral strings.Builder
 	addText := func(part string) {
@@ -181,12 +169,6 @@ func onlyPlaceholdersWith(decoded string, pattern *regexp.Regexp) bool {
 	}
 	addText(decoded[end:])
 	return !usableInSQL(text.String()) && !matchesJSONSQLWith(neutral.String(), pattern)
-}
-
-// allPlaceholders reports whether rule 942550 matches at least one of the
-// values, and nothing but quoted placeholders in any of them.
-func allPlaceholders(values []string) bool {
-	return allPlaceholdersWith(values, jsonSQL)
 }
 
 func allPlaceholdersWith(values []string, pattern *regexp.Regexp) bool {

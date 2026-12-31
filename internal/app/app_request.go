@@ -21,10 +21,6 @@ import (
 // keeps the inbound request's Host header, false rewrites it to the target's.
 type preserveHost bool
 
-func newProxy(target *url.URL, preserve bool) *httputil.ReverseProxy {
-	return newProxyWithHeaders(target, preserveHost(preserve), HeaderSettings{})
-}
-
 // newProxyWithHeaders builds the reverse proxy every forwarded request uses:
 // the site's header settings, bot cookie and application credential
 // stripping, managed response inspection, and the upstream transport with

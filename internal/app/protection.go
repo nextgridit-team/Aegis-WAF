@@ -389,9 +389,6 @@ func (l *floodLimiter) allow(key rateKey, rate, burst int, now time.Time) (allow
 	l.buckets[key] = b
 	return allowed, false
 }
-func (a *App) protect(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time) ([]string, bool, int) {
-	return a.protectResolved(p, site, r, ip, now, true)
-}
 func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, reliable bool) ([]string, bool, int) {
 	signals := []string{}
 	blocked := false

@@ -84,15 +84,10 @@ var (
 	shellExpression = regexp.MustCompile(`\$[({\[]|[<>]\(|/[0-9A-Za-z_]*\[`)
 )
 
-// onlyTagParentheses reports whether every shell expression in the values is a
-// remark in parentheses behind an angle bracket, and at least one is there.
-// commands is the pattern of 932235.
-func onlyTagParentheses(commands *regexp.Regexp, values []string) bool {
-	return onlyTagParenthesesFiles(commands, nil, values)
-}
-
-// onlyTagParenthesesFiles is onlyTagParentheses with the rule set's files for
-// sentence confirmation.
+// onlyTagParenthesesFiles reports whether every shell expression in the values
+// is a remark in parentheses behind an angle bracket, and at least one is
+// there. commands is the pattern of 932235, and files is the rule set's files
+// for sentence confirmation.
 func onlyTagParenthesesFiles(commands *regexp.Regexp, files signatureFS, values []string) bool {
 	total, found := 0, false
 	for _, value := range values {

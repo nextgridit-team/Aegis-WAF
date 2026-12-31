@@ -89,7 +89,10 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 	case "apprise":
 		payload = map[string]string{"title": title, "body": message, "type": "warning"}
 	}
-	body, _ := json.Marshal(payload)
+	body, e := json.Marshal(payload)
+	if e != nil {
+		return fmt.Errorf("encode notification payload: %w", e)
+	}
 	if provider == "ntfy" {
 		body = []byte(message)
 		contentType = "text/plain; charset=utf-8"
@@ -150,7 +153,9 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 		return errors.New("notification connection failed")
 	}
 	defer response.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(response.Body, 1024))
+	// Draining the body is best-effort and bounded; the status code alone
+	// decides whether the destination accepted the alert.
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1024)) //nolint:errcheck,gosec // best-effort drain; delivery is decided by StatusCode
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return errors.New("notification destination rejected delivery")
 	}

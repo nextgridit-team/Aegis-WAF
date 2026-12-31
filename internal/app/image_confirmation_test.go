@@ -144,8 +144,20 @@ func TestImageConfirmationSetting(t *testing.T) {
 	if e != nil || out.ImageConfirmation != "off" {
 		t.Errorf("stacked = %q, %v; want off", out.ImageConfirmation, e)
 	}
-	if !(managedSignatureOptions{ImageConfirmation: "on"}).appliesThreshold() {
-		t.Error("image confirmation alone must apply the threshold")
+}
+
+// TestImageConfirmationKeepsThresholdApplied: with image confirmation on, a
+// request whose other field reaches the inbound threshold is still blocked.
+func TestImageConfirmationKeepsThresholdApplied(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.ImageConfirmation != "on" {
+		t.Fatalf("image confirmation is %q", options.ImageConfirmation)
+	}
+	body := "image=" + url.QueryEscape(imageURL("png", pngStart, 300)) + "&note=" + url.QueryEscape("x; cat /etc/passwd")
+	result, blocked := inspectForm(a, runtime, options, body)
+	if !blocked || !slices.Contains(result.RuleIDs, proseBlockingRule) {
+		t.Fatalf("threshold not applied with image confirmation on: blocked=%v ids=%v", blocked, result.RuleIDs)
 	}
 }
 

@@ -126,3 +126,9 @@ func TestPolicySaveCapacityCountsDistinctRules(t *testing.T) {
 		t.Fatalf("refused save changed sites: %d -> %d", sitesBefore, got)
 	}
 }
+
+// compiledRuleCount reports how many distinct rules the pool compiled.
+func (p *ruleCompilePool) compiledRuleCount() int { return len(p.bodies) }
+
+// count reports the distinct rule snapshots counted so far.
+func (c *assignedRuleCapacity) count() int { return len(c.seen) }
