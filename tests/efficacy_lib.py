@@ -180,6 +180,30 @@ def heldout_sets():
     return sets
 
 
+def heldout_plan(sets, capabilities):
+    """Split held-out sets into runnable ones and those left out for both builds.
+
+    A set whose declarations name a content type or field the image does not
+    support is left out instead of being sent and counted as passed. Both
+    comparison builds receive the same capability document, so they run the
+    same sets.
+    """
+    import image_capabilities
+    runnable = []
+    left_out = []
+    for name, held in sets.items():
+        problem = ""
+        for declaration in held.get("declarations") or []:
+            problem = image_capabilities.declaration_left_out_reason(declaration, capabilities)
+            if problem:
+                break
+        if problem:
+            left_out.append({"part": f"heldout/{name}", "reason": problem})
+        else:
+            runnable.append(name)
+    return runnable, left_out
+
+
 BOT_SCENARIOS = ROOT / "tests/efficacy/bots"
 # The scenario client roles: a request sequence travels from the harness host
 # through the published port, or from a helper container on the compose

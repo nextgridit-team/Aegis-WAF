@@ -8,6 +8,6 @@ resources:
   - database.yaml
   - network-policy.yaml
 images:
-  # Change newTag to a version tag for production, for example v1.0.0.
+  # Change newTag to stable for the newest finished release, or to a version tag to stay on it.
   - name: ghcr.io/nextgridit-team/aegis-waf
     newTag: latest

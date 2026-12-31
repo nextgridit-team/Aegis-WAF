@@ -37,6 +37,7 @@ ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
 
 import detection_comparison  # noqa: E402
+import image_capabilities  # noqa: E402
 import inspection_comparison  # noqa: E402
 
 DEPENDENCIES: list[str] = []
@@ -99,20 +100,26 @@ def build_parser() -> FullHelpArgumentParser:
                         help="use the full release matrix for the traffic benchmarks")
     parser.add_argument("--baseline", default="",
                         help="traffic pass-mark baseline JSON (default: tests/traffic_benchmark_baseline.json)")
+    parser.add_argument("--capabilities", default="",
+                        help="capability JSON shared with another comparison (probed from both images when omitted)")
     return parser
 
 
-def normal_speed_component(args: argparse.Namespace, out_dir: Path) -> Component:
+def normal_speed_component(args: argparse.Namespace, out_dir: Path,
+                           capabilities_path: str = "") -> Component:
     """Build the normal-traffic image comparison command."""
     output = out_dir / "speed"
     argv = [sys.executable, str(TESTS / "compare-speed-images.py"),
             "--base-image", args.before_image, "--after-image", args.after_image,
             "--out", str(output)]
+    if capabilities_path:
+        argv += ["--capabilities", capabilities_path]
     return Component("normal traffic comparison", argv, output / "compare.log",
                      output / "image-speed-comparison.json", NORMAL_TIMEOUT_SECONDS)
 
 
-def traffic_component(args: argparse.Namespace, out_dir: Path) -> Component:
+def traffic_component(args: argparse.Namespace, out_dir: Path,
+                      capabilities_path: str = "") -> Component:
     """Build the inspection-heavy and hostile traffic comparison command."""
     output = out_dir / "traffic"
     argv = [sys.executable, str(TESTS / "compare-traffic.py"),
@@ -122,11 +129,14 @@ def traffic_component(args: argparse.Namespace, out_dir: Path) -> Component:
         argv.append("--long")
     if args.baseline:
         argv += ["--baseline", args.baseline]
+    if capabilities_path:
+        argv += ["--capabilities", capabilities_path]
     return Component("traffic comparison", argv, output / "compare.log",
                      output / "traffic-compare-report.json", TRAFFIC_TIMEOUT_SECONDS)
 
 
-def detection_component(args: argparse.Namespace, out_dir: Path) -> Component:
+def detection_component(args: argparse.Namespace, out_dir: Path,
+                        capabilities_path: str = "") -> Component:
     """Build the request-by-request detection comparison command."""
     output = out_dir / "detection"
     argv = [sys.executable, str(TESTS / "compare-detection.py"),
@@ -134,8 +144,33 @@ def detection_component(args: argparse.Namespace, out_dir: Path) -> Component:
             "--out", str(output)]
     if args.intended:
         argv += ["--intended", args.intended]
+    if capabilities_path:
+        argv += ["--capabilities", capabilities_path]
     return Component("detection comparison", argv, output / "compare.log",
                      output / "detection-comparison.json", DETECTION_TIMEOUT_SECONDS)
+
+
+def shared_capabilities(args: argparse.Namespace, out_dir: Path) -> Result:
+    """Return one capability file all three comparisons share."""
+    if args.capabilities:
+        try:
+            image_capabilities.load_capabilities(Path(args.capabilities))
+        except ValueError as error:
+            return Result(False, None, str(error))
+        return Result(True, args.capabilities, None)
+    documents = []
+    for side, image in (("before", args.before_image), ("after", args.after_image)):
+        print(f"probing capabilities of the {side} image {image}", flush=True)
+        try:
+            documents.append(image_capabilities.probe_image(image))
+        except (RuntimeError, OSError, AssertionError) as error:
+            return Result(False, None, f"{side} image {image}: capability probe failed: {error}")
+    path = out_dir / "capabilities.json"
+    try:
+        image_capabilities.write_capabilities(path, image_capabilities.merge_capabilities(documents))
+    except RuntimeError as error:
+        return Result(False, None, str(error))
+    return Result(True, str(path), None)
 
 
 def _log_tail(path: Path, limit: int) -> str:
@@ -204,13 +239,18 @@ def load_snapshots(out_dir: Path) -> Result:
 
 def collect_results(args: argparse.Namespace, out_dir: Path) -> Result:
     """Run the three comparisons and assemble their results."""
-    normal = run_component(normal_speed_component(args, out_dir), (0, 1))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    shared = shared_capabilities(args, out_dir)
+    if not shared.status:
+        return shared
+    capabilities_path = str(shared.output)
+    normal = run_component(normal_speed_component(args, out_dir, capabilities_path), (0, 1))
     if not normal.status:
         return normal
-    traffic = run_component(traffic_component(args, out_dir), (0,))
+    traffic = run_component(traffic_component(args, out_dir, capabilities_path), (0,))
     if not traffic.status:
         return traffic
-    detection = run_component(detection_component(args, out_dir), (0, 1))
+    detection = run_component(detection_component(args, out_dir, capabilities_path), (0, 1))
     if not detection.status:
         return detection
     baseline = load_baseline(args)

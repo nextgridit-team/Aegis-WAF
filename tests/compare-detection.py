@@ -31,6 +31,7 @@ ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
 
 import detection_comparison
+import image_capabilities
 
 DEPENDENCIES: list[str] = []
 EFFICACY_TIMEOUT_SECONDS = 7200
@@ -78,6 +79,8 @@ def build_parser() -> FullHelpArgumentParser:
                         help="directory for snapshots, reports and side logs (default: current directory)")
     parser.add_argument("--intended", default="",
                         help="file naming intended differences, one stable request name per line")
+    parser.add_argument("--capabilities", default="",
+                        help="capability JSON shared with another comparison (probed from both images when omitted)")
     return parser
 
 
@@ -116,13 +119,15 @@ def _check_mode(args: argparse.Namespace, parser: FullHelpArgumentParser) -> Non
         parser.error(message)
 
 
-def run_image_side(side: str, image: str, out_dir: Path) -> Result:
+def run_image_side(side: str, image: str, out_dir: Path, capabilities_path: str = "") -> Result:
     """Run the efficacy harness against one image and load its request snapshot."""
     side_dir = out_dir / side
     records_path = out_dir / f"{side}-requests.json"
     side_dir.mkdir(parents=True, exist_ok=True)
     argv = [sys.executable, str(TESTS / "efficacy.py"), "--image", image, "--no-build",
             "--out", str(side_dir), "--request-records", str(records_path)]
+    if capabilities_path:
+        argv += ["--capabilities", str(capabilities_path)]
     print(f"running efficacy harness for the {side} image {image} (log: {side_dir / 'efficacy.log'})",
           flush=True)
     logged = run_logged(argv, ROOT, EFFICACY_TIMEOUT_SECONDS, side_dir / "efficacy.log")
@@ -132,6 +137,30 @@ def run_image_side(side: str, image: str, out_dir: Path) -> Result:
     if not loaded.status:
         return Result(False, None, f"{side} image {image}: {loaded.error}")
     return Result(True, loaded.output, None)
+
+
+def shared_capabilities(args: argparse.Namespace, out_dir: Path) -> Result:
+    """Return one capability file both builds share, probing each image once."""
+    if args.capabilities:
+        try:
+            image_capabilities.load_capabilities(Path(args.capabilities))
+        except ValueError as error:
+            return Result(False, None, str(error))
+        return Result(True, Path(args.capabilities), None)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    documents = []
+    for side, image in (("before", args.before_image), ("after", args.after_image)):
+        print(f"probing capabilities of the {side} image {image}", flush=True)
+        try:
+            documents.append(image_capabilities.probe_image(image))
+        except (RuntimeError, OSError, AssertionError) as error:
+            return Result(False, None, f"{side} image {image}: capability probe failed: {error}")
+    path = out_dir / "capabilities.json"
+    try:
+        image_capabilities.write_capabilities(path, image_capabilities.merge_capabilities(documents))
+    except RuntimeError as error:
+        return Result(False, None, str(error))
+    return Result(True, path, None)
 
 
 def load_file_side(path: str) -> Result:
@@ -150,10 +179,13 @@ def gather_snapshots(args: argparse.Namespace, out_dir: Path) -> Result:
             return after
         return Result(True, {"before": before.output, "after": after.output}, None)
     out_dir.mkdir(parents=True, exist_ok=True)
-    before = run_image_side("before", args.before_image, out_dir)
+    shared = shared_capabilities(args, out_dir)
+    if not shared.status:
+        return shared
+    before = run_image_side("before", args.before_image, out_dir, str(shared.output))
     if not before.status:
         return before
-    after = run_image_side("after", args.after_image, out_dir)
+    after = run_image_side("after", args.after_image, out_dir, str(shared.output))
     if not after.status:
         return after
     return Result(True, {"before": before.output, "after": after.output}, None)

@@ -14,10 +14,30 @@ import urllib.request
 
 PLACEHOLDER_MARKER = "aegis-dashboard-placeholder"
 HASHED_ASSET = re.compile(r"/static/[0-9a-f]{16}/(?:app\.js|style\.css)")
+FLAT_ASSET = re.compile(r'(?:src|href)="/(?:app\.js|style\.css)"')
 MINIMUM_ASSET_BYTES = 512
 APP_CONTAINER = 'id="app"'
 HELP_HEADING = "Security settings, explained simply."
 REQUEST_TIMEOUT_SECONDS = 10
+
+
+def page_layout(html: str) -> str:
+    """Return the console asset layout: "hashed", "flat" or "unknown".
+
+    Release images built after the content-hashed layout change reference both
+    assets under /static/<hash>/. Older release images reference /app.js and
+    /style.css directly. Both are built pages; the strict check below still
+    requires the content-hashed layout, and image checks leave the check out
+    for an image that serves the older layout.
+    """
+    matches = HASHED_ASSET.findall(html)
+    paths = {path.rsplit("/", 1)[1] for path in matches}
+    if len(matches) == 2 and paths == {"app.js", "style.css"}:
+        return "hashed"
+    flat = set(FLAT_ASSET.findall(html))
+    if 'src="/app.js"' in flat and 'href="/style.css"' in flat:
+        return "flat"
+    return "unknown"
 
 
 def check_built_page(html: str) -> dict[str, str]:

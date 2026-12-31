@@ -38,6 +38,35 @@ def _mapping(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _normalize_left_out(value: Any) -> list[dict]:
+    """Return left-out entries as a deduplicated list of part and reason pairs."""
+    entries: list = []
+    if isinstance(value, dict):
+        entries = list(value.get("before") or []) + list(value.get("after") or [])
+    elif isinstance(value, list):
+        entries = list(value)
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("part")), str(item.get("reason")))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"part": key[0], "reason": key[1]})
+    return out
+
+
+def _left_out_lines(value: Any) -> list[str]:
+    """Render the parts left out on both builds, never counted as passed."""
+    entries = _normalize_left_out(value)
+    if not entries:
+        return []
+    return (["", "### Left out (not counted as passed)", ""]
+            + [f"- `{item['part']}`: {item['reason']}" for item in entries])
+
+
 def _list(value: Any) -> list:
     """Return a value as a list, empty when it is not one."""
     return value if isinstance(value, list) else []
@@ -245,6 +274,7 @@ def _speed_section(speed: dict) -> str:
     lines += _inspection_lines(traffic, baseline)
     lines += _hostile_lines(traffic, baseline)
     lines += _baseline_lines(traffic, baseline)
+    lines += _left_out_lines(speed.get("left_out"))
     return "\n".join(lines)
 
 
@@ -321,6 +351,7 @@ def detection_summary(detection: dict) -> dict:
         "by_set": by_set,
         "difference_fields": _difference_fields(differences),
         "differences": public_differences,
+        "left_out": _normalize_left_out(detection.get("left_out")),
         "unused_intended": len(_list(detection.get("unused_intended"))),
         "reasons": [str(reason) for reason in _list(detection.get("reasons"))],
     }
@@ -418,6 +449,7 @@ def _detection_section(summary: dict) -> str:
         lines.append(f"- Intended names that matched no difference: {summary.get('unused_intended')}")
     lines += _detection_set_lines(summary)
     lines += _detection_field_lines(summary)
+    lines += _left_out_lines(summary.get("left_out"))
     lines += _detection_difference_lines(summary)
     return "\n".join(lines)
 
@@ -432,12 +464,15 @@ def build_public_result(normal: dict, traffic: dict, detection: dict,
     stored.setdefault("file", _mapping(traffic.get("before")).get("baseline") or "not recorded")
     speed_outcome = _speed_result(normal, traffic)
     detection_outcome = detection_summary(detection)
+    speed_left_out = _normalize_left_out(_normalize_left_out(normal.get("left_out"))
+                                         + _normalize_left_out(traffic.get("left_out")))
     passed = speed_outcome["result"] == "pass" and detection_outcome["result"] == "pass"
     return {
         "schema_version": SCHEMA_VERSION,
         "result": "pass" if passed else "fail",
         "speed": {"result": speed_outcome["result"], "reasons": speed_outcome["reasons"],
-                  "normal": normal, "traffic": traffic, "stored_baseline": stored},
+                  "left_out": speed_left_out, "normal": normal, "traffic": traffic,
+                  "stored_baseline": stored},
         "detection": detection_outcome,
     }
 

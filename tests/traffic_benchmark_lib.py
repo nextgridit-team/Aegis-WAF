@@ -262,7 +262,102 @@ def configure_protection(api: BenchmarkAPI, site_id: int, trusted_cidrs: list[st
     })
 
 
-def apply_policy_variant(baseline_view: dict, variant: str, custom_rule_ids: list[int]) -> dict:
+DEFAULT_POLICY_RULE_LIMIT = 100
+DEFAULT_COMMUNITY_SELECTION = "recommended"
+
+
+def _follow_problem(follow_rules: int, rule_limit: int) -> str:
+    """Return why a following community policy cannot be built, or an empty string."""
+    if follow_rules <= 0:
+        return "no community mitigations are available to follow"
+    if follow_rules > rule_limit:
+        return (f"a following policy resolves {follow_rules} community rules, "
+                f"above the policy rule limit of {rule_limit}")
+    return ""
+
+
+def _custom_rule_count(short: bool) -> int:
+    """Return the custom rule count of the custom variant."""
+    if short:
+        return CUSTOM_RULES_SHORT
+    return CUSTOM_RULES_PER_VARIANT
+
+
+def _all_variant_problems(contract_import: bool, follow_rules: int, follow_problem: str,
+                          all_custom: int, rule_limit: int) -> list[str]:
+    """Return why the combined community-and-custom inspector variant cannot run."""
+    problems: list[str] = []
+    if not contract_import:
+        problems.append("the image does not support importing an API contract")
+    if follow_problem:
+        problems.append(follow_problem)
+    elif follow_rules + all_custom > rule_limit:
+        problems.append(f"a following policy resolves {follow_rules} community rules; "
+                        f"adding {all_custom} custom rules exceeds the policy rule limit of {rule_limit}")
+    return problems
+
+
+def _omit_variant(variants: list[str], left_out: list[dict], variant: str, reason: str) -> None:
+    """Remove one variant from the run plan and record why it was left out."""
+    left_out.append({"part": f"inspection variant {variant}", "reason": reason})
+    if variant in variants:
+        variants.remove(variant)
+
+
+def _community_selection(capabilities: dict) -> str:
+    """Return the community selection value the shared input may send."""
+    if capabilities.get("policy_selection", True):
+        return DEFAULT_COMMUNITY_SELECTION
+    return ""
+
+
+def _all_custom_count(short: bool, rule_limit: int, follow_rules: int) -> int:
+    """Return the custom rule count of the combined variant."""
+    if short:
+        return CUSTOM_RULES_SHORT
+    return max(1, rule_limit - follow_rules)
+
+
+def inspection_plan(capabilities: dict, short: bool) -> dict:
+    """Decide which inspection variants two builds can run with the same input.
+
+    A variant whose policy cannot be built on every image is left out; a
+    left-out variant is listed and never counted as passed. The returned
+    ``community_selection`` is the value the policy writer may send, or an
+    empty string when the shared input must leave the field out.
+    """
+    rule_limit = int(capabilities.get("policy_rule_limit") or DEFAULT_POLICY_RULE_LIMIT)
+    follow_rules = int(capabilities.get("community_follow_rules") or 0)
+    selection = _community_selection(capabilities)
+    contract_import = bool(capabilities.get("api_contract_import", True))
+    variants = list(INSPECTION_VARIANTS)
+    left_out: list[dict] = []
+    custom_count = _custom_rule_count(short)
+    if custom_count > rule_limit:
+        _omit_variant(variants, left_out, "custom",
+                      f"{custom_count} custom rules exceed the policy rule limit of {rule_limit}")
+    follow_problem = _follow_problem(follow_rules, rule_limit)
+    if follow_problem:
+        _omit_variant(variants, left_out, "community", follow_problem)
+    all_custom = _all_custom_count(short, rule_limit, follow_rules)
+    all_problems = _all_variant_problems(contract_import, follow_rules, follow_problem,
+                                         all_custom, rule_limit)
+    if not contract_import:
+        _omit_variant(variants, left_out, "contract",
+                      "the image does not support importing an API contract")
+    if all_problems:
+        _omit_variant(variants, left_out, "all", "; ".join(all_problems))
+    if follow_problem:
+        left_out.append({"part": "hostile benchmark",
+                         "reason": f"the hostile policy follows community mitigations: {follow_problem}"})
+    return {"variants": variants,
+            "custom_counts": {"custom": custom_count, "all": all_custom},
+            "community_selection": selection, "hostile_supported": not follow_problem,
+            "left_out": left_out}
+
+
+def apply_policy_variant(baseline_view: dict, variant: str, custom_rule_ids: list[int],
+                         community_selection: str = DEFAULT_COMMUNITY_SELECTION) -> dict:
     """Build the write-shaped policy spec for one benchmark configuration."""
     if variant not in INSPECTION_VARIANTS:
         raise ValueError(f"unknown benchmark policy variant {variant!r}")
@@ -290,7 +385,10 @@ def apply_policy_variant(baseline_view: dict, variant: str, custom_rule_ids: lis
         community["enabled"] = True
         community.setdefault("mode", "inherit")
         community["update_mode"] = "follow"
-        community["selection"] = "recommended"
+        if community_selection:
+            community["selection"] = community_selection
+        else:
+            community.pop("selection", None)
         community.pop("rules", None)
         spec["community_mitigations"] = community
     if variant in ("custom", "all"):
@@ -303,9 +401,10 @@ def apply_policy_variant(baseline_view: dict, variant: str, custom_rule_ids: lis
     return spec
 
 
-def hostile_policy_spec(baseline_spec: dict) -> dict:
+def hostile_policy_spec(baseline_spec: dict,
+                        community_selection: str = DEFAULT_COMMUNITY_SELECTION) -> dict:
     """Build the write-shaped policy for the hostile-traffic site."""
-    spec = apply_policy_variant(baseline_spec, "bundled", [])
+    spec = apply_policy_variant(baseline_spec, "bundled", [], community_selection)
     spec["name"] = "Traffic benchmark hostile"
     managed = dict(spec["managed_signatures"])
     managed["response_mode"] = "off"
@@ -315,7 +414,10 @@ def hostile_policy_spec(baseline_spec: dict) -> dict:
     community["enabled"] = True
     community["mode"] = "inherit"
     community["update_mode"] = "follow"
-    community["selection"] = "recommended"
+    if community_selection:
+        community["selection"] = community_selection
+    else:
+        community.pop("selection", None)
     spec["community_mitigations"] = community
     return spec
 

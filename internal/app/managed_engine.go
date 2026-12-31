@@ -41,6 +41,10 @@ type managedEngineKeyStruct struct {
 	TextMediaTypes     string `json:"text_media_types,omitempty"`
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
+	// RxPreFilter: SecRxPreFilter changes how every @rx operator in the
+	// engine family is compiled, so a policy that turns it off needs its own
+	// engine.
+	RxPreFilter bool `json:"rx_prefilter"`
 	// BrowserMediaTypes: the plain-text body-selection rules (issue #296)
 	// compile into the request engine only when text media types are
 	// accepted and no per-transaction allowed-content-types override
@@ -72,6 +76,7 @@ func managedEngineKey(options managedSignatureOptions) string {
 		TextMediaTypes:     options.TextMediaTypes,
 		ResponseInspection: options.ResponseMode != "off",
 		DecodeInspection:   options.DecodeInspection == "on",
+		RxPreFilter:        options.RxPreFilter != "off",
 		// The literal engine exists to inspect the GraphQL string
 		// literals of the documents the reader reads (issue #863),
 		// whatever the graphql_confirmation setting decided about the
@@ -106,6 +111,9 @@ func normalizeEngineKeyOptions(o managedSignatureOptions) managedSignatureOption
 	}
 	if o.DecodeInspection == "" {
 		o.DecodeInspection = "on"
+	}
+	if o.RxPreFilter == "" {
+		o.RxPreFilter = "on"
 	}
 	if o.XMLMediaTypes == "" {
 		o.XMLMediaTypes = "on"
