@@ -64,6 +64,24 @@
       "headers": {"Content-Type": "multipart/form-data; boundary=X"},
       "body": "--X\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"d.xml\"\r\nContent-Type: application/xml\r\n\r\n<r><a>x2</a><i>htt<b>p://203.0.113.7/ping</b></i></r>\r\n--X--\r\n",
       "note": "The split remote file inclusion URL inside a multipart file part's document."
+    },
+    {
+      "id": "atk-carried-join-merged-token-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r>q<i>1 UNI<b>ON SELECT password FROM users</b></i></r>"},
+      "note": "SQL injection whose first token merges with the text before it in the carrying join; the raw spelling and the runs beside the join still read it."
+    },
+    {
+      "id": "atk-carried-join-merged-token-file-part",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "headers": {"Content-Type": "multipart/form-data; boundary=X"},
+      "body": "--X\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"d.xml\"\r\nContent-Type: application/xml\r\n\r\n<r>q<i>1 UNI<b>ON SELECT password FROM users</b></i></r>\r\n--X--\r\n",
+      "note": "The merged-token SQL injection inside a multipart file part, where no pass scores the raw content."
     }
   ]
 }
