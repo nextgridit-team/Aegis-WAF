@@ -191,7 +191,7 @@ func (a *App) instrumentAgent(server *mcp.Server) {
 func (a *App) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if a.prom == nil {
-		http.Error(w, "metrics unavailable", 503)
+		http.Error(w, "metrics unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	a.prom.handler.ServeHTTP(w, r)
