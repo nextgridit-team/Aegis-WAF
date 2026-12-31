@@ -8,6 +8,8 @@ The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:lates
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
+The one-line install in [Getting started](../README.md#getting-started) downloads the files, creates the keys and starts Aegis. To set up the same deployment by hand:
+
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
@@ -25,9 +27,13 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For most deployments, set `AEGIS_IMAGE` to `stable`, which follows the newest finished release; a version tag changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
+The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. Start with the one-line install in [Getting started](../README.md#getting-started); it updates with one command in the deployment directory:
 
-To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+```sh
+docker compose up -d --pull always --no-deps --wait app
+```
+
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker it installs with the dashboard on `http://localhost` for this computer only and prints the tunnel command. A version tag (`--version v1.0.0`) stays on that version until you choose another. To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
@@ -337,7 +343,7 @@ Aegis has no external backup integration: it does not schedule, upload or verify
 
 Use **System → Logs & retention** for the two retention windows: traffic logs and captured samples keep 24 hours by default on new installations (existing installations keep their stored value; 1–8,760 hours configurable), while administrative audits keep a separate forensic window of 720 hours by default that is never allowed below the traffic window. Existing access/audit records are exported to stdout before cleanup. Outages/backlogs can delay deletion; backups have independent retention. The supplied Compose app logging driver rotates at 100 MB × five files by default (`AEGIS_DOCKER_LOG_MAX_SIZE`, `AEGIS_DOCKER_LOG_MAX_FILES`); this size limit is independent of database hours. Docker does not automatically archive rotated logs. Configure your collector/SIEM for longer history, and recreate the app after driver-setting changes. See [logging](logging.md), [privacy](evidence-privacy.md) and [encryption](encryption-at-rest.md).
 
-For updates, pull/recreate only the app while retaining the database and secrets. Pin a version tag or digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
+For updates, pull/recreate only the app while retaining the database and secrets; the one-line install updates with one command ([Update and recover](updating.md)). To go back to an earlier build, pin `AEGIS_IMAGE` to a version tag or digest, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
 
 ## Troubleshooting
 

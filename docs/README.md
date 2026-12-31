@@ -16,7 +16,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Install on Unraid with Community Apps | [Unraid template and guide](unraid.md) |
-| Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
+| Choose a finished release or pin a signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
 | Run replicas behind a load balancer and rehearse each failure                | [High-availability reference deployment](high-availability.md)                            |
