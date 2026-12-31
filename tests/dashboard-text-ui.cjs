@@ -1077,6 +1077,10 @@ function auditSubtree(rootSelector) {
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });
       await page.goto(base + "/#dashboard");
+      await page.waitForFunction(
+        (expected) => document.documentElement.dataset.theme === expected,
+        theme,
+      );
       await page.getByRole("heading", { name: pageShows["#dashboard"].heading, exact: true }).waitFor();
       await page.locator("#view").filter({ hasText: pageShows["#dashboard"].content }).waitFor({ timeout: 15000 });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme, `theme is ${theme}`);
