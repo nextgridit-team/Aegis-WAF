@@ -60,13 +60,13 @@ var rxParityPatterns = []struct {
 	{`(?i)^(?:json\.)?(?:429496729[56]|2(?:14748364[78]|.22507385850720(?:07|11)e-308)|-(?:214748364[89]|0000023456)|00000(?:12345|23456)|1e309)$`, "2.2250738585072011e-308"},
 	{`(?i)select\s+[a-z_]+\s+from`, "SeLeCt NaMe FrOm Users"},
 	{`(?i)(?:union|select|drop)\s+`, "DRop TABLE t"},
-	{`^[a-z0-9_-]{3,16}$`, "abc-DEF_123"},
+	{`^[a-z0-9_-]{3,16}$`, "abc-def_123"},
 	{`(?m)^(?:passwd|shadow|hosts)$`, "name\npasswd\r\nshadow"},
 	{`(?s)begin.*end`, "begin\nline\nend"},
 	{`café`, "un café noir"},
 	{`(?i)straße`, "STRAßE"},
 	{`(?:select|sleep|set)\s*\(`, "sleep (5)"},
-	{`0x[0-9a-f]{2,4}`, "0xDEAD"},
+	{`0x[0-9a-f]{2,4}`, "0xdead"},
 	{`\b(?:etc/passwd|proc/self)\b`, "/etc/passwd"},
 	{`(?i)<script[^>]*>`, "<ScRiPt src=x>"},
 	{`(?i)on(?:load|error|click)\s*=`, "OnError = alert(1)"},
@@ -110,25 +110,27 @@ func rxMatchedIDs(waf coraza.WAF, value string) []int {
 	return ids
 }
 
+func rxParityEqual(t *testing.T, off, on coraza.WAF, value string) []int {
+	t.Helper()
+	offIDs, onIDs := rxMatchedIDs(off, value), rxMatchedIDs(on, value)
+	if !slices.Equal(offIDs, onIDs) {
+		t.Fatalf("rx prefilter changed matches for %q: off=%v on=%v", value, offIDs, onIDs)
+	}
+	return offIDs
+}
+
 func TestRxPreFilterParitySeeds(t *testing.T) {
 	off := rxParityWAF(t, "Off")
 	on := rxParityWAF(t, "On")
-	values := []string{"SeLeCt x FrOm y", "name\npasswd\r\nshadow", "un café noir", "STRAßE", "\xff\xfe2.2250", "abc\xffdef"}
-	for _, entry := range rxParityPatterns {
-		values = append(values, entry.sample)
+	for _, value := range []string{"SeLeCt x FrOm y", "name\npasswd\r\nshadow", "un café noir", "STRAßE", "\xff\xfe2.2250", "abc\xffdef"} {
+		rxParityEqual(t, off, on, value)
 	}
-	matched := 0
-	for _, value := range values {
-		offIDs, onIDs := rxMatchedIDs(off, value), rxMatchedIDs(on, value)
-		if !slices.Equal(offIDs, onIDs) {
-			t.Fatalf("rx prefilter changed matches for %q: off=%v on=%v", value, offIDs, onIDs)
+	for n, entry := range rxParityPatterns {
+		offIDs := rxParityEqual(t, off, on, entry.sample)
+		id := 900000 + n
+		if !slices.Contains(offIDs, id) {
+			t.Fatalf("pattern %d sample %q does not match its own rule id %d: off=%v", n, entry.sample, id, offIDs)
 		}
-		if len(offIDs) > 0 {
-			matched++
-		}
-	}
-	if matched < len(rxParityPatterns) {
-		t.Fatalf("seed corpus matched only %d values; check the parity patterns", matched)
 	}
 }
 
