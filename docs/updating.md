@@ -1,15 +1,21 @@
 # Update and recover
 
-Nothing updates itself. `stable` follows the newest finished release and moves when a final release is published; `latest` follows every change on main as soon as it is merged and its build has passed; a version tag changes only when you choose another version. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+Nothing updates itself. The one-line install uses `latest`, the newest build: it follows every change on main as soon as it is merged and its build has passed. To update a script installation, run this one command in `~/aegis-waf`:
+
+```sh
+cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
+```
+
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, not for release candidates, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start. A version tag such as `v1.0.0` stays on that version until you choose another. Both update with the same one command, which pulls the newest build of the tag you installed. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
 
 | Tag | What you get |
 | --- | --- |
-| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. The tag for most people. |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. The newest features and fixes. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. |
 | A version tag | Changes only when you choose another version. Choose a version to stay put. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version. |
 
-For `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+To use `stable` or a version tag instead of `latest`, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
@@ -28,22 +34,25 @@ Keep `secrets/encryption_key` and the other secret files with the dump. The [bac
 
 ## Update
 
-Use the same Compose overlays and environment overrides you used for deployment. For `latest` or `stable`, pull and start again:
+Use the same Compose overlays and environment overrides you used for deployment. Run this one command in the deployment directory; it pulls the newest build of the image tag in `.env` and starts it while keeping the keys, settings and data:
 
 ```sh
-docker compose pull app
-docker compose up -d --no-deps --wait app
+docker compose up -d --pull always --no-deps --wait app
 ```
 
-For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
+For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same command. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
 
 For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned per policy until you explicitly select or switch to a different stored version; an upgrade makes the bundled version available without changing any policy.
+
+## Go back to an earlier version
+
+Read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build older than a schema change needs the database restored from the backup taken before the update ([backups and recovery](deployment.md#backups-and-recovery)); a build with the same schema needs only the earlier image. Set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. A deployment pinned to a digest follows the digest steps in [record, upgrade and roll back](deployment.md#record-upgrade-and-roll-back).
 
 For database, encryption-key and storage recovery details, see [deployment and operations](deployment.md#backups-and-recovery) and [encryption at rest](encryption-at-rest.md).
 
 ## Versioned releases and signed feeds
 
-Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. A final release also points `stable` at the same image, so `stable` always names the newest final release. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. A version tag starts with `v1.0.0`, stays on that version because it changes only when you choose another, and pinning its digest is the strictest form of that choice. A final release also points `stable` at the same image, so `stable` always names the newest final release. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
 
 A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and does not move `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
 
