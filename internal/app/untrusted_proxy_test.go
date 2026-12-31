@@ -40,6 +40,53 @@ func TestRequestCarriesClientAddressHeader(t *testing.T) {
 	}
 }
 
+// TestNoticeTableReadsEveryHeaderValue walks every header the
+// untrusted-proxy notice reads, crossed with the form the header arrived
+// in: one line, several lines, a blank first line before a usable one, a
+// usable line before a blank one, and blank lines only. A header counts
+// when any of its lines holds a non-empty value, so a blank line never
+// hides the values behind it.
+func TestNoticeTableReadsEveryHeaderValue(t *testing.T) {
+	t.Parallel()
+	headers := make([]string, 0, len(clientAddressHeaders)+len(noticeOnlyClientAddressHeaders))
+	headers = append(headers, clientAddressHeaders...)
+	headers = append(headers, noticeOnlyClientAddressHeaders...)
+	forms := []struct {
+		name  string
+		lines func(value string) []string
+		want  bool
+	}{
+		{"single line", func(v string) []string { return []string{v} }, true},
+		{"repeated line", func(v string) []string { return []string{v, v} }, true},
+		{"blank first line", func(v string) []string { return []string{"", v} }, true},
+		{"usable line before a blank one", func(v string) []string { return []string{v, ""} }, true},
+		{"only blank lines", func(string) []string { return []string{"", "  "} }, false},
+	}
+	for _, header := range headers {
+		value := "203.0.113.9"
+		if header == "Forwarded" {
+			value = "for=203.0.113.9"
+		}
+		for _, form := range forms {
+			t.Run(header+" arrived as "+form.name, func(t *testing.T) {
+				r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://untrusted.test/", nil)
+				for _, line := range form.lines(value) {
+					r.Header.Add(header, line)
+				}
+				if got := requestCarriesClientAddressHeader(r); got != form.want {
+					t.Fatalf("carries header = %v, want %v", got, form.want)
+				}
+				if !form.want {
+					return
+				}
+				if got := firstClientAddressHeader(r); got != header {
+					t.Fatalf("first client address header = %q, want %q", got, header)
+				}
+			})
+		}
+	}
+}
+
 func clientHeaderSignals(t *testing.T, settings *ProtectionSettings, remote string, headers map[string][]string, conn net.Conn) []string {
 	t.Helper()
 	var policy *protectionPolicy
@@ -109,6 +156,7 @@ func TestAppendClientHeaderSignal(t *testing.T) {
 		{"other header with the default header choice", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"203.0.113.9"}}, nil, "client_header_mismatched:X-Real-IP:other_header_configured"},
 		{"configured header unusable from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"not-an-ip"}}, nil, "client_header_mismatched:X-Real-IP:value_unusable"},
 		{"configured header repeated from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-Ip": {"203.0.113.9", "203.0.113.10"}}, nil, "client_header_mismatched:X-Real-IP:value_unusable"},
+		{"configured header repeated with blank first line from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-Ip": {"", "203.0.113.9"}}, nil, "client_header_mismatched:X-Real-IP:value_unusable"},
 		{"configured chain too long from a trusted proxy", &forwarded, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {longForwardedChain()}}, nil, "client_header_mismatched:X-Forwarded-For:value_unusable"},
 		{"configured unusable beside another header", &realIP, "198.51.100.7:41000", map[string][]string{"X-Real-IP": {"not-an-ip"}, "X-Forwarded-For": {"203.0.113.9"}}, nil, "client_header_mismatched:X-Real-IP:value_unusable"},
 		{"rfc forwarded only from a trusted proxy", &realIP, "198.51.100.7:41000", map[string][]string{"Forwarded": {"for=203.0.113.9"}}, nil, "client_header_mismatched:Forwarded:header_not_supported"},
@@ -126,6 +174,8 @@ func TestAppendClientHeaderSignal(t *testing.T) {
 		{"plain request from untrusted peer", &direct, "198.51.100.7:41000", nil, nil, ""},
 		{"no header from a trusted proxy", &realIP, "198.51.100.7:41000", nil, nil, ""},
 		{"blank header from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"   "}}, nil, ""},
+		{"repeated header with only blank lines from an untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Forwarded-For": {"", "   "}}, nil, ""},
+		{"repeated header with blank first line from an untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Real-Ip": {"", "203.0.113.9"}}, nil, "client_header_untrusted:X-Real-IP:peer_not_trusted"},
 		{"unrelated header from untrusted peer", &direct, "198.51.100.7:41000", map[string][]string{"X-Custom-Address": {"203.0.113.9"}}, nil, ""},
 	}
 	for _, tc := range cases {

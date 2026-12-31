@@ -32,6 +32,42 @@ Measured on main at commit `93deb99e` with the bundled baseline policy (CRS para
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [How these runs work](#platform-hardening-verification-2026-10-25) · [Comparison with other proxies](proxy-comparison.md).
 
+## Normal request speed test (2026-12-30)
+
+The earlier speed-test numbers above used one tiny `GET /healthy` from a Python client. Normal requests cost more to inspect, so the speed test now measures four request shapes: the tiny GET, a page GET with desktop browser headers and three query values, a login form post, and an order JSON post of about 0.3 KB with browser headers. The shapes live in `internal/loadtest` and are used by both the Go benchmark and the container fixture.
+
+`go test ./internal/app -run '^$' -bench '^BenchmarkNormalRequests$' -benchmem -count=5` measures the bundled rule set in Observe through `inspectManaged` alone, with no network or logging. Each workload warms up once and closes its request body so all 64 inspection reservations are released; the benchmark reports one-core requests per second (`req/s`), bytes allocated per request (`B/op`) and allocations per request (`allocs/op`). `python3 tests/compare-speed.py --base origin/main` runs five interleaved 500 ms rounds of that benchmark on the same runner; the head medians at commit `3e620fd1` on a shared AMD Ryzen 9 7950X3D host were:
+
+| Workload | One-core req/s | Allocated per request | Allocations per request |
+| --- | ---: | ---: | ---: |
+| Tiny GET | 3,184 | 101 KiB (103,510 B) | 1,811 |
+| Page GET | 1,290 | 224 KiB (229,033 B) | 3,161 |
+| Login form | 911 | 290 KiB (297,082 B) | 3,565 |
+| JSON order | 345 | 642 KiB (657,751 B) | 4,952 |
+
+The container speed test uses the same four shapes through a Go load generator (`tests/loadgen`) that is faster than Aegis, and attaches the direct-upstream result for each shape next to every gateway result as the client limit. Build an image and run:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-normal-speed.json python3 tests/container-smoke.py <image>
+```
+
+Each phase records `requests_per_second`, `p50_ms`, `p95_ms`, `p99_ms` and `client_limit_requests_per_second` for all four shapes, and prints a table before writing the JSON report. The CRS baseline phase uses the application without a contract; the contract Observe and Enforce phases use a second application with the contract imported, so the three phases can run in any order: `AEGIS_BENCHMARK_PHASE_ORDER` takes a comma list of `gateway_crs_baseline`, `gateway_contract_observe` and `gateway_contract_enforce`, and `AEGIS_BENCHMARK_REPEATS` repeats the sequence (`AEGIS_BENCHMARK_REPEATS=3` interleaves them). The fixture stops and removes only its own Compose stack.
+
+One container run at commit `3e620fd1` on the same host, 16,000 requests per shape at concurrency 16, measured the CRS baseline and the direct-upstream client limit as follows; PostgreSQL access logging was active:
+
+| Workload | Client limit req/s | CRS baseline req/s | p50 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny GET | 39,352 | 7,731 | 1.98 | 3.87 |
+| Page GET | 41,723 | 5,885 | 2.42 | 5.80 |
+| Login form | 39,468 | 4,672 | 3.09 | 7.03 |
+| JSON order | 40,046 | 2,482 | 5.76 | 10.69 |
+
+The client limit is 5 to 16 times the gateway rate, so these gateway figures are not limited by the load generator.
+
+`python3 tests/compare-speed.py --base origin/main --out /tmp/speed` extracts the merge base and changed tree, copies the head benchmark definitions into the base tree, runs the benchmark in alternating base/head and head/base rounds on the same runner, and fails on a clear slowdown: allocation bytes and counts may grow by at most 5% and wall-clock time by at most 50%. The `Normal request speed comparison` workflow runs it for pull requests and merge-queue entries; `--allocation-growth-percent` and `--time-growth-percent` change the margins for a one-off run.
+
+`python3 tests/compare-speed-images.py --base-image aegis-waf:v1.0.1 --after-image aegis-waf:candidate --out /tmp/speed-images` compares two already-built images instead of two git commits. It runs `tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` once per image on the same host and fails when a phase, repeat or workload's throughput falls or a latency percentile rises by more than 50% (`--slowdown-percent` changes the margin); `AEGIS_BENCHMARK_PHASE_ORDER`, `AEGIS_BENCHMARK_REPEATS` and `AEGIS_COMPARE_PROXIES` pass through to both fixture runs.
+
 ## Inspection-heavy and hostile traffic, 2026-12-30
 
 Measured on the first full-matrix baseline capture (4 measured requests per cell and the short hostile phases) on one isolated Compose project (shared host; AMD Ryzen 9 7950X3D 16-Core Processor, 32 CPUs, Linux-7.4.0-3-cachyos-x86_64-with-glibc2.44) from a branch work tree based on commit `dba61e72` (image id `sha256:ba7ecc116bd232bde51a50a9d403c68ad372e5183f06c927c503947faa206ff4`). The one-minute CI short mode now samples one `json_fields` request per configuration; the full release mode (`--long`) runs this inspection matrix. Pass marks in `tests/traffic_benchmark_baseline.json` come from this run. [Raw report](benchmarks/2026-12-30/traffic-benchmark-baseline.json).
@@ -89,7 +125,6 @@ The four normal visitor shapes from #1240 stream from their own documentation ad
 | mixed | 1.0 / 1.0 / 1.0 | 2.682 / 9.369 | 2.903 / 12.033 | 2.469 / 9.026 | 0.24 | 3.4469 | 9.2336 | 259.8 | 17 | no |
 
 Fixed marks on every phase: the Aegis replica does not crash, restart or get OOM-killed, no request in Block mode passes without inspection, the attack components record requests without errors, normal visitors are measured during the attack and the metric sampler stays up. The baseline's pass marks also bound per-core request rate, latency multiples, allocated bytes per request, normal-visitor correct share, recovery time, attacker CPU cost and peak RSS. Compare two images on the same computer with `python3 tests/compare-traffic.py --before TAG --after TAG` (add `--long` for the full matrix).
-
 ### Earlier accuracy run, 2026-12-25
 
 **Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
