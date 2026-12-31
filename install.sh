@@ -14,10 +14,6 @@ set_defaults() {
     AEGIS_IMAGE_NAME="ghcr.io/nextgridit-team/aegis-waf"
     AEGIS_MIN_FREE_MB=5120
     AEGIS_MIN_RECOMMENDED_MB=2048
-    # The default is the image built from the default branch until the newest
-    # finished release supports automatic management HTTPS (MANAGEMENT_TLS=auto);
-    # after that the script installs the stable release tag by default.
-    AEGIS_DEFAULT_VERSION="latest"
     AEGIS_ACTION="install"
     AEGIS_PLATFORM=""
     AEGIS_TARGET=""
@@ -59,6 +55,7 @@ set_defaults() {
     AEGIS_PROJECT=""
     AEGIS_VOLUME=""
     AEGIS_AUTO_HTTPS=0
+    AEGIS_AUTO_HTTPS_SUPPORT=""
     AEGIS_LAN_ADDRESS=""
     AEGIS_PUBLIC_ADDRESS=""
     AEGIS_PUBLISH_ADDRESS=""
@@ -69,6 +66,7 @@ set_defaults() {
     AEGIS_DOWNLOAD_REASON=""
     AEGIS_DOWNLOAD_ATTEMPTS=4
     AEGIS_DOWNLOAD_FIRST_WAIT=1
+    AEGIS_IMAGE_ATTEMPTS=4
 }
 
 usage() {
@@ -88,10 +86,12 @@ usage() {
         "  --dry-run                 Show what would happen and change nothing" \
         "  -h, --help                Show this help" \
         "" \
-        "With Docker it downloads compose.yaml for one build into the folder, creates the" \
-        "keys in secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
+        "With Docker it downloads compose.yaml for one build into the folder, downloads the Aegis and" \
+        "database images, creates the keys in secrets/ and starts Aegis. It does not install Docker" \
+        "and never uses sudo." \
         "The docker dashboard is served over HTTPS on a private network address, or on" \
-        "localhost when there is no private address; it is never published on a public address." \
+        "localhost when there is no private address or the chosen release has no" \
+        "automatic HTTPS; it is never published on a public address." \
         "With --target kubernetes, --target okd or --target openshift it installs the" \
         "deploy/kubernetes or deploy/okd files into the current cluster context, creates the" \
         "keys in the folder and in a cluster Secret, and keeps the dashboard private for port-forward."
@@ -575,7 +575,7 @@ existing_endpoint() {
 
 print_existing_commands() {
     printf 'Dashboard: %s://%s:%s/\n\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
-    printf 'To update Aegis:\n  cd %s\n  docker compose pull app\n  docker compose up -d --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
+    printf 'To update Aegis to the newest build of this tag:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
     printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
 }
@@ -1113,40 +1113,9 @@ resolve_stable_version() {
     AEGIS_RELEASE_TAG=$newest_release
 }
 
-resolve_default_version() {
-    AEGIS_VERSION=$AEGIS_DEFAULT_VERSION
-    AEGIS_FILE_REF="main"
-    download_dir
-    if ! newest_release=$(newest_finished_release); then
-        probe_reason=""
-        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
-            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
-        fi
-        warn "Could not check for a finished release${probe_reason:+: $probe_reason}; installing latest."
-        return 0
-    fi
-    if [ -z "$newest_release" ]; then
-        return 0
-    fi
-    probe_status=0
-    probe_version_auto_https "$newest_release" || probe_status=$?
-    if [ "$probe_status" = 0 ]; then
-        AEGIS_VERSION="stable"
-        AEGIS_FILE_REF=$newest_release
-        AEGIS_RELEASE_TAG=$newest_release
-    elif [ "$probe_status" = 2 ]; then
-        probe_reason=""
-        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
-            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
-        fi
-        warn "Could not check whether the newest finished release $newest_release supports automatic HTTPS${probe_reason:+: $probe_reason}; installing latest."
-    fi
-    return 0
-}
-
 resolve_version() {
     if [ -z "$AEGIS_VERSION" ]; then
-        resolve_default_version
+        AEGIS_VERSION="latest"
     elif [ "$AEGIS_VERSION" = "stable" ]; then
         resolve_stable_version
     fi
@@ -1159,22 +1128,33 @@ resolve_version() {
 }
 
 decide_publishing() {
-    if version_supports_auto_https; then
-        AEGIS_AUTO_HTTPS=1
-    else
-        AEGIS_AUTO_HTTPS=0
-    fi
-    if [ "$AEGIS_LOCAL_ONLY" != 1 ] && [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
+    probe_status=0
+    version_supports_auto_https || probe_status=$?
+    case "$probe_status" in
+        0)
+            AEGIS_AUTO_HTTPS=1
+            AEGIS_AUTO_HTTPS_SUPPORT="yes"
+            ;;
+        1)
+            AEGIS_AUTO_HTTPS=0
+            AEGIS_AUTO_HTTPS_SUPPORT="no"
+            ;;
+        *)
+            AEGIS_AUTO_HTTPS=0
+            AEGIS_AUTO_HTTPS_SUPPORT="unknown"
+            ;;
+    esac
+    if [ "$AEGIS_AUTO_HTTPS_SUPPORT" = "unknown" ]; then
         probe_reason=""
         if [ -n "$AEGIS_DOWNLOAD_DIR" ] && [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
             probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
         fi
-        if [ -n "$probe_reason" ]; then
-            die "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard: ${probe_reason}. Omit --version to install latest, or add --local-only to keep the dashboard on this computer."
+        if [ "$AEGIS_LOCAL_ONLY" != 1 ]; then
+            die "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard${probe_reason:+: $probe_reason}. Check your network connection and run this command again."
         fi
-        die "Version $(version_label) does not support automatic HTTPS for the dashboard. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
+        warn "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard${probe_reason:+: $probe_reason}; keeping the dashboard on this computer."
     fi
-    if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+    if [ "$AEGIS_LOCAL_ONLY" = 1 ] || [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
         AEGIS_PUBLISH_ADDRESS="127.0.0.1"
         AEGIS_DASHBOARD_HOST="localhost"
     elif [ -n "$AEGIS_LAN_ADDRESS" ]; then
@@ -1211,6 +1191,11 @@ print_plan() {
 }
 
 print_reach_notice() {
+    if [ "$AEGIS_AUTO_HTTPS_SUPPORT" = "no" ]; then
+        printf 'Version %s does not support automatic HTTPS, so the dashboard is on this computer only; from another computer, run the tunnel command below and open %s://localhost:%s/ on your own computer.\n' "$(version_label)" "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
+        printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
+        return 0
+    fi
     if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
         printf 'The dashboard is limited to this computer by --local-only.\n'
         return 0
@@ -1423,13 +1408,95 @@ show_start_failure() {
     printf 'To read more of the log: cd %s && docker compose logs app\n' "$AEGIS_INSTALL_DIR" >&2
 }
 
+image_registry_label() {
+    case "$1" in
+        app) printf 'the GitHub Container Registry (ghcr.io)' ;;
+        db) printf 'Docker Hub' ;;
+        *) printf 'the image registry' ;;
+    esac
+}
+
+image_pull_failure_kind() {
+    # Prints limit, missing, disk or transient for a failed pull log $1.
+    if grep -Eqi 'toomanyrequests|pull rate limit|download limit|too many requests' "$1"; then
+        printf 'limit'
+    elif grep -Eqi 'manifest unknown|manifest for .* not found|: not found|pull access denied|repository does not exist' "$1"; then
+        printf 'missing'
+    elif grep -Eqi 'no space left on device|disk quota exceeded' "$1"; then
+        printf 'disk'
+    else
+        printf 'transient'
+    fi
+}
+
+show_image_download_failure() {
+    # $1 compose service, $2 failure kind, $3 tries made.
+    registry=$(image_registry_label "$1")
+    continue_command="cd $AEGIS_INSTALL_DIR && docker compose up -d --wait"
+    case "$1" in
+        app) image_label="the Aegis image" ;;
+        db) image_label="the database image" ;;
+        *) image_label="the image" ;;
+    esac
+    case "$2" in
+        limit)
+            printf 'Aegis install: Docker Hub refused the download of %s because this computer has reached the Docker Hub download limit, and nothing is lost: wait for the limit to reset, then continue the installation with %s\n' "$image_label" "$continue_command" >&2
+            ;;
+        missing)
+            if [ "$1" = "app" ]; then
+                printf 'Aegis install: The image tag %s does not exist in %s, and nothing is lost: choose a published version, then continue the installation with %s\n' "$AEGIS_VERSION" "$registry" "$continue_command" >&2
+            else
+                printf 'Aegis install: The database image does not exist in %s, and nothing is lost: check the release files, then continue the installation with %s\n' "$registry" "$continue_command" >&2
+            fi
+            ;;
+        disk)
+            printf 'Aegis install: Downloading %s from %s stopped because the disk is full, and nothing is lost: free some space, then continue the installation with %s\n' "$image_label" "$registry" "$continue_command" >&2
+            ;;
+        *)
+            printf 'Aegis install: Downloading %s from %s failed after %s tries, and nothing is lost: continue the installation with %s\n' "$image_label" "$registry" "$3" "$continue_command" >&2
+            ;;
+    esac
+}
+
+pull_service_image() {
+    # Downloads the image of compose service $1, trying again after a
+    # temporary registry failure. Exits with a plain message when docker
+    # cannot download it.
+    pull_log="$AEGIS_DOWNLOAD_DIR/image-${1}.log"
+    pull_attempt=1
+    while [ "$pull_attempt" -le "$AEGIS_IMAGE_ATTEMPTS" ]; do
+        if ( cd "$AEGIS_INSTALL_DIR" && docker compose pull "$1" ) > "$pull_log" 2>&1; then
+            rm -f "$pull_log" 2>/dev/null || true
+            return 0
+        fi
+        pull_kind=$(image_pull_failure_kind "$pull_log")
+        if [ "$pull_kind" != "transient" ]; then
+            show_image_download_failure "$1" "$pull_kind" "$pull_attempt"
+            exit 1
+        fi
+        if [ "$pull_attempt" -lt "$AEGIS_IMAGE_ATTEMPTS" ]; then
+            download_wait "$pull_attempt"
+        fi
+        pull_attempt=$((pull_attempt + 1))
+    done
+    show_image_download_failure "$1" transient "$AEGIS_IMAGE_ATTEMPTS"
+    exit 1
+}
+
+download_images() {
+    download_dir
+    printf 'Downloading the Aegis and database images (about 143 MB)...\n'
+    pull_service_image app
+    pull_service_image db
+}
+
 start_and_wait() {
     compose_up_and_wait "$AEGIS_STAGE/up.log"
 }
 
 compose_up_and_wait() {
     up_log=$1
-    if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 ) >"$up_log" 2>&1; then
+    if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 --pull never ) >"$up_log" 2>&1; then
         show_start_failure "$up_log"
         exit 1
     fi
@@ -1441,6 +1508,7 @@ compose_up_and_wait() {
 
 start_existing() {
     download_dir
+    download_images
     compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
 }
 
@@ -1477,6 +1545,7 @@ install_docker_platform() {
     create_secrets
     write_env
     move_into_place
+    download_images
     start_and_wait
 }
 
@@ -1890,17 +1959,17 @@ print_cluster_finish() {
         setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
     fi
     printf '\nAegis is running in namespace %s of cluster %s.\n\n' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
-    printf 'Dashboard:  http://localhost:9090/ (private; open it with port-forward)\n'
-    printf 'Port-forward:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
-    if [ -n "$setup_code" ]; then
-        printf 'Setup code: %s\n\n' "$setup_code"
-    fi
-    printf 'Leave the port-forward command running, open http://localhost:9090/ on this computer, enter the setup code and create your administrator account.\n'
     printf 'The dashboard stays private inside the cluster; the script did not create a public address for it.\n'
     printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
     if [ "$AEGIS_PLATFORM" = "okd" ]; then
         printf 'OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster.\n'
     fi
+    printf '\nRun this port-forward command and leave it running:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
+    printf 'Dashboard:  http://localhost:9090/ (private; open it with port-forward)\n'
+    if [ -n "$setup_code" ]; then
+        printf 'Setup code: %s\n\n' "$setup_code"
+    fi
+    printf 'Then open http://localhost:9090/ on this computer, enter the setup code and create your administrator account.\n'
     setup_code=""
 }
 
@@ -1929,42 +1998,48 @@ run_cluster_install() {
     print_cluster_finish
 }
 
-is_headless() {
+has_desktop() {
     if [ "$AEGIS_OS" != "Linux" ]; then
-        return 1
+        return 0
     fi
-    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-        return 1
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${XDG_CURRENT_DESKTOP:-}" ] || [ -n "${DESKTOP_SESSION:-}" ]; then
+        return 0
     fi
-    return 0
+    for browser in firefox chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge; do
+        if command -v "$browser" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 print_finish() {
     setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
     printf '\nAegis is running.\n\n'
-    printf 'Dashboard:  %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
-    printf 'Setup code: %s\n\n' "$setup_code"
-    printf 'Open the dashboard, enter the setup code and create your administrator account.\n'
     if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
         printf 'Your browser shows a certificate warning the first time because Aegis uses its own certificate until you add a trusted one; accept the warning once, or upload a trusted certificate under Certificates.\n'
     fi
     print_reach_notice
-    if is_headless; then
+    if ! has_desktop; then
         if [ "$AEGIS_DASHBOARD_HOST" = "localhost" ]; then
-            if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+            if [ "$AEGIS_LOCAL_ONLY" = 1 ] && [ "$AEGIS_AUTO_HTTPS_SUPPORT" != "no" ]; then
                 printf '\nThis computer has no web browser. Reach the dashboard with a secure tunnel from your own computer:\n'
                 printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
                 printf 'Then open %s://localhost:%s/ on your own computer.\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
             fi
         else
-            printf '\nThis computer has no web browser; open the dashboard address above from a computer on the same network.\n'
+            printf '\nThis computer has no web browser; open the dashboard address shown at the end from a computer on the same network.\n'
         fi
     fi
     printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
     if [ "$AEGIS_HTTP_PORT" != "80" ] || [ "$AEGIS_HTTPS_PORT" != "443" ]; then
         printf '\nAegis listens for web traffic on HTTP port %s and HTTPS port %s; real applications need ports 80 and 443.\n' "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT"
     fi
+    printf 'To update Aegis to the newest build of this tag, run:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To install into a Kubernetes, OKD or OpenShift cluster instead, run this command again with --target kubernetes, --target okd or --target openshift.\n'
+    printf '\nDashboard:  %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    printf 'Setup code: %s\n\n' "$setup_code"
+    printf 'Open the dashboard, enter the setup code and create your administrator account.\n'
     setup_code=""
 }
 

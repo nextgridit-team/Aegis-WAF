@@ -3,6 +3,7 @@
 `POST /api/rule-feeds` accepts `name`, `url` and optional `site_id`.
 Omit `site_id` or use `0` for a version 3, 4 or 5 packaged workspace release (legacy version 2 manifests remain supported); positive IDs retain version 1 application imports.
 `GET /api/rule-feeds` lists sources with sync state, `candidates`, `pending`, and each source's stored `rule_count` against the enforced `rule_limit`; it also reports `catalogue_published_at` (when the current catalogue rows were published, including the bundled image seed) and `catalogue_revision`, while `last_success` stays the last completed network sync and is null for a bundled catalogue that has never synced.
+`notice` carries a calm sentence when an official source serves this development build's own unsigned rule release ("the rules in this build are newer than the last signed release"); `error` stays empty, `last_success` stays unchanged and nothing is installed.
 `GET /api/rule-catalog` lists available shared rules with stable `id`, `feed_id`, `entry_id`, `revision`, `digest`, `spec`, `metadata`, `pack`, `cves`, `technology`, `technology_scoped`, `updated_at`, `feed_name`, `official`, `retired`, `replaced_by` and `recommended`.
 `retired` is true for a rule superseded by `replaced_by` (its successor's stable entry ID); a retired rule remains available while the archive retains it.
 `recommended` marks the official feed's curated default selection; a legacy release without a selection marks every active official rule recommended.
@@ -13,6 +14,7 @@ Use these IDs in policy group `rule_ids`, alongside native rule IDs.
 A schema-5 descriptor carries `selection.recommended` (1–100 active rule IDs) and `selection.rationale`; schema-2 rule files carry `deprecated_by` and `supersedes`.
 Existing sync/delete endpoints support both scopes; `/import` accepts legacy application sources only.
 A successful sync reports `rules_added` and `rules_updated` catalogue rule ids alongside `synced`, `policies_updated` and `rules_deselected`, and records `feed.rule_added` / `feed.rule_updated` audit entries for the change feed.
+A sync that finds only this build's own unsigned official release reports `synced: true` with the calm `notice` and installs nothing.
 A sync that would grow a source past `RULE_FEED_SOURCE_LIMIT` or the workspace past `COMMUNITY_RULE_BUDGET` is refused with the counts named; the source keeps its last-good catalogue and records the error, so a `feed_stale` alert carries the numbers.
 
 - `GET /api/policies/{id}/history`, `GET /api/rules/{id}/history`: recorded revisions, newest first.

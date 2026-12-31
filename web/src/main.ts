@@ -19,7 +19,7 @@ import {
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
 import { certificateValidityLabel } from "./plain-labels";
-import { installRowMenus } from "./row-menu";
+import { captureRowMenu, installRowMenus, restoreRowMenu } from "./row-menu";
 import { installTableScrollCues } from "./table-scroll";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
@@ -300,17 +300,20 @@ function replaceView(view: HTMLElement, html: string) {
     active instanceof HTMLElement && view.contains(active)
       ? focusSelector(active)
       : null;
+  const menu = captureRowMenu(view);
   view.innerHTML = html;
-  if (!selector) return;
-  let target: HTMLElement | undefined;
-  try {
-    target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
-      (el) => el.getClientRects().length > 0,
-    );
-  } catch {
-    return;
+  if (selector) {
+    let target: HTMLElement | undefined;
+    try {
+      target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
+        (el) => el.getClientRects().length > 0,
+      );
+    } catch {
+      target = undefined;
+    }
+    target?.focus({ preventScroll: true });
   }
-  target?.focus({ preventScroll: true });
+  restoreRowMenu(menu, view);
 }
 function waitForRefresh(): Promise<void> {
   return new Promise((resolve) => refreshWaiters.push(resolve));
@@ -560,6 +563,16 @@ function jobsList() {
 }
 async function render() {
   const view = document.getElementById("view");
+  const menu = view ? captureRowMenu(view) : null;
+  try {
+    await renderView();
+  } finally {
+    const current = document.getElementById("view");
+    if (current) restoreRowMenu(menu, current);
+  }
+}
+async function renderView() {
+  const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
   view.classList.toggle("policy-editor-view", page === "policy-editor");
@@ -763,13 +776,21 @@ async function refresh() {
     }
   }
 }
+function dialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+function interactionOpen(): boolean {
+  return (
+    dialogOpen() ||
+    document.querySelector("[data-row-menu][aria-expanded='true']") !== null
+  );
+}
 async function poll() {
   if (
     polling ||
     !username ||
     document.hidden ||
-    (document.getElementById("editor") as HTMLDialogElement | null)?.open ||
-    document.querySelector("[data-row-menu][aria-expanded='true']") ||
+    interactionOpen() ||
     page === "applications" ||
     page === "activity" ||
     page === "traffic" ||
@@ -792,12 +813,7 @@ async function poll() {
       return;
     }
     const next = await fetchState({ fresh: true });
-    if (
-      stamp !== epoch ||
-      !username ||
-      (document.getElementById("editor") as HTMLDialogElement | null)?.open
-    )
-      return;
+    if (stamp !== epoch || !username || dialogOpen()) return;
     state = next;
     const wasDown = gatewayDown;
     gatewayDown = false;
@@ -1331,7 +1347,7 @@ async function start() {
     document.title = setup.setup_required
       ? "Set up your gateway · Aegis WAF"
       : "Sign in · Aegis WAF";
-    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Application gateway</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small><small>A new installation starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals); without a destination, alerts only appear in the inbox and nobody is notified.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
+    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#dashboard" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Application gateway</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and applications."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Setup code", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your setup code is shown by the install script or kept in secrets/bootstrap_secret.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
     formHandler("auth-form", async (f) => {
       if (setup.setup_required) {
         f.set("secret", String(f.get("secret") || "").trim());

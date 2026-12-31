@@ -286,5 +286,32 @@ class CliCompareTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, 2)
 
 
+class LeftOutTest(unittest.TestCase):
+    """Left-out parts are listed and never counted as passed."""
+
+    def test_equal_left_out_passes_and_renders(self):
+        entry = {"part": "heldout/css-stylesheets",
+                 "reason": "the image does not support the theme-css declaration content type"}
+        before = snapshot({"legit/a": record()})
+        before["left_out"] = [entry]
+        after = snapshot({"legit/a": record()})
+        after["left_out"] = [entry]
+        result = comparison.compare_snapshots(before, after)
+        self.assertEqual(result["result"], "pass")
+        self.assertEqual(result["left_out"], [entry])
+        markdown = comparison.render_markdown(result)
+        self.assertIn("Left out (not counted as passed)", markdown)
+        self.assertIn("heldout/css-stylesheets", markdown)
+
+    def test_differing_left_out_fails(self):
+        before = snapshot({"legit/a": record()})
+        before["left_out"] = [{"part": "heldout/css-stylesheets", "reason": "unsupported"}]
+        after = snapshot({"legit/a": record()})
+        after["left_out"] = []
+        result = comparison.compare_snapshots(before, after)
+        self.assertEqual(result["result"], "fail")
+        self.assertTrue(any("left out" in reason for reason in result["reasons"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

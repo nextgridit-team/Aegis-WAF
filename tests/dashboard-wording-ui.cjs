@@ -334,9 +334,25 @@ const fixtures = {
       assert.doesNotMatch(noteText, /Existing certificates stay active during retries/, "certificate technical text moved to help");
     }
 
-    // 2. Applications: one-sentence note linked to its help topic.
+    // 2. Applications: one-sentence note linked to its help topic, and a
+    //    watching application says attacks are recorded but not blocked yet.
     await goto("applications", "Applications");
     {
+      const watching = page.locator(".watching-only-notice").first();
+      await watching.waitFor();
+      const watchingText = await watching.innerText();
+      assert.match(
+        watchingText,
+        /Portal is watching only\. Attacks are recorded but not blocked yet\./,
+        "the applications list says a watching application does not block attacks yet",
+      );
+      assert.equal(
+        await watching
+          .getByRole("button", { name: "Start blocking", exact: true })
+          .count(),
+        1,
+        "the watching notice offers the Start blocking button",
+      );
       const note = page.locator("#view .page-note").first();
       const noteText = await note.innerText();
       assert.equal(await note.locator('a[href="/help.html#proxy-host"]').count(), 1, "applications page note links to the application help topic");
@@ -386,6 +402,8 @@ const fixtures = {
       assert.ok(help.includes("ACME certificates renew automatically before they expire. Existing certificates stay active during retries."), "certificate help topic holds the renewal text");
       assert.ok(help.includes("Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback."), "agent access help topic holds the moved operational text");
       assert.ok(help.includes("Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts."), "alert help topic holds the moved operational text");
+      assert.ok(help.includes("<h2>Setup code</h2>"), "help glossary names the setup code");
+      assert.ok(!help.includes("Bootstrap secret"), "help glossary no longer calls the setup code a bootstrap secret");
     }
 
     // 5. Policies: plural counts, plain status badges, plain rule action, and an
@@ -511,6 +529,20 @@ const fixtures = {
     //    the recent-requests bypass label comes from the shared label module.
     await goto("dashboard", "Dashboard");
     {
+      const watching = page.locator(".watching-only-notice").first();
+      await watching.waitFor({ timeout: 15000 });
+      assert.match(
+        await watching.innerText(),
+        /Portal is watching only\. Attacks are recorded but not blocked yet\./,
+        "the dashboard says a watching application does not block attacks yet",
+      );
+      assert.equal(
+        await watching
+          .getByRole("button", { name: "Start blocking", exact: true })
+          .count(),
+        1,
+        "the dashboard watching notice offers Start blocking",
+      );
       await page.locator(".world-panel").waitFor({ timeout: 15000 });
       const geo = await page.locator(".world-panel").innerText();
       assert.match(geo, /Country: Ready/, "geo source status ready is labelled");
@@ -574,6 +606,28 @@ const fixtures = {
       assert.deepEqual(shown.map((text) => text.trim()), ["Delivered", "Queued", "Failed"], "delivery status is labelled in plain words");
       const raws = await statuses.locator("span").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("title")));
       assert.deepEqual(raws, ["sent", "pending", "failed"], "delivery status keeps the raw value in its title");
+    }
+
+    // 12. A read-only viewer still sees the watching notice, without the fix
+    //     action, on the dashboard and the Applications list.
+    fixtures["/api/me"] = { ...fixtures["/api/me"], role: "read_only" };
+    for (const [hash, heading] of [["dashboard", "Dashboard"], ["applications", "Applications"]]) {
+      await page.goto(base + "/#" + hash);
+      await page.reload();
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: 15000 });
+      await page.waitForFunction(() => !document.querySelector("#view .loading"));
+      const notice = page.locator(".watching-only-notice").first();
+      await notice.waitFor({ timeout: 15000 });
+      assert.match(
+        await notice.innerText(),
+        /Portal is watching only\. Attacks are recorded but not blocked yet\./,
+        `the ${hash} watching notice keeps stating the state for a read-only viewer`,
+      );
+      assert.equal(
+        await notice.getByRole("button", { name: "Start blocking", exact: true }).count(),
+        0,
+        `the ${hash} watching notice hides Start blocking from a read-only viewer`,
+      );
     }
 
     assert.deepEqual(errors, [], "no page errors");

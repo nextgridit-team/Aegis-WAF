@@ -18,7 +18,7 @@ flowchart TB
 
 ## State and the request path
 
-PostgreSQL is authoritative for applications/hostnames/upstreams, certificates and encrypted keys, ACME state, administrator sessions, policies, logs and coordination. Deployment supplies database access, the external encryption key, listeners and the bootstrap secret. Application settings are changed through the dashboard/API.
+PostgreSQL is authoritative for applications/hostnames/upstreams, certificates and encrypted keys, ACME state, administrator sessions, policies, logs and coordination. Deployment supplies database access, the external encryption key, listeners and the setup code. Application settings are changed through the dashboard/API.
 
 Replicas cache active routes, policies and certificates in memory and poll configuration versions every two seconds by default. Compilation/loading can add propagation time. Routing and TLS selection do not query PostgreSQL for each decision. The request path resolves client identity, chooses cached protection, applies its decision, then attempts a nonblocking enqueue for logging.
 

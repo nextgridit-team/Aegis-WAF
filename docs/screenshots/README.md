@@ -26,6 +26,12 @@ make doc-screenshots          # builds the dashboard; or: make dashboard then np
 
 The screenshot retake replaces the committed images with output from this command on the commit that holds the current Live page. Retake it with the command above and confirm every image shows that commit's interface.
 
+## First start — 2026-12-30
+
+<a id="first-start-2026-12-30"></a>
+
+The `first-start/` directory holds unedited captures from `tests/doc-screenshots.cjs` against the built dashboard bundle and synthetic API data: the setup screen asking for the setup code, administrator name and password, and the empty dashboard showing **Add your first application** with the three setup steps and the main **Add application** button. Both are captured at 1440 px and 390 px in light and dark themes. The setup screen uses no real code or password; the empty dashboard uses no traffic or applications. The `overview.png` dashboard capture also shows the watching-only notice for the fixture's **Legacy console** application, which says that attacks are recorded but not blocked yet and offers **Start blocking**. Regenerate with `make doc-screenshots`.
+
 ## Dashboard redesign audit — 2026-12-22
 
 The `redesign-audit/` directory holds the stage-1 task-flow audit captures for the dashboard redesign (#248), produced by `tests/dashboard-walk.cjs` against the built bundle from the branch of the redesign document, with a stubbed management API serving synthetic fixtures (reserved `example.com`/documentation addresses only, no real traffic or credentials). The walker records full-page screenshots of every step of the six operator jobs plus dark, mobile (390 px) and empty states, the per-page API calls, console errors and the landing Tab focus order (`focus-order.json`); the run used for the document completed with 20 screenshots, 0 console errors and 0 failed steps. Regenerate with `cd tests && NODE_PATH=$PWD/node_modules BROWSER_EXECUTABLE=/path/to/chromium WALK_OUT=/tmp/aegis-dashboard-walk node dashboard-walk.cjs`. These images show the audited interface at that revision; they are audit evidence, not a claim about live proxy enforcement.

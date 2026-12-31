@@ -126,13 +126,13 @@ func managedExclusionKnowledge(set signatureSet, options managedSignatureOptions
 	return known, nil
 }
 
-// managedBaseConfiguration builds the shared engine base. Connector bounds
-// are authoritative; one extra engine byte avoids treating an
-// exactly-at-limit body as oversize (Coraza rejects on >=). The anomaly
+// managedBaseSettings builds the SecLang settings shared by the engine base.
+// Connector bounds are authoritative; one extra engine byte avoids treating
+// an exactly-at-limit body as oversize (Coraza rejects on >=). The anomaly
 // thresholds are NOT set here: REQUEST-901-INITIALIZATION defaults them only
 // when unset, so applyManagedTuning's per-transaction values win and
 // engines are shared across thresholds.
-func managedBaseConfiguration(set signatureSet, options managedSignatureOptions) coraza.WAFConfig {
+func managedBaseSettings(options managedSignatureOptions) string {
 	responseAccess := "Off"
 	if options.ResponseMode != "off" {
 		responseAccess = "On"
@@ -153,7 +153,12 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
 `, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
-	base := coraza.NewWAFConfig().WithRootFS(engineSignatureFiles(set.Files)).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + grpcWebTextDirectives(options) + "\n")
+	return settings + rxPreFilterDirective(options)
+}
+
+// managedBaseConfiguration builds the shared engine base.
+func managedBaseConfiguration(set signatureSet, options managedSignatureOptions) coraza.WAFConfig {
+	base := coraza.NewWAFConfig().WithRootFS(engineSignatureFiles(set.Files)).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedBaseSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + grpcWebTextDirectives(options) + "\n")
 	// A detection-pack policy compiles from a derived set whose files carry
 	// the mounted pack (see mergedDetectionSet); include those rules before
 	// the CRS request rules so their anomaly-score contributions land before

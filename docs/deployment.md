@@ -4,9 +4,11 @@ Start with [Getting started](../README.md#getting-started). For Kubernetes, OKD 
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Setup code generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
+
+The one-line install in [Getting started](../README.md#getting-started) downloads the files, creates the keys and starts Aegis. To set up the same deployment by hand:
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
@@ -25,9 +27,13 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For most deployments, set `AEGIS_IMAGE` to `stable`, which follows the newest finished release; a version tag changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
+The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. Start with the one-line install in [Getting started](../README.md#getting-started); it updates with one command in the deployment directory:
 
-To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+```sh
+docker compose up -d --pull always --no-deps --wait app
+```
+
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker it installs with the dashboard on `http://localhost` for this computer only and prints the tunnel command. A version tag (`--version v1.0.0`) stays on that version until you choose another. To use `stable` or a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
@@ -89,15 +95,15 @@ Roll back by redeploying the recorded digest the same way. Rollback compatibilit
 
 If a CDN or caching proxy sits in front of the management console, the first update to a build with cache-aware console assets needs one manual step: purge the console's cached files once and reload the page. The page is then revalidated on each load and its scripts and stylesheets use content-hash addresses, so later updates pick up the new build without another purge.
 
-## Bootstrap secrets
+## Setup code
 
-The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
+The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. The `bootstrap_secret` file holds the setup code you enter in the dashboard. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
 
 When `/config` is mounted and writable (common in app-store and container templates), Aegis can start without the script: on first start it creates a missing `encryption_key` and `bootstrap_secret` in `/config`, readable only by its own user (mode 0600). Values set in the environment always win over these files, and existing files are never overwritten. Read the setup code from `/config/bootstrap_secret`; it is not written to the container log and is useless once the first administrator exists. A database that already holds encrypted data is never given a new key: if the key is missing or cannot decrypt the stored data, Aegis stops with a clear message. The container still runs as any non-root user ID with a read-only root filesystem; only `/config` and `/tmp` need to be writable.
 
 The host secret directory has mode 0700; individual mounted files have mode 0444 so a platform-assigned non-root UID can read its container mounts. Keep the host directory private and mount only the secrets each service needs. No persistent application volume is required by the default deployment; PostgreSQL uses the named `postgres` volume.
 
-Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` (or `/config/bootstrap_secret`) locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
+Open `http://localhost:9090` on the Docker host, read the setup code from `secrets/bootstrap_secret` (or `/config/bootstrap_secret`) locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
 
 ## Listener mappings
 
@@ -253,6 +259,8 @@ Each public listener (HTTP and HTTPS) admits a connection only while the shared 
 
 When a finite container memory limit is readable (cgroup v2 `memory.max`, v1 fallback), the process lowers the Go runtime memory limit to 85% of it unless `GOMEMLIMIT` is set, and public connection admission refuses new sockets once memory use reaches 90% of the limit until it falls below 85%. Refusals by total, per-address or memory are counted in `GET /api/status` and Prometheus and raise the `connection_limit_reached` alert when an operator enables a rule for it.
 
+Admission state is per replica and held in memory: a restart starts with zero open connections and zero refusal counters. A refused connection is closed before any request is read, so it writes no access row and no per-connection log line, and the dashboard has no panel for these refusals: read `connections` in `GET /api/status` or the metrics endpoint (`aegis_open_connections`, `aegis_connection_limit`, `aegis_connection_limit_per_address`, `aegis_connections_refused_total` by `reason`, `aegis_connection_memory_pressure`), or enable a `connection_limit_reached` alert rule. A client that opens a new connection for every request can exhaust its own machine's local TCP ports before any Aegis limit applies; the [Troubleshooting](#troubleshooting) table describes what that looks like and which knobs control it.
+
 ### Managed-signature engine memory budget
 
 `MANAGED_ENGINE_MEMORY` (bytes, default 4294967296 = 4 GiB, range 64 MiB–64 GiB) is the memory budget for the managed-signature engines each replica keeps resident. Policies whose options differ only in mode, thresholds, exclusions (including scoped), allowed methods, allowed content types or streaming window share one engine — those are applied per transaction — so a policy count is never the limit; only compile-relevant differences (signature set, paranoia level, engine body limits, media types, engine-level switches) compile a separate engine. Each engine costs roughly 54 MiB of resident memory and about 45 ms to compile on first use (see the [compile benchmark](benchmarks.md) — cost scales linearly). Engines compile on demand and evict least-recently-used inside the budget; a request for an evicted engine recompiles it, and while an engine compiles, Observe allows the request and Block answers 503 — inspection is never skipped. The dashboard's managed-signature chip and `GET /api/policy-capacity` report the budget, estimated resident bytes, engine count, evictions and recompiles, and say what to add under pressure (more memory or another replica) instead of refusing a save. The default 4 GiB holds roughly sixty bundled CRS engines; size it against the host's memory, and a host that has OOM'd should not raise the budget without headroom. Encrypted snapshot caches store signature sets and validated options, not engines; the count-based restore check is gone and engines compile on first use after a restore.
@@ -337,18 +345,19 @@ Aegis has no external backup integration: it does not schedule, upload or verify
 
 Use **System → Logs & retention** for the two retention windows: traffic logs and captured samples keep 24 hours by default on new installations (existing installations keep their stored value; 1–8,760 hours configurable), while administrative audits keep a separate forensic window of 720 hours by default that is never allowed below the traffic window. Existing access/audit records are exported to stdout before cleanup. Outages/backlogs can delay deletion; backups have independent retention. The supplied Compose app logging driver rotates at 100 MB × five files by default (`AEGIS_DOCKER_LOG_MAX_SIZE`, `AEGIS_DOCKER_LOG_MAX_FILES`); this size limit is independent of database hours. Docker does not automatically archive rotated logs. Configure your collector/SIEM for longer history, and recreate the app after driver-setting changes. See [logging](logging.md), [privacy](evidence-privacy.md) and [encryption](encryption-at-rest.md).
 
-For updates, pull/recreate only the app while retaining the database and secrets. Pin a version tag or digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
+For updates, pull/recreate only the app while retaining the database and secrets; the one-line install updates with one command ([Update and recover](updating.md)). To go back to an earlier build, pin `AEGIS_IMAGE` to a version tag or digest, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
 
 ## Troubleshooting
 
 | Symptom                                                            | Check                                                                                                                                        |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in page loads but login does not persist on a LAN IP          | Use HTTPS. `MANAGEMENT_TLS=auto` works by IP address or name after accepting the self-signed warning; otherwise use the HTTPS management hostname. Plain remote HTTP cannot retain Secure cookies. |
-| Bootstrap code rejected                                            | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
+| Setup code rejected                                              | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
 | Port already allocated                                             | Change the deployment's publish variables or remove the conflicting listener. Preserve public port 80 reachability if using HTTP-01.         |
 | Public HTTP returns 421 or TLS handshake fails for an unknown name | Configure the exact application hostname and a valid covering certificate. Unknown hosts are intentionally rejected.                                     |
 | HTTPS upstream cannot be reached                                   | Check container DNS/network access, upstream hostname/certificate trust and the URL. Do not use container localhost for a different service. |
 | CRS blocks uploads or ordinary requests                            | Start in Observe, inspect rule IDs and tune the selected policy. Enforcing oversized bodies returns 413.                                     |
+| A script gets connection resets or a request with no answer, and the next request still fails after an Aegis restart | The client machine has used up its local TCP ports: its ephemeral port range (about 28,000 ports by default on Linux) stays in `TIME_WAIT` for about a minute after each connection closes, so a script that opens a new connection for every request runs out and further connections fail before they reach Aegis. Reuse connections (keep-alive), pace the script, or tune `net.ipv4.ip_local_port_range`, `net.ipv4.tcp_tw_reuse` and `net.ipv4.tcp_timestamps` on the client. Nothing reaches Aegis, so no access row, log line or dashboard entry exists, and an Aegis restart does not clear the client's sockets. Aegis's own connection limits are `MAX_OPEN_CONNECTIONS` and `MAX_CONNECTIONS_PER_ADDRESS`, and their refusals are counted in `GET /api/status` and Prometheus ([connection admission and container memory](#connection-admission-and-container-memory)). |
 | Fresh deployment never becomes ready                               | Check database access, secret-file readability and app logs. The default startup needs PostgreSQL.                                           |
 
 Use `docker compose ps` and `docker compose logs --tail 100 app` to inspect operational status. Sanitize any logs before sharing them in an issue.
