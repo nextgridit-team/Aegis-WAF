@@ -328,17 +328,24 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 		joined = append(joined, carried...)
 	}
 	candidates = append(candidates, joined...)
+	// The anchored-rule engine reads the carried values beside the decode
+	// engine's own scan, and neither pass ends the request before the other
+	// has run: a refusal keeps the record of both passes, the way the one
+	// decode batch held every value's matches before the split.
+	carriedMatched := false
+	if len(carried) > 0 && d.runtime.AnchoredTextWAF != nil {
+		var ok bool
+		carriedMatched, ok = d.inspectCarriedJoinedValues(carried)
+		if !ok {
+			return true, http.StatusServiceUnavailable
+		}
+	}
 	reject, code := d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 	if reject {
 		return true, code
 	}
-	if len(carried) > 0 && d.runtime.AnchoredTextWAF != nil {
-		// The anchored-rule engine reads the carried values after the
-		// decode engine's own scan, so a refusal the decode engine
-		// already decided keeps its record.
-		if reject, code := d.inspectCarriedJoinedValues(carried); reject {
-			return true, code
-		}
+	if carriedMatched && d.options.Mode == "block" {
+		return true, http.StatusForbidden
 	}
 	return false, 0
 }

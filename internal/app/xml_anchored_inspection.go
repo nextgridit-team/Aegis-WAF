@@ -123,9 +123,10 @@ func (d *managedInspection) collectAnchoredTextMatches(tx types.Transaction, tex
 // decision is the joined-text walk's own: the confirmations judge every
 // match on the value it was made on, so a carried join that is plain prose
 // keeps the waiver it had as a decode-engine value, and the weight a
-// confirmation removes does not count toward the threshold. It returns
-// whether the request must be rejected and the status to use.
-func (d *managedInspection) inspectCarriedJoinedValues(carried []decodeCandidate) (bool, int) {
+// confirmation removes does not count toward the threshold. It reports
+// whether the carried values crossed that threshold, and whether the pass
+// ran without an engine failure; the caller records the failure and refuses.
+func (d *managedInspection) inspectCarriedJoinedValues(carried []decodeCandidate) (matched, ok bool) {
 	texts := make([]string, len(carried))
 	evidence := make([]decodeCandidate, len(carried))
 	for i, candidate := range carried {
@@ -138,21 +139,18 @@ func (d *managedInspection) inspectCarriedJoinedValues(carried []decodeCandidate
 	tx, e := d.newDecodeTransaction(d.runtime.AnchoredTextWAF)
 	if e != nil {
 		d.result.Inspection = "error"
-		return true, http.StatusServiceUnavailable
+		return false, false
 	}
 	if !d.runAnchoredTexts(tx, texts) {
 		closeDecodeTransaction(tx)
-		return true, http.StatusServiceUnavailable
+		return false, false
 	}
 	hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
 	d.collectDecodeMatches(tx, evidence)
-	matched := d.joinedTextThreshold(tx, evidence, d.waiverModes(nil))
+	matched = d.joinedTextThreshold(tx, evidence, d.waiverModes(nil))
 	if !matched && !hadBlocking {
 		d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
 	}
 	closeDecodeTransaction(tx)
-	if matched && d.options.Mode == "block" {
-		return true, http.StatusForbidden
-	}
-	return false, 0
+	return matched, true
 }
