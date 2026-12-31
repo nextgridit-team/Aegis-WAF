@@ -1936,7 +1936,7 @@ print_finish() {
     print_reach_notice
     if ! has_desktop; then
         if [ "$AEGIS_DASHBOARD_HOST" = "localhost" ]; then
-            if [ "$AEGIS_LOCAL_ONLY" = 1 ] && [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+            if [ "$AEGIS_LOCAL_ONLY" = 1 ] && [ "$AEGIS_AUTO_HTTPS_SUPPORT" != "no" ]; then
                 printf '\nThis computer has no web browser. Reach the dashboard with a secure tunnel from your own computer:\n'
                 printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
                 printf 'Then open %s://localhost:%s/ on your own computer.\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"

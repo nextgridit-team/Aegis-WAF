@@ -1444,6 +1444,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(env["MANAGEMENT_PUBLISH"], "127.0.0.1:19203")
         self.assertNotIn("COMPOSE_FILE", env)
         self.assertIn("Dashboard:  http://localhost:19203/", result.stdout)
+        self.assertIn("ssh -L 19203:127.0.0.1:19203 user@this-server", result.stdout)
 
     def test_download_pause_grows_between_attempts(self):
         target = self.root / "retry-pause"
