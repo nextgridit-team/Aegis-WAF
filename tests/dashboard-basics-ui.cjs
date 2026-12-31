@@ -1165,6 +1165,57 @@ async function pressTabFromStart(page) {
   return page.evaluate(focusState);
 }
 
+/* A promise gate for holding one stalled API answer until the test releases it. */
+function heldGate() {
+  let markHeld;
+  let release;
+  const opened = new Promise((resolve) => (markHeld = resolve));
+  const released = new Promise((resolve) => (release = resolve));
+  return { markHeld, released, release, opened };
+}
+
+async function waitForHeld(gate, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`timed out waiting for the held ${label} request`)),
+      60000,
+    );
+  });
+  try {
+    await Promise.race([gate.opened, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function showPolicies(page) {
+  await page.evaluate((hash) => {
+    if (location.hash === "#" + hash) location.hash = "#dashboard";
+    location.hash = hash;
+  }, "policies");
+  await waitReady(page, READY.policies);
+}
+
+async function watchViewRepaint(page) {
+  await page.evaluate(() => {
+    window.__viewReplaced = false;
+    window.__viewObserver = new MutationObserver(() => {
+      window.__viewReplaced = true;
+    });
+    window.__viewObserver.observe(document.getElementById("view"), {
+      childList: true,
+    });
+  });
+}
+
+async function waitViewRepaint(page) {
+  await page.waitForFunction(() => window.__viewReplaced === true, null, {
+    timeout: 10000,
+  });
+  await page.evaluate(() => window.__viewObserver?.disconnect());
+}
+
 /* Audits the unauthenticated screens: setup, sign-in, password recovery and
    the second sign-in step. Each renders from its own stubbed API. */
 async function auditAuthScreens(browser, base, failures) {
@@ -1285,9 +1336,31 @@ async function auditAuthScreens(browser, base, failures) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message.slice(0, 200)));
     await attachApi(page, state);
+    let statusHold = null;
+    let policyHold = null;
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
+      if (
+        request.method() === "GET" &&
+        pathname === "/api/status" &&
+        statusHold
+      ) {
+        const hold = statusHold;
+        statusHold = null;
+        hold.markHeld();
+        await hold.released;
+      }
+      if (
+        request.method() === "GET" &&
+        pathname === "/api/policies" &&
+        policyHold
+      ) {
+        const hold = policyHold;
+        policyHold = null;
+        hold.markHeld();
+        await hold.released;
+      }
       if (request.method() === "POST" && pathname === "/api/agent-keys")
         return route.fulfill({ json: { api_key: "ae_live_fixture_show_once" } });
       if (
@@ -1453,6 +1526,141 @@ async function auditAuthScreens(browser, base, failures) {
         }
       }
     }
+
+    // A background refresh while a row menu is open repaints the table: the
+    // menu stays open and focus stays on the menu item. Issue #1273.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await showPolicies(page);
+    const status = heldGate();
+    statusHold = status;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await waitForHeld(status, "status");
+    const menuRow = page
+      .getByRole("region", { name: "Protection policies", exact: true })
+      .locator("tbody tr")
+      .first();
+    await menuRow.locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "History", exact: true }).first().focus();
+    await watchViewRepaint(page);
+    status.release();
+    await waitViewRepaint(page);
+    const keptMenu = await page.evaluate(() => {
+      const toggle = document.querySelector(
+        "[data-row-menu][aria-expanded='true']",
+      );
+      const menu = toggle?.nextElementSibling;
+      const active = document.activeElement;
+      return {
+        open: Boolean(toggle) && menu instanceof HTMLElement && !menu.hidden,
+        focused: active?.textContent?.trim(),
+        focusedInMenu: Boolean(active?.closest(".row-menu")),
+        focusedConnected: Boolean(active?.isConnected),
+      };
+    });
+    assert.equal(keptMenu.open, true, "a background refresh keeps the row menu open");
+    assert.equal(keptMenu.focused, "History", "focus stays on the row menu item");
+    assert.equal(keptMenu.focusedInMenu, true, "focus stays inside the row menu");
+    assert.equal(keptMenu.focusedConnected, true, "the focused item is the current one");
+    await page.keyboard.press("Escape");
+
+    // At 390 px the repaint resets the table's sideways scroll and moves the
+    // restored menu's button off-screen; the menu then stays closed rather
+    // than floating over rows it does not act on. Issue #1273.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await showPolicies(page);
+    const mobileStatus = heldGate();
+    statusHold = mobileStatus;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await waitForHeld(mobileStatus, "status");
+    const mobileRow = page
+      .getByRole("region", { name: "Protection policies", exact: true })
+      .locator("tbody tr")
+      .first();
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#view .table-wrap");
+      if (wrap) wrap.scrollLeft = wrap.scrollWidth;
+    });
+    const wasOnScreen = await mobileRow.locator("[data-row-menu]").evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.right > 0 &&
+        rect.bottom > 0 &&
+        rect.left < window.innerWidth &&
+        rect.top < window.innerHeight
+      );
+    });
+    assert.equal(wasOnScreen, true, "the row's action button is scrolled into view before the refresh");
+    await mobileRow.locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "History", exact: true }).first().focus();
+    await watchViewRepaint(page);
+    mobileStatus.release();
+    await waitViewRepaint(page);
+    const keptMobile = await mobileRow.locator("[data-row-menu]").evaluate((el) => {
+      const menu = el.nextElementSibling;
+      const rect = el.getBoundingClientRect();
+      return {
+        anchorVisible:
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.left < window.innerWidth &&
+          rect.top < window.innerHeight,
+        open: el.getAttribute("aria-expanded") === "true",
+        menuShown: menu instanceof HTMLElement && !menu.hidden,
+        focusedInMenu: Boolean(document.activeElement?.closest(".row-menu")),
+      };
+    });
+    assert.equal(keptMobile.anchorVisible, false, "the repaint resets the table scroll and leaves the action button off-screen");
+    assert.equal(keptMobile.open, false, "a repaint keeps the row menu closed when its button is off-screen");
+    assert.equal(keptMobile.menuShown, false, "no row menu floats over rows it does not act on");
+    assert.equal(keptMobile.focusedInMenu, false, "focus does not return to a menu that stayed closed");
+
+    // A menu dismissed while the refresh's data fetch is in flight stays
+    // closed: the repaint must not reopen it or move focus back. Issue #1273.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await showPolicies(page);
+    const dismissStatus = heldGate();
+    const dismissRender = heldGate();
+    statusHold = dismissStatus;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await waitForHeld(dismissStatus, "status");
+    const dismissRow = page
+      .getByRole("region", { name: "Protection policies", exact: true })
+      .locator("tbody tr")
+      .first();
+    await dismissRow.locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "History", exact: true }).first().focus();
+    // The policy list read is cached for 15 s, so let that entry expire before
+    // the background repaint asks for it over the network.
+    await page.waitForTimeout(16000);
+    policyHold = dismissRender;
+    dismissStatus.release();
+    await waitForHeld(dismissRender, "policies");
+    await page.keyboard.press("Escape");
+    const dismissed = await page.evaluate(() => ({
+      open: document.querySelector("[data-row-menu][aria-expanded='true']") !== null,
+      focusedInMenu: Boolean(document.activeElement?.closest(".row-menu")),
+    }));
+    assert.equal(dismissed.open, false, "Escape closes the row menu while the refresh is in flight");
+    assert.equal(dismissed.focusedInMenu, false, "focus leaves the closed row menu");
+    await watchViewRepaint(page);
+    dismissRender.release();
+    await waitViewRepaint(page);
+    const afterDismiss = await page.evaluate(() => {
+      const toggle = document.querySelector(
+        "[data-row-menu][aria-expanded='true']",
+      );
+      const menu = toggle?.nextElementSibling;
+      return {
+        open: Boolean(toggle) && menu instanceof HTMLElement && !menu.hidden,
+        focusedInMenu: Boolean(document.activeElement?.closest(".row-menu")),
+      };
+    });
+    assert.equal(afterDismiss.open, false, "a menu dismissed during the refresh stays closed");
+    assert.equal(afterDismiss.focusedInMenu, false, "focus does not return to the dismissed menu");
 
     const auth = await auditAuthScreens(browser, base, failures);
     const auditedAuth = auth.audited;

@@ -19,7 +19,7 @@ import {
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
 import { certificateValidityLabel } from "./plain-labels";
-import { installRowMenus } from "./row-menu";
+import { captureRowMenu, installRowMenus, restoreRowMenu } from "./row-menu";
 import { installTableScrollCues } from "./table-scroll";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
@@ -300,17 +300,20 @@ function replaceView(view: HTMLElement, html: string) {
     active instanceof HTMLElement && view.contains(active)
       ? focusSelector(active)
       : null;
+  const menu = captureRowMenu(view);
   view.innerHTML = html;
-  if (!selector) return;
-  let target: HTMLElement | undefined;
-  try {
-    target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
-      (el) => el.getClientRects().length > 0,
-    );
-  } catch {
-    return;
+  if (selector) {
+    let target: HTMLElement | undefined;
+    try {
+      target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
+        (el) => el.getClientRects().length > 0,
+      );
+    } catch {
+      target = undefined;
+    }
+    target?.focus({ preventScroll: true });
   }
-  target?.focus({ preventScroll: true });
+  restoreRowMenu(menu, view);
 }
 function waitForRefresh(): Promise<void> {
   return new Promise((resolve) => refreshWaiters.push(resolve));
@@ -560,6 +563,16 @@ function jobsList() {
 }
 async function render() {
   const view = document.getElementById("view");
+  const menu = view ? captureRowMenu(view) : null;
+  try {
+    await renderView();
+  } finally {
+    const current = document.getElementById("view");
+    if (current) restoreRowMenu(menu, current);
+  }
+}
+async function renderView() {
+  const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
   view.classList.toggle("policy-editor-view", page === "policy-editor");
@@ -763,13 +776,21 @@ async function refresh() {
     }
   }
 }
+function dialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+function interactionOpen(): boolean {
+  return (
+    dialogOpen() ||
+    document.querySelector("[data-row-menu][aria-expanded='true']") !== null
+  );
+}
 async function poll() {
   if (
     polling ||
     !username ||
     document.hidden ||
-    (document.getElementById("editor") as HTMLDialogElement | null)?.open ||
-    document.querySelector("[data-row-menu][aria-expanded='true']") ||
+    interactionOpen() ||
     page === "applications" ||
     page === "activity" ||
     page === "traffic" ||
@@ -792,12 +813,7 @@ async function poll() {
       return;
     }
     const next = await fetchState({ fresh: true });
-    if (
-      stamp !== epoch ||
-      !username ||
-      (document.getElementById("editor") as HTMLDialogElement | null)?.open
-    )
-      return;
+    if (stamp !== epoch || !username || dialogOpen()) return;
     state = next;
     const wasDown = gatewayDown;
     gatewayDown = false;
