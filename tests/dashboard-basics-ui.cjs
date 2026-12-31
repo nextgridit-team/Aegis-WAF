@@ -27,6 +27,7 @@ const assert = require("node:assert/strict"),
   path = require("node:path");
 
 const { createFixtures, attachApi } = require("./accessibility-fixtures.cjs");
+const { createRouteControl } = require("./browser-routes.cjs");
 
 const repo = path.join(__dirname, "..");
 const now = "2026-12-22T15:04:00Z";
@@ -1187,14 +1188,16 @@ async function auditAuthScreens(browser, base, failures) {
   page.setDefaultTimeout(30000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message.slice(0, 200)));
+  const routes = createRouteControl(page);
+  let intercepted = false;
   let audited = 0;
   let checkedText = 0;
   for (const theme of ["light", "dark"]) {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       for (const screen of screens) {
-        await page.unroute("**/api/**");
-        await page.route("**/api/**", async (route) => {
+        if (intercepted) await routes.release("**/api/**");
+        await routes.intercept("**/api/**", async (route) => {
           const p = new URL(route.request().url()).pathname;
           if (p === "/api/setup")
             return route.fulfill({ json: { setup_required: screen.setup === true } });
@@ -1203,6 +1206,7 @@ async function auditAuthScreens(browser, base, failures) {
           if (p === "/api/login") return route.fulfill({ json: { mfa_required: true, ticket: "fixture-ticket" } });
           return route.fulfill({ json: [] });
         });
+        intercepted = true;
         await page.goto("about:blank");
         await page.goto(base + "/");
         await page.getByRole("heading", { name: screen.ready, exact: true }).waitFor({ timeout: 30000 });
@@ -1239,6 +1243,7 @@ async function auditAuthScreens(browser, base, failures) {
     }
   }
   for (const error of errors) failures.push("auth page error: " + error);
+  if (intercepted) await routes.release("**/api/**");
   await page.close();
   return { audited, checkedText };
 }
