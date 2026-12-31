@@ -568,7 +568,10 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 			if e = checkRuleSite(ctx, tx, site, 0); e != nil {
 				return e
 			}
-			raw, _ := json.Marshal(item.Rule)
+			raw, marshalErr := json.Marshal(item.Rule)
+			if marshalErr != nil {
+				return marshalErr
+			}
 			var rule int64
 			if e = tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec,created_by,updated_by) VALUES($1,$2,$3,$3) RETURNING id", site, raw, i.Username).Scan(&rule); e != nil {
 				return e

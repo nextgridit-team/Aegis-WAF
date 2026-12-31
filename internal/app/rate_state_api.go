@@ -81,7 +81,10 @@ func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identi
 		if e != nil {
 			return e
 		}
-		raw, _ := json.Marshal(candidate.Settings)
+		raw, e := json.Marshal(candidate.Settings)
+		if e != nil {
+			return e
+		}
 		if _, e = tx.Exec(r.Context(), "UPDATE rate_state SET settings=$1,password_cipher=$2,key_id=$3,revision=revision+1 WHERE id", raw, candidate.Cipher, candidate.KeyID); e != nil {
 			return e
 		}

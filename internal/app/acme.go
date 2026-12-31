@@ -143,7 +143,7 @@ func (a *App) registerAccount(w http.ResponseWriter, r *http.Request, i identity
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700013)"); e != nil {
 		return e
 	}
@@ -242,7 +242,7 @@ func (a *App) retryJob(w http.ResponseWriter, r *http.Request, i identity) error
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	tag, e := tx.Exec(r.Context(), "UPDATE jobs SET status='queued',next_attempt=now(),updated_at=now() WHERE id=$1 AND status='retry'", id)
 	if e != nil {
 		return e
@@ -322,8 +322,12 @@ func (a *App) schedule(ctx context.Context) {
 	if _, err := a.db.Exec(c, `INSERT INTO jobs(certificate_id) SELECT c.id FROM certificates c WHERE c.origin='acme' AND (c.not_after IS NULL OR `+certificateRenewalDueSQL+`<=now()) ON CONFLICT DO NOTHING`); err != nil {
 		slog.Warn("ACME renewal scheduling failed", "error", err)
 	}
-	_, _ = a.db.Exec(c, "DELETE FROM sessions WHERE expires_at<now(); DELETE FROM login_limits WHERE expires_at<now(); DELETE FROM acme_challenges WHERE expires_at<now()")
-	_ = a.cleanupDNSRecords(c, 0, true)
+	if _, err := a.db.Exec(c, "DELETE FROM sessions WHERE expires_at<now(); DELETE FROM login_limits WHERE expires_at<now(); DELETE FROM acme_challenges WHERE expires_at<now()"); err != nil {
+		slog.Warn("ACME expiry cleanup failed", "error", err)
+	}
+	if err := a.cleanupDNSRecords(c, 0, true); err != nil {
+		slog.Warn("ACME DNS challenge cleanup failed", "error", err)
+	}
 }
 func (a *App) runJobs(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -368,7 +372,9 @@ func (a *App) runJob(parent context.Context, job, cert int64) {
 		defer stop()
 		var ok bool
 		if e := conn.QueryRow(c, "SELECT pg_advisory_unlock($1)", lock).Scan(&ok); e != nil || !ok {
-			conn.Conn().Close(c)
+			if closeErr := conn.Conn().Close(c); closeErr != nil {
+				slog.Warn("ACME advisory lock connection close failed", "error", closeErr)
+			}
 		}
 	}()
 	var lost atomic.Bool
@@ -435,11 +441,15 @@ func (a *App) runJob(parent context.Context, job, cert int64) {
 		}
 		c, stop := context.WithTimeout(parent, 5*time.Second)
 		defer stop()
-		_, _ = a.db.Exec(c, "UPDATE jobs SET status='retry',error=$3,next_attempt=now()+$4::interval,updated_at=now() WHERE id=$1 AND owner=$2 AND status='running'", job, owner, msg, fmt.Sprintf("%d seconds", int(backoff.Seconds())))
+		if _, updateErr := a.db.Exec(c, "UPDATE jobs SET status='retry',error=$3,next_attempt=now()+$4::interval,updated_at=now() WHERE id=$1 AND owner=$2 AND status='running'", job, owner, msg, fmt.Sprintf("%d seconds", int(backoff.Seconds()))); updateErr != nil {
+			slog.Warn("ACME job failure status update failed", "job_id", job, "error", updateErr)
+		}
 	}
 	c, stop := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stop()
-	_ = (http01Provider{a}).CleanUp(c, job)
+	if cleanupErr := (http01Provider{a}).CleanUp(c, job); cleanupErr != nil { //nolint:contextcheck // challenge cleanup must outlive a cancelled issuance context
+		slog.Warn("ACME HTTP-01 challenge cleanup failed", "job_id", job, "error", cleanupErr)
+	}
 }
 func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	var hosts []string
@@ -474,7 +484,9 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		if !done {
 			c, stop := context.WithTimeout(context.Background(), 3*time.Second)
 			defer stop()
-			_, _ = a.db.Exec(c, "UPDATE acme_orders SET status='failed',error='Issuance interrupted or failed; see job status' WHERE id=$1", orderID)
+			if _, updateErr := a.db.Exec(c, "UPDATE acme_orders SET status='failed',error='Issuance interrupted or failed; see job status' WHERE id=$1", orderID); updateErr != nil {
+				slog.Warn("ACME order failure status update failed", "order_id", orderID, "error", updateErr)
+			}
 		}
 	}()
 	var provider ChallengeProvider = http01Provider{a}
@@ -487,7 +499,9 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		defer func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			_ = p.CleanUp(cleanup, job)
+			if cleanupErr := p.CleanUp(cleanup, job); cleanupErr != nil {
+				slog.Warn("ACME DNS challenge cleanup failed", "job_id", job, "error", cleanupErr)
+			}
 		}()
 	}
 	for _, authURL := range order.AuthzURLs {

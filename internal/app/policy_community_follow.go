@@ -502,9 +502,15 @@ func applyFollowedPolicies(ctx context.Context, tx pgx.Tx, policies []followedPo
 		if feed.FeedID == 0 {
 			continue
 		}
-		before, _ := json.Marshal(p.spec)
+		before, e := json.Marshal(p.spec)
+		if e != nil {
+			return summary, e
+		}
 		retired := applyCommunityFeed(&p.spec, feed)
-		after, _ := json.Marshal(p.spec)
+		after, e := json.Marshal(p.spec)
+		if e != nil {
+			return summary, e
+		}
 		if bytes.Equal(before, after) {
 			continue
 		}

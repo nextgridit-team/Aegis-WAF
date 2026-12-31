@@ -124,8 +124,7 @@ func validateSavedSearchFilters(raw json.RawMessage) (map[string]string, error) 
 // newInternalAccessRequest builds the request parseAccessLogQuery expects
 // from a filter set, for save-time and apply-time validation.
 func newInternalAccessRequest(values url.Values) *http.Request {
-	r, _ := http.NewRequest(http.MethodGet, "http://internal/api/access-logs?"+values.Encode(), nil)
-	return r
+	return &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/api/access-logs", RawQuery: values.Encode()}}
 }
 
 func savedSearchAPI(a *App, m *http.ServeMux) {
@@ -168,7 +167,7 @@ func (a *App) saveSavedSearch(w http.ResponseWriter, r *http.Request, i identity
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	// Serialize an owner's saves for the transaction's lifetime: the count
 	// cap and the duplicate check are check-then-insert, so without the
 	// lock one owner racing itself could exceed the cap or slip a
@@ -229,7 +228,7 @@ func (a *App) applySavedSearch(w http.ResponseWriter, r *http.Request, i identit
 	var name string
 	var filters map[string]string
 	if e = a.db.QueryRow(r.Context(), "SELECT name,filters FROM saved_searches WHERE id=$1 AND owner=$2", id, savedSearchOwner(i)).Scan(&name, &filters); e != nil {
-		if e == pgx.ErrNoRows {
+		if errors.Is(e, pgx.ErrNoRows) {
 			return apiError{404, "saved search not found"}
 		}
 		return e
@@ -278,7 +277,7 @@ func (a *App) renameSavedSearch(w http.ResponseWriter, r *http.Request, i identi
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	// Same lock as saveSavedSearch: the duplicate check is check-then-update.
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700042, hashtext($1))", owner); e != nil {
 		return e
@@ -296,7 +295,7 @@ func (a *App) renameSavedSearch(w http.ResponseWriter, r *http.Request, i identi
 		if errors.As(e, &pgErr) && pgErr.Code == "23505" {
 			return apiError{409, "a saved search with this name already exists"}
 		}
-		if e == pgx.ErrNoRows {
+		if errors.Is(e, pgx.ErrNoRows) {
 			return apiError{404, "saved search not found"}
 		}
 		return e
@@ -320,7 +319,7 @@ func (a *App) deleteSavedSearch(w http.ResponseWriter, r *http.Request, i identi
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	tag, e := tx.Exec(r.Context(), "DELETE FROM saved_searches WHERE id=$1 AND owner=$2", id, savedSearchOwner(i))
 	if e != nil {
 		return e

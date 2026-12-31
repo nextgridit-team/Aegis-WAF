@@ -205,7 +205,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "rehearsal-mcp: unexpected policy listing")
 			os.Exit(1)
 		}
-		body := policyBody(policies[0])
+		body, bodyErr := policyBody(policies[0])
+		if bodyErr != nil {
+			fmt.Fprintln(os.Stderr, "rehearsal-mcp:", bodyErr) //nolint:revive // error report to stderr; exits immediately
+			os.Exit(1)
+		}
 		text, failed = c.call("management_operation", map[string]any{"method": "PUT",
 			"path": fmt.Sprintf("/api/policies/%d", policies[0].ID), "input": body})
 		c.expectRefused("configuration grant cannot save a policy", text, failed, "grant", "permission")
@@ -223,7 +227,11 @@ func main() {
 		}
 		target := policies[0]
 		path := fmt.Sprintf("/api/policies/%d", target.ID)
-		body := policyBody(target)
+		body, bodyErr := policyBody(target)
+		if bodyErr != nil {
+			fmt.Fprintln(os.Stderr, "rehearsal-mcp:", bodyErr) //nolint:revive // error report to stderr; exits immediately
+			os.Exit(1)
+		}
 		// An enforce key without a receipt must be refused, and the identical
 		// operation must then succeed exactly once with the simulated receipt.
 		text, failed = c.call("management_operation", map[string]any{"method": "PUT", "path": path, "input": body})
@@ -247,9 +255,13 @@ func main() {
 		var simulation struct {
 			ID string `json:"simulation_id"`
 		}
-		_ = json.Unmarshal([]byte(text), &simulation)
-		if simulation.ID == "" {
-			out.Checks = append(out.Checks, check{Name: "receipt issued", OK: false, Detail: "no simulation_id in " + firstLine(text)})
+		unmarshalErr := json.Unmarshal([]byte(text), &simulation)
+		if unmarshalErr != nil || simulation.ID == "" {
+			detail := "no simulation_id in " + firstLine(text)
+			if unmarshalErr != nil {
+				detail = "receipt response could not be decoded: " + unmarshalErr.Error()
+			}
+			out.Checks = append(out.Checks, check{Name: "receipt issued", OK: false, Detail: detail})
 			out.Failed++
 			break
 		}
@@ -262,7 +274,11 @@ func main() {
 		os.Exit(2)
 	}
 
-	encoded, _ := json.Marshal(out)
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rehearsal-mcp: encode report:", err) //nolint:revive // error report to stderr; exits immediately
+		os.Exit(1)
+	}
 	fmt.Println(string(encoded))
 	if out.Failed > 0 {
 		os.Exit(1)
@@ -275,15 +291,19 @@ func main() {
 // community_mitigations expands each curated rule into its full spec, which is
 // not the write shape, so the rehearsal drops that key and leaves community
 // mitigations exactly as stored.
-func policyBody(p policy) map[string]any {
+func policyBody(p policy) (map[string]any, error) {
 	var applications any = []any{}
 	if len(p.Applications) > 0 && string(p.Applications) != "null" {
-		_ = json.Unmarshal(p.Applications, &applications)
+		if err := json.Unmarshal(p.Applications, &applications); err != nil {
+			return nil, fmt.Errorf("decode policy applications: %w", err)
+		}
 	}
 	spec := map[string]any{}
-	_ = json.Unmarshal(p.Spec, &spec)
+	if err := json.Unmarshal(p.Spec, &spec); err != nil {
+		return nil, fmt.Errorf("decode policy spec: %w", err)
+	}
 	delete(spec, "community_mitigations")
-	return map[string]any{"spec": spec, "revision": p.Revision, "applications": applications}
+	return map[string]any{"spec": spec, "revision": p.Revision, "applications": applications}, nil
 }
 
 // expectRefused asserts a request was refused for the stated reason rather than

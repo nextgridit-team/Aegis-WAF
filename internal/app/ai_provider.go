@@ -293,7 +293,10 @@ func (a *App) saveAIProvider(w http.ResponseWriter, r *http.Request, i identity)
 			return e
 		}
 	}
-	rawModels, _ := json.Marshal(models)
+	rawModels, marshalErr := json.Marshal(models)
+	if marshalErr != nil {
+		return marshalErr
+	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		var revision int64
 		if e := tx.QueryRow(r.Context(), "SELECT coalesce((SELECT revision FROM ai_provider WHERE id),0)").Scan(&revision); e != nil {

@@ -46,7 +46,9 @@ func main() {
 		if e != nil {
 			os.Exit(1)
 		}
-		r.Body.Close()
+		if closeErr := r.Body.Close(); closeErr != nil {
+			os.Exit(1)
+		}
 		if r.StatusCode != 200 {
 			os.Exit(1)
 		}
@@ -154,7 +156,9 @@ func run() error {
 		l, e := net.Listen("tcp", addr)
 		if e != nil {
 			for _, old := range listeners {
-				old.Close()
+				if closeErr := old.Close(); closeErr != nil {
+					slog.Warn("listener close failed after bind error", "error", closeErr)
+				}
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
@@ -201,7 +205,9 @@ func run() error {
 	defer done()
 	for _, s := range servers {
 		if er := s.Shutdown(drain); er != nil {
-			s.Close()
+			if closeErr := s.Close(); closeErr != nil {
+				slog.Warn("listener force-close failed", "error", closeErr)
+			}
 		}
 	}
 	cancel()

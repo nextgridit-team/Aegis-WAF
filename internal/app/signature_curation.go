@@ -85,11 +85,14 @@ func curateSignatures(source signatureSet, name string, selected []int) (signatu
 	if e != nil {
 		return result, e
 	}
-	provenance, _ := json.Marshal(struct {
+	provenance, marshalErr := json.Marshal(struct {
 		Name   string
 		Digest string
 		Source *signatureCuration
 	}{result.Name, result.Digest, result.Curation})
+	if marshalErr != nil {
+		return result, marshalErr
+	}
 	sum := sha256.Sum256(provenance)
 	result.ID = "curated-" + hex.EncodeToString(sum[:16])
 	// Compile both directions before storing. This validates overlays and mandatory
@@ -138,8 +141,14 @@ func (a *App) createCuratedSet(w http.ResponseWriter, r *http.Request, who ident
 		if count >= 64 && !exists {
 			return invalid("at most 64 immutable curated signature sets are supported")
 		}
-		files, _ := json.Marshal(set.Files)
-		provenance, _ := json.Marshal(set.Curation)
+		files, marshalErr := json.Marshal(set.Files)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		provenance, marshalErr := json.Marshal(set.Curation)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		tag, e := tx.Exec(r.Context(), "INSERT INTO signature_sets(id,name,version,digest,rule_count,files,curation) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, files, provenance)
 		if e != nil {
 			return e
@@ -245,7 +254,7 @@ func (a *App) signatureSetUpdates(w http.ResponseWriter, r *http.Request, _ iden
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(context.Background())
+	defer rollbackTx(context.Background(), tx) //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
 	frozen, e := readSignatureSet(r.Context(), tx, r.PathValue("id"))
 	if e != nil {
 		return e

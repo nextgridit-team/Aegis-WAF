@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,9 +25,40 @@ import (
 var assets embed.FS
 
 func respond(w http.ResponseWriter, status int, v any) {
+	data, e := json.Marshal(v)
+	if e != nil {
+		slog.Error("encode management response failed", "error", e)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		if _, we := w.Write([]byte("{\"error\":\"internal error\"}\n")); we != nil {
+			slog.Warn("write management error response failed", "error", we)
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	if _, e = w.Write(append(data, '\n')); e != nil {
+		slog.Warn("write management response failed", "error", e)
+	}
+}
+
+// rollbackTx releases a transaction that did not commit. pgx reports
+// ErrTxClosed for a rollback after a successful commit, which is expected.
+func rollbackTx(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("transaction rollback failed", "error", e)
+	}
+}
+
+// remotePeerHost returns the host part of a RemoteAddr-style address. A value
+// without a port is kept as-is so a malformed peer address still lands in its
+// own limit bucket instead of the empty bucket shared by every peer.
+func remotePeerHost(addr string) string {
+	host, _, e := net.SplitHostPort(addr)
+	if e != nil {
+		return addr
+	}
+	return host
 }
 
 // jsonTypeName describes a Go type with JSON vocabulary so decode errors
@@ -145,7 +177,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 			// Session inventory accounting: a best-effort last-seen refresh,
 			// throttled to one write per session per 30 seconds. A failure
 			// here never affects the authenticated request.
-			_, _ = a.db.Exec(ctx, "UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1 AND last_seen_at<now()-interval '30 seconds'", hash(cookie.Value))
+			_, _ = a.db.Exec(ctx, "UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1 AND last_seen_at<now()-interval '30 seconds'", hash(cookie.Value)) //nolint:errcheck // best-effort last-seen refresh; a failure never affects the authenticated request
 		}
 		if !internal && !applying && r.Method != "GET" && r.Method != "HEAD" {
 			if origin := r.Header.Get("Origin"); origin != "" {
@@ -207,7 +239,7 @@ func (a *App) throttle(ctx context.Context, bucket string, limit int, window tim
 	return nil
 }
 func (a *App) authLimit(r *http.Request) error {
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := remotePeerHost(r.RemoteAddr)
 	// The peer bucket counts the per-client limit identity, so an IPv6
 	// peer cannot reset its sign-in budget by changing address within its /64.
 	if e := a.throttle(r.Context(), "peer:"+hash(clientLimitText(peer)), 20, 10*time.Minute); e != nil {
@@ -259,7 +291,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700011)"); e != nil {
 		return e
 	}
@@ -285,7 +317,13 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 
 // The dummy hash equalizes unknown-username login timing; it keeps the
 // production cost because it is generated before any configuration is read.
-var dummyPassword, _ = bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
+var dummyPassword = func() []byte {
+	hashed, e := bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
+	if e != nil {
+		panic("dummy login timing hash generation failed: " + e.Error())
+	}
+	return hashed
+}()
 
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e := a.authLimit(r); e != nil {
@@ -340,7 +378,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	csrf, e := a.createAdminSession(r.Context(), r, tx, id)
 	if e != nil {
 		return e
@@ -364,12 +402,15 @@ func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{Name: "aegis_waf_session", Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || !loopback, MaxAge: maxAge}
 }
 func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
-	c, _ := r.Cookie("aegis_waf_session")
+	c, cookieErr := r.Cookie("aegis_waf_session")
+	if cookieErr != nil {
+		return apiError{401, "authentication required"}
+	}
 	tx, e := a.db.Begin(r.Context())
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	if _, e = tx.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", hash(c.Value)); e != nil {
 		return e
 	}
@@ -419,7 +460,7 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx)
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
 	}
@@ -553,7 +594,10 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return err
 			}
 			if access.Settings.Enabled {
-				origin, _ := url.Parse(access.Settings.PublicOrigin)
+				origin, originErr := url.Parse(access.Settings.PublicOrigin)
+				if originErr != nil {
+					return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
+				}
 				found := false
 				for _, hostname := range s.Hostnames {
 					if hostname == origin.Hostname() {
@@ -574,8 +618,8 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			if e != nil {
 				return e
 			}
-			b, _ := pemLeaf(chain)
-			if b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
+			b, leafErr := pemLeaf(chain)
+			if leafErr != nil || b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
 				return refused("attach a currently valid certificate", refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "attach a certificate that is currently within its validity period"})
 			}
 			if e = covers(b, s.Hostnames); e != nil {
@@ -613,7 +657,10 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.Protection != nil {
-			raw, _ := json.Marshal(s.Protection)
+			raw, marshalErr := json.Marshal(s.Protection)
+			if marshalErr != nil {
+				return marshalErr
+			}
 			if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", s.ID, raw); e != nil {
 				return e
 			}
@@ -625,7 +672,10 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			if e := validateSiteIdentityHeaderConflicts(r.Context(), tx, s.ID, *s.Headers); e != nil {
 				return e
 			}
-			raw, _ := json.Marshal(s.Headers)
+			raw, marshalErr := json.Marshal(s.Headers)
+			if marshalErr != nil {
+				return marshalErr
+			}
 			if e := storeHeaderSettings(r.Context(), tx, s.ID, raw); e != nil {
 				return e
 			}

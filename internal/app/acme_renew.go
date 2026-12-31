@@ -19,7 +19,7 @@ func (a *App) renewCertificate(w http.ResponseWriter, r *http.Request, i identit
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx)
 	var origin, challenge string
 	var account, credential bool
 	e = tx.QueryRow(r.Context(), "SELECT origin,account_id IS NOT NULL,challenge_type,dns_credential_id IS NOT NULL FROM certificates WHERE id=$1 FOR KEY SHARE", id).Scan(&origin, &account, &challenge, &credential)
