@@ -114,7 +114,13 @@ func auditForwardingRefusals(dial func(ctx context.Context, network, address str
 		if e != nil {
 			var refused errForwardingAddressRefused
 			if errors.As(e, &refused) {
-				host, _, _ := net.SplitHostPort(address)
+				host, _, splitErr := net.SplitHostPort(address)
+				if splitErr != nil {
+					// The guard parsed the address before refusing it; keep
+					// the audit event attributable if a custom dialer refuses
+					// a differently shaped address.
+					host = address
+				}
 				a.noteForwardingRefusal(site, host, refused.class)
 			}
 		}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -208,6 +209,12 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	return result
 }
 func botSettingsJSON(p *protectionPolicy) string {
-	b, _ := json.Marshal(p.BotChallenge)
+	b, e := json.Marshal(p.BotChallenge)
+	if e != nil {
+		// The settings struct holds only JSON-safe scalar fields today; log
+		// so a future non-marshalable field does not silently yield "".
+		slog.Warn("encoding bot challenge settings failed", "error", e)
+		return ""
+	}
 	return string(b)
 }

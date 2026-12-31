@@ -60,18 +60,20 @@ func rejectUnknownScopedExclusionKeys(body []byte) error {
 			} `json:"managed_signatures"`
 		} `json:"spec"`
 	}
-	if e := json.Unmarshal(body, &probe); e != nil {
-		return nil
-	}
-	for n, entry := range probe.Spec.ManagedSignatures.ScopedExclusions {
-		keys := make([]string, 0, len(entry))
-		for key := range entry {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if !scopedExclusionKeys[key] {
-				return refused(fmt.Sprintf("scoped exception %d has unknown key %q; allowed keys are rule_ids, rule_categories, path_prefix, parameters and client_cidrs", n+1, key), refusalProblem{Code: codeUnknownField, Field: fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].%s", n, key), Received: key, Allowed: []string{"rule_ids", "rule_categories", "path_prefix", "parameters", "client_cidrs", "expires_at"}, Hint: "remove the unknown key or rename it to one of the allowed keys"})
+	// A body that is not valid JSON at all is reported by the strict decode
+	// that follows this probe, so the probe only scans bodies that parse; it
+	// never rejects what the strict decode would have accepted.
+	if e := json.Unmarshal(body, &probe); e == nil {
+		for n, entry := range probe.Spec.ManagedSignatures.ScopedExclusions {
+			keys := make([]string, 0, len(entry))
+			for key := range entry {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				if !scopedExclusionKeys[key] {
+					return refused(fmt.Sprintf("scoped exception %d has unknown key %q; allowed keys are rule_ids, rule_categories, path_prefix, parameters and client_cidrs", n+1, key), refusalProblem{Code: codeUnknownField, Field: fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].%s", n, key), Received: key, Allowed: []string{"rule_ids", "rule_categories", "path_prefix", "parameters", "client_cidrs", "expires_at"}, Hint: "remove the unknown key or rename it to one of the allowed keys"})
+				}
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -352,7 +353,11 @@ func probeUpstream(ctx context.Context, raw string, settings upstreamTLSSettings
 		}
 		return result
 	}
-	response.Body.Close()
+	if e := response.Body.Close(); e != nil {
+		// The probe already has the response it needs; a close failure does
+		// not change the result, but it is recorded for visibility.
+		slog.Warn("closing the upstream probe response body failed", "error", e)
+	}
 	result.Reachable = true
 	result.Status = response.StatusCode
 	result.Stage = "http"
@@ -411,4 +416,12 @@ func decodeUpstreamTLS(raw []byte) (upstreamTLSSettings, error) {
 	return s, err
 }
 
-func marshalUpstreamTLS(value upstreamTLSSettings) []byte { raw, _ := json.Marshal(value); return raw }
+func marshalUpstreamTLS(value upstreamTLSSettings) []byte {
+	raw, e := json.Marshal(value)
+	if e != nil {
+		// upstreamTLSSettings holds only string fields; log rather than
+		// silently persisting an empty document if that ever changes.
+		slog.Warn("encoding upstream TLS settings failed", "error", e)
+	}
+	return raw
+}

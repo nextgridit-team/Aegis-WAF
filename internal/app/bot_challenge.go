@@ -137,7 +137,13 @@ func botReturnPath(r *http.Request) string {
 }
 func safeBotReturn(value string) string {
 	parsed, e := url.ParseRequestURI(value)
-	decoded, _ := url.PathUnescape(value)
+	decoded, unescapeErr := url.PathUnescape(value)
+	if unescapeErr != nil {
+		// PathUnescape yields an empty string for a malformed escape; only
+		// a query escape can still pass ParseRequestURI with one. Keep that
+		// reading so the redirect decision is unchanged.
+		decoded = ""
+	}
 	if e != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(decoded, "//") || strings.ContainsAny(decoded, "\\\r\n") || strings.HasPrefix(parsed.Path, botChallengePrefix) || len(value) > 2048 {
 		return "/"
 	}
@@ -154,7 +160,7 @@ func (a *App) issueBotChallenge(ctx context.Context, b botRequest, returnTo stri
 	if e != nil {
 		return claims, e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "bot challenge issuance")
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700016)"); e != nil {
 		return claims, e
 	}
@@ -194,7 +200,11 @@ func (a *App) renderBotChallenge(w http.ResponseWriter, r *http.Request, b botRe
 	w.Header().Set("X-Aegis-Challenge", "required")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = botChallengePage.Execute(w, map[string]string{"Nonce": nonce, "CSRF": a.botMAC("csrf", claims.ID+":"+b.binding), "Message": message, "Prefix": botChallengePrefix})
+	if e := botChallengePage.Execute(w, map[string]string{"Nonce": nonce, "CSRF": a.botMAC("csrf", claims.ID+":"+b.binding), "Message": message, "Prefix": botChallengePrefix}); e != nil {
+		// Headers are already sent; a partial challenge page can only be
+		// logged, not replaced with an error response.
+		slog.Warn("rendering the bot challenge page failed", "error", e)
+	}
 }
 
 // requireBotChallenge issues or reuses the pending challenge. It reports
@@ -388,10 +398,14 @@ func (a *App) botMedia(w http.ResponseWriter, r *http.Request, ctx context.Conte
 	}
 	if strings.HasSuffix(r.URL.Path, "/audio") {
 		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = captcha.NewAudio(claims.ID, digits, "en").WriteTo(w)
+		if _, we := captcha.NewAudio(claims.ID, digits, "en").WriteTo(w); we != nil {
+			slog.Warn("writing the bot challenge audio failed", "error", we)
+		}
 	} else {
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = captcha.NewImage(claims.ID, digits, 240, 80).WriteTo(w)
+		if _, we := captcha.NewImage(claims.ID, digits, 240, 80).WriteTo(w); we != nil {
+			slog.Warn("writing the bot challenge image failed", "error", we)
+		}
 	}
 }
 
@@ -405,7 +419,7 @@ func (a *App) solveBotChallenge(ctx context.Context, b botRequest, claims botCla
 	if e != nil {
 		return empty, false, e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "bot challenge verification")
 	expected, e := a.pendingBotAnswer(ctx, tx, b, claims)
 	if e != nil {
 		return empty, false, e
