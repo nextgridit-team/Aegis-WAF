@@ -106,6 +106,7 @@ func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	}
 	for _, pattern := range unixCommands.patterns {
 		sentencePatternNames.Delete(pattern)
+		sentenceWordNames.Delete(pattern)
 		sentencePatternProbes.Delete(pattern)
 	}
 	unixCommands.source, unixCommands.patterns = source.String(), patterns
