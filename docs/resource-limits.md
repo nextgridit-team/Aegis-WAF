@@ -101,7 +101,7 @@ is in [body inspection controls](body-inspection.md).
 | Canary credentials per policy | 20 live credentials; 256 candidates, 512-byte value, 256 KiB body, 512 fields, depth 8 | fixed |
 | Deception traps / decoy content | 32 traps, 1,024-byte pattern, 4,096-byte decoy content; 512-byte decoy path | policy deception settings |
 | Deception hidden link | 16 route patterns of 1,024 bytes; complete UTF-8 `text/html` `200` GET answers within the 256 KiB default response buffer limit; one hidden link per page | policy `deception.hidden_link` |
-| Deception honeypot field | 16 route patterns of 1,024 bytes; complete UTF-8 `text/html` `200` GET answers within the 256 KiB default response buffer limit; up to 16 hidden fields per page; 1 MiB POST form body for field removal | policy `deception.honeypot_field` |
+| Deception honeypot field | 16 route patterns of 1,024 bytes; complete UTF-8 `text/html` `200` GET answers within the 256 KiB default response buffer limit; up to 16 hidden fields per page; 1 MiB POST form body for field removal, with larger form bodies passed through unmodified | policy `deception.honeypot_field` |
 | Deception robots.txt traps | 256 cached sites, 32 Disallow and 32 Allow entries per file, 64 KiB file, no redirects, refresh 60–86,400 s (default 3,600); merged Disallow rules share the 32-trap cap | policy `deception.robots_txt` |
 | Tarpit concurrency | 64 concurrent, 4 per client, 8,192 diverted clients | policy `deception_actions` |
 
