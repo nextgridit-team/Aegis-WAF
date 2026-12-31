@@ -50,8 +50,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		request = request.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	}
 	reportable := map[int]bool{}
+	headerRules := newHeaderRuleCollector()
 	waf, e := coraza.NewWAF(experimental.WAFConfigWithRuleObserver(request, func(rule types.RuleMetadata) {
 		markManagedReportable(reportable, rule)
+		headerRules.observe(rule)
 	}))
 	if e != nil {
 		return nil, options, refused("managed signature configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures", Hint: "check the managed signature settings and signature set files"})
@@ -64,6 +66,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		mailHeaders = mailHeaderPattern(mountedDetectionPack(set))
 	}
 	runtime := &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPatterns(set), MailHeaders: mailHeaders, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set), WrappedMethodList: methodListWrapped(set), ParameterRuleHelpers: parameterRuleHelpers(set), JSONSQL: jsonSQLPatternForSet(set.Files)}
+	runtime.HeaderRules = headerRules.index()
+	if len(runtime.HeaderRules.byHeader) > 0 {
+		runtime.HeaderResults = newHeaderResultCache()
+	}
 	if e = attachFamilyEngines(runtime, managedCompileStages{
 		literal: func() (coraza.WAF, coraza.WAF, error) { return compileLiteralEngines(base, options, known) },
 		stream:  func() (coraza.WAF, error) { return compileStreamEngine(base, options) },
