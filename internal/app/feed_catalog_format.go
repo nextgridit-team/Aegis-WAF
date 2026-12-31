@@ -639,6 +639,9 @@ func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleMani
 	if isOfficialFeedURL(rawURL) && !officialFeedAllowsSchema(rawURL, m.SchemaVersion) {
 		return m, nil, nil, "", false, fmt.Errorf("official catalogue channel does not serve schema %d", m.SchemaVersion)
 	}
+	if isOfficialFeedURL(rawURL) && isOwnUnsignedBuildRelease(m) {
+		return m, nil, nil, tag, false, errUnsignedBuildRelease
+	}
 	if m.SchemaVersion == 3 || m.SchemaVersion == 4 || m.SchemaVersion == 5 {
 		items, detections, pkgTag, e := a.fetchReleaseCatalogue(ctx, rawURL, base, m, tag)
 		return m, items, detections, pkgTag, false, e

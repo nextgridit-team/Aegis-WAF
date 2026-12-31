@@ -318,6 +318,38 @@ def main():
             raise AssertionError("the sign-in cookie was not marked Secure")
         log("dashboard opened and sign-in worked over the network HTTPS address")
 
+        log("the printed update command starts the newest build of the tag and keeps keys, settings and data")
+        update_line = None
+        for line in first.stdout.splitlines():
+            if "docker compose up -d --pull always --no-deps --wait app" in line:
+                update_line = line.strip()
+                break
+        if update_line is None:
+            raise AssertionError(f"the update command is missing from the install output:\n{first.stdout}")
+        before_update = snapshot(directory)
+        settings_before = read_env(directory)
+        updated = run(["/bin/sh", "-c", update_line], timeout=900)
+        if updated.returncode != 0:
+            raise AssertionError(f"the update command failed:\nstdout:\n{updated.stdout}\nstderr:\n{updated.stderr}")
+        if snapshot(directory) != before_update:
+            raise AssertionError("the update command changed files in the installation folder")
+        if read_env(directory) != settings_before:
+            raise AssertionError("the update command changed the settings in .env")
+        app = container_id(directory)
+        if container_health(app) != "healthy":
+            raise AssertionError("the app container is not healthy after the update command")
+        latest_id = docker("image", "inspect", "--format", "{{.Id}}", f"{IMAGE}:latest")
+        if docker("inspect", "--format", "{{.Image}}", app) != latest_id:
+            raise AssertionError("the app container does not run the newest latest build after the update command")
+        opener_after, _ = opener_for()
+        status, body = request(
+            opener_after, "POST", f"https://{lan_address}:{p_mgmt}/api/login",
+            {"username": "admin", "password": password},
+        )
+        if status != 200:
+            raise AssertionError(f"sign-in after the update command answered {status}: {body}")
+        log("the update command kept the keys, settings and data")
+
         log("second run on the same installation changes nothing")
         before = snapshot(directory)
         started = docker("inspect", "--format", "{{.State.StartedAt}}", app)
@@ -330,7 +362,12 @@ def main():
         )
         if second.returncode != 0:
             raise AssertionError(f"second run failed:\nstdout:\n{second.stdout}\nstderr:\n{second.stderr}")
-        for expected in ("already installed", "Nothing was changed", "To update Aegis", "docker compose pull app"):
+        for expected in (
+            "already installed",
+            "Nothing was changed",
+            "To update Aegis to the newest build of this tag:",
+            "docker compose up -d --pull always --no-deps --wait app",
+        ):
             if expected not in second.stdout:
                 raise AssertionError(f"second run output is missing {expected!r}:\n{second.stdout}")
         if snapshot(directory) != before:

@@ -25,12 +25,12 @@ Measured on an AMD Ryzen 9 7950X3D with 124 GB of memory while other test work r
 
 The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
 
-The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
+The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A release without automatic HTTPS, such as `v1.0.0` or a `stable` tag that points to one, installs with the dashboard on this computer only over plain HTTP and prints one sentence with the tunnel command to open it from another computer. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
-| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; for Docker it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
+| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; a release without automatic HTTPS for the dashboard installs with the dashboard on this computer only |
 | `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
 | `--yes` | off | Do not ask before installing into a cluster |
 | `--http-port <port>` | `80` | Host port for web traffic, Docker only |
@@ -39,7 +39,7 @@ The dashboard is published on this computer's private network address over HTTPS
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
 
-The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. A version tag, such as `v1.0.0`, stays on that version. A release without automatic HTTPS for the dashboard, such as `v1.0.0` and the newest finished release, is refused on Docker unless `--local-only` is given; `--local-only` keeps any release on this computer, with the dashboard on `http://localhost` over plain HTTP, and on a computer without a web browser the install prints an `ssh -L` tunnel command to reach it from another computer. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. For Docker, `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with `--local-only` and any release; cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
+`latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. A version tag, such as `v1.0.0`, stays on that version. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps the dashboard on this computer for any release, over HTTPS when the release supports automatic HTTPS; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
 
 ### Install into a cluster
 
@@ -105,9 +105,21 @@ For a Kubernetes, OKD or OpenShift installation, `kubectl delete namespace aegis
 
 ## Start Aegis and create an administrator
 
-Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally (or `/config/bootstrap_secret` when `/config` is mounted), then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
+Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read the setup code from `secrets/bootstrap_secret` locally (or `/config/bootstrap_secret` when `/config` is mounted), then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
 A new installation also starts with three cautious alert rules — **Unusual blocked requests** (4 blocked requests in 5 minutes, all applications, 15-minute cooldown), **Certificate close to expiry** (following each certificate's renewal schedule) and **Failed certificate renewals** — and no destination. Without a destination, an alert only appears in the dashboard inbox and nobody is notified; add a destination under **Alerts** and select it on the rule to be notified or to wake an agent through the signed automation webhook.
+
+The setup screen asks for the setup code, an administrator name and a unique password of 14–72 bytes:
+
+![First-start setup screen with the Setup code, Username and Password fields](screenshots/first-start/setup-1440-light.png)
+
+[Dark theme](screenshots/first-start/setup-1440-dark.png) · [390 px](screenshots/first-start/setup-390-light.png) · [390 px dark](screenshots/first-start/setup-390-dark.png)
+
+After signing in, a new installation has no application yet. The dashboard then shows one clear next step, **Add your first application**, with the same three steps as the Applications page: prepare TLS, connect the application, and verify traffic.
+
+![First dashboard with Add your first application and the three setup steps](screenshots/first-start/dashboard-1440-light.png)
+
+[Dark theme](screenshots/first-start/dashboard-1440-dark.png) · [390 px](screenshots/first-start/dashboard-390-light.png) · [390 px dark](screenshots/first-start/dashboard-390-dark.png)
 
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 
@@ -128,7 +140,7 @@ cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. Choose a version to stay put. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-**The install options.** `--version stable` picks the newest finished release; it moves only when a new finished release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker the installer refuses `--version stable` and a version tag such as `v1.0.0` unless `--local-only` is given, which keeps the dashboard on this computer over plain HTTP. `--version v1.0.0` (a version tag) stays on that version until you choose another. Both update with the one command above.
+**The install options.** `--version stable` picks the newest finished release; it moves only when a new finished release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker it installs with the dashboard on `http://localhost` for this computer only and prints the tunnel command. `--version v1.0.0` (a version tag) stays on that version until you choose another. Both update with the one command above.
 
 To use another tag, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
 
@@ -143,13 +155,19 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
+To update `latest`, `stable` or the version tag you installed, run this one command in the deployment directory; it pulls the newest build of that tag and starts it, keeping the keys, settings and data:
+
+```sh
+docker compose up -d --pull always --no-deps --wait app
+```
+
 To go back to an earlier version, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build older than a schema change needs the database restored from the backup you took before the update; a build with the same schema needs only the earlier image. Set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. [Update and recover](updating.md#go-back-to-an-earlier-version) covers the full sequence.
 
 ## Add certificates, routing and protection
 
 1. **Get a certificate.** Open **Certificates → Request certificate**. For Cloudflare DNS-01, enter domains, email and an API token scoped to the zone with **Zone Read** and **DNS Edit**, then explicitly accept the CA terms. Aegis handles account registration, validation, issuance and renewal. DNS-01 needs no inbound port 80. [Cloudflare setup](cloudflare.md) covers permissions and prerequisites. Use **Advanced options** for staging/custom CAs or HTTP-01, or **Upload PEM** for an existing certificate and key.
 2. **Connect the upstream.** When issuance succeeds, choose **Connect application**, enter the application's reachable HTTP(S) upstream URL and save. Choose **Endpoint type → API** for machine clients, **SSE / streaming API** for streaming services, or **Website** for browser applications. API/SSE use JSON denials and no browser CAPTCHA; policies still control body checks and signatures. In **Applications**, set its exact hostnames, certificate, redirect and header options. Point client DNS and your port mappings/load balancer at Aegis. The upstream's `localhost` would mean the Aegis container itself.
-3. **Choose baseline protection.** New installations and upgrades include an editable **Baseline protection** policy with CRS already loaded: Block mode, paranoia level 1, anomaly threshold 5 and a 1 MiB request-body limit. Select it under **Initial protection policy** while adding an application, or assign it from Policies. Bot/flood controls remain off until tuned. Existing applications are not assigned automatically. New applications otherwise start with the Observe baseline.
+3. **Choose baseline protection.** New installations and upgrades include an editable **Baseline protection** policy with CRS already loaded: Block mode, paranoia level 1, anomaly threshold 5 and a 1 MiB request-body limit. Select it under **Initial protection policy** while adding an application, or assign it from Policies. Bot/flood controls remain off until tuned. Existing applications are not assigned automatically. New applications otherwise start with the Observe baseline. While an application only watches, the dashboard and Applications say that attacks are recorded but not blocked yet and offer **Start blocking**.
 4. **Inspect or customize signatures.** In **Rules → Signature sets**, choose **View signatures** for searchable rule IDs, descriptions and metadata. **Apply to policy** configures a new or existing policy with the set selected. In **Policies**, open **Signature protection → Signature exceptions** for guided scoped exceptions or **Browse signatures and exclusions** for global exclusions. New custom policies start with the latest loaded original set, **2 · Standard** sensitivity and **Observe**. Use the Sensitivity slider for presets, or adjust paranoia/inbound values under **Advanced signature tuning** and outbound values under **Body and response inspection**, then assign applications. The section navigation also provides rate scales, address/country pickers and application assignments. For a reusable detection subset, use **Create curated set** in Signature sets before choosing it in a policy. Add custom rule groups and bot/flood settings as needed. Assign a default policy before adding higher-priority CIDR policies. If Aegis is behind a proxy, configure its trusted addresses and client-IP header first.
 5. **Review, then enforce.** Check the Dashboard and Audit & requests for matches. Tune exclusions, body limits and rates, then explicitly choose **Block**. Policy Observe caps managed signatures at Observe; Off disables them. Policy assignments replace that application's standalone rule activation and local bot/flood settings.
 

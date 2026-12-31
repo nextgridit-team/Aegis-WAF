@@ -207,6 +207,13 @@ func (a *App) syncFeedReq(ctx context.Context, req feedSyncRequest) (summary fee
 	defer a.recordFeedSyncFailure(ctx, conn, req.id, &resultErr)
 	fetched, e := a.fetchFeedUpdate(ctx, target)
 	if e != nil {
+		if errors.Is(e, errUnsignedBuildRelease) {
+			if recordErr := a.recordFeedCalm(ctx, conn, req.id, e.Error()); recordErr != nil {
+				return summary, recordErr
+			}
+			summary.Notice = e.Error()
+			return summary, nil
+		}
 		return summary, e
 	}
 	tx, e := conn.Begin(ctx)
@@ -290,9 +297,20 @@ func (a *App) recordFeedSyncFailure(ctx context.Context, conn *pgxpool.Conn, id 
 	}
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if _, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2 WHERE id=$1", id, (*resultErr).Error()); e != nil {
+	if _, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2,notice='' WHERE id=$1", id, (*resultErr).Error()); e != nil {
 		slog.Error("failed to record feed sync failure", "feed_id", id, "error", e)
 	}
+}
+
+// recordFeedCalm notes a sync that found only this build's own unsigned
+// release. The calm notice replaces any error, the last completed signed sync
+// stays unchanged, and the ETag is kept so a later signed descriptor is
+// fetched rather than answered as unchanged.
+func (a *App) recordFeedCalm(ctx context.Context, conn *pgxpool.Conn, id int64, notice string) error {
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error='',notice=$2 WHERE id=$1", id, notice)
+	return e
 }
 
 // loadFeedSyncTarget reads the feed row a sync will operate on.
@@ -374,7 +392,7 @@ func stageFeedItems(ctx context.Context, tx pgx.Tx, id int64, doc feedDocument, 
 // commitFeedSync records the successful sync, names added or revised
 // catalogue rules in the audit trail and commits the transaction.
 func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETag string, changes catalogueChanges) error {
-	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
+	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',notice='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
 		return e
 	}
 	if e := audit(ctx, tx, req.actor, "feed.synced", strconv.FormatInt(req.id, 10)); e != nil {
@@ -419,8 +437,11 @@ func (a *App) FeedWorker(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if _, e := a.syncFeed(ctx, id, "scheduler"); e != nil {
+				summary, e := a.syncFeed(ctx, id, "scheduler")
+				if e != nil {
 					slog.Error("scheduled feed sync failed", "feed_id", id, "error", e)
+				} else if summary.Notice != "" {
+					slog.Info(summary.Notice, "feed_id", id)
 				}
 			}
 		}
@@ -570,7 +591,7 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 }
 func feedAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/rule-feeds", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,(SELECT max(c.updated_at) FROM rule_catalog c WHERE c.feed_id=f.id) AS catalogue_published_at,f.manifest_revision AS catalogue_revision,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
+		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,f.notice,(SELECT max(c.updated_at) FROM rule_catalog c WHERE c.feed_id=f.id) AS catalogue_published_at,f.manifest_revision AS catalogue_revision,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
 	}))
 	m.HandleFunc("POST /api/rule-feeds", a.wrap(true, a.createFeed))
 	m.HandleFunc("GET /api/rule-feeds/{id}/items", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -596,7 +617,11 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected, "rules_added": summary.RulesAdded, "rules_updated": summary.RulesUpdated})
+		body := map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected, "rules_added": summary.RulesAdded, "rules_updated": summary.RulesUpdated}
+		if summary.Notice != "" {
+			body["notice"] = summary.Notice
+		}
+		respond(w, 200, body)
 		return nil
 	}))
 	m.HandleFunc("POST /api/rule-feeds/{id}/import", a.wrap(true, a.importFeed))

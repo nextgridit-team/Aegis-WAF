@@ -181,6 +181,10 @@ Schema 73 adds the `application_identity_signing_keys` table for the optional si
 
 Schema 74 adds the `cloudflare_under_attack` table for the manual emergency Under Attack switch; it is additive and existing connections have no switch, so they change no traffic until an operator turns one on. The sealed recovery cache format is unchanged and no operator action is required.
 
+## Calm unsigned build notice on the official rule source (schema 75)
+
+Schema 75 adds the `notice` column on `rule_feeds` (default empty) for the calm sentence shown while a development build's own rule release is newer than the last signed release; it is additive and existing sources keep no notice, so no operator action is required. The sealed recovery cache format is unchanged.
+
 ## Deception hidden link option (cache format 21)
 
 Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
