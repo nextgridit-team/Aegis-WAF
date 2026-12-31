@@ -125,6 +125,12 @@ type managedSignatureRuntime struct {
 	// JSONSQL is rule 942550's expression from the stored set, for placeholder
 	// confirmation across v4.30.0 and v4.32.0 sets.
 	JSONSQL *regexp.Regexp
+	// HeaderRules indexes the compiled rules that read one named request
+	// header's value directly, and HeaderResults is the bounded per-engine
+	// cache of repeated header value outcomes (header_result_cache.go). Both
+	// are set once at compile; nil disables the reuse.
+	HeaderRules   *headerRuleIndex
+	HeaderResults *headerResultCache
 }
 type managedSignatureResult struct {
 	StreamBytes int64 `json:"stream_bytes,omitempty"`
