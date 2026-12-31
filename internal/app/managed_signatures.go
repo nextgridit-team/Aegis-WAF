@@ -108,12 +108,7 @@ type managedSignatureRuntime struct {
 	// whenever the set carries the inbound blocking evaluation the literal
 	// pass hangs from.
 	LiteralWAF coraza.WAF
-	// AnchoredTextWAF inspects the element texts a kept XML join carries:
-	// the value-start-anchored rules, which no other rule family needs
-	// beside the joined view (xml_anchored_rules.go). Compiled beside the
-	// decode engine whenever the main engine is.
-	AnchoredTextWAF coraza.WAF
-	Reportable      map[int]bool
+	Reportable map[int]bool
 	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
 	// #364). Set-derived like UnixCommands, so the shared runtime carries
 	// them and the modes gate their use on prose confirmation.
