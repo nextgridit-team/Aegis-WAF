@@ -95,7 +95,6 @@ class DiffContext:
 
     baseline_policy_ids: frozenset[str]
     baseline_policy_names: frozenset[str]
-    protection_site_ids_before: frozenset[str]
 
 
 @dataclasses.dataclass
@@ -413,19 +412,24 @@ def _flatten(value: object, prefix: str) -> dict[str, object]:
     return flat
 
 
-def _keyed_items(endpoint: str, body: object) -> object:
-    """Key a list response by its natural id so ordering changes cannot hide edits."""
+def _key_items_by_field(body: object, field: str, label: str) -> object:
+    """Key a list by one field of each item so ordering changes cannot hide edits."""
     if not isinstance(body, list):
-        return body
-    field = KEY_FIELDS.get(endpoint)
-    if field is None:
         return body
     keyed: dict[str, object] = {}
     for item in body:
         if not isinstance(item, dict) or field not in item:
-            raise RuntimeError(f"{endpoint} item lacks {field}")
+            raise RuntimeError(f"{label} item lacks {field}")
         keyed[str(item[field])] = item
     return keyed
+
+
+def _keyed_items(endpoint: str, body: object) -> object:
+    """Key a list response by its natural id so ordering changes cannot hide edits."""
+    field = KEY_FIELDS.get(endpoint)
+    if field is None:
+        return body
+    return _key_items_by_field(body, field, endpoint)
 
 
 def _normalize_policy_item(policy: object) -> None:
@@ -459,8 +463,9 @@ def _config_export_normalized(body: object) -> object:
     if isinstance(policies, list):
         for policy in policies:
             _normalize_policy_item(policy)
-    for section in ("address_objects", "address_groups", "rules", "alert_rules"):
-        data[section] = _keyed_items(f"/{section}", data.get(section))
+    for section in ("address_objects", "address_groups", "rules"):
+        data[section] = _key_items_by_field(data.get(section), "id", f"/{section}")
+    data["alert_rules"] = _key_named_items(data.get("alert_rules"))
     for section in ("certificates", "sites", "policies", "rule_feeds"):
         data[section] = _key_named_items(data.get(section))
     return data
@@ -509,22 +514,10 @@ def _baseline_identities(before: dict[str, object]) -> tuple[set[str], set[str]]
     return policy_ids, policy_names
 
 
-def _stored_protection_sites(before: dict[str, object]) -> set[str]:
-    """Return the applications that already had a stored protection row."""
-    sites: set[str] = set()
-    rows = before.get("/api/protection-settings")
-    if isinstance(rows, list):
-        for row in rows:
-            if isinstance(row, dict) and "site_id" in row:
-                sites.add(str(row["site_id"]))
-    return sites
-
-
 def _diff_context(before: dict[str, object]) -> DiffContext:
-    """Collect the baseline policy identities and stored protection rows."""
+    """Collect the baseline policy identities and names."""
     policy_ids, policy_names = _baseline_identities(before)
-    return DiffContext(frozenset(policy_ids), frozenset(policy_names),
-                       frozenset(_stored_protection_sites(before)))
+    return DiffContext(frozenset(policy_ids), frozenset(policy_names))
 
 
 def _is_runtime_path(path: str) -> bool:
@@ -841,11 +834,6 @@ class UpgradeDataStep:
         mgmt = f"http://127.0.0.1:{self.harness.port(project, overlay, 'app', 9090)}"
         web = self.harness.port(project, overlay, "app", 8080)
         return mgmt, web
-
-    def _management_url(self, project: str, overlay: Path) -> str:
-        """Return the management base URL for the current stack."""
-        mgmt, _ = self._ports(project, overlay)
-        return mgmt
 
     def _web_port(self, project: str, overlay: Path) -> int:
         """Return the current public listener port."""
@@ -1612,13 +1600,13 @@ def _terminate_blocker(step: UpgradeDataStep, project: str, overlay: Path) -> No
 
 
 def _clear_log_line(logs: str) -> str:
-    """Return the most relevant startup message from container logs."""
+    """Return a refusal-worded startup line from container logs, or empty when none matched."""
     lines = [line.strip() for line in logs.splitlines() if line.strip()]
     for line in reversed(lines):
         lowered = line.lower()
         if any(word in lowered for word in ("error", "fatal", "refus", "schema", "newer")):
             return line[:300]
-    return lines[-1][:300] if lines else ""
+    return ""
 
 
 def _control_change(before: dict[str, object], after: dict[str, object]) -> tuple[str, str]:

@@ -70,9 +70,34 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual([(item.path, item.category) for item in entries],
                          [("/api/policies/3/spec/mode", "unexpected")])
 
+    def test_config_export_keys_sections_by_identity(self):
+        before = {"/api/config-export": {
+            "address_objects": [{"id": 1, "name": "one"}, {"id": 2, "name": "two"}],
+            "address_groups": [{"id": 1, "name": "g"}],
+            "rules": [{"id": 1, "site": "one"}],
+            "alert_rules": [{"name": "a"}, {"name": "b"}],
+        }}
+        after = {"/api/config-export": {
+            "address_objects": [{"id": 2, "name": "two"}, {"id": 1, "name": "one"}],
+            "address_groups": [{"id": 1, "name": "g"}],
+            "rules": [{"id": 1, "site": "one"}],
+            "alert_rules": [{"name": "b"}, {"name": "a"}],
+        }}
+        self.assertEqual(upgrade._snapshot_diff(upgrade._normalized_snapshot(before),
+                                                upgrade._normalized_snapshot(after)), [])
+
+    def test_config_export_reports_changed_item(self):
+        before = {"/api/config-export": {"address_objects": [{"id": 1, "name": "one"}]}}
+        after = {"/api/config-export": {"address_objects": [{"id": 1, "name": "changed"}]}}
+        context = upgrade._diff_context(before)
+        entries = [upgrade._classify_diff(item, context) for item in upgrade._snapshot_diff(
+            upgrade._normalized_snapshot(before), upgrade._normalized_snapshot(after))]
+        self.assertEqual([(item.path, item.category) for item in entries],
+                         [("/api/config-export/address_objects/1/name", "unexpected")])
+
     def test_feed_sync_time_is_runtime(self):
         entry = upgrade.DiffEntry("/api/rule-feeds/1/next_sync", "old", "new", True, True)
-        classified = upgrade._classify_diff(entry, upgrade.DiffContext(frozenset(), frozenset(),
+        classified = upgrade._classify_diff(entry, upgrade.DiffContext(frozenset(),
                                                                        frozenset()))
         self.assertEqual(classified.category, "runtime")
 
@@ -162,6 +187,10 @@ class HelperTests(unittest.TestCase):
     def test_clear_log_line_prefers_clear_error(self):
         logs = "starting\nfatal: database schema is newer than this build\n"
         self.assertIn("schema is newer", upgrade._clear_log_line(logs))
+
+    def test_clear_log_line_ignores_unrelated_tail(self):
+        logs = "starting\ndatabase connection failed\n"
+        self.assertEqual(upgrade._clear_log_line(logs), "")
 
 
 if __name__ == "__main__":
