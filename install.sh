@@ -14,10 +14,6 @@ set_defaults() {
     AEGIS_IMAGE_NAME="ghcr.io/nextgridit-team/aegis-waf"
     AEGIS_MIN_FREE_MB=5120
     AEGIS_MIN_RECOMMENDED_MB=2048
-    # The default is the image built from the default branch until the newest
-    # finished release supports automatic management HTTPS (MANAGEMENT_TLS=auto);
-    # after that the script installs the stable release tag by default.
-    AEGIS_DEFAULT_VERSION="latest"
     AEGIS_ACTION="install"
     AEGIS_PLATFORM=""
     AEGIS_TARGET=""
@@ -59,6 +55,7 @@ set_defaults() {
     AEGIS_PROJECT=""
     AEGIS_VOLUME=""
     AEGIS_AUTO_HTTPS=0
+    AEGIS_AUTO_HTTPS_SUPPORT=""
     AEGIS_LAN_ADDRESS=""
     AEGIS_PUBLIC_ADDRESS=""
     AEGIS_PUBLISH_ADDRESS=""
@@ -91,7 +88,8 @@ usage() {
         "With Docker it downloads compose.yaml for one build into the folder, creates the" \
         "keys in secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
         "The docker dashboard is served over HTTPS on a private network address, or on" \
-        "localhost when there is no private address; it is never published on a public address." \
+        "localhost when there is no private address or the chosen release has no" \
+        "automatic HTTPS; it is never published on a public address." \
         "With --target kubernetes, --target okd or --target openshift it installs the" \
         "deploy/kubernetes or deploy/okd files into the current cluster context, creates the" \
         "keys in the folder and in a cluster Secret, and keeps the dashboard private for port-forward."
@@ -575,7 +573,7 @@ existing_endpoint() {
 
 print_existing_commands() {
     printf 'Dashboard: %s://%s:%s/\n\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
-    printf 'To update Aegis:\n  cd %s\n  docker compose pull app\n  docker compose up -d --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
+    printf 'To update Aegis to the newest build of this tag:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
     printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
 }
@@ -1113,40 +1111,9 @@ resolve_stable_version() {
     AEGIS_RELEASE_TAG=$newest_release
 }
 
-resolve_default_version() {
-    AEGIS_VERSION=$AEGIS_DEFAULT_VERSION
-    AEGIS_FILE_REF="main"
-    download_dir
-    if ! newest_release=$(newest_finished_release); then
-        probe_reason=""
-        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
-            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
-        fi
-        warn "Could not check for a finished release${probe_reason:+: $probe_reason}; installing latest."
-        return 0
-    fi
-    if [ -z "$newest_release" ]; then
-        return 0
-    fi
-    probe_status=0
-    probe_version_auto_https "$newest_release" || probe_status=$?
-    if [ "$probe_status" = 0 ]; then
-        AEGIS_VERSION="stable"
-        AEGIS_FILE_REF=$newest_release
-        AEGIS_RELEASE_TAG=$newest_release
-    elif [ "$probe_status" = 2 ]; then
-        probe_reason=""
-        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
-            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
-        fi
-        warn "Could not check whether the newest finished release $newest_release supports automatic HTTPS${probe_reason:+: $probe_reason}; installing latest."
-    fi
-    return 0
-}
-
 resolve_version() {
     if [ -z "$AEGIS_VERSION" ]; then
-        resolve_default_version
+        AEGIS_VERSION="latest"
     elif [ "$AEGIS_VERSION" = "stable" ]; then
         resolve_stable_version
     fi
@@ -1159,22 +1126,33 @@ resolve_version() {
 }
 
 decide_publishing() {
-    if version_supports_auto_https; then
-        AEGIS_AUTO_HTTPS=1
-    else
-        AEGIS_AUTO_HTTPS=0
-    fi
-    if [ "$AEGIS_LOCAL_ONLY" != 1 ] && [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
+    probe_status=0
+    version_supports_auto_https || probe_status=$?
+    case "$probe_status" in
+        0)
+            AEGIS_AUTO_HTTPS=1
+            AEGIS_AUTO_HTTPS_SUPPORT="yes"
+            ;;
+        1)
+            AEGIS_AUTO_HTTPS=0
+            AEGIS_AUTO_HTTPS_SUPPORT="no"
+            ;;
+        *)
+            AEGIS_AUTO_HTTPS=0
+            AEGIS_AUTO_HTTPS_SUPPORT="unknown"
+            ;;
+    esac
+    if [ "$AEGIS_AUTO_HTTPS_SUPPORT" = "unknown" ]; then
         probe_reason=""
         if [ -n "$AEGIS_DOWNLOAD_DIR" ] && [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
             probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
         fi
-        if [ -n "$probe_reason" ]; then
-            die "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard: ${probe_reason}. Omit --version to install latest, or add --local-only to keep the dashboard on this computer."
+        if [ "$AEGIS_LOCAL_ONLY" != 1 ]; then
+            die "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard${probe_reason:+: $probe_reason}. Check your network connection and run this command again."
         fi
-        die "Version $(version_label) does not support automatic HTTPS for the dashboard. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
+        warn "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard${probe_reason:+: $probe_reason}; keeping the dashboard on this computer."
     fi
-    if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+    if [ "$AEGIS_LOCAL_ONLY" = 1 ] || [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
         AEGIS_PUBLISH_ADDRESS="127.0.0.1"
         AEGIS_DASHBOARD_HOST="localhost"
     elif [ -n "$AEGIS_LAN_ADDRESS" ]; then
@@ -1211,6 +1189,11 @@ print_plan() {
 }
 
 print_reach_notice() {
+    if [ "$AEGIS_AUTO_HTTPS_SUPPORT" = "no" ]; then
+        printf 'Version %s does not support automatic HTTPS, so the dashboard is on this computer only; from another computer, run the tunnel command below and open %s://localhost:%s/ on your own computer.\n' "$(version_label)" "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
+        printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
+        return 0
+    fi
     if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
         printf 'The dashboard is limited to this computer by --local-only.\n'
         return 0
@@ -1890,17 +1873,17 @@ print_cluster_finish() {
         setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
     fi
     printf '\nAegis is running in namespace %s of cluster %s.\n\n' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
-    printf 'Dashboard:  http://localhost:9090/ (private; open it with port-forward)\n'
-    printf 'Port-forward:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
-    if [ -n "$setup_code" ]; then
-        printf 'Setup code: %s\n\n' "$setup_code"
-    fi
-    printf 'Leave the port-forward command running, open http://localhost:9090/ on this computer, enter the setup code and create your administrator account.\n'
     printf 'The dashboard stays private inside the cluster; the script did not create a public address for it.\n'
     printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
     if [ "$AEGIS_PLATFORM" = "okd" ]; then
         printf 'OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster.\n'
     fi
+    printf '\nRun this port-forward command and leave it running:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
+    printf 'Dashboard:  http://localhost:9090/ (private; open it with port-forward)\n'
+    if [ -n "$setup_code" ]; then
+        printf 'Setup code: %s\n\n' "$setup_code"
+    fi
+    printf 'Then open http://localhost:9090/ on this computer, enter the setup code and create your administrator account.\n'
     setup_code=""
 }
 
@@ -1929,29 +1912,31 @@ run_cluster_install() {
     print_cluster_finish
 }
 
-is_headless() {
+has_desktop() {
     if [ "$AEGIS_OS" != "Linux" ]; then
-        return 1
+        return 0
     fi
-    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-        return 1
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${XDG_CURRENT_DESKTOP:-}" ] || [ -n "${DESKTOP_SESSION:-}" ]; then
+        return 0
     fi
-    return 0
+    for browser in firefox chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge; do
+        if command -v "$browser" >/dev/null 2>&1; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 print_finish() {
     setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
     printf '\nAegis is running.\n\n'
-    printf 'Dashboard:  %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
-    printf 'Setup code: %s\n\n' "$setup_code"
-    printf 'Open the dashboard, enter the setup code and create your administrator account.\n'
     if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
         printf 'Your browser shows a certificate warning the first time because Aegis uses its own certificate until you add a trusted one; accept the warning once, or upload a trusted certificate under Certificates.\n'
     fi
     print_reach_notice
-    if is_headless; then
+    if ! has_desktop; then
         if [ "$AEGIS_DASHBOARD_HOST" = "localhost" ]; then
-            if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+            if [ "$AEGIS_LOCAL_ONLY" = 1 ] && [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
                 printf '\nThis computer has no web browser. Reach the dashboard with a secure tunnel from your own computer:\n'
                 printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
                 printf 'Then open %s://localhost:%s/ on your own computer.\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
@@ -1964,7 +1949,11 @@ print_finish() {
     if [ "$AEGIS_HTTP_PORT" != "80" ] || [ "$AEGIS_HTTPS_PORT" != "443" ]; then
         printf '\nAegis listens for web traffic on HTTP port %s and HTTPS port %s; real applications need ports 80 and 443.\n' "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT"
     fi
+    printf 'To update Aegis to the newest build of this tag, run:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To install into a Kubernetes, OKD or OpenShift cluster instead, run this command again with --target kubernetes, --target okd or --target openshift.\n'
+    printf '\nDashboard:  %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    printf 'Setup code: %s\n\n' "$setup_code"
+    printf 'Open the dashboard, enter the setup code and create your administrator account.\n'
     setup_code=""
 }
 
