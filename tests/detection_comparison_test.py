@@ -230,6 +230,24 @@ class FileAndRenderTest(unittest.TestCase):
         self.assertIn("No differences.", rendered)
 
 
+class GotestwafCaptureTest(unittest.TestCase):
+    def report(self):
+        return {"summary": {"true_positive_tests": {"summary": {"total_sent": 675}},
+                            "true_negative_tests": {"summary": {"total_sent": 141}}}}
+
+    def test_request_total_sums_attack_and_benign_sets(self):
+        self.assertEqual(comparison.gotestwaf_request_total(self.report()), 816)
+        self.assertEqual(comparison.gotestwaf_request_total({}), 0)
+        self.assertEqual(comparison.gotestwaf_capture_problem(816, self.report()), "")
+
+    def test_capture_problem_names_both_counts_and_the_gap(self):
+        problem = comparison.gotestwaf_capture_problem(814, self.report())
+        self.assertIn("814", problem)
+        self.assertIn("816", problem)
+        self.assertIn("-2", problem)
+        self.assertIn("+1", comparison.gotestwaf_capture_problem(817, self.report()))
+
+
 class CliCompareTest(unittest.TestCase):
     def run_cli(self, argv):
         output = io.StringIO()

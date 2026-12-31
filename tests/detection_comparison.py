@@ -283,6 +283,34 @@ def compare_snapshots(before: dict, after: dict, intended: set[str] | list[str] 
     }
 
 
+def gotestwaf_request_total(report: dict) -> int:
+    """Return how many test requests GoTestWAF's own report counted as sent.
+
+    Both the attack and the benign-probe sets are counted: GoTestWAF sends
+    every counted test once, so a complete recording captures exactly this
+    many requests.
+    """
+    summary = _mapping(report.get("summary"))
+    total = 0
+    for key in ("true_positive_tests", "true_negative_tests"):
+        total += int(_mapping(_mapping(summary.get(key)).get("summary")).get("total_sent") or 0)
+    return total
+
+
+def gotestwaf_capture_problem(captured: int, report: dict) -> str:
+    """Return why a recorded GoTestWAF snapshot is incomplete, or "" when complete.
+
+    A request the recorder did not capture is absent from the snapshot, so a
+    detection change on exactly that request would pass as no difference.
+    """
+    expected = gotestwaf_request_total(report)
+    if captured == expected:
+        return ""
+    return (f"the GoTestWAF recorder captured {captured} requests but GoTestWAF counted "
+            f"{expected} sent ({captured - expected:+d}); a request missing from the snapshot "
+            "cannot be compared")
+
+
 def load_snapshot(path: Path) -> Result:
     """Load and validate one detection snapshot JSON file."""
     try:

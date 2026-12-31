@@ -30,6 +30,7 @@ Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
 """
 import argparse
 import base64
+from collections import Counter
 import contextlib
 import hashlib
 import http.client
@@ -90,7 +91,7 @@ if args.request_records and args.variations:
 IMAGE = args.image
 PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
 REQUEST_RECORDS = bool(args.request_records)
-RECORDER = ROOT / "tests/efficacy/gotestwaf-recorder.cjs"
+RECORDER_PACKAGE = "./tests/efficacy/gotestwaf-recorder"
 
 def gotestwaf_upstream_requests(upstream_lines):
     """Return the GoTestWAF requests the echo upstream logged, in order: method,
@@ -140,6 +141,12 @@ def attach_upstream_requests(misses, requests):
     return matched
 
 
+def format_request_set_counts(attempts):
+    """Return the recorded request count of each set, sorted by set name."""
+    counts = Counter(attempt["set"] for attempt in attempts)
+    return ", ".join(f"{name} {counts[name]}" for name in sorted(counts))
+
+
 with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     temp = Path(temp)
     (temp / "scripts").mkdir()
@@ -153,6 +160,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"building Aegis image from {ROOT} as {IMAGE}", flush=True)
         run("docker", "build", "-t", IMAGE, str(ROOT))
     image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
+    recorder_bin = temp / "gotestwaf-recorder"
+    if REQUEST_RECORDS:
+        # The recorder is a small Go proxy: it forwards every request the
+        # gateway accepts, including GoTestWAF's custom-method non-CRUD cases,
+        # which Node's HTTP parser rejected before any proxy code ran.
+        run("env", "CGO_ENABLED=0", "GOOS=linux", "go", "build", "-C", str(ROOT),
+            "-o", str(recorder_bin), RECORDER_PACKAGE)
+        # The container runs as an unprivileged user, so the mounted binary
+        # must be executable by it whatever this shell's umask is.
+        recorder_bin.chmod(0o755)
 
     app_override = {"image": IMAGE, "pull_policy": "never"}
     if REQUEST_RECORDS:
@@ -193,8 +210,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     if REQUEST_RECORDS:
         override["services"]["recorder"] = {
             "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
-            "entrypoint": ["node"], "command": ["/echo/gotestwaf-recorder.cjs"],
-            "volumes": [f"{RECORDER}:/echo/gotestwaf-recorder.cjs:ro"],
+            "entrypoint": ["/echo/gotestwaf-recorder"],
+            "volumes": [f"{recorder_bin}:/echo/gotestwaf-recorder:ro"],
             "networks": {"default": {"aliases": [SITE_HOST]}},
             "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
             "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
@@ -463,7 +480,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             path = Path(args.request_records)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
-            print(f"PASS: request records written to {path} ({len(records)} requests)", flush=True)
+            print(f"PASS: request records written to {path} ({len(records)} requests: "
+                  f"{format_request_set_counts(request_attempts)})", flush=True)
 
         def run_variations():
             if managed.get("detection_pack") is not True:
@@ -532,18 +550,22 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         gtw_path = reports_dir / "gotestwaf.json"
         assert gtw_path.exists(), "GoTestWAF did not write its report"
         gtw = json.loads(gtw_path.read_text())
-        if REQUEST_RECORDS:
-            captured = [line for line in docker_log_events("recorder") if line.get("gotestwaf_test")]
-            assert captured, "GoTestWAF recorder captured no requests"
-            for line in captured:
-                token = str(line["gotestwaf_test"])
-                add_attempt(f"gotestwaf/{token}", "gotestwaf", line.get("request_id"),
-                            line.get("status"))
         tp, tn = gtw["summary"]["true_positive_tests"], gtw["summary"]["true_negative_tests"]
         total = tp["summary"]["total_sent"]
         blocked, bypassed = tp["summary"]["blocked_tests"], tp["summary"]["bypassed_tests"]
         unresolved, failed = tp["summary"]["unresolved_tests"], tp["summary"]["failed_tests"]
         assert total > 0, "GoTestWAF sent no attack requests"
+        if REQUEST_RECORDS:
+            captured = [line for line in docker_log_events("recorder") if line.get("gotestwaf_test")]
+            lost = [line for line in captured if line.get("error") or not line.get("request_id")]
+            assert not lost, f"GoTestWAF recorder could not forward {len(lost)} requests: {lost[:3]}"
+            for line in captured:
+                add_attempt(f"gotestwaf/{line['gotestwaf_test']}", "gotestwaf", line["request_id"],
+                            line.get("status"))
+            incomplete = detection_comparison.gotestwaf_capture_problem(len(captured), gtw)
+            assert not incomplete, incomplete
+            print(f"PASS: GoTestWAF recorder captured {len(captured)} requests, every one GoTestWAF counted",
+                  flush=True)
         if unresolved or failed:
             print(f"WARNING: GoTestWAF left {unresolved} unresolved and {failed} failed attack tests", flush=True)
         print(f"PASS: attack phase — GoTestWAF {total} test cases: blocked {blocked}, bypassed {bypassed}, "
