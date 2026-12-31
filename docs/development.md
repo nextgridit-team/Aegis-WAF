@@ -65,7 +65,7 @@ make browser-test
 
 The suite generates temporary credentials and certificates, uses random localhost ports, and removes its test resources on exit. Screenshots are written to `/tmp/aegis-ui-review` by default. Real Let’s Encrypt staging/production issuance still requires your public DNS and port forwarding.
 
-For a source-built deployment, use `docker compose -f compose.yaml -f compose.build.yaml up -d --build` after generating bootstrap secrets. This overlay uses `aegis-waf:local` and disables registry pulls.
+For a source-built deployment, use `docker compose -f compose.yaml -f compose.build.yaml up -d --build` after generating the secret files and setup code. This overlay uses `aegis-waf:local` and disables registry pulls.
 
 Without `TEST_DATABASE_URL`, database integration tests are skipped. Shared-backend tests additionally require `TEST_REDIS_ADDRESS`; set `TEST_REDIS_PASSWORD` when authentication is required. Use the isolated commands below to exercise these paths.
 

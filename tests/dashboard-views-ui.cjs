@@ -287,6 +287,64 @@ const fixtures = () => ({
       );
     }
 
+    // 2a. The empty dashboard shows the same guide with one main action
+    //     instead of healthy figures and empty panels.
+    await goto("dashboard");
+    await page.reload();
+    await waitFor(
+      page.locator("#view .application-start"),
+      "the dashboard first-application guide",
+    );
+    {
+      await page
+        .getByRole("heading", { name: "Add your first application", exact: true })
+        .waitFor();
+      const primaries = await page.locator("#view button.primary").evaluateAll((btns) =>
+        btns.filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()),
+      );
+      assert.deepEqual(primaries, ["Add application"], "the empty dashboard view holds one primary action");
+      assert.equal(
+        await page.locator("#view .application-start button.primary").count(),
+        1,
+        "the dashboard guide carries the main Add application button",
+      );
+      assert.equal(
+        await page.locator("#view [data-empty-state]").count(),
+        0,
+        "the empty dashboard shows the guide instead of the shared empty state",
+      );
+      const text = await page.locator("#view").innerText();
+      assert.doesNotMatch(text, /Healthy|Nothing yet/, "the first dashboard omits the health verdict and empty boxes");
+      assert.equal(await page.locator("#dashboard-site").count(), 0, "the empty dashboard hides application controls");
+      for (const theme of ["light", "dark"]) {
+        for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+          await page.setViewportSize(viewport);
+          await page.evaluate((t) => localStorage.setItem("aegis-theme", t), theme);
+          await page.goto(base + "/#dashboard");
+          await page.reload();
+          await waitFor(page.locator("#view .application-start"), "the dashboard first-application guide");
+          const layout = await page.evaluate(() => {
+            const card = document.querySelector("#view .application-start").getBoundingClientRect();
+            const buttons = [...document.querySelectorAll("#view .application-start button")].map((b) =>
+              b.getBoundingClientRect(),
+            );
+            return {
+              theme: document.documentElement.dataset.theme || "light",
+              overflow: document.documentElement.scrollWidth > innerWidth + 1,
+              inside: card.left >= 0 && card.right <= innerWidth + 1,
+              buttonsVisible: buttons.length >= 3 && buttons.every((b) => b.width >= 24 && b.height >= 24),
+            };
+          });
+          assert.equal(layout.theme, theme, `first dashboard ${theme} ${viewport.width}px keeps its theme`);
+          assert.equal(layout.overflow, false, `first dashboard ${theme} ${viewport.width}px has no sideways scrolling`);
+          assert.equal(layout.inside, true, `first dashboard ${theme} ${viewport.width}px keeps the guide inside the viewport`);
+          assert.equal(layout.buttonsVisible, true, `first dashboard ${theme} ${viewport.width}px keeps click targets at least 24 px`);
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.evaluate(() => localStorage.setItem("aegis-theme", "light"));
+    }
+
     // 2b. The identity-provider empty state follows the same rule.
     sitesList = sites;
     await goto("application-access");
