@@ -101,7 +101,7 @@ export function makeFeedsUI(c: Context) {
                             : c.sites().find((site) => site.id === s.site_id)
                                 ?.name || s.site_id,
                         ),
-                        `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : s.notice ? "Built-in rules" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : s.notice && !s.last_success ? `<small>${esc(s.notice)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
+                        `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : s.notice ? "Built-in rules" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : s.notice ? `<small>${esc(s.notice)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
                         `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
                       ],
                       actions: [

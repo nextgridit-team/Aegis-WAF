@@ -48,6 +48,7 @@ const path = require("node:path");
     let syncFails = true;
     let capped = false;
     let calm = false;
+    let calmKeepsSuccess = false;
     let imported = 0;
     const requests = [];
     const spec = {
@@ -113,7 +114,7 @@ const path = require("node:path");
             error: "",
             notice:
               "the rules in this build are newer than the last signed release",
-            last_success: null,
+            last_success: calmKeepsSuccess ? sources[0].last_success : null,
           };
           json = { synced: true, notice: sources[0].notice };
         } else if (capped) {
@@ -337,6 +338,28 @@ const path = require("node:path");
     calm = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    // The same calm state one upgrade later: a source that already completed a
+    // signed sync keeps its last success and up-to-date status, and must still
+    // show the calm notice beside them.
+    calm = true;
+    calmKeepsSuccess = true;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    await officialRow.getByText("Up to date", { exact: true }).waitFor();
+    await officialRow
+      .getByText(
+        "the rules in this build are newer than the last signed release",
+        { exact: true },
+      )
+      .waitFor();
+    calm = false;
+    calmKeepsSuccess = false;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
       .getByText("Official · signature-verified", { exact: true })
       .waitFor();
     for (const width of [320, 390]) {
