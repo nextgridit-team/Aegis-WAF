@@ -1177,6 +1177,12 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/saved-searches") json = [];
       else if (p === "/api/notification-channels") json = [{ id: 1, name: "On-call webhook", provider: "automation", enabled: true, revision: 1, has_config: true }];
       else if (p === "/api/alert-rules") json = [{ id: 1, revision: 2, name: "Blocked volume on portal", enabled: true, kind: "blocked_volume", site_id: 1, threshold: 50, window_minutes: 15, cooldown_minutes: 60, channel_ids: [1] }];
+      else if (p === "/api/alert-setup") json = {
+        default_rule_offer: false,
+        default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] },
+        certificate_rules_offer: false,
+        certificate_rules: [],
+      };
       else if (p === "/api/alerts") json = alertsFixture;
       else if (p === "/api/alert-deliveries") json = [{ id: 1, alert_id: 2, channel_id: 1, status: "sent", attempts: 1, error: "", next_attempt: "" }];
       else if (p === "/api/live-traffic/summary") json = liveSummaryFixture(Number(url.searchParams.get("minutes") || 30));
