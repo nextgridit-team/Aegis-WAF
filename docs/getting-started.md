@@ -10,7 +10,18 @@ The one-line installer is the standard way for Docker on Linux or macOS and for 
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
 ```
 
-With Docker it checks the system, Docker, Docker Compose v2, the free disk space and ports 80, 443 and 9090 before it downloads anything. It downloads `compose.yaml` for one build into `~/aegis-waf`, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, starts Aegis and waits until it is healthy. It does not install Docker and never calls `sudo`. [Read the script first](../install.sh).
+With Docker it checks the system, Docker, Docker Compose v2, the free disk space and ports 80, 443 and 9090 before it downloads anything. It downloads `compose.yaml` for one build into `~/aegis-waf`, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, downloads the Aegis and database images (about 143 MB, trying again when a registry fails for a moment) and only then starts Aegis and waits until it is healthy. A failed image download is reported apart from a failed start: it names the registry, says that nothing is lost and prints the command that continues the installation, and a missing tag, a full disk or a Docker Hub download limit are not tried again. It does not install Docker and never calls `sudo`. [Read the script first](../install.sh).
+
+Installed in about 18 seconds: ten installations with the one-line command and no options, one after another, each in a new, empty Docker so every run downloaded both images (about 143 MB).
+
+| | Seconds |
+| --- | --- |
+| Fastest | 16.1 |
+| Median | 17.8 |
+| Average | 17.6 |
+| Slowest | 18.3 |
+
+Measured on an AMD Ryzen 9 7950X3D with 124 GB of memory while other test work ran at the same time; installing Docker is not included, and slower computers and connections take longer. Builds e86fe71f (7 runs) and 6f01f200 (3 runs). All ten finished with Aegis and its database healthy. Afterwards a script created the administrator, added a first application and turned on blocking in 0.8 to 1.2 seconds; a person needs longer to fill in the forms.
 
 The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
 
@@ -28,7 +39,7 @@ The dashboard is published on this computer's private network address over HTTPS
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
 
-`latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps any release on this computer; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
+`latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. A version tag, such as `v1.0.0`, stays on that version. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it downloads the images if needed, starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps the dashboard on this computer for any release, over HTTPS when the release supports automatic HTTPS; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
 
 ### Install into a cluster
 
@@ -62,7 +73,11 @@ Back up PostgreSQL and the external encryption key first ([backup steps](deploym
 cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
 ```
 
-`COMPOSE_FILE` in `.env` keeps the management HTTPS overlay in use. To choose a release tag instead of `latest`, change `AEGIS_IMAGE` in `.env` first and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for schema changes before going back to an older version. The [update and recover](updating.md) guide covers the same steps for other deployments.
+`COMPOSE_FILE` in `.env` keeps the management HTTPS overlay in use. To choose another image tag, change `AEGIS_IMAGE` in `.env` first and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for schema changes before going back to an older version ([go back to an earlier version](#go-back-to-an-earlier-version)). The [update and recover](updating.md) guide covers the same steps for other deployments.
+
+### Go back to an earlier version
+
+Read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build older than a schema change needs the database restored from the backup you took before the update; a build with the same schema needs only the earlier image. Set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. The [update and recover](updating.md#go-back-to-an-earlier-version) guide covers the full sequence.
 
 ### Remove Aegis but keep its data
 
@@ -86,6 +101,8 @@ rm -rf ~/aegis-waf
 
 `docker compose down -v` deletes the PostgreSQL volume. Only run it when you mean to lose the configuration, certificates and traffic history; keep a copy of `secrets/` first if you might restore a backup.
 
+For a Kubernetes, OKD or OpenShift installation, `kubectl delete namespace aegis-waf` (or `oc delete namespace aegis-waf`) removes Aegis and its data; there is no separate removal that keeps the data. [Kubernetes and OKD](kubernetes.md#remove).
+
 ## Start Aegis and create an administrator
 
 Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read the setup code from `secrets/bootstrap_secret` locally (or `/config/bootstrap_secret` when `/config` is mounted), then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
@@ -108,14 +125,24 @@ For a server or Dockge deployment, use the [HTTPS management instructions](deplo
 
 ## Choose an image tag and update
 
+The one-line install uses `latest`, the newest build. To update it, run this one command in the installation folder:
+
+```sh
+cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
+```
+
+`latest` follows every change on main as soon as it is merged and its build has passed. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+
 | Tag | What you get |
 | --- | --- |
-| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. For most people this is the tag to choose. |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. The newest features and fixes. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. |
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. Choose a version to stay put. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-Choose `stable` for most people, `latest` to follow development, or a version tag to stay put. `compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. To choose another tag, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+**The install options.** `--version stable` picks the newest finished release; it moves only when a new finished release is published, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker it installs with the dashboard on `http://localhost` for this computer only and prints the tunnel command. `--version v1.0.0` (a version tag) stays on that version until you choose another. Both update with the one command above.
+
+To use another tag, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
 
 ```dotenv
 AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
@@ -134,7 +161,7 @@ To update `latest`, `stable` or the version tag you installed, run this one comm
 docker compose up -d --pull always --no-deps --wait app
 ```
 
-To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same command. [Update and recover](updating.md) covers rollback and the full sequence.
+To go back to an earlier version, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build older than a schema change needs the database restored from the backup you took before the update; a build with the same schema needs only the earlier image. Set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. [Update and recover](updating.md#go-back-to-an-earlier-version) covers the full sequence.
 
 ## Add certificates, routing and protection
 
@@ -151,6 +178,8 @@ Replicas check configuration versions every **2 seconds**; compilation/loading c
 Open **Dashboard → Live traffic** for the Live page: status first, then the world map, what traffic reaches, the trend, ranked lists and the request log. Switch between **Simple** and **Analyst** for the rules that fired and the full request table; [the Live page guide](dashboard.md#live-page) shows both views and the phone layout. Select a country, your network, an application, an address, a kind or a rule to filter everything together. LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
 
 In **Applications → Open → Recent traffic**, Dashboard or Audit & requests, open any listed request row to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
+
+If a script of yours opens a new connection for every request and then gets resets or no answer, the client machine can run out of its local TCP ports even while Aegis is healthy and after an Aegis restart; see the connection row in the deployment guide's [troubleshooting](deployment.md#troubleshooting) and [connection admission and container memory](deployment.md#connection-admission-and-container-memory) for what a user sees and which settings control it.
 
 ## Enable additional protection and monitoring
 

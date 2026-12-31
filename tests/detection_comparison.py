@@ -258,6 +258,12 @@ def _collect_differences(before_requests: dict, after_requests: dict,
     return differences, used_intended
 
 
+def _left_out(snapshot: dict) -> list:
+    """Return the left-out parts recorded on one snapshot."""
+    value = snapshot.get("left_out")
+    return value if isinstance(value, list) else []
+
+
 def compare_snapshots(before: dict, after: dict, intended: set[str] | list[str] | None = None) -> dict:
     """Compare two request snapshots and decide whether they match."""
     if not isinstance(before, dict) or not isinstance(after, dict):
@@ -266,7 +272,12 @@ def compare_snapshots(before: dict, after: dict, intended: set[str] | list[str] 
     intended_names = set(intended or [])
     differences, used_intended = _collect_differences(before_requests, after_requests, intended_names)
     reasons = _data_reasons(before, after)
+    left_out_before, left_out_after = _left_out(before), _left_out(after)
+    if left_out_before != left_out_after:
+        reasons.append("the left out parts differ between the two snapshots")
     unintended = [entry for entry in differences if not entry["intended"]]
+    left_out = (left_out_before if left_out_before == left_out_after
+                else {"before": left_out_before, "after": left_out_after})
     return {
         "schema_version": SCHEMA_VERSION,
         "result": "pass" if not unintended and not reasons else "fail",
@@ -278,6 +289,7 @@ def compare_snapshots(before: dict, after: dict, intended: set[str] | list[str] 
                    "unintended": len(unintended)},
         "by_set": _by_set_counts(before, after, differences),
         "differences": differences,
+        "left_out": left_out,
         "unused_intended": sorted(intended_names - used_intended),
         "reasons": reasons,
     }
@@ -406,6 +418,29 @@ def _extra_lines(result: dict) -> list[str]:
     return lines
 
 
+def _left_out_lines(result: dict) -> list[str]:
+    """Render the parts left out on both builds, never counted as passed."""
+    value = result.get("left_out")
+    entries = []
+    if isinstance(value, dict):
+        entries = list(value.get("before") or []) + list(value.get("after") or [])
+    elif isinstance(value, list):
+        entries = list(value)
+    seen = set()
+    lines = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("part")), str(item.get("reason")))
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(f"- `{key[0]}`: {key[1]}")
+    if not lines:
+        return []
+    return ["", "## Left out (not counted as passed)", ""] + lines
+
+
 def render_markdown(result: dict) -> str:
     """Render the comparison result as a Markdown report."""
     counts = _mapping(result.get("counts"))
@@ -419,6 +454,7 @@ def render_markdown(result: dict) -> str:
     lines += _by_set_lines(result)
     lines += _difference_lines(result.get("differences") or [])
     lines += _extra_lines(result)
+    lines += _left_out_lines(result)
     lines += ["", "## Notes", "",
               "- Requests are named by stable name: `legit/<corpus id>`, "
               "`heldout/<set>/<case id>` or `gotestwaf/<test hash>`.",

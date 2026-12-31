@@ -525,17 +525,6 @@ func (a *App) addAgentContract(server *mcp.Server) {
 // only its operation-index row, so the answer does not read as complete.
 const managementContractNoPayloadNote = "no payload documentation for this route; see the full contract"
 
-// agentContractNoBodyOperations lists catalog operations that take no request
-// body, so they have no payload documentation to resolve in the contract.
-func agentContractNoBodyOperations() []string {
-	return []string{
-		"GET /api/rules/schema",
-		"POST /api/rule-feeds/{id}/import",
-		"DELETE /api/rule-feeds/{id}",
-		"DELETE /api/rules/{id}",
-	}
-}
-
 // contractRoutePattern finds route references in contract prose. A reference
 // may name one route or several verbs sharing a path (`GET/POST /sites`), and
 // the path may include the /api prefix and a query string.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"regexp"
 	"strings"
@@ -55,9 +56,6 @@ type evidenceEvent struct {
 	data        []byte
 }
 
-func defaultTrafficSettings() TrafficSettings {
-	return TrafficSettings{QueryKeys: []string{}, HeaderKeys: []string{}, JSONBodyKeys: []string{}, SampleEvery: 1, MaxPerMinute: 60, RetentionHours: 24}
-}
 func validateTrafficSettings(s TrafficSettings) error {
 	if len(s.RedactPatterns) > 8 {
 		return errors.New("at most eight evidence redaction patterns")
@@ -216,12 +214,6 @@ func capturedFact(field string, f Fact) Fact {
 	}
 	return out
 }
-func (p *capturePolicy) capture(f *requestFacts, results []RuleResult, now time.Time) *evidenceEvent {
-	if !p.permit(now) {
-		return nil
-	}
-	return p.captureAllowed(f, results, now)
-}
 func (p *capturePolicy) captureFact(field string, f Fact) Fact {
 	if f.State != "present" || len(p.redactors) == 0 {
 		return capturedFact(field, f)
@@ -256,7 +248,11 @@ func evidenceRedactors(s TrafficSettings) []*regexp.Regexp {
 func (p *capturePolicy) captureAllowed(f *requestFacts, results []RuleResult, now time.Time) *evidenceEvent {
 	s := p.Settings
 	e := TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{}, Results: results, BodyLength: f.request.ContentLength}
-	e.ContentType, _, _ = mime.ParseMediaType(f.request.Header.Get("Content-Type"))
+	// A malformed Content-Type is optional metadata: leave the recorded type
+	// empty instead of storing a partial parse.
+	if mediaType, _, parseErr := mime.ParseMediaType(f.request.Header.Get("Content-Type")); parseErr == nil {
+		e.ContentType = mediaType
+	}
 	if len(e.ContentType) > 128 {
 		e.ContentType = "[truncated]"
 	}
@@ -304,7 +300,7 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(ctx)
+	defer evidenceRollback(ctx, tx)
 	sites := []int64{}
 	seen := map[int64]bool{}
 	for _, event := range batch {
@@ -340,14 +336,20 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		if results == nil {
 			results = []RuleResult{}
 		}
-		resultJSON, _ := json.Marshal(results)
+		resultJSON, marshalErr := json.Marshal(results)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		id := ""
 		if event.evidence != nil && existing[event.site] {
 			ev := event.evidence
 			id = ev.id
 			evidenceRows = append(evidenceRows, []any{ev.id, ev.at, ev.site, ev.expires, ev.data})
 		}
-		signalJSON, _ := json.Marshal(event.signals)
+		signalJSON, marshalErr := json.Marshal(event.signals)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if event.signals == nil {
 			signalJSON = []byte("[]")
 		}
@@ -358,13 +360,25 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		if event.violations == nil {
 			violationJSON = []byte("[]")
 		}
-		exemptJSON, _ := json.Marshal(event.exemptions)
+		exemptJSON, marshalErr := json.Marshal(event.exemptions)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if event.exemptions == nil {
 			exemptJSON = []byte("[]")
 		}
-		botJSON, _ := json.Marshal(event.bot)
-		managedJSON, _ := json.Marshal(event.managed)
-		networkJSON, _ := json.Marshal(event.network)
+		botJSON, marshalErr := json.Marshal(event.bot)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		managedJSON, marshalErr := json.Marshal(event.managed)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		networkJSON, marshalErr := json.Marshal(event.network)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		websocketJSON := []byte("{}")
 		if event.websocket != nil {
 			var marshalErr error
@@ -387,4 +401,12 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		return e
 	}
 	return tx.Commit(ctx)
+}
+
+// evidenceRollback aborts an unfinished access batch transaction. A rollback
+// after a commit returns ErrTxClosed, which is expected and not logged.
+func evidenceRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("evidence transaction rollback failed", "error", e)
+	}
 }

@@ -360,7 +360,7 @@ func protectionCheckInputSchema() map[string]any {
 
 // simulationTestPayloadSchema publishes the shape of one synthetic test
 // payload for simulate_rule_impact. It mirrors simulationPayload and the
-// bounds simulatePayload enforces; keep the two in step.
+// bounds validateSimulationPayloadBounds enforces; keep the two in step.
 func simulationTestPayloadSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",

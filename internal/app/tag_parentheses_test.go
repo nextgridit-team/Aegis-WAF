@@ -31,14 +31,14 @@ func TestTagParentheses(t *testing.T) {
 		"<ul><li>(12)", "Tables:<br>(12)", "Tables: <br>(12)", "Tables;<br>(12)", "Tables,<br>(12)", "Free!<br>(12)", "Hall<br>(12 rooms)", "Hall<br>(First floor)", "size>(12)", strings.Repeat("<b>", tagMaxCount-1) + "(12)",
 		"<p>(from 9)</p>\n<p>(until 10)</p>", "<p>(" + strings.Repeat("a ", remarkMaxBytes/2) + ")",
 	} {
-		if !onlyTagParentheses(commands, []string{value}) {
+		if !onlyTagParenthesesFiles(commands, nil, []string{value}) {
 			t.Errorf("not confirmed: %.90q", value)
 		}
 	}
-	if !onlyTagParentheses(commands, []string{"text", taggedRemark}) || onlyTagParentheses(commands, nil) || onlyTagParentheses(commands, []string{"text (from 9)"}) {
+	if !onlyTagParenthesesFiles(commands, nil, []string{"text", taggedRemark}) || onlyTagParenthesesFiles(commands, nil, nil) || onlyTagParenthesesFiles(commands, nil, []string{"text (from 9)"}) {
 		t.Error("wrong verdict on several values, on none, or without a remark")
 	}
-	if half := taggedRemark + strings.Repeat(" a", tagTextMaxBytes/5); !onlyTagParentheses(commands, []string{half}) || onlyTagParentheses(commands, []string{half, half, half}) {
+	if half := taggedRemark + strings.Repeat(" a", tagTextMaxBytes/5); !onlyTagParenthesesFiles(commands, nil, []string{half}) || onlyTagParenthesesFiles(commands, nil, []string{half, half, half}) {
 		t.Error("the size is not bounded over all values")
 	}
 }
@@ -59,10 +59,10 @@ func TestTagParenthesesCommands(t *testing.T) {
 		"dollar parenthesis": "$(id)", "dollar brace": "${x}", "dollar bracket": "$[1]", "class in a path": "/b[i]n", "open expression": "$(id", "quote inside": `x >"(id)`, "separator inside": "x >;(id)", "escaped parenthesis": `x >\(id)`, "space inside": "x > \n(id)",
 		"long remark": "<p>(" + strings.Repeat("a ", remarkMaxBytes/2+1) + ")", "NUL": taggedRemark + "\x00", "invalid UTF-8": taggedRemark + "\xff", "large": taggedRemark + strings.Repeat("a", tagTextMaxBytes),
 	} {
-		if onlyTagParentheses(commands, []string{value}) {
+		if onlyTagParenthesesFiles(commands, nil, []string{value}) {
 			t.Errorf("%s: confirmed %.80q", name, value)
 		}
-		if onlyTagParentheses(commands, []string{taggedRemark, value}) || onlyTagParentheses(commands, []string{value, taggedRemark}) || onlyTagParentheses(commands, []string{taggedRemark + "\n" + value}) {
+		if onlyTagParenthesesFiles(commands, nil, []string{taggedRemark, value}) || onlyTagParenthesesFiles(commands, nil, []string{value, taggedRemark}) || onlyTagParenthesesFiles(commands, nil, []string{taggedRemark + "\n" + value}) {
 			t.Errorf("%s: confirmed beside a remark", name)
 		}
 	}
@@ -97,7 +97,7 @@ func FuzzTagParentheses(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, value string) {
 		for _, attack := range []string{value + "\nx >(id)", "x >(id) x\n" + value, value + " <b>(from; id)", value + " $(id)"} {
-			if onlyTagParentheses(commands, []string{attack}) {
+			if onlyTagParenthesesFiles(commands, nil, []string{attack}) {
 				t.Errorf("confirmed %q", attack)
 			}
 		}
@@ -110,7 +110,7 @@ func BenchmarkTagParentheses(b *testing.B) {
 	for name, value := range map[string]string{"remark": taggedRemark, "remarks": fill(taggedRemark), "short": fill("<b>(a)"), "names": fill("<b>(Aa)"), "open": fill("<b>("), "brackets": fill(">"), "spaces": fill(" "), "tags": fill("<b>"), "text": fill("Some words. ")} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				onlyTagParentheses(commands, []string{value})
+				onlyTagParenthesesFiles(commands, nil, []string{value})
 			}
 		})
 	}

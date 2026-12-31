@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/corazawaf/coraza-coreruleset/crs/v4"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -18,8 +19,8 @@ import (
 // version and proves the comparison does not claim fixes across non-security
 // releases.
 func TestRuleSetReleaseMetadata(t *testing.T) {
-	if _, ok := crsReleaseSecurity[bundledCRSVersion()]; !ok {
-		t.Fatalf("bundled CRS %s has no security-release entry", bundledCRSVersion())
+	if _, ok := crsReleaseSecurity[crs.Version]; !ok {
+		t.Fatalf("bundled CRS %s has no security-release entry", crs.Version)
 	}
 	if !policyRuleSetSecurityFixes("v4.30.0", "v4.32.0") {
 		t.Fatal("4.30.0 to 4.32.0 should report security fixes")

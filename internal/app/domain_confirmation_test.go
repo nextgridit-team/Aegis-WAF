@@ -121,8 +121,19 @@ func TestDomainConfirmationSetting(t *testing.T) {
 	if e != nil || out.DomainConfirmation != "off" {
 		t.Errorf("stacked = %q, %v; want off", out.DomainConfirmation, e)
 	}
-	if !(managedSignatureOptions{DomainConfirmation: "on"}).appliesThreshold() {
-		t.Error("domain confirmation alone does not apply the threshold")
+}
+
+// TestDomainConfirmationKeepsThresholdApplied: with domain confirmation on, a
+// request whose other argument reaches the inbound threshold is still blocked.
+func TestDomainConfirmationKeepsThresholdApplied(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.DomainConfirmation != "on" {
+		t.Fatalf("domain confirmation is %q", options.DomainConfirmation)
+	}
+	result, blocked := inspectPath(a, runtime, options, "/example.com?fields=user(name)")
+	if !blocked || !slices.Contains(result.RuleIDs, proseBlockingRule) {
+		t.Fatalf("threshold not applied with domain confirmation on: blocked=%v ids=%v", blocked, result.RuleIDs)
 	}
 }
 

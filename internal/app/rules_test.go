@@ -133,7 +133,7 @@ func TestEvidencePrivacyAndBudgets(t *testing.T) {
 	r.Header.Set("Cookie", "session=private")
 	f := newRequestFacts(r)
 	var off *capturePolicy
-	if off.capture(f, nil, now) != nil {
+	if off.permit(now) {
 		t.Fatal("nil capture enabled")
 	}
 	s := defaultTrafficSettings()
@@ -142,7 +142,10 @@ func TestEvidencePrivacyAndBudgets(t *testing.T) {
 	s.QueryKeys = []string{"q"}
 	s.MaxPerMinute = 1
 	p := &capturePolicy{Settings: s, budget: &captureBudget{}}
-	ev := p.capture(f, nil, now)
+	if !p.permit(now) {
+		t.Fatal("sampling refused")
+	}
+	ev := p.captureAllowed(f, nil, now)
 	if ev == nil {
 		t.Fatal("missing evidence")
 	}
@@ -157,10 +160,11 @@ func TestEvidencePrivacyAndBudgets(t *testing.T) {
 	if evidenceFact(evidence, "query", "not_selected").State != "unavailable" {
 		t.Fatal("uncaptured fact treated as missing")
 	}
-	if p.capture(f, nil, now) != nil {
+	if p.permit(now) {
 		t.Fatal("sampling cap exceeded")
 	}
-	if p.capture(f, nil, now.Add(time.Minute)) == nil {
+	later := now.Add(time.Minute)
+	if !p.permit(later) || p.captureAllowed(f, nil, later) == nil {
 		t.Fatal("budget not reset")
 	}
 	s.HeaderKeys = []string{"authorization"}

@@ -37,7 +37,7 @@ Use this for a trial only. The router hides the visitor's address, so Aegis sees
 
 ## Choose a version
 
-The files use the `latest` image, which changes often. For production, set `newTag` in `deploy/kubernetes/kustomization.yaml` to a [version tag](https://github.com/nextgridit-team/Aegis-WAF/releases). The OKD files use the same setting.
+The files use the `latest` image, the newest build. To stay on the newest finished release, set `newTag` in `deploy/kubernetes/kustomization.yaml` to `stable`; a [version tag](https://github.com/nextgridit-team/Aegis-WAF/releases) such as `v1.0.0` stays on that version until you choose another. The OKD files use the same setting. The one-line install with `--version stable` or `--version v1.0.0` sets it for you.
 
 ## Update
 

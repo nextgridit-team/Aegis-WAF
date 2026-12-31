@@ -544,8 +544,11 @@ func (d *aegisXMLDecoder) closeOpenJoinedText() {
 func (d *aegisXMLDecoder) flushText() {
 	joined := strings.TrimRightFunc(d.text.String(), unicode.IsSpace)
 	lead := joined[:len(joined)-len(strings.TrimLeftFunc(joined, unicode.IsSpace))]
+	// A next line (U+0085) is a line break the trimming drops like LF: a
+	// document reader keeps it at the start of the text node, so the value
+	// carrying it stays inspectable beside the trimmed one.
 	keep := joined != "" && strings.TrimSpace(joined) != "" &&
-		(d.tokens > 1 || strings.ContainsAny(lead, "\r\n"))
+		(d.tokens > 1 || strings.ContainsAny(lead, "\r\n\u0085"))
 	if keep && (len(d.content) == 0 || d.content[len(d.content)-1] != joined) && d.room() {
 		d.content = append(d.content, joined)
 		d.plain = append(d.plain, false)

@@ -111,6 +111,18 @@ type managedInspection struct {
 	// feeder serves the whole pass, so its bound covers every carrier.
 	jsonDocuments    jsonDocumentFeeder
 	hasJSONDocuments bool
+	// fedHeaders lists the header name and value pairs this pass added to
+	// the transaction, in order, for the repeated-header-value cache
+	// (header_result_cache.go).
+	fedHeaders []fedRequestHeader
+}
+
+// fedRequestHeader is one request header name and value the pass added to the
+// transaction. The value is trimmed the way the engine trims it, so the cache
+// keys the value the rules see.
+type fedRequestHeader struct {
+	name  string
+	value string
 }
 
 // managedInspectionBody is the bounded request body prefix one inspection pass
@@ -227,6 +239,7 @@ func (a *App) inspectManagedPass(runtime *managedSignatureRuntime, options manag
 		}
 		return result, true, code, nil
 	}
+	d.recordHeaderResults()
 	d.retain(prefix)
 	return result, false, 0, nil
 }
@@ -355,6 +368,10 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 		return nil, nil, true, http.StatusServiceUnavailable
 	}
 	d.feedRequestHeaders(d.transaction)
+	// A repeated header value skips the header target of the rules that did
+	// not match it the last time this engine evaluated it
+	// (header_result_cache.go).
+	d.applyHeaderResultCache(d.transaction)
 	// Cookie values the engine parsed join the walk once the header feed
 	// has read them (nested_json_inspection.go); over a bound fails closed.
 	if reject, code := d.feedCookieJSONDocuments(d.transaction); reject {
@@ -522,21 +539,37 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 }
 
 // feedRequestHeaders copies the request headers and framing into the
-// transaction ahead of the header phase.
+// transaction ahead of the header phase. Each added name and value is recorded
+// for the repeated-header-value cache.
 func (d *managedInspection) feedRequestHeaders(tx types.Transaction) {
+	if d.fedHeaders == nil {
+		d.fedHeaders = make([]fedRequestHeader, 0, len(d.request.Header)+3)
+	}
 	tx.SetServerName(requestHost(d.request.Host))
 	for key, values := range d.request.Header {
 		for _, value := range values {
-			tx.AddRequestHeader(key, value)
+			d.addFedHeader(tx, key, value)
 		}
 	}
-	tx.AddRequestHeader("Host", d.request.Host)
+	d.addFedHeader(tx, "Host", d.request.Host)
 	for _, encoding := range d.request.TransferEncoding {
-		tx.AddRequestHeader("Transfer-Encoding", encoding)
+		d.addFedHeader(tx, "Transfer-Encoding", encoding)
 	}
 	if d.request.Body != nil && d.request.Body != http.NoBody && d.request.ContentLength >= 0 && d.request.Header.Get("Content-Length") == "" {
-		tx.AddRequestHeader("Content-Length", strconv.FormatInt(d.request.ContentLength, 10))
+		d.addFedHeader(tx, "Content-Length", strconv.FormatInt(d.request.ContentLength, 10))
 	}
+}
+
+// addFedHeader adds one request header to the transaction and records the
+// name and value the engine stores. An empty name is ignored by the engine
+// and is not recorded.
+func (d *managedInspection) addFedHeader(tx types.Transaction, name, value string) {
+	if name == "" {
+		return
+	}
+	trimmed := strings.Trim(value, " 	")
+	tx.AddRequestHeader(name, trimmed)
+	d.fedHeaders = append(d.fedHeaders, fedRequestHeader{name: name, value: trimmed})
 }
 
 // inspectHeaders runs the header phase and applies the engine deny rules

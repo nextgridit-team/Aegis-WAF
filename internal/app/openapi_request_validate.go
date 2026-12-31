@@ -91,11 +91,6 @@ func contractPathCanonical(path string) bool {
 	return matchPath(path) == path
 }
 
-// validateRequest evaluates one request and returns the recorded violations.
-func (v *apiContractValidator) validateRequest(r *http.Request) []contractViolation {
-	return v.observeRequest(r).Violations
-}
-
 // match walks the path-template trie with literal segments preferred, bounded
 // by a step count and by the longest path template the import parser accepts.
 func (v *apiContractValidator) match(method, path string) contractMatchResult {

@@ -62,6 +62,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	RxPreFilter             string               `json:"rx_prefilter,omitempty"`
 	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
@@ -130,6 +131,12 @@ type managedSignatureRuntime struct {
 	// JSONSQL is rule 942550's expression from the stored set, for placeholder
 	// confirmation across v4.30.0 and v4.32.0 sets.
 	JSONSQL *regexp.Regexp
+	// HeaderRules indexes the compiled rules that read one named request
+	// header's value directly, and HeaderResults is the bounded per-engine
+	// cache of repeated header value outcomes (header_result_cache.go). Both
+	// are set once at compile; nil disables the reuse.
+	HeaderRules   *headerRuleIndex
+	HeaderResults *headerResultCache
 }
 type managedSignatureResult struct {
 	StreamBytes int64 `json:"stream_bytes,omitempty"`

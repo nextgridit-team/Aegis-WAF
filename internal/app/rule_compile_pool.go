@@ -23,9 +23,6 @@ func newRuleCompilePool() *ruleCompilePool {
 	return &ruleCompilePool{bodies: map[string]*compiledRuleBody{}}
 }
 
-// compiledRuleCount reports how many distinct rules the pool compiled.
-func (p *ruleCompilePool) compiledRuleCount() int { return len(p.bodies) }
-
 // intern returns the shared compiled body for spec, compiling the snapshot
 // the first time it is assigned. The action is validated for every caller
 // but is not part of the shared body: it is kept on the per-application
@@ -101,9 +98,6 @@ func (c *assignedRuleCapacity) add(spec RuleSpec) error {
 	c.seen[key] = true
 	return nil
 }
-
-// count reports the distinct rule snapshots counted so far.
-func (c *assignedRuleCapacity) count() int { return len(c.seen) }
 
 // compilePool returns the snapshot's build pool, creating it for snapshots
 // assembled directly (tests, literals) without a build.

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -206,8 +205,4 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	}
 	result.Score = min(result.Score, 100)
 	return result
-}
-func botSettingsJSON(p *protectionPolicy) string {
-	b, _ := json.Marshal(p.BotChallenge)
-	return string(b)
 }

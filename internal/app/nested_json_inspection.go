@@ -162,14 +162,6 @@ func initJSONDocumentFeeder(f *jsonDocumentFeeder, tx types.Transaction, argumen
 	}
 }
 
-// newJSONDocumentFeeder starts a feeder over one transaction, bounded by
-// the policy's argument limit.
-func newJSONDocumentFeeder(tx types.Transaction, argumentLimit int) *jsonDocumentFeeder {
-	feeder := &jsonDocumentFeeder{}
-	initJSONDocumentFeeder(feeder, tx, argumentLimit)
-	return feeder
-}
-
 // countArguments reads the transaction's current argument count.
 func (f *jsonDocumentFeeder) countArguments() int {
 	if f.variables == nil {

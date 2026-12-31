@@ -20,7 +20,11 @@ import {
 import { makeRequestDetails } from "./request-details";
 import { certificateValidityLabel } from "./plain-labels";
 import { captureRowMenu, installRowMenus, restoreRowMenu } from "./row-menu";
-import { installTableScrollCues } from "./table-scroll";
+import {
+  captureTableScroll,
+  installTableScrollCues,
+  restoreTableScroll,
+} from "./table-scroll";
 import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
 import type {
@@ -301,7 +305,9 @@ function replaceView(view: HTMLElement, html: string) {
       ? focusSelector(active)
       : null;
   const menu = captureRowMenu(view);
+  const scroll = captureTableScroll(view);
   view.innerHTML = html;
+  restoreTableScroll(scroll, view);
   if (selector) {
     let target: HTMLElement | undefined;
     try {
@@ -564,11 +570,15 @@ function jobsList() {
 async function render() {
   const view = document.getElementById("view");
   const menu = view ? captureRowMenu(view) : null;
+  const scroll = view ? captureTableScroll(view) : [];
   try {
     await renderView();
   } finally {
     const current = document.getElementById("view");
-    if (current) restoreRowMenu(menu, current);
+    if (current) {
+      restoreTableScroll(scroll, current);
+      restoreRowMenu(menu, current);
+    }
   }
 }
 async function renderView() {
@@ -706,7 +716,6 @@ async function renderView() {
   if (page === "activity") await activityPage.render(view, state.sites);
   if (page === "rules" || page === "traffic") {
     const stamp = epoch;
-    view.innerHTML = '<div class="loading">Loading policy workspace…</div>';
     const html =
       page === "rules"
         ? await policyUI.renderRules()
