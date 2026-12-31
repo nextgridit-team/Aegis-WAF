@@ -125,6 +125,7 @@ The four normal visitor shapes from #1240 stream from their own documentation ad
 | mixed | 1.0 / 1.0 / 1.0 | 2.682 / 9.369 | 2.903 / 12.033 | 2.469 / 9.026 | 0.24 | 3.4469 | 9.2336 | 259.8 | 17 | no |
 
 Fixed marks on every phase: the Aegis replica does not crash, restart or get OOM-killed, no request in Block mode passes without inspection, the attack components record requests without errors, normal visitors are measured during the attack and the metric sampler stays up. The baseline's pass marks also bound per-core request rate, latency multiples, allocated bytes per request, normal-visitor correct share, recovery time, attacker CPU cost and peak RSS. Compare two images on the same computer with `python3 tests/compare-traffic.py --before TAG --after TAG` (add `--long` for the full matrix).
+
 ### Earlier accuracy run, 2026-12-25
 
 **Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
