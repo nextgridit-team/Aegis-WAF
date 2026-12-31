@@ -869,7 +869,7 @@ class InstallScriptTests(unittest.TestCase):
             f"  cd {target} && docker compose up -d --pull always --no-deps --wait app",
             lines,
         )
-        self.assertIn("This computer has no web browser; open the dashboard address above from a computer on the same network.", result.stdout)
+        self.assertIn("This computer has no web browser; open the dashboard address shown at the end from a computer on the same network.", result.stdout)
         for variable in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION"):
             with self.subTest(desktop=variable):
                 desktop_target = self.root / f"install-desktop-{variable}"
@@ -1421,6 +1421,29 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertNotIn("does not support automatic HTTPS", result.stderr)
                 self.assertFalse(target.exists())
                 self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+
+    def test_version_document_failure_with_local_only_warns_and_installs(self):
+        target = self.root / "document-fail-local"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "v1.0.0-rc9",
+            "--local-only",
+            "--management-port", "19203",
+            extra_env={
+                "STUB_FAIL_STATUS": "connection",
+                "STUB_FAIL_TIMES": "99",
+                "STUB_FAIL_MATCH": "deployment.md",
+                "STUB_SLEEP_ZERO": "1",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("keeping the dashboard on this computer", result.stderr)
+        self.assertFalse((target / "compose.management-tls.yaml").exists())
+        env = self.read_env(target)
+        self.assertEqual(env["AEGIS_IMAGE"], f"{IMAGE}:v1.0.0-rc9")
+        self.assertEqual(env["MANAGEMENT_PUBLISH"], "127.0.0.1:19203")
+        self.assertNotIn("COMPOSE_FILE", env)
+        self.assertIn("Dashboard:  http://localhost:19203/", result.stdout)
 
     def test_download_pause_grows_between_attempts(self):
         target = self.root / "retry-pause"

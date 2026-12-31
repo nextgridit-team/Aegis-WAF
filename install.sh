@@ -1942,7 +1942,7 @@ print_finish() {
                 printf 'Then open %s://localhost:%s/ on your own computer.\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
             fi
         else
-            printf '\nThis computer has no web browser; open the dashboard address above from a computer on the same network.\n'
+            printf '\nThis computer has no web browser; open the dashboard address shown at the end from a computer on the same network.\n'
         fi
     fi
     printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
