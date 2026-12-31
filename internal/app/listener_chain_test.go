@@ -489,7 +489,7 @@ func TestManagementListenerTakesNoProxyProtocolHeader(t *testing.T) {
 	})
 	t.Run("TLS management", func(t *testing.T) {
 		f := newChainFixture(t, []string{"127.0.0.1/32"})
-		addr := startChainServer(t, f, ServerListenerConfig{Role: RoleManagement, ProxyProtocol: true, ManagementTLS: true, MaxHeaderBytes: 1 << 20})
+		addr := startChainServer(t, f, ServerListenerConfig{Role: RoleManagement, ProxyProtocol: true, ManagementTLS: ManagementTLSStored, MaxHeaderBytes: 1 << 20})
 		conn := dialChainTLS(t, addr, "", chainTLSConfig([]string{"http/1.1"}))
 		res := chainHTTP1Get(t, conn, bufio.NewReader(conn), "/livez", "close")
 		if res.status != http.StatusOK {

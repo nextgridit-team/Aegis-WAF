@@ -15,10 +15,57 @@ import (
 	"time"
 )
 
+// ManagementTLSMode selects how the management listener serves TLS.
+type ManagementTLSMode uint8
+
+const (
+	// ManagementTLSOff serves the management listener over plaintext HTTP.
+	ManagementTLSOff ManagementTLSMode = iota
+	// ManagementTLSStored serves HTTPS only with a stored certificate that
+	// covers the requested hostname.
+	ManagementTLSStored
+	// ManagementTLSAuto serves HTTPS with a stored certificate when one fits,
+	// a self-signed in-memory certificate otherwise, and redirects plaintext
+	// requests on the port to HTTPS.
+	ManagementTLSAuto
+)
+
+// String returns the operator-facing MANAGEMENT_TLS value for the mode.
+func (m ManagementTLSMode) String() string {
+	switch m {
+	case ManagementTLSStored:
+		return "true"
+	case ManagementTLSAuto:
+		return "auto"
+	default:
+		return "false"
+	}
+}
+
+// ParseManagementTLS parses MANAGEMENT_TLS: false or empty serves HTTP, true
+// requires a stored certificate and auto adds a self-signed fallback.
+func ParseManagementTLS(value string) (ManagementTLSMode, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ManagementTLSOff, nil
+	}
+	if strings.EqualFold(trimmed, "auto") {
+		return ManagementTLSAuto, nil
+	}
+	enabled, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return ManagementTLSOff, errors.New("MANAGEMENT_TLS must be true, false or auto")
+	}
+	if enabled {
+		return ManagementTLSStored, nil
+	}
+	return ManagementTLSOff, nil
+}
+
 type Config struct {
 	SnapshotCacheFile   string
 	SnapshotCacheMaxAge time.Duration
-	ManagementTLS       bool
+	ManagementTLS       ManagementTLSMode
 	// ProxyProtocol makes the public HTTP and HTTPS listeners require a PROXY
 	// protocol header on every connection (deployments behind a TCP load
 	// balancer). Off by default: a deployment without such a balancer would
@@ -99,9 +146,9 @@ func LoadConfig() (Config, error) {
 	c.HTTPAddr = env("HTTP_ADDR", ":8080")
 	c.HTTPSAddr = env("HTTPS_ADDR", ":8443")
 	c.ManagementAddr = env("MANAGEMENT_ADDR", ":9090")
-	c.ManagementTLS, e = strconv.ParseBool(env("MANAGEMENT_TLS", "false"))
+	c.ManagementTLS, e = ParseManagementTLS(env("MANAGEMENT_TLS", "false"))
 	if e != nil {
-		return c, errors.New("MANAGEMENT_TLS must be true or false")
+		return c, e
 	}
 	c.ProxyProtocol, e = strconv.ParseBool(env("PROXY_PROTOCOL", "false"))
 	if e != nil {
@@ -159,7 +206,7 @@ func LoadConfig() (Config, error) {
 // network unencrypted. Operators should enable MANAGEMENT_TLS or keep the
 // management listener on a loopback bind or behind a TLS-terminating proxy.
 func (c Config) ManagementPlaintextNonLoopback() bool {
-	if c.ManagementTLS {
+	if c.ManagementTLS != ManagementTLSOff {
 		return false
 	}
 	host, _, e := net.SplitHostPort(c.ManagementAddr)

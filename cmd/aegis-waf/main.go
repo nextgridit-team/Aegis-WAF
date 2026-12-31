@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,15 +37,9 @@ func main() {
 		if host == "::" {
 			host = "::1"
 		}
-		scheme := "http"
-		if flag := os.Getenv("MANAGEMENT_TLS"); flag != "" {
-			enabled, err := strconv.ParseBool(flag)
-			if err != nil {
-				os.Exit(1)
-			}
-			if enabled {
-				scheme = "https"
-			}
+		scheme, e := healthcheckScheme(os.Getenv("MANAGEMENT_TLS"))
+		if e != nil {
+			os.Exit(1)
 		}
 		client := healthcheckClient(scheme == "https")
 		r, e := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/readyz")
@@ -105,6 +98,20 @@ func resetAdminPassword(args []string) error {
 	fmt.Println("Redemption revokes every session and clears MFA enrollment for that account.")
 	return nil
 }
+
+// healthcheckScheme returns the HTTP scheme the built-in healthcheck uses for
+// /readyz. auto and true both serve HTTPS; false or unset serves HTTP.
+func healthcheckScheme(value string) (string, error) {
+	mode, e := app.ParseManagementTLS(value)
+	if e != nil {
+		return "", e
+	}
+	if mode == app.ManagementTLSOff {
+		return "http", nil
+	}
+	return "https", nil
+}
+
 func healthcheckClient(insecureTLS bool) *http.Client {
 	// Redirects are refused: /readyz answers directly, and a 3xx must read
 	// as not ready rather than be followed to whatever it points at.
@@ -132,7 +139,7 @@ func run() error {
 	}
 	defer a.Close()
 	if cfg.ManagementPlaintextNonLoopback() {
-		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
+		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=auto or MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
 	}
 	var servers []*http.Server
 	var listeners []net.Listener
@@ -178,7 +185,7 @@ func run() error {
 			}
 		}(i, s)
 	}
-	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS)
+	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS.String())
 	select {
 	case <-ctx.Done():
 	case e = <-errs:

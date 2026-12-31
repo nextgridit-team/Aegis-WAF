@@ -128,6 +128,201 @@ func (l *tlsFramingListener) Accept() (net.Conn, error) {
 	return &tlsFramingConn{framingConn: newFramingConn(secured, secured, l.headerLimit), secured: secured}, nil
 }
 
+// NewAutoTLSRequestFramingListener is NewTLSRequestFramingListener with
+// plaintext detection on the same port. A connection whose first byte starts a
+// TLS handshake record is terminated as TLS; every other connection is treated
+// as plaintext HTTP and still passes through the request framing guard. The
+// management handler answers those plaintext requests with an HTTPS redirect,
+// so no page is served and no credential is accepted over plaintext.
+func NewAutoTLSRequestFramingListener(l net.Listener, config *tls.Config, options ...FramingOption) net.Listener {
+	cfg := framingConfigWith(options)
+	return &autoTLSFramingListener{Listener: l, config: config, headerLimit: cfg.headerLimit}
+}
+
+type autoTLSFramingListener struct {
+	net.Listener
+	config      *tls.Config
+	headerLimit int
+}
+
+func (l *autoTLSFramingListener) Accept() (net.Conn, error) {
+	c, e := l.Listener.Accept()
+	if e != nil {
+		return nil, e
+	}
+	return &autoTLSFramingConn{raw: c, config: l.config, headerLimit: l.headerLimit}, nil
+}
+
+const tlsHandshakeRecordType = 0x16
+
+// autoTLSFramingConn decides on its first Read whether the connection speaks
+// TLS or plaintext HTTP, then delegates to the matching framing connection.
+type autoTLSFramingConn struct {
+	raw         net.Conn
+	config      *tls.Config
+	headerLimit int
+
+	setupMu                                        sync.Mutex
+	mu                                             sync.Mutex
+	started                                        bool
+	inner                                          net.Conn
+	setupErr                                       error
+	deadline, readDeadline, writeDeadline          time.Time
+	hasDeadline, hasReadDeadline, hasWriteDeadline bool
+}
+
+func (c *autoTLSFramingConn) setup() (net.Conn, error) {
+	c.setupMu.Lock()
+	defer c.setupMu.Unlock()
+	c.mu.Lock()
+	if c.started {
+		inner, err := c.inner, c.setupErr
+		c.mu.Unlock()
+		return inner, err
+	}
+	c.mu.Unlock()
+	inner, err := c.sniff()
+	c.mu.Lock()
+	c.inner = inner
+	c.setupErr = err
+	c.started = true
+	if inner != nil {
+		if deadlineErr := c.applyDeadlinesLocked(inner); deadlineErr != nil {
+			c.setupErr = deadlineErr
+			err = deadlineErr
+		}
+	}
+	c.mu.Unlock()
+	return inner, err
+}
+
+func (c *autoTLSFramingConn) applyDeadlinesLocked(inner net.Conn) error {
+	if c.hasDeadline {
+		if e := inner.SetDeadline(c.deadline); e != nil {
+			return e
+		}
+	}
+	if c.hasReadDeadline {
+		if e := inner.SetReadDeadline(c.readDeadline); e != nil {
+			return e
+		}
+	}
+	if c.hasWriteDeadline {
+		if e := inner.SetWriteDeadline(c.writeDeadline); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (c *autoTLSFramingConn) sniff() (net.Conn, error) {
+	reader := bufio.NewReaderSize(c.raw, framingReadBuffer)
+	first, e := reader.Peek(1)
+	if e != nil {
+		return nil, e
+	}
+	buffered := &bufferedReadConn{Conn: c.raw, reader: reader}
+	if first[0] == tlsHandshakeRecordType {
+		secured := tls.Server(buffered, c.config)
+		return &tlsFramingConn{framingConn: newFramingConn(secured, secured, c.headerLimit), secured: secured}, nil
+	}
+	return newFramingConn(buffered, nil, c.headerLimit), nil
+}
+
+func (c *autoTLSFramingConn) Read(p []byte) (int, error) {
+	inner, e := c.setup()
+	if e != nil {
+		return 0, e
+	}
+	return inner.Read(p)
+}
+
+func (c *autoTLSFramingConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	inner := c.inner
+	c.mu.Unlock()
+	if inner != nil {
+		return inner.Write(p)
+	}
+	return c.raw.Write(p)
+}
+
+func (c *autoTLSFramingConn) Close() error {
+	c.mu.Lock()
+	inner := c.inner
+	c.mu.Unlock()
+	if inner != nil {
+		return inner.Close()
+	}
+	return c.raw.Close()
+}
+
+func (c *autoTLSFramingConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.deadline, c.hasDeadline = t, true
+	if c.inner != nil {
+		return c.inner.SetDeadline(t)
+	}
+	return c.raw.SetDeadline(t)
+}
+
+func (c *autoTLSFramingConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readDeadline, c.hasReadDeadline = t, true
+	if c.inner != nil {
+		return c.inner.SetReadDeadline(t)
+	}
+	return c.raw.SetReadDeadline(t)
+}
+
+func (c *autoTLSFramingConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeDeadline, c.hasWriteDeadline = t, true
+	if c.inner != nil {
+		return c.inner.SetWriteDeadline(t)
+	}
+	return c.raw.SetWriteDeadline(t)
+}
+
+func (c *autoTLSFramingConn) LocalAddr() net.Addr  { return c.raw.LocalAddr() }
+func (c *autoTLSFramingConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
+func (c *autoTLSFramingConn) NetConn() net.Conn    { return c.raw }
+
+// FramingTLSState exposes the TLS state only for connections that negotiated
+// TLS; plaintext connections report no TLS state so the management handler
+// can redirect them.
+func (c *autoTLSFramingConn) FramingTLSState() (tls.ConnectionState, bool) {
+	c.mu.Lock()
+	inner := c.inner
+	c.mu.Unlock()
+	tlsConn, ok := inner.(*tlsFramingConn)
+	if !ok {
+		return tls.ConnectionState{}, false
+	}
+	return tlsConn.FramingTLSState()
+}
+
+func (c *autoTLSFramingConn) framingRequestDone() {
+	c.mu.Lock()
+	inner := c.inner
+	c.mu.Unlock()
+	if tracker, ok := inner.(interface{ framingRequestDone() }); ok {
+		tracker.framingRequestDone()
+	}
+}
+
+// bufferedReadConn replays bytes already inspected by the TLS/plaintext
+// sniffer before reading further from the underlying connection.
+type bufferedReadConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedReadConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
 // framingConn feeds the HTTP server a validated copy of the client's byte
 // stream. The pump reads the client connection, validates each request's
 // framing, and writes the untouched bytes into a pipe; the server reads from

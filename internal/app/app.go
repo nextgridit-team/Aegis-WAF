@@ -169,6 +169,7 @@ type App struct {
 	dnsWait                       func(context.Context, string, string) error
 	dnsTransport                  http.RoundTripper
 	cfg                           Config
+	autoTLS                       managementAutoTLS
 	db                            *pgxpool.Pool
 	active                        atomic.Pointer[snapshot]
 	dbOK                          atomic.Bool
@@ -302,6 +303,9 @@ func (a *App) Background(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if _, certErr := a.ensureManagementAutoCertificate(); certErr != nil {
+			slog.Warn("automatic management TLS certificate unavailable; retaining the last certificate", "error", certErr)
+		}
 		var e error
 		if !a.initialized.Load() {
 			e = retryDeadlocked(c, a.initialize)
