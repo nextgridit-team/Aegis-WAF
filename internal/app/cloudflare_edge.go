@@ -18,14 +18,17 @@ const (
 )
 
 type cloudflarePermissionDef struct {
-	Key     string `json:"key"`
-	Name    string `json:"name"`
-	Purpose string `json:"purpose"`
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	Purpose      string `json:"purpose"`
+	Prefilled    bool   `json:"prefilled"`
+	templateKey  string
+	templateType string
 }
 
 var cloudflareRequiredPermissions = []cloudflarePermissionDef{
-	{Key: "zone_read", Name: "Zone → Zone → Read", Purpose: "Find the Cloudflare zones that hold your applications."},
-	{Key: "dns_read", Name: "Zone → DNS → Read", Purpose: "Tell whether an application hostname is proxied by Cloudflare."},
+	{Key: "zone_read", Name: "Zone → Zone → Read", Purpose: "Find the Cloudflare zones that hold your applications.", templateKey: "zone", templateType: "read"},
+	{Key: "dns_read", Name: "Zone → DNS → Read", Purpose: "Tell whether an application hostname is proxied by Cloudflare.", templateKey: "dns", templateType: "read"},
 	{Key: "zone_waf_edit", Name: "Zone → Zone WAF → Edit", Purpose: "Write the block rule Aegis creates in each zone."},
 	{Key: "filter_lists_edit", Name: "Account → Account Filter Lists → Edit", Purpose: "Create and maintain the Aegis blocklist."},
 }
@@ -115,7 +118,7 @@ func cloudflareCheck(ctx context.Context, client cloudflareAPI, token string, ap
 			Permissions:    make([]cloudflarePermissionStatus, 0, len(cloudflareRequiredPermissions)),
 			Applications:   make([]cloudflareApplicationStatus, 0, len(apps)),
 			Problems:       []string{},
-			CreateTokenURL: cloudflareConsoleLink,
+			CreateTokenURL: cloudflareCreateTokenURL(cloudflareRequiredPermissions),
 		},
 		dnsDenied: map[string]bool{},
 		dnsCache:  map[cloudflareDNSCacheKey][]cloudflareDNSRecord{},

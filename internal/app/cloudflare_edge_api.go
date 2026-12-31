@@ -85,8 +85,8 @@ func (a *App) readCloudflareConnection(ctx context.Context) (cloudflareStoredCon
 	stored := cloudflareStoredConnection{view: cloudflareConnectionView{
 		ApplicationIDs:      []int64{},
 		Applications:        []cloudflareSelectedApplication{},
-		RequiredPermissions: cloudflareRequiredPermissions,
-		CreateTokenURL:      cloudflareConsoleLink,
+		RequiredPermissions: cloudflareRequiredPermissionViews(),
+		CreateTokenURL:      cloudflareCreateTokenURL(cloudflareRequiredPermissions),
 		BlockGroupIDs:       []int64{},
 		AllowGroupIDs:       []int64{},
 		AddressGroups:       []cloudflareGroupChoice{},
