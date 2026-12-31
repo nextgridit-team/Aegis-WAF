@@ -391,7 +391,7 @@ func honeypotFieldVisiblyFilled(body []byte, field string) bool {
 	if len(body) == 0 || len(field) == 0 {
 		return false
 	}
-	return urlencodedNameVisiblyFilled(body, field) || formdataNameVisiblyFilled(body, field)
+	return urlencodedNameVisiblyFilled(body, field) || formdataNameVisiblyFilled(body, field, nil)
 }
 
 // urlencodedNameVisiblyFilled reports whether the raw bytes carry the field
@@ -416,64 +416,123 @@ func urlencodedNameVisiblyFilled(body []byte, field string) bool {
 }
 
 // formdataNameVisiblyFilled reports whether the raw bytes carry the field as
-// a form-data part name whose part holds at least one content byte.
-func formdataNameVisiblyFilled(body []byte, field string) bool {
-	for _, spelling := range [][]byte{
-		[]byte("name=\"" + field + "\""),
-		[]byte("name=" + field),
-	} {
-		search := 0
-		for {
-			idx := bytes.Index(body[search:], spelling)
-			if idx < 0 {
-				break
-			}
-			at := search + idx
-			search = at + len(spelling)
-			if nameParameterStart(body, at) && formdataContentVisiblyFilled(body, search) {
-				return true
-			}
+// a form-data part name whose part holds at least one content byte. Part
+// headers are found line by line and each Content-Disposition is read with
+// the same parameter reader as the parsed path, so every parameter spelling
+// that reader accepts is recognized here as well. The walk keeps one forward
+// cursor and resumes past each part it reads, so the whole scan stays linear
+// in the body size. steps, when non-nil, counts the lines the scan examines,
+// so tests can bound the work.
+func formdataNameVisiblyFilled(body []byte, field string, steps *int) bool {
+	pos := 0
+	for pos < len(body) {
+		lineEnd, next := nextBodyLine(body, pos)
+		line := body[pos:lineEnd]
+		if steps != nil {
+			*steps++
 		}
+		if formdataBoundaryLine(line) {
+			pos = next
+			continue
+		}
+		name, isDisposition := formdataDispositionLineName(line)
+		if !isDisposition {
+			pos = next
+			continue
+		}
+		filled, resume := readFormdataPart(body, next, steps)
+		if name == field && filled {
+			return true
+		}
+		pos = resume
 	}
 	return false
 }
 
-// nameParameterStart reports whether a name occurrence at at starts a
-// parameter rather than continuing a longer word such as a file name.
-func nameParameterStart(body []byte, at int) bool {
-	if at == 0 {
-		return true
-	}
-	switch body[at-1] {
-	case ';', ' ', '	', '\r', '\n':
-		return true
-	}
-	return false
+// formdataBoundaryLine reports whether a line starts a boundary delimiter,
+// so it ends the part in front of it.
+func formdataBoundaryLine(line []byte) bool {
+	return len(line) >= 2 && line[0] == '-' && line[1] == '-'
 }
 
-// formdataContentVisiblyFilled reports whether the part following a raw
-// field-name occurrence ending at at visibly holds content: the part's header
-// block ends at the next blank line and at least one byte follows before the
-// next boundary line or the end of the body. Line endings are read tolerantly.
-func formdataContentVisiblyFilled(body []byte, at int) bool {
-	rest := body[at:]
-	blankAt, blankLen := -1, 0
-	if idx := bytes.Index(rest, []byte("\r\n\r\n")); idx >= 0 {
-		blankAt, blankLen = idx, 4
+// nextBodyLine splits the line starting at pos, reading CRLF and LF line
+// endings alike. It returns the line without its line break and the position
+// of the next line.
+func nextBodyLine(body []byte, pos int) (lineEnd, next int) {
+	if at := bytes.IndexByte(body[pos:], '\n'); at >= 0 {
+		lineEnd = pos + at
+		next = lineEnd + 1
+		if lineEnd > pos && body[lineEnd-1] == '\r' {
+			lineEnd--
+		}
+		return lineEnd, next
 	}
-	if idx := bytes.Index(rest, []byte("\n\n")); idx >= 0 && (blankAt < 0 || idx < blankAt) {
-		blankAt, blankLen = idx, 2
+	return len(body), len(body)
+}
+
+// formdataDispositionLineName reads one raw body line as a form-data
+// Content-Disposition header and returns the field name it carries; a line
+// that is not such a header, or whose value does not parse as one, reports
+// isDisposition false.
+func formdataDispositionLineName(line []byte) (name string, isDisposition bool) {
+	key, rest, found := bytes.Cut(line, []byte(":"))
+	if !found || !strings.EqualFold(strings.TrimSpace(string(key)), "Content-Disposition") {
+		return "", false
 	}
-	if blankAt < 0 {
-		return false
+	mediaType, params, e := mime.ParseMediaType(strings.TrimSpace(string(rest)))
+	if e != nil || !strings.EqualFold(mediaType, "form-data") {
+		return "", false
 	}
-	content := rest[blankAt+blankLen:]
-	end := len(content)
-	if idx := bytes.Index(content, []byte("\r\n--")); idx >= 0 {
-		end = idx
+	return params["name"], true
+}
+
+// readFormdataPart reads one form-data part whose Content-Disposition line
+// ends at at: it locates the blank line ending the part's header block and
+// reports whether the part's content holds at least one byte, together with
+// the position the caller's walk resumes at (the next boundary line, or the
+// end of the body).
+func readFormdataPart(body []byte, at int, steps *int) (filled bool, resume int) {
+	pos := at
+	for pos < len(body) {
+		lineEnd, next := nextBodyLine(body, pos)
+		line := body[pos:lineEnd]
+		if steps != nil {
+			*steps++
+		}
+		if formdataBoundaryLine(line) {
+			return false, pos
+		}
+		if len(line) == 0 {
+			return formdataContentFilled(body, next, steps)
+		}
+		pos = next
 	}
-	if idx := bytes.Index(content, []byte("\n--")); idx >= 0 && idx < end {
-		end = idx
+	return false, len(body)
+}
+
+// formdataContentFilled reports whether the content region starting at at
+// holds at least one byte before the next boundary line or the end of the
+// body; the line break in front of a boundary line belongs to the boundary.
+// It returns the position the caller's walk resumes at.
+func formdataContentFilled(body []byte, at int, steps *int) (filled bool, resume int) {
+	pos := at
+	for pos < len(body) {
+		lineEnd, next := nextBodyLine(body, pos)
+		line := body[pos:lineEnd]
+		if steps != nil {
+			*steps++
+		}
+		if formdataBoundaryLine(line) {
+			end := pos
+			if end > at && body[end-1] == '\n' {
+				end--
+				if end > at && body[end-1] == '\r' {
+					end--
+				}
+			}
+			return end > at, pos
+		}
+		pos = next
 	}
-	return end > 0
+	return len(body) > at, len(body)
 }
