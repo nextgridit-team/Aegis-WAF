@@ -456,16 +456,6 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 	return value, refused("markup confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.markup_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
-// appliesThreshold reports whether Aegis has to apply the inbound threshold
-// itself because at least one waiver family can remove weight.
-func (o managedSignatureOptions) appliesThreshold() bool {
-	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
-		o.MarkupConfirmation == "on" || o.XMLDocumentConfirmation == "on" || o.UploadNames == "on" ||
-		o.ImageConfirmation == "on" || o.TemplateConfirmation == "on" ||
-		o.ODataConfirmation == "on" ||
-		o.DomainConfirmation == "on" || o.Declarations != "off"
-}
-
 // markup confirmation options (#405: moved from normalizeManagedSignatures;
 // the body is unchanged, the option struct is now taken by pointer).
 func normalizeMarkupOptions(o *managedSignatureOptions) error {

@@ -79,7 +79,9 @@ func (t *feederTransaction) ID() string                   { return "feeder" }
 func newFeeder(limit int) (*jsonDocumentFeeder, *feederMap) {
 	argsGet := &feederMap{}
 	tx := &feederTransaction{argsGet: argsGet}
-	return newJSONDocumentFeeder(tx, limit), argsGet
+	feeder := &jsonDocumentFeeder{}
+	initJSONDocumentFeeder(feeder, tx, limit)
+	return feeder, argsGet
 }
 
 // feederValues lists the values a feeder added, without the positional names.

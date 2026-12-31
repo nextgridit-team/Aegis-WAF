@@ -42,6 +42,7 @@ func main() {
 			os.Exit(1)
 		}
 		client := healthcheckClient(scheme == "https")
+		//nolint:gosec // G704: readiness probe to this host's operator-configured management address; redirects are refused
 		r, e := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/readyz")
 		if e != nil {
 			os.Exit(1)
@@ -56,7 +57,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "reset-admin-password" {
 		if e := resetAdminPassword(os.Args[2:]); e != nil {
-			slog.Error(e.Error())
+			slog.Error(e.Error()) //nolint:gosec // G706: the JSON log handler escapes the message; the error is from this host-side CLI, not a request
 			os.Exit(1)
 		}
 		return
@@ -121,7 +122,7 @@ func healthcheckClient(insecureTLS bool) *http.Client {
 	if insecureTLS {
 		// Local readiness only: no credentials or application data are sent. The
 		// certificate normally covers the management DNS name, not this local IP.
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}} //nolint:gosec // G402: local readiness probe only, no credentials or application data; the certificate names the service DNS name, not loopback
 	}
 	return client
 }

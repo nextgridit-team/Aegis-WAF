@@ -234,3 +234,10 @@ func mustAddr240(raw string) netip.Addr {
 	}
 	return addr
 }
+
+// lookupBudget returns the rate limiter's next allowed lookup for tests.
+func (v *crawlerVerifier) lookupBudget() time.Time {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.nextLookup
+}

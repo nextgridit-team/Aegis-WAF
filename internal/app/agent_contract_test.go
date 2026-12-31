@@ -147,3 +147,14 @@ func TestContractSectionRouteReferenceMatching(t *testing.T) {
 		}
 	}
 }
+
+// agentContractNoBodyOperations lists catalog operations that take no request
+// body, so they have no payload documentation to resolve in the contract.
+func agentContractNoBodyOperations() []string {
+	return []string{
+		"GET /api/rules/schema",
+		"POST /api/rule-feeds/{id}/import",
+		"DELETE /api/rule-feeds/{id}",
+		"DELETE /api/rules/{id}",
+	}
+}

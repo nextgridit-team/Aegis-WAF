@@ -32,7 +32,8 @@ func TestXMLTextWalkPlainValuesDoNotAllocate(t *testing.T) {
 // feeder leaves an ordinary value out of its walk: no seen entry is recorded
 // and no member is fed for a value that carries no document.
 func TestDocumentFeederPlainCarrierBuildsNoState(t *testing.T) {
-	feeder := newJSONDocumentFeeder(nil, 400)
+	feeder := &jsonDocumentFeeder{}
+	initJSONDocumentFeeder(feeder, nil, 400)
 	feeder.carrier("chair")
 	feeder.carrier("Mozilla/5.0 (X11; Linux x86_64)")
 	if feeder.seen != nil || feeder.fed != 0 || feeder.limit {

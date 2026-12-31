@@ -98,14 +98,23 @@ func (a *App) publishMetrics(ctx context.Context) {
 		slog.Warn("encoding replica metrics failed", "error", err)
 		return
 	}
-	system, _ := json.Marshal(a.system.sample())
+	system, sampleErr := json.Marshal(a.system.sample())
+	if sampleErr != nil {
+		// The heartbeat still carries the replica counters and counters remain
+		// the source of truth; store an empty system sample rather than
+		// failing the insert on the NOT NULL jsonb column.
+		slog.Warn("encoding replica system metrics failed", "error", sampleErr)
+		system = []byte("{}")
+	}
 	loss := a.loss.snapshot()
 	if _, e := a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery) VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system,emitted_logs=excluded.emitted_logs,dropped_queue_full=excluded.dropped_queue_full,dropped_database_logs=excluded.dropped_database_logs,dropped_crash_recovery=excluded.dropped_crash_recovery", a.replicaID, data, loss.Total, system, a.accessSequence.Load(), loss.QueueFull, loss.DatabaseUnavailable, loss.CrashRecovery); e != nil {
 		// The heartbeat is best-effort: the next beat rewrites the row, and the
 		// in-process counters remain the source of truth until then.
 		slog.Warn("replica metrics heartbeat unavailable")
 	}
-	_, _ = a.db.Exec(c, "DELETE FROM replica_metrics WHERE at<now()-interval '1 hour'")
+	if _, e := a.db.Exec(c, "DELETE FROM replica_metrics WHERE at<now()-interval '1 hour'"); e != nil {
+		slog.Warn("replica metrics cleanup unavailable", "error", e)
+	}
 }
 func countryFor(db *maxminddb.Reader, ip netip.Addr) string {
 	if db == nil || !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || !ip.IsGlobalUnicast() {
@@ -120,7 +129,7 @@ func countryFor(db *maxminddb.Reader, ip netip.Addr) string {
 func (a *App) loadGeo(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 	var data []byte
 	e := tx.QueryRow(ctx, "SELECT data FROM geo_database WHERE id").Scan(&data)
-	if e == pgx.ErrNoRows {
+	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
 	if e != nil {
@@ -143,7 +152,10 @@ func (a *App) updateGeo(w http.ResponseWriter, r *http.Request, i identity) erro
 	// Only this fixed vendor endpoint is used. No administrator URL or visitor IP is sent.
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://download.db-ip.com/free/dbip-country-lite-"+time.Now().UTC().Format("2006-01")+".mmdb.gz", nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", "https://download.db-ip.com/free/dbip-country-lite-"+time.Now().UTC().Format("2006-01")+".mmdb.gz", nil)
+	if e != nil {
+		return apiError{502, "country database download failed; existing database retained"}
+	}
 	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {

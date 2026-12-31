@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Schema-backed delivery flags also cover committed audits created outside the
@@ -94,7 +97,7 @@ func (a *App) exportAuditBatch(ctx context.Context, logger *slog.Logger) (int, e
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(context.Background())
+	defer storedLogRollback(ctx, tx)
 	rows, err := tx.Query(ctx, "SELECT id,at,actor,action,resource FROM audit_events WHERE NOT stdout_emitted ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1", storedLogBatchSize)
 	if err != nil {
 		return 0, err
@@ -179,7 +182,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback(context.Background())
+	defer storedLogRollback(ctx, tx)
 	rows, err := tx.Query(ctx, "SELECT to_jsonb(l) FROM access_logs l WHERE NOT stdout_emitted ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1", storedLogBatchSize)
 	if err != nil {
 		return 0, err
@@ -254,7 +257,7 @@ func (a *App) cleanupLogPass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback(context.Background())
+	defer storedLogRollback(ctx, tx)
 	// Advisory locks are database-global and ignore search_path, so the key
 	// mixes the schema in (the same trick the feed sync lock uses): replicas
 	// of one deployment share a schema and still serialize, while separate
@@ -318,9 +321,13 @@ func (a *App) LogMaintenanceWorker(ctx context.Context) {
 				// Keep the error class so a broken sink is distinguishable from
 				// other export failures; the message is length-bounded (these
 				// paths carry write/DB errors, not row data).
-				_, _ = a.db.Exec(status, "UPDATE log_maintenance SET export_error=$1 WHERE id", "Stdout export unavailable; records retained ("+truncateUTF8(err.Error(), 180)+")")
+				if _, updateErr := a.db.Exec(status, "UPDATE log_maintenance SET export_error=$1 WHERE id", "Stdout export unavailable; records retained ("+truncateUTF8(err.Error(), 180)+")"); updateErr != nil {
+					slog.Warn("log maintenance export status update failed", "error", truncateUTF8(updateErr.Error(), 180))
+				}
 			} else {
-				_, _ = a.db.Exec(status, "UPDATE log_maintenance SET last_export_at=now(),export_error='' WHERE id")
+				if _, updateErr := a.db.Exec(status, "UPDATE log_maintenance SET last_export_at=now(),export_error='' WHERE id"); updateErr != nil {
+					slog.Warn("log maintenance export status update failed", "error", truncateUTF8(updateErr.Error(), 180))
+				}
 			}
 			statusCancel()
 			// Unexported rows are retained forever while a sink is broken; keep
@@ -332,7 +339,9 @@ func (a *App) LogMaintenanceWorker(ctx context.Context) {
 			cancel()
 			if err != nil {
 				status, statusCancel = context.WithTimeout(ctx, time.Second)
-				_, _ = a.db.Exec(status, "UPDATE log_maintenance SET cleanup_error=$1 WHERE id", "Log cleanup unavailable; records retained ("+truncateUTF8(err.Error(), 180)+")")
+				if _, updateErr := a.db.Exec(status, "UPDATE log_maintenance SET cleanup_error=$1 WHERE id", "Log cleanup unavailable; records retained ("+truncateUTF8(err.Error(), 180)+")"); updateErr != nil {
+					slog.Warn("log maintenance cleanup status update failed", "error", truncateUTF8(updateErr.Error(), 180))
+				}
 				statusCancel()
 			}
 			a.publishMetrics(ctx)
@@ -363,5 +372,15 @@ func (a *App) sampleUnexportedBacklog(ctx context.Context) {
 		if !a.backlogSampleFailing.Swap(true) {
 			slog.Warn("unexported backlog sample failed; gauges hold their last value", "error", truncateUTF8(e.Error(), 180))
 		}
+	}
+}
+
+// storedLogRollback aborts an unfinished stored-log transaction. A rollback
+// after a commit returns ErrTxClosed, which is expected and not logged. The
+// rollback uses the caller's context without cancellation so a timed-out
+// export still aborts its open transaction.
+func storedLogRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(context.WithoutCancel(ctx)); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("stored log transaction rollback failed", "error", e)
 	}
 }

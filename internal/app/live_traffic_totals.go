@@ -38,12 +38,6 @@ func liveLANRowSQL(peer, source, stored string) string {
 		liveLocalSQLPredicate(peer, source) + ")))"
 }
 
-// liveLANExcludeSQL filters out LAN traffic for the view-only Hide LAN
-// traffic switch, using the same classification as source_network.
-func liveLANExcludeSQL(alias string) string {
-	return " AND NOT (" + liveLANRowSQL(alias+".peer", alias+".location_source", alias+".source_network") + ")"
-}
-
 // liveLocalSQLPredicate repeats localPeerNetworks in SQL so a grouped
 // aggregate can classify clients without loading every row.
 func liveLocalSQLPredicate(peer, source string) string {

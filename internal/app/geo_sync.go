@@ -125,7 +125,10 @@ func (a *App) syncNextGeo(ctx context.Context) (bool, error) {
 		return true, e
 	}
 	now := time.Now().UTC()
-	sourceMonth, _ := time.Parse("2006-01", month)
+	sourceMonth, parseErr := time.Parse("2006-01", month)
+	if parseErr != nil {
+		return true, fmt.Errorf("parse geolocation source month %q: %w", month, parseErr)
+	}
 	next := sourceMonth.AddDate(0, 1, 0).Add(time.Hour)
 	if !next.After(now) {
 		next = now.Add(time.Hour)

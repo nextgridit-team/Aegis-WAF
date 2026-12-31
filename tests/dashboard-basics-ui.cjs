@@ -1197,6 +1197,14 @@ async function showPolicies(page) {
   await waitReady(page, READY.policies);
 }
 
+async function showRules(page) {
+  await page.evaluate(() => {
+    if (location.hash === "#rules") location.hash = "#dashboard";
+    location.hash = "rules";
+  });
+  await waitReady(page, READY.rules);
+}
+
 async function watchViewRepaint(page) {
   await page.evaluate(() => {
     window.__viewReplaced = false;
@@ -1550,6 +1558,136 @@ async function auditAuthScreens(browser, base, failures) {
       }
     }
 
+    // A tap on a row menu entry lands while a background refresh answers: the
+    // open menu must stay on its row, the table must keep its sideways scroll,
+    // and the entry must open its dialog. Issues #1273 and #1294.
+    const menuRefreshFailures = [];
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      const where = `row menu refresh ${viewport.width}px`;
+      await page.setViewportSize(viewport);
+      await showRules(page);
+      const ruleRow = page
+        .getByRole("row", { name: /Block \/legacy\/export/ })
+        .first();
+      const ruleToggle = ruleRow.locator("[data-row-menu]").first();
+      // On a phone the person scrolls the table sideways to reach the row's
+      // More actions button before tapping it.
+      if (viewport.width < 600) await ruleToggle.scrollIntoViewIfNeeded();
+      const scrollBefore = await page.evaluate(
+        () => document.querySelector("#view .table-wrap")?.scrollLeft ?? 0,
+      );
+      const refresh = heldGate();
+      statusHold = refresh;
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await waitForHeld(refresh, "status");
+      await ruleToggle.click();
+      await page
+        .getByRole("menuitem", { name: "Test", exact: true })
+        .first()
+        .focus();
+      await page.evaluate(() => {
+        window.__viewReplaced = false;
+        window.__refreshSawLoading = false;
+        window.__refreshLostMenu = false;
+        window.__refreshObserver = new MutationObserver(() => {
+          const view = document.getElementById("view");
+          if (view.querySelector(".loading")) window.__refreshSawLoading = true;
+          if (!view.querySelector("[data-row-menu][aria-expanded='true']"))
+            window.__refreshLostMenu = true;
+          window.__viewReplaced = true;
+        });
+        window.__refreshObserver.observe(document.getElementById("view"), {
+          childList: true,
+          subtree: true,
+        });
+      });
+      refresh.release();
+      await page.waitForFunction(() => window.__viewReplaced === true, null, {
+        timeout: 10000,
+      });
+      await page.evaluate(() => window.__refreshObserver?.disconnect());
+      const afterRefresh = await page.evaluate(() => {
+        const view = document.getElementById("view");
+        const toggle = view.querySelector(
+          "[data-row-menu][aria-expanded='true']",
+        );
+        const menu = toggle?.nextElementSibling;
+        const item = [...view.querySelectorAll(".row-menu-item")].find(
+          (node) => node.textContent.trim() === "Test",
+        );
+        const rect = toggle?.getBoundingClientRect();
+        return {
+          sawLoading: window.__refreshSawLoading,
+          lostMenu: window.__refreshLostMenu,
+          scrollLeft: view.querySelector(".table-wrap")?.scrollLeft ?? 0,
+          open: Boolean(toggle) && menu instanceof HTMLElement && !menu.hidden,
+          anchorVisible:
+            Boolean(rect) &&
+            rect.width > 0 &&
+            rect.right > 0 &&
+            rect.left < window.innerWidth &&
+            rect.top < window.innerHeight,
+          itemVisible: Boolean(item && item.getClientRects().length),
+          focused:
+            document.activeElement?.closest?.(".row-menu-item")?.textContent?.trim() ??
+            document.activeElement?.tagName ??
+            "none",
+        };
+      });
+      const check = (ok, message) => {
+        if (!ok) menuRefreshFailures.push(`${where}: ${message}`);
+      };
+      check(
+        !afterRefresh.sawLoading,
+        "the refresh replaces the table with a loading placeholder",
+      );
+      check(
+        !afterRefresh.lostMenu,
+        "the open row menu disappears during the refresh",
+      );
+      check(
+        afterRefresh.scrollLeft === scrollBefore,
+        `the refresh changes the table's sideways scroll (${afterRefresh.scrollLeft} instead of ${scrollBefore})`,
+      );
+      check(
+        afterRefresh.anchorVisible,
+        "the row's action button leaves the screen",
+      );
+      check(afterRefresh.open, "the row menu is closed after the refresh");
+      check(afterRefresh.itemVisible, "the Test entry is not visible");
+      check(
+        afterRefresh.focused === "Test",
+        `focus is on ${JSON.stringify(afterRefresh.focused)} instead of the Test entry`,
+      );
+      if (afterRefresh.itemVisible && afterRefresh.open) {
+        await page
+          .getByRole("menuitem", { name: "Test", exact: true })
+          .first()
+          .click();
+        try {
+          await waitDialogTitle(page, "Test a rule against evidence");
+          await page
+            .locator("#replay-form")
+            .waitFor({ state: "visible", timeout: 15000 });
+        } catch (error) {
+          menuRefreshFailures.push(
+            `${where}: the Test dialog did not open (${String(error.message || error).split("\n")[0]})`,
+          );
+        }
+      }
+      await closeOpenDialog(page);
+    }
+    assert.deepEqual(
+      menuRefreshFailures,
+      [],
+      `row menu entry after a refresh:\n${menuRefreshFailures.join("\n")}`,
+    );
+
     // A background refresh while a row menu is open repaints the table: the
     // menu stays open and focus stays on the menu item. Issue #1273.
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1586,9 +1724,9 @@ async function auditAuthScreens(browser, base, failures) {
     assert.equal(keptMenu.focusedConnected, true, "the focused item is the current one");
     await page.keyboard.press("Escape");
 
-    // At 390 px the repaint resets the table's sideways scroll and moves the
-    // restored menu's button off-screen; the menu then stays closed rather
-    // than floating over rows it does not act on. Issue #1273.
+    // At 390 px the repaint keeps the table's sideways scroll, so the row's
+    // action button stays on screen and the open menu is reopened with its
+    // focus. Issues #1273 and #1294.
     await page.setViewportSize({ width: 390, height: 844 });
     await showPolicies(page);
     const mobileStatus = heldGate();
@@ -1636,10 +1774,11 @@ async function auditAuthScreens(browser, base, failures) {
         focusedInMenu: Boolean(document.activeElement?.closest(".row-menu")),
       };
     });
-    assert.equal(keptMobile.anchorVisible, false, "the repaint resets the table scroll and leaves the action button off-screen");
-    assert.equal(keptMobile.open, false, "a repaint keeps the row menu closed when its button is off-screen");
-    assert.equal(keptMobile.menuShown, false, "no row menu floats over rows it does not act on");
-    assert.equal(keptMobile.focusedInMenu, false, "focus does not return to a menu that stayed closed");
+    assert.equal(keptMobile.anchorVisible, true, "the repaint keeps the table's sideways scroll so the action button stays on screen");
+    assert.equal(keptMobile.open, true, "a repaint keeps the row menu open at 390 px too");
+    assert.equal(keptMobile.menuShown, true, "the reopened menu is shown on its row");
+    assert.equal(keptMobile.focusedInMenu, true, "focus returns to the menu item at 390 px");
+    await page.keyboard.press("Escape");
 
     // A menu dismissed while the refresh's data fetch is in flight stays
     // closed: the repaint must not reopen it or move focus back. Issue #1273.

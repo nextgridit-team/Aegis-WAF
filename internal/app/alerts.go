@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -147,7 +150,10 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 			if in.Provider == "automation" && len(in.Config.Secret) < 32 {
 				return invalid("automation signing secret must contain at least 32 bytes")
 			}
-			raw, _ := json.Marshal(in.Config)
+			raw, e := json.Marshal(in.Config) //nolint:gosec // G117: the configuration is sealed immediately and never logged or returned
+			if e != nil {
+				return fmt.Errorf("encode notification channel configuration: %w", e)
+			}
 			cipher, err = seal(a.cfg.Key, a.cfg.KeyID+":notification-channel-v1", raw)
 			if err != nil {
 				return err
@@ -466,7 +472,10 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 		if channels != len(in.ChannelIDs) {
 			return invalid("destination not found")
 		}
-		raw, _ := json.Marshal(in)
+		raw, e := json.Marshal(in)
+		if e != nil {
+			return fmt.Errorf("encode alert rule: %w", e)
+		}
 		if id == 0 {
 			var count int
 			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM alert_rules").Scan(&count); e != nil {
@@ -624,7 +633,7 @@ func (a *App) getAlert(w http.ResponseWriter, r *http.Request, _ identity) error
 	var ack, cleared *time.Time
 	var by string
 	err = a.db.QueryRow(r.Context(), "SELECT data,acknowledged_at,acknowledged_by,cleared_at FROM alerts WHERE id=$1", id).Scan(&raw, &ack, &by, &cleared)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return apiError{404, "alert not found"}
 	}
 	if err != nil {
@@ -659,7 +668,7 @@ func (a *App) alertChange(ctx context.Context, fn func(pgx.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer alertRollback(ctx, tx)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(0x4145474953414c52)); err != nil {
 		return err
 	}
@@ -667,4 +676,12 @@ func (a *App) alertChange(ctx context.Context, fn func(pgx.Tx) error) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// alertRollback aborts an unfinished alert transaction. A rollback after a
+// commit returns ErrTxClosed, which is expected and not logged.
+func alertRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("alert transaction rollback failed", "error", e)
+	}
 }

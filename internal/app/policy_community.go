@@ -50,19 +50,6 @@ func normalizeCommunityTechnologies(values []string) ([]string, error) {
 	return normalizeTechnologyLabels(values)
 }
 
-// Catalogue actions describe safe import defaults. Their policy-owned mode is
-// explicit; native rules retain their saved action. Policy mode caps both.
-func effectivePolicyRuleAction(s policySpec, rule policyRule) string {
-	return effectivePolicyRuleActionForSite(s, rule, nil)
-}
-
-// A technology-scoped guard enforces only when the effective selection names
-// a matching technology; catalogue rules without a scoped technology enforce
-// as before.
-func communityTechnologySelected(c *policyCommunity, feed *policyFeedRule) bool {
-	return communityTechnologySelectedFor(c, feed, nil)
-}
-
 // Stored groups retain snapshots even when disabled. Effective groups gate all
 // feed-derived rules, including legacy catalogue selections with path scopes.
 func storedPolicyGroups(s policySpec) []policyGroup {

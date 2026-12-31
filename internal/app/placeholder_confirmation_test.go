@@ -86,17 +86,17 @@ func TestArrayConstantsStayBlocked(t *testing.T) {
 		"five filters":        `"{{a|b|c|d|e|f}}"`,
 		"too long":            `"{a}" ` + strings.Repeat("word ", placeholderMaxBytes/5),
 	} {
-		if !matchesJSONSQL(text) && !strings.Contains(text, "%27") {
+		if !matchesJSONSQLWith(text, jsonSQL) && !strings.Contains(text, "%27") {
 			t.Errorf("%s: rule 942550 does not match", name)
 		}
-		if allPlaceholders([]string{text}) {
+		if allPlaceholdersWith([]string{text}, jsonSQL) {
 			t.Errorf("%s: confirmed %.80s", name, text)
 		}
 	}
-	if allPlaceholders([]string{`"{a}"`, `tags @> '{a}'`}) || allPlaceholders([]string{"no placeholder"}) || allPlaceholders(nil) {
+	if allPlaceholdersWith([]string{`"{a}"`, `tags @> '{a}'`}, jsonSQL) || allPlaceholdersWith([]string{"no placeholder"}, jsonSQL) || allPlaceholdersWith(nil, jsonSQL) {
 		t.Error("every matching value must be a placeholder, and one must match")
 	}
-	if !allPlaceholders([]string{`"{a}"`, "plain"}) {
+	if !allPlaceholdersWith([]string{`"{a}"`, "plain"}, jsonSQL) {
 		t.Error("a value that the rule does not match is no obstacle")
 	}
 }
@@ -157,10 +157,10 @@ func FuzzPlaceholders(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
-		if !allPlaceholders([]string{text}) {
+		if !allPlaceholdersWith([]string{text}, jsonSQL) {
 			return
 		}
-		if allPlaceholders([]string{text + ` tags @> '{a}'`}) || allPlaceholders([]string{`7 or tags @> '{a}' ` + text}) {
+		if allPlaceholdersWith([]string{text + ` tags @> '{a}'`}, jsonSQL) || allPlaceholdersWith([]string{`7 or tags @> '{a}' ` + text}, jsonSQL) {
 			t.Errorf("confirmed with an operator: %q", text)
 		}
 	})
@@ -178,7 +178,7 @@ func BenchmarkPlaceholders(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.SetBytes(int64(len(value)))
 			for b.Loop() {
-				allPlaceholders([]string{value})
+				allPlaceholdersWith([]string{value}, jsonSQL)
 			}
 		})
 	}
