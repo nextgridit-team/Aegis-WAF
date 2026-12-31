@@ -179,6 +179,8 @@ Open **Dashboard → Live traffic** for the Live page: status first, then the wo
 
 In **Applications → Open → Recent traffic**, Dashboard or Audit & requests, open any listed request row to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
 
+If a script of yours opens a new connection for every request and then gets resets or no answer, the client machine can run out of its local TCP ports even while Aegis is healthy and after an Aegis restart; see the connection row in the deployment guide's [troubleshooting](deployment.md#troubleshooting) and [connection admission and container memory](deployment.md#connection-admission-and-container-memory) for what a user sees and which settings control it.
+
 ## Enable additional protection and monitoring
 
 Geo controls are under **Policies → Edit → CIDR access and Geo blocking**: download the Country database, choose Geo mode/country behavior and save the policy assigned to the application. [Geo walkthrough](geolocation.md#apply-geo-blocking-to-an-application).
