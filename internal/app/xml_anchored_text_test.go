@@ -76,6 +76,89 @@ func xmlLinkedDocument(links int) string {
 	return b.String()
 }
 
+// xmlCarriedProseSentences are ordinary sentences a 941-family rule scores
+// at a covered element-text start: the main pass waived them as plain
+// prose while the element texts were its own values, so the anchored pass
+// keeps that waiver for the texts it reads.
+var xmlCarriedProseSentences = []string{
+	"javascript: dr. smith arrived today",
+	"javascript: the name of a property",
+}
+
+// xmlCarriedSentenceBody places a sentence behind a preceding element text
+// the anchored rules' boundary alternatives reject, so the sentence is a
+// text a kept join carries.
+func xmlCarriedSentenceBody(sentence string) string {
+	return `<r><a>x2</a><b>` + sentence + `</b></r>`
+}
+
+// TestXMLAnchoredTextsKeepProseWaiver runs the ordinary sentences a
+// 941-family rule scores through the whole inspection, both as a text a
+// kept join carries and as its own value: the carried sentence keeps the
+// waiver its own value gets, so both stay allowed with the hit recorded
+// and waived.
+func TestXMLAnchoredTextsKeepProseWaiver(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	for _, sentence := range xmlCarriedProseSentences {
+		for name, body := range map[string]string{
+			"carried":   xmlCarriedSentenceBody(sentence),
+			"own value": "<r>\n  <a>x2</a>\n  <b>" + sentence + "</b>\n</r>",
+		} {
+			r := advisoryRequest(http.MethodPost, "/api/feed", "application/xml", body)
+			result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+			if blocked {
+				t.Fatalf("%s: sentence refused (ids %v, waived %v)", name, result.RuleIDs, result.ProseWaived)
+			}
+			if !containsInt(result.RuleIDs, 941170) {
+				t.Fatalf("%s: rule hit missing from the record (ids %v)", name, result.RuleIDs)
+			}
+			if !containsInt(result.ProseWaived, 941170) {
+				t.Fatalf("%s: waiver missing from the record (ids %v, waived %v)", name, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// TestXMLAnchoredTextsRecordCarriedWaiverInObserve runs the same sentences
+// in Observe: the hit and its waiver are recorded exactly as the main pass
+// records them, and nothing is refused.
+func TestXMLAnchoredTextsRecordCarriedWaiverInObserve(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "observe", nil)
+	for _, sentence := range xmlCarriedProseSentences {
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/xml", xmlCarriedSentenceBody(sentence))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+		if blocked {
+			t.Fatalf("observe refused the sentence (ids %v)", result.RuleIDs)
+		}
+		if !containsInt(result.RuleIDs, 941170) || !containsInt(result.ProseWaived, 941170) {
+			t.Fatalf("observe record missing the hit or its waiver: ids %v, waived %v", result.RuleIDs, result.ProseWaived)
+		}
+	}
+}
+
+// TestXMLAnchoredTextsProseWaiverKeepsAttacksRefused places the same
+// sentences beside an anchored attack shape in one document: the sentence
+// keeps its waiver and the attack keeps its weight, so the document is
+// refused exactly like the attack without the sentence.
+func TestXMLAnchoredTextsProseWaiverKeepsAttacksRefused(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	attack := `<r><a>x2</a><b>powershell x</b></r>`
+	beside := `<r><a>x2</a><b>javascript: dr. smith arrived today</b><c>powershell x</c></r>`
+	for name, body := range map[string]string{"attack alone": attack, "attack beside prose": beside} {
+		r := advisoryRequest(http.MethodPost, "/api/feed", "application/xml", body)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+		if !blocked {
+			t.Fatalf("%s: request not refused (ids %v, waived %v)", name, result.RuleIDs, result.ProseWaived)
+		}
+		if !containsInt(result.RuleIDs, 932120) {
+			t.Fatalf("%s: anchored command rule missing from the refusal (ids %v)", name, result.RuleIDs)
+		}
+	}
+}
+
 // TestXMLLinkedDocumentStaysAllowed runs a document made only of short
 // links through the whole inspection: the carried texts reach the anchored
 // rules as values and nothing matches, so the request stays allowed.

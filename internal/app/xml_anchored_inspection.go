@@ -26,6 +26,13 @@ func (d *managedInspection) inspectCarriedTexts(main types.Transaction) (bool, i
 	}
 	state, ok := main.(plugintypes.TransactionState)
 	if !ok {
+		// The collections cannot be read, so the carried texts cannot be
+		// inspected: fail closed like the decode pass's candidate read
+		// (decodeCandidates), which treats the same failed cast as a limit.
+		d.result.Inspection = "xml_limit"
+		if d.options.Mode == "block" {
+			return true, http.StatusForbidden
+		}
 		return false, 0
 	}
 	// The body processor stashed the carried texts under a key no rule
@@ -79,7 +86,12 @@ func (d *managedInspection) runAnchoredTexts(tx types.Transaction, texts []strin
 
 // collectAnchoredTextMatches records the anchored transaction's reportable
 // matches into the result, like the decode engine's, and reports whether
-// they crossed the inbound blocking threshold.
+// they crossed the inbound blocking threshold. The threshold decision is
+// the main pass's own: the confirmations judge every match on the carried
+// texts — the values they read before the joined view carried them — so a
+// text that is plain prose keeps the waiver it had as a main-pass value,
+// the waived rule ids are recorded the same way, and the weight a
+// confirmation removes does not count toward the threshold.
 func (d *managedInspection) collectAnchoredTextMatches(tx types.Transaction, texts []string) bool {
 	hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
 	candidates := make([]decodeCandidate, len(texts))
@@ -91,7 +103,10 @@ func (d *managedInspection) collectAnchoredTextMatches(tx types.Transaction, tex
 		candidates[i] = decodeCandidate{name: "/*", field: "REQUEST_BODY", chain: []string{xmlCarriedTextChain}, value: text}
 	}
 	d.collectDecodeMatches(tx, candidates)
-	matched := matchedInboundThreshold(tx)
+	_, matched, outcome := proseDecision(tx, d.options.Threshold, d.waiverModes(nil))
+	if len(outcome.waived) > 0 {
+		d.result.ProseWaived = mergeRuleIDs(d.result.ProseWaived, outcome.waived)
+	}
 	if !matched && !hadBlocking {
 		d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
 	}
