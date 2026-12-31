@@ -544,420 +544,780 @@ func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, m
 // same evaluation against the present configuration without issuing one.
 type simulationNoReceiptKey struct{}
 
-func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (result simulationSummary, err error) {
-	noReceipt := parent.Value(simulationNoReceiptKey{}) != nil
-	result = simulationSummary{Harness: []simulationHarnessResult{}, Warnings: []string{"Recorded allowed requests are not verified legitimate traffic. Uncaptured/redacted facts remain unknown.", "Rate state, live connection counts, streaming duration/idle limits, browser clearance, upstream behavior and uncaptured CRS payloads cannot be reconstructed from access metadata."}}
+// simulationRun carries the working state of one simulate_rule_impact call
+// from its input defaults through the named steps below.
+type simulationRun struct {
+	a                *App
+	principal        agentPrincipal
+	mux              *http.ServeMux
+	input            simulationInput
+	result           simulationSummary
+	pattern          string
+	scope            string
+	digest           string
+	proposed         bool
+	noReceipt        bool
+	issued           bool
+	request          *http.Request
+	evaluated        map[int64]bool
+	tallies          simulationSiteTallies
+	known            int
+	unknownReasons   map[string]int
+	dependency       simulationReceiptDependency
+	dependencyDigest string
+	state            simulationCandidateState
+}
+
+// simulationCandidateState is what the rolled-back candidate evaluation
+// learned: the configuration before and after the candidate, the compiled
+// candidate snapshot and the per-application effects it produced.
+type simulationCandidateState struct {
+	before            simulationConfigState
+	after             simulationConfigState
+	originalSites     map[int64]bool
+	originalHostSites map[string]int64
+	candidate         *snapshot
+	affected          []int64
+	allPassed         bool
+	failedTests       []int
+}
+
+func newSimulationRun(a *App, principal agentPrincipal, mux *http.ServeMux, input simulationInput) *simulationRun {
 	if input.LookbackMinutes == 0 {
 		input.LookbackMinutes = 60
 	}
 	if input.MaxEvents == 0 {
 		input.MaxEvents = 200
 	}
-	// Every run — eligible, assertion-failed or errored — leaves an
-	// agent.simulation_run audit row owned by the agent key, recording the
-	// route template, a receipt hash prefix (never the usable token) and the
-	// aggregate results. A row that cannot be written refuses the run's
-	// outcome: no receipt is ever issued without its audit trail.
-	issued := false
-	pattern := ""
+	return &simulationRun{
+		a: a, principal: principal, mux: mux, input: input,
+		evaluated:      map[int64]bool{},
+		tallies:        simulationSiteTallies{},
+		unknownReasons: map[string]int{},
+		result: simulationSummary{
+			Harness: []simulationHarnessResult{},
+			Warnings: []string{
+				"Recorded allowed requests are not verified legitimate traffic. Uncaptured/redacted facts remain unknown.",
+				"Rate state, live connection counts, streaming duration/idle limits, browser clearance, upstream behavior and uncaptured CRS payloads cannot be reconstructed from access metadata.",
+			},
+		},
+	}
+}
+
+func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (result simulationSummary, err error) {
+	run := newSimulationRun(a, principal, mux, input)
+	run.noReceipt = parent.Value(simulationNoReceiptKey{}) != nil
 	defer func() {
-		if !issued {
-			code := ""
-			if err != nil {
-				code = "internal"
-				var api apiError
-				if errors.As(err, &api) {
-					code = strconv.Itoa(api.status)
-				}
-			}
-			label := pattern
-			if label == "" {
-				switch input.Method {
-				case "POST", "PUT", "DELETE":
-					label = input.Method
-				default:
-					label = "unresolved"
-				}
-			}
-			if _, e := a.db.Exec(parent, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", principal.ID), simulationAuditResource(label, "", result, code)); e != nil {
-				err = apiError{503, "audit store unavailable"}
-			}
-		}
+		result, err = a.settleSimulationAudit(parent, run, err)
 	}()
-	if problems := simulationLimitProblems(input); len(problems) > 0 {
+	err = a.evaluateSimulation(parent, run)
+	return run.result, err
+}
+
+// settleSimulationAudit writes the agent.simulation_run audit row for a run
+// that issued no receipt and returns the outcome to hand back. The caller
+// runs it from a defer so a run that unwinds through a panic still leaves its
+// row. A row that cannot be written replaces the run's error.
+func (a *App) settleSimulationAudit(parent context.Context, run *simulationRun, err error) (simulationSummary, error) {
+	if run.issued {
+		return run.result, err
+	}
+	if auditErr := a.recordSimulationRunAudit(parent, run, err); auditErr != nil {
+		return run.result, auditErr
+	}
+	return run.result, err
+}
+
+// recordSimulationRunAudit writes the agent.simulation_run audit row for a
+// run that issued no receipt: the route template or method label, a receipt
+// hash prefix (none here) and the aggregate results. Every run — eligible with
+// a withheld receipt, assertion-failed or errored — leaves a row owned by the
+// agent key. A row that cannot be written refuses the run's outcome: no
+// receipt is ever issued without its audit trail.
+func (a *App) recordSimulationRunAudit(ctx context.Context, run *simulationRun, err error) error {
+	label := run.pattern
+	if label == "" {
+		label = simulationAuditLabel(run.input.Method)
+	}
+	resource := simulationAuditResource(label, "", run.result, simulationAuditErrorCode(err))
+	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", run.principal.ID), resource); e != nil {
+		return apiError{503, "audit store unavailable"}
+	}
+	return nil
+}
+
+// simulationAuditLabel names a run that never resolved a route by its method
+// when the method is one of the audited mutations, and unresolved otherwise.
+func simulationAuditLabel(method string) string {
+	switch method {
+	case "POST", "PUT", "DELETE":
+		return method
+	}
+	return "unresolved"
+}
+
+// simulationAuditErrorCode renders the outcome code an agent.simulation_run
+// audit row records for one run error.
+func simulationAuditErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var api apiError
+	if errors.As(err, &api) {
+		return strconv.Itoa(api.status)
+	}
+	return "internal"
+}
+
+// evaluateSimulation runs one simulation through its steps in order.
+func (a *App) evaluateSimulation(parent context.Context, run *simulationRun) error {
+	if err := run.validateInput(); err != nil {
+		return err
+	}
+	ctx, release, err := a.acquireSimulationSlot(parent)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err = run.resolveRoute(ctx); err != nil {
+		return err
+	}
+	if err = a.runCandidateTransaction(ctx, run); err != nil {
+		return err
+	}
+	return a.finishSimulation(ctx, run)
+}
+
+// validateInput refuses broken limits, broken test payloads and a candidate
+// that is not one JSON object with a relative /api/ path. It records the
+// candidate digest for the receipt binding.
+func (run *simulationRun) validateInput() error {
+	if problems := simulationLimitProblems(run.input); len(problems) > 0 {
 		base := fmt.Sprintf("use lookback 1–1440 minutes, at most 500 log rows, %d tests and 1 MiB input", maxSimulationTestPayloads)
-		return result, refused(refusalDetailMessage(base, problems), problems...)
+		return refused(refusalDetailMessage(base, problems), problems...)
 	}
-	if problems := simulationPayloadProblemsAcross(input.TestPayloads); len(problems) > 0 {
+	if problems := simulationPayloadProblemsAcross(run.input.TestPayloads); len(problems) > 0 {
 		base := "invalid test payload"
-		return result, refused(refusalDetailMessage(base, problems), problems...)
+		return refused(refusalDetailMessage(base, problems), problems...)
 	}
-	digest, e := simulationCandidateHash(input.Method, input.Path, input.Input)
+	digest, e := simulationCandidateHash(run.input.Method, run.input.Path, run.input.Input)
 	if e != nil {
-		return result, e
+		return e
 	}
+	run.digest = digest
+	return nil
+}
+
+// acquireSimulationSlot takes one of the app's simulation work slots under
+// the simulation deadline and returns the context and release step.
+func (a *App) acquireSimulationSlot(parent context.Context) (context.Context, func(), error) {
 	ctx, cancel := context.WithTimeout(parent, a.simulationDeadline())
-	defer cancel()
 	select {
 	case a.simulationWork <- struct{}{}:
-		defer func() { <-a.simulationWork }()
+		return ctx, func() {
+			<-a.simulationWork
+			cancel()
+		}, nil
 	default:
-		return result, refusedAt(http.StatusTooManyRequests, "simulation capacity busy; retry", refusalProblem{Code: codeSimulationBusy, Hint: "retry the simulation after another finishes"})
+		cancel()
+		return ctx, nil, refusedAt(http.StatusTooManyRequests, "simulation capacity busy; retry", refusalProblem{Code: codeSimulationBusy, Hint: "retry the simulation after another finishes"})
 	}
-	request, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(input.Input))
-	if e != nil {
-		return result, refused("invalid candidate request", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path the method accepts"})
+}
+
+// resolveRoute builds the candidate request, resolves its management route
+// and refuses a route the key may not simulate or one that needs no receipt.
+func (run *simulationRun) resolveRoute(ctx context.Context) error {
+	request, err := http.NewRequestWithContext(ctx, run.input.Method, "http://internal"+run.input.Path, bytes.NewReader(run.input.Input))
+	if err != nil {
+		return refused("invalid candidate request", refusalProblem{Code: codeInvalidValue, Field: "path", Hint: "provide a relative /api/ path the method accepts"})
 	}
 	request.Header.Set("Content-Type", "application/json")
-	_, pattern = mux.Handler(request)
-	allowed := false
-	proposed := false
-	scope := ""
+	run.request = request
+	_, run.pattern = run.mux.Handler(request)
+	access := resolveSimulationOperation(run.principal, run.pattern)
+	run.scope, run.proposed = access.scope, access.proposed
+	return simulationRouteRefusal(run.pattern, access)
+}
+
+// simulationOperationAccess is the scope and proposal basis a key simulates
+// one route under.
+type simulationOperationAccess struct {
+	allowed  bool
+	scope    string
+	proposed bool
+}
+
+// resolveSimulationOperation decides whether a key may simulate one resolved
+// route: through the operation's own scope, or through the propose scope for a
+// proposal route.
+func resolveSimulationOperation(principal agentPrincipal, pattern string) simulationOperationAccess {
 	for _, operation := range agentOperations() {
 		if operation.Pattern == pattern && principal.has(operation.Scope) {
-			allowed = true
-			scope = operation.Scope
-			break
+			return simulationOperationAccess{allowed: true, scope: operation.Scope}
 		}
 	}
-	if !allowed && principal.has("propose") && proposalRouteAllowed(pattern) {
-		// A key holding the propose scope may simulate any catalog operation
-		// that requires a receipt; the evaluation is rolled back and never
-		// applies anything. Credential-bearing operations are excluded from
-		// proposals, so they are not simulated under the propose scope either.
-		for _, operation := range agentOperations() {
-			if operation.Pattern == pattern {
-				allowed, scope, proposed = true, operation.Scope, true
-				break
+	if !principal.has("propose") || !proposalRouteAllowed(pattern) {
+		return simulationOperationAccess{}
+	}
+	// A key holding the propose scope may simulate any catalog operation
+	// that requires a receipt; the evaluation is rolled back and never
+	// applies anything. Credential-bearing operations are excluded from
+	// proposals, so they are not simulated under the propose scope either.
+	for _, operation := range agentOperations() {
+		if operation.Pattern == pattern {
+			return simulationOperationAccess{allowed: true, scope: operation.Scope, proposed: true}
+		}
+	}
+	return simulationOperationAccess{}
+}
+
+// simulationRouteRefusal answers an unresolvable, unpermitted or unguarded
+// candidate route.
+func simulationRouteRefusal(pattern string, access simulationOperationAccess) error {
+	if access.allowed && requiresRuleSimulation(pattern) {
+		return nil
+	}
+	base := "select a permitted live rule, policy, host, application access, protection or existing-address mutation"
+	if pattern == "" {
+		return refused(base, refusalProblem{Code: codeNotFound, Field: "path", Hint: "use a management API path from list_management_operations"})
+	}
+	if !access.allowed {
+		return refused(base, refusalProblem{Code: codeNotPermitted, Field: "path", Hint: "choose an operation this key's scopes permit; list_management_operations lists them"})
+	}
+	return refused(base, refusalProblem{Code: codeNotGuardedMutation, Field: "path", Hint: "this operation needs no simulation receipt; call it directly"})
+}
+
+// runCandidateTransaction applies the candidate inside one repeatable-read
+// transaction, collects the result, rolls the transaction back and returns.
+func (a *App) runCandidateTransaction(ctx context.Context, run *simulationRun) error {
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(ctx, tx, "simulation transaction")
+	if err = a.loadSimulationBaseline(ctx, tx, run); err != nil {
+		return err
+	}
+	if err = run.applyCandidate(ctx, tx); err != nil {
+		return err
+	}
+	if err = run.compileCandidate(ctx, tx); err != nil {
+		return err
+	}
+	if err = run.reportCandidateChanges(ctx, tx); err != nil {
+		return err
+	}
+	if err = run.sampleAccessLogs(ctx, tx); err != nil {
+		return err
+	}
+	if err = run.runTestPayloads(ctx); err != nil {
+		return err
+	}
+	if err = run.summariseEligibility(); err != nil {
+		return err
+	}
+	// Roll back every candidate configuration and audit write before persisting
+	// only the opaque receipt and aggregate summary. No active pointer is swapped.
+	return tx.Rollback(ctx)
+}
+
+// loadSimulationBaseline reads the configuration version and the stored
+// pre-candidate configuration the receipt's dependency digest rests on. The
+// candidate is applied inside the transaction afterwards, so the pre-candidate
+// rows are read first.
+func (a *App) loadSimulationBaseline(ctx context.Context, tx pgx.Tx, run *simulationRun) error {
+	if err := tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&run.result.Version); err != nil {
+		return err
+	}
+	before, err := loadSimulationConfigState(ctx, tx)
+	if err != nil {
+		return err
+	}
+	run.state.before = before
+	originalSites, originalHostSites, err := loadEnabledSiteHosts(ctx, tx)
+	if err != nil {
+		return err
+	}
+	run.state.originalSites, run.state.originalHostSites = originalSites, originalHostSites
+	return nil
+}
+
+// applyCandidate runs the candidate mutation through the management handler
+// inside the simulation transaction and appends frozen-rule warnings when the
+// candidate can change rule-library rows or the policies that copy them.
+func (run *simulationRun) applyCandidate(ctx context.Context, tx pgx.Tx) error {
+	invocation := agentInvocation{Principal: run.principal, Pattern: run.pattern, Scope: run.scope, CandidateHash: run.digest, Proposed: run.proposed}
+	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
+	request := run.request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
+	output := &agentOutput{header: http.Header{}, status: 200}
+	run.mux.ServeHTTP(output, request)
+	if output.status >= 400 {
+		return candidateRefusal(output, run.pattern)
+	}
+	if !simulationRuleLibraryTouched(run.pattern) {
+		return nil
+	}
+	warnings, err := run.a.frozenRuleWarnings(ctx, tx, run.state.before)
+	if err != nil {
+		return err
+	}
+	run.result.Warnings = append(run.result.Warnings, warnings...)
+	return nil
+}
+
+// compileCandidate builds the candidate snapshot and reports its stacked
+// client scopes.
+func (run *simulationRun) compileCandidate(ctx context.Context, tx pgx.Tx) error {
+	candidate, err := run.a.buildSnapshot(ctx, tx, run.result.Version+1)
+	if err != nil {
+		return err
+	}
+	run.state.candidate = candidate
+	run.reportComposedScopes()
+	return nil
+}
+
+// reportComposedScopes lists the stacked scopes the candidate compiles
+// (union-at-merge), so agents see exactly which policies compose each client
+// scope. A key with an application scope sees its own applications only.
+func (run *simulationRun) reportComposedScopes() {
+	run.result.ComposedScopes = []simulationComposition{}
+	for _, site := range run.composedScopeSites() {
+		for _, binding := range run.state.candidate.policyBindings[site] {
+			if len(binding.Contributors) >= 2 {
+				run.result.ComposedScopes = append(run.result.ComposedScopes, composedScopeSummary(site, binding))
 			}
 		}
 	}
-	if !allowed || !requiresRuleSimulation(pattern) {
-		base := "select a permitted live rule, policy, host, application access, protection or existing-address mutation"
-		if pattern == "" {
-			return result, refused(base, refusalProblem{Code: codeNotFound, Field: "path", Hint: "use a management API path from list_management_operations"})
-		}
-		if !allowed {
-			return result, refused(base, refusalProblem{Code: codeNotPermitted, Field: "path", Hint: "choose an operation this key's scopes permit; list_management_operations lists them"})
-		}
-		return result, refused(base, refusalProblem{Code: codeNotGuardedMutation, Field: "path", Hint: "this operation needs no simulation receipt; call it directly"})
-	}
-	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
-	if e != nil {
-		return result, e
-	}
-	defer rollbackTx(ctx, tx, "simulation transaction")
-	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&result.Version); e != nil {
-		return result, e
-	}
-	// The stored pre-candidate configuration is the basis of the receipt's
-	// dependency digest: it holds unless the configuration the simulation
-	// evaluated changes. The candidate is applied inside this transaction
-	// afterwards, so read the pre-candidate rows first.
-	before, e := loadSimulationConfigState(ctx, tx)
-	if e != nil {
-		return result, e
-	}
-	originalSites, originalHostSites, e := loadEnabledSiteHosts(ctx, tx)
-	if e != nil {
-		return result, e
-	}
-	evaluated := map[int64]bool{}
-	siteTallies := simulationSiteTallies{}
-	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest, Proposed: proposed}
-	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
-	request = request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
-	output := &agentOutput{header: http.Header{}, status: 200}
-	mux.ServeHTTP(output, request)
-	if output.status >= 400 {
-		return result, candidateRefusal(output, pattern)
-	}
-	if simulationRuleLibraryTouched(pattern) {
-		warnings, e := a.frozenRuleWarnings(ctx, tx, before)
-		if e != nil {
-			return result, e
-		}
-		result.Warnings = append(result.Warnings, warnings...)
-	}
-	candidate, e := a.buildSnapshot(ctx, tx, result.Version+1)
-	if e != nil {
-		return result, e
-	}
-	// Report the stacked scopes the candidate compiles (union-at-merge), so
-	// agents see exactly which policies compose each client scope. A key
-	// with an application scope sees its own applications only.
-	siteIDs := make([]int64, 0, len(candidate.policyBindings))
-	for site := range candidate.policyBindings {
-		if principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
+}
+
+// composedScopeSites returns the candidate's policy-bound applications in id
+// order, limited to the key's application scope when it has one.
+func (run *simulationRun) composedScopeSites() []int64 {
+	siteIDs := make([]int64, 0, len(run.state.candidate.policyBindings))
+	for site := range run.state.candidate.policyBindings {
+		if run.principal.ApplicationScope != nil && !scopeCovers(run.principal.ApplicationScope, []int64{site}) {
 			continue
 		}
 		siteIDs = append(siteIDs, site)
 	}
 	sort.Slice(siteIDs, func(i, j int) bool { return siteIDs[i] < siteIDs[j] })
-	result.ComposedScopes = []simulationComposition{}
-	for _, site := range siteIDs {
-		for _, binding := range candidate.policyBindings[site] {
-			if len(binding.Contributors) < 2 {
-				continue
-			}
-			cidrs := make([]string, 0, len(binding.CIDRs))
-			for _, prefix := range binding.CIDRs {
-				cidrs = append(cidrs, prefix.String())
-			}
-			scope := simulationComposition{Site: site, SourceCIDRs: cidrs, Policies: []composedPolicySummary{}}
-			for _, contributor := range binding.Contributors {
-				scope.Policies = append(scope.Policies, composedPolicySummary{ID: contributor.ID, Name: contributor.Name, Priority: contributor.Priority})
-			}
-			result.ComposedScopes = append(result.ComposedScopes, scope)
-		}
+	return siteIDs
+}
+
+// composedScopeSummary renders one stacked binding's composition report.
+func composedScopeSummary(site int64, binding compiledPolicyBinding) simulationComposition {
+	cidrs := make([]string, 0, len(binding.CIDRs))
+	for _, prefix := range binding.CIDRs {
+		cidrs = append(cidrs, prefix.String())
 	}
-	// The candidate transaction has already changed the stored rows, so read
-	// the post-candidate state once: it names the applications the candidate
-	// changed for the per-application report and the receipt dependency.
-	after, e := loadSimulationConfigState(ctx, tx)
-	if e != nil {
-		return result, e
+	scope := simulationComposition{Site: site, SourceCIDRs: cidrs, Policies: []composedPolicySummary{}}
+	for _, contributor := range binding.Contributors {
+		scope.Policies = append(scope.Policies, composedPolicySummary{ID: contributor.ID, Name: contributor.Name, Priority: contributor.Priority})
 	}
-	affected, e := simulationChangedSites(before, after)
-	if e != nil {
-		return result, e
+	return scope
+}
+
+// reportCandidateChanges reads the post-candidate state once: it names the
+// applications the candidate changed for the per-application report and the
+// receipt dependency, and reports flood-limit effects and warnings.
+func (run *simulationRun) reportCandidateChanges(ctx context.Context, tx pgx.Tx) error {
+	after, err := loadSimulationConfigState(ctx, tx)
+	if err != nil {
+		return err
 	}
-	floodEffects, floodWarnings, e := simulationFloodLimitEffects(before, after, candidate)
-	if e != nil {
-		return result, e
+	run.state.after = after
+	affected, err := simulationChangedSites(run.state.before, after)
+	if err != nil {
+		return err
 	}
-	result.FloodLimitEffects = floodEffects
-	result.Warnings = append(result.Warnings, floodWarnings...)
-	// A key with an application scope samples its own applications only:
-	// the counts and verdicts the receipt rests on never cover another
-	// application's traffic.
+	run.state.affected = affected
+	floodEffects, floodWarnings, err := simulationFloodLimitEffects(run.state.before, after, run.state.candidate)
+	if err != nil {
+		return err
+	}
+	run.result.FloodLimitEffects = floodEffects
+	run.result.Warnings = append(run.result.Warnings, floodWarnings...)
+	return nil
+}
+
+// sampleAccessLogs evaluates the sampled recent access metadata against the
+// candidate snapshot and fills the judged counts and unknown reasons.
+func (run *simulationRun) sampleAccessLogs(ctx context.Context, tx pgx.Tx) error {
+	query, args := run.accessLogQuery()
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if err = run.scanSampleRows(ctx, rows); err != nil {
+		return err
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	run.summariseSample()
+	return nil
+}
+
+// accessLogQuery builds the metadata sample query: a key with an application
+// scope samples its own applications only, and only a key with the evidence
+// scope receives retained facts.
+func (run *simulationRun) accessLogQuery() (string, []any) {
 	logQuery := `SELECT l.id,l.site_id,l.method,l.peer,l.country,l.blocked,CASE WHEN $3 THEN coalesce(t.data,'{}'::jsonb) ELSE '{}'::jsonb END FROM access_logs l LEFT JOIN traffic_evidence t ON t.id=l.event_id AND t.expires_at>now() AND t.at>now()-` + evidenceRetentionWindowSQL + ` WHERE l.at>now()-$1::integer*interval '1 minute'`
-	logArgs := []any{input.LookbackMinutes, input.MaxEvents + 1, principal.has("evidence")}
-	if principal.ApplicationScope != nil {
+	logArgs := []any{run.input.LookbackMinutes, run.input.MaxEvents + 1, run.principal.has("evidence")}
+	if run.principal.ApplicationScope != nil {
 		logQuery += " AND l.site_id=ANY($4)"
-		logArgs = append(logArgs, principal.ApplicationScope)
+		logArgs = append(logArgs, run.principal.ApplicationScope)
 	}
 	logQuery += " ORDER BY l.id DESC LIMIT $2"
-	rows, e := tx.Query(ctx, logQuery, logArgs...)
-	if e != nil {
-		return result, e
-	}
-	known := 0
-	unknownReasons := map[string]int{}
+	return logQuery, logArgs
+}
+
+// scanSampleRows walks the sampled rows up to max_events, marking the sample
+// truncated when another row exists.
+func (run *simulationRun) scanSampleRows(ctx context.Context, rows pgx.Rows) error {
 	for rows.Next() {
-		if e = ctx.Err(); e != nil {
-			rows.Close()
-			return result, e
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		var id, site int64
-		var method, peer, country string
-		var blocked bool
-		var raw []byte
-		if e = rows.Scan(&id, &site, &method, &peer, &country, &blocked, &raw); e != nil {
-			rows.Close()
-			return result, e
+		sample, err := readSampledAccessLog(rows)
+		if err != nil {
+			return err
 		}
-		if result.Sampled == input.MaxEvents {
-			result.Truncated = true
+		if run.result.Sampled == run.input.MaxEvents {
+			run.result.Truncated = true
 			break
 		}
-		result.Sampled++
-		evaluated[site] = true
-		tally := siteTallies.at(site)
-		tally.sampled++
-		if !blocked {
-			result.PreviouslyAllowed++
-			tally.previouslyAllowed++
-		}
-		var evidence TrafficEvidence
-		if e = json.Unmarshal(raw, &evidence); e != nil {
-			rows.Close()
-			return result, e
-		}
-		get := func(field, key string) Fact {
-			if field == "method" {
-				return Fact{State: "present", Values: []string{method}}
-			}
-			if field == "client_ip" {
-				return Fact{State: "present", Values: []string{peer}}
-			}
-			if evidence.SchemaVersion == 1 {
-				return evidenceFact(evidence, field, key)
-			}
-			return Fact{State: "unknown"}
-		}
-		outcome, _, reason := simulationMetadata(candidate, site, peer, country, get)
-		if outcome == "unroutable" && !originalSites[site] {
-			outcome, reason = "unknown", unknownReasonNotRouted
-		}
-		if outcome == "unknown" {
-			result.Unknown++
-			tally.unknown++
-			if reason == "" {
-				reason = unknownReasonUncaptured
-			}
-			unknownReasons[reason]++
-		} else {
-			known++
-			if !blocked && (outcome == "block" || outcome == "unroutable") {
-				result.NewlyBlocked++
-				tally.newlyBlocked++
-			}
-			if blocked && outcome == "allow" {
-				result.NewlyUnblocked++
-				tally.newlyUnblocked++
-			}
+		if err = run.applySample(sample); err != nil {
+			return err
 		}
 	}
-	if e = rows.Err(); e != nil {
-		rows.Close()
-		return result, e
+	return nil
+}
+
+// sampledAccessLog is one scanned access-log row and its stored evidence.
+type sampledAccessLog struct {
+	id, site              int64
+	method, peer, country string
+	blocked               bool
+	raw                   []byte
+}
+
+func readSampledAccessLog(rows pgx.Rows) (sampledAccessLog, error) {
+	var sample sampledAccessLog
+	err := rows.Scan(&sample.id, &sample.site, &sample.method, &sample.peer, &sample.country, &sample.blocked, &sample.raw)
+	return sample, err
+}
+
+// applySample counts one sampled request, decodes its evidence and records
+// the candidate's verdict for it.
+func (run *simulationRun) applySample(sample sampledAccessLog) error {
+	run.result.Sampled++
+	run.evaluated[sample.site] = true
+	tally := run.tallies.at(sample.site)
+	tally.sampled++
+	if !sample.blocked {
+		run.result.PreviouslyAllowed++
+		tally.previouslyAllowed++
 	}
-	rows.Close()
-	result.Judged = result.Sampled - result.Unknown
-	if result.Sampled > 0 {
-		share := math.Round(float64(result.Judged)/float64(result.Sampled)*unknownShareDecimalPlaces) / unknownShareDecimalPlaces
-		result.JudgedShare = &share
+	var evidence TrafficEvidence
+	if err := json.Unmarshal(sample.raw, &evidence); err != nil {
+		return err
 	}
-	result.UnknownReasons = sortedUnknownReasons(unknownReasons)
-	allPassed := true
-	failedTests := []int{}
-	harnessApp, releaseHarness := a.newSimulationHarness()
+	outcome, reason := simulationSampleOutcome(run.state.candidate, sample, evidence, run.state.originalSites)
+	run.recordSampleOutcome(sample, tally, outcome, reason)
+	return nil
+}
+
+// simulationSampleOutcome evaluates one sampled request from retained
+// metadata only; a request for an application the candidate does not route is
+// unknown as not routed.
+func simulationSampleOutcome(snapshot *snapshot, sample sampledAccessLog, evidence TrafficEvidence, originalSites map[int64]bool) (string, string) {
+	get := simulationSampleFactGetter(sample, evidence)
+	outcome, _, reason := simulationMetadata(snapshot, sample.site, sample.peer, sample.country, get)
+	if outcome == "unroutable" && !originalSites[sample.site] {
+		return "unknown", unknownReasonNotRouted
+	}
+	return outcome, reason
+}
+
+// simulationSampleFactGetter reads the metadata facts a sampled request
+// carries. Identity claims are intentionally absent from retained traffic.
+func simulationSampleFactGetter(sample sampledAccessLog, evidence TrafficEvidence) func(string, string) Fact {
+	return func(field, key string) Fact {
+		if field == "method" {
+			return Fact{State: "present", Values: []string{sample.method}}
+		}
+		if field == "client_ip" {
+			return Fact{State: "present", Values: []string{sample.peer}}
+		}
+		if evidence.SchemaVersion == 1 {
+			return evidenceFact(evidence, field, key)
+		}
+		return Fact{State: "unknown"}
+	}
+}
+
+// recordSampleOutcome updates the run and per-application tallies with one
+// sampled request's verdict.
+func (run *simulationRun) recordSampleOutcome(sample sampledAccessLog, tally *simulationSiteTally, outcome, reason string) {
+	if outcome == "unknown" {
+		run.result.Unknown++
+		tally.unknown++
+		if reason == "" {
+			reason = unknownReasonUncaptured
+		}
+		run.unknownReasons[reason]++
+		return
+	}
+	run.known++
+	if !sample.blocked && (outcome == "block" || outcome == "unroutable") {
+		run.result.NewlyBlocked++
+		tally.newlyBlocked++
+	}
+	if sample.blocked && outcome == "allow" {
+		run.result.NewlyUnblocked++
+		tally.newlyUnblocked++
+	}
+}
+
+// summariseSample fills the judged counts, share and sorted unknown reasons.
+func (run *simulationRun) summariseSample() {
+	run.result.Judged = run.result.Sampled - run.result.Unknown
+	if run.result.Sampled > 0 {
+		share := math.Round(float64(run.result.Judged)/float64(run.result.Sampled)*unknownShareDecimalPlaces) / unknownShareDecimalPlaces
+		run.result.JudgedShare = &share
+	}
+	run.result.UnknownReasons = sortedUnknownReasons(run.unknownReasons)
+}
+
+// runTestPayloads evaluates every synthetic test payload against the
+// candidate snapshot on the isolated harness and warns on low coverage.
+func (run *simulationRun) runTestPayloads(ctx context.Context) error {
+	run.state.allPassed = true
+	run.state.failedTests = []int{}
+	harnessApp, releaseHarness := run.a.newSimulationHarness()
 	defer releaseHarness()
-	for i, payload := range input.TestPayloads {
-		if e = ctx.Err(); e != nil {
-			return result, e
+	for index, payload := range run.input.TestPayloads {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		site, knownHost := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host))
-		if knownHost {
-			evaluated[site] = true
-		}
-		if knownHost && principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
-			// A key with an application scope evaluates test payloads
-			// against its own applications only: a payload naming
-			// another application's host is not evaluated and cannot
-			// contribute to the receipt.
-			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: "unknown", Expected: payload.Expected})
-			continue
-		}
-		var payloadTally *simulationSiteTally
-		if knownHost {
-			payloadTally = siteTallies.at(site)
-		}
-		explanation, e := simulatePayloadExplanation(ctx, harnessApp, candidate, payload)
-		if e != nil {
-			return result, e
-		}
-		outcome, ids := explanation.Decision, customRuleResultIDs(explanation)
-		evaluable := outcome != "unknown" && knownHost
-		pass := evaluable && (payload.Expected == "" || payload.Expected == outcome)
-		allPassed = allPassed && pass
-		if !pass {
-			failedTests = append(failedTests, i)
-		}
-		if payloadTally != nil {
-			if pass {
-				payloadTally.testsPassed++
-			} else {
-				payloadTally.testsFailed++
-			}
-		}
-		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Name: payload.Name, Outcome: outcome, Expected: payload.Expected, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
-		if evaluable {
-			known++
+		if err := run.evaluateTestPayload(ctx, harnessApp, index, payload); err != nil {
+			return err
 		}
 	}
-	if result.Sampled > 0 && len(input.TestPayloads) == 0 && float64(result.Unknown)/float64(result.Sampled) > unknownShareWarningRatio {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("Most sampled requests could not be judged (%d of %d unknown) and no test payloads were sent; add representative test_payloads before relying on this simulation.", result.Unknown, result.Sampled))
+	run.warnLowCoverage()
+	return nil
+}
+
+// warnLowCoverage adds the warning shown when most sampled requests could not
+// be judged and no test payloads were sent.
+func (run *simulationRun) warnLowCoverage() {
+	if run.result.Sampled == 0 || len(run.input.TestPayloads) != 0 {
+		return
 	}
+	if float64(run.result.Unknown)/float64(run.result.Sampled) > unknownShareWarningRatio {
+		run.result.Warnings = append(run.result.Warnings, fmt.Sprintf("Most sampled requests could not be judged (%d of %d unknown) and no test payloads were sent; add representative test_payloads before relying on this simulation.", run.result.Unknown, run.result.Sampled))
+	}
+}
+
+// simulationTestResult carries one test payload's evaluation into its
+// result record.
+type simulationTestResult struct {
+	index       int
+	payload     simulationPayload
+	knownHost   bool
+	tally       *simulationSiteTally
+	explanation requestExplanation
+}
+
+// evaluateTestPayload evaluates one synthetic test payload for the run's key
+// and records its result. A payload naming another application's host is not
+// evaluated and cannot contribute to the receipt.
+func (run *simulationRun) evaluateTestPayload(ctx context.Context, harnessApp *App, index int, payload simulationPayload) error {
+	site, knownHost := payloadHostSite(run.state.candidate, run.state.originalHostSites, requestHost(payload.Host))
+	if knownHost {
+		run.evaluated[site] = true
+	}
+	if knownHost && run.principal.ApplicationScope != nil && !scopeCovers(run.principal.ApplicationScope, []int64{site}) {
+		run.result.Harness = append(run.result.Harness, simulationHarnessResult{Index: index, Name: payload.Name, Outcome: "unknown", Expected: payload.Expected})
+		return nil
+	}
+	explanation, err := simulatePayloadExplanation(ctx, harnessApp, run.state.candidate, payload)
+	if err != nil {
+		return err
+	}
+	var tally *simulationSiteTally
+	if knownHost {
+		tally = run.tallies.at(site)
+	}
+	run.recordTestOutcome(simulationTestResult{index: index, payload: payload, knownHost: knownHost, tally: tally, explanation: explanation})
+	return nil
+}
+
+// recordTestOutcome applies one test payload's verdict to the pass/fail
+// flags, the per-application tally and the reported test result list.
+func (run *simulationRun) recordTestOutcome(result simulationTestResult) {
+	outcome, ids := result.explanation.Decision, customRuleResultIDs(result.explanation)
+	evaluable := outcome != "unknown" && result.knownHost
+	pass := evaluable && (result.payload.Expected == "" || result.payload.Expected == outcome)
+	run.state.allPassed = run.state.allPassed && pass
+	if !pass {
+		run.state.failedTests = append(run.state.failedTests, result.index)
+	}
+	if result.tally != nil {
+		if pass {
+			result.tally.testsPassed++
+		} else {
+			result.tally.testsFailed++
+		}
+	}
+	run.result.Harness = append(run.result.Harness, simulationHarnessResult{Index: result.index, Name: result.payload.Name, Outcome: outcome, Expected: result.payload.Expected, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &result.explanation})
+	if evaluable {
+		run.known++
+	}
+}
+
+// summariseEligibility records the per-application report and, for an
+// eligible candidate, the receipt's dependency references and digest, taken
+// from the pre-candidate state while the transaction still holds it.
+func (run *simulationRun) summariseEligibility() error {
 	// The receipt depends on the configuration the simulation evaluated: the
 	// applications whose traffic or test payloads it evaluated, plus those
-	// the candidate changes. The digest is taken from the pre-candidate
-	// state while this transaction still holds it.
-	result.Eligible = known > 0 && allPassed
-	result.Applications = siteTallies.report(before, evaluated, affected)
-	var dependency simulationReceiptDependency
-	dependencyDigest := ""
-	if result.Eligible {
-		relevant := map[int64]bool{}
-		for site := range evaluated {
-			relevant[site] = true
-		}
-		for _, site := range affected {
-			relevant[site] = true
-		}
-		dependency, e = simulationReceiptReferences(before, after, sortedSiteIDs(relevant))
-		if e != nil {
-			return result, e
-		}
-		if dependencyDigest, e = simulationDependencyDigest(before, dependency, originalHostSites); e != nil {
-			return result, e
-		}
+	// the candidate changes.
+	run.result.Eligible = run.known > 0 && run.state.allPassed
+	run.result.Applications = run.tallies.report(run.state.before, run.evaluated, run.state.affected)
+	if !run.result.Eligible {
+		return nil
 	}
-	// Roll back every candidate configuration and audit write before persisting
-	// only the opaque receipt and aggregate summary. No active pointer is swapped.
-	if e = tx.Rollback(ctx); e != nil {
-		return result, e
+	relevant := map[int64]bool{}
+	for site := range run.evaluated {
+		relevant[site] = true
 	}
-	if !result.Eligible {
-		withheld := &simulationReceiptWithheld{Code: codeReceiptWithheld, FailedTestIndexes: failedTests}
-		if known > 0 {
-			withheld.Code = codeReceiptFailedTest
-		}
-		result.ReceiptWithheld = withheld
-		result.Warnings = append(result.Warnings, "No receipt issued: provide evaluable traffic/test payloads and resolve failed expected outcomes.")
-		return result, nil
+	for _, site := range run.state.affected {
+		relevant[site] = true
 	}
-	if noReceipt {
-		return result, nil
+	dependency, err := simulationReceiptReferences(run.state.before, run.state.after, sortedSiteIDs(relevant))
+	if err != nil {
+		return err
 	}
-	result.ID = token()
+	digest, err := simulationDependencyDigest(run.state.before, dependency, run.state.originalHostSites)
+	if err != nil {
+		return err
+	}
+	run.dependency = dependency
+	run.dependencyDigest = digest
+	return nil
+}
+
+// finishSimulation withholds the receipt from an ineligible run, returns an
+// eligible no-receipt evaluation to its caller, and issues the single-use
+// receipt otherwise.
+func (a *App) finishSimulation(ctx context.Context, run *simulationRun) error {
+	if !run.result.Eligible {
+		run.withholdReceipt()
+		return nil
+	}
+	if run.noReceipt {
+		return nil
+	}
+	return run.issueReceipt(ctx)
+}
+
+// withholdReceipt records why an ineligible run issued no receipt: no
+// evaluable evidence when nothing could be judged, failed tests (with their
+// indexes) when an expected outcome did not hold.
+func (run *simulationRun) withholdReceipt() {
+	withheld := &simulationReceiptWithheld{Code: codeReceiptWithheld, FailedTestIndexes: run.state.failedTests}
+	if run.known > 0 {
+		withheld.Code = codeReceiptFailedTest
+	}
+	run.result.ReceiptWithheld = withheld
+	run.result.Warnings = append(run.result.Warnings, "No receipt issued: provide evaluable traffic/test payloads and resolve failed expected outcomes.")
+}
+
+// issueReceipt mints the two-minute single-use receipt and stores its hash,
+// summary and dependency in their own transaction with the receipt's audit
+// row, committing both atomically.
+func (run *simulationRun) issueReceipt(ctx context.Context) error {
+	run.result.ID = token()
 	expires := time.Now().Add(2 * time.Minute)
-	result.Expires = &expires
-	saved := result
-	saved.ID = "" // Store only the receipt hash, never its bearer value.
-	summary, marshalErr := json.Marshal(saved)
-	if marshalErr != nil {
-		return result, marshalErr
+	run.result.Expires = &expires
+	summary, err := simulationReceiptSummary(run.result)
+	if err != nil {
+		return err
 	}
-	receiptTx, e := a.db.Begin(ctx)
-	if e != nil {
-		return result, e
+	receiptTx, err := run.a.db.Begin(ctx)
+	if err != nil {
+		return err
 	}
 	defer rollbackTx(ctx, receiptTx, "simulation receipt")
-	// Serialize each principal's quota across replicas. No config lock is held
-	// while the offline harness runs.
-	var active bool
-	if e = receiptTx.QueryRow(ctx, "SELECT revoked_at IS NULL AND expires_at>now() FROM agent_keys WHERE id=$1 FOR UPDATE", principal.ID).Scan(&active); e != nil {
-		return result, e
+	if err = run.storeReceipt(ctx, receiptTx, summary); err != nil {
+		return err
 	}
-	if !active {
-		return result, refusedAt(403, "agent key is no longer active", refusalProblem{Code: codePermission, Field: "simulation_id", Hint: "the key expired or was revoked; use an active key"})
+	run.issued = true
+	return nil
+}
+
+// simulationReceiptSummary marshals the stored receipt summary: its bearer
+// token is replaced by its hash and never stored.
+func simulationReceiptSummary(summary simulationSummary) ([]byte, error) {
+	saved := summary
+	saved.ID = "" // Store only the receipt hash, never its bearer value.
+	return json.Marshal(saved)
+}
+
+// storeReceipt writes the receipt, its audit row and commits both in the
+// receipt transaction.
+func (run *simulationRun) storeReceipt(ctx context.Context, tx pgx.Tx, summary []byte) error {
+	if err := run.lockActiveAgentKey(ctx, tx); err != nil {
+		return err
 	}
-	if _, e = receiptTx.Exec(ctx, "DELETE FROM mcp_simulations WHERE expires_at<=now()"); e != nil {
-		return result, e
+	if _, err := tx.Exec(ctx, "DELETE FROM mcp_simulations WHERE expires_at<=now()"); err != nil {
+		return err
 	}
-	dependencyJSON, e := json.Marshal(dependency)
-	if e != nil {
-		return result, e
-	}
-	tag, e := receiptTx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary,dependency,dependency_digest) SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(result.ID), principal.ID, digest, result.Version, expires, summary, dependencyJSON, dependencyDigest)
-	if e != nil {
-		return result, e
-	}
-	if tag.RowsAffected() != 1 {
-		return result, refusedAt(409, "configuration changed or simulation quota reached; simulate again later", refusalProblem{Code: codeConflict, Field: "simulation_id", Hint: "simulate again after the configuration settles; a key holds at most 100 unexpired receipts"})
+	if err := run.insertReceipt(ctx, tx, summary); err != nil {
+		return err
 	}
 	// The receipt and its audit row commit atomically: a failed audit write
 	// refuses the receipt.
-	if _, e = receiptTx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", principal.ID), simulationAuditResource(pattern, receiptIdentifier(result.ID), result, "")); e != nil {
-		return result, e
+	if _, err := tx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", run.principal.ID), simulationAuditResource(run.pattern, receiptIdentifier(run.result.ID), run.result, "")); err != nil {
+		return err
 	}
-	if e = receiptTx.Commit(ctx); e != nil {
-		return result, e
+	return tx.Commit(ctx)
+}
+
+// lockActiveAgentKey serializes each principal's quota across replicas and
+// refuses a receipt for a key that is no longer active. No config lock is held
+// while the offline harness runs.
+func (run *simulationRun) lockActiveAgentKey(ctx context.Context, tx pgx.Tx) error {
+	var active bool
+	if err := tx.QueryRow(ctx, "SELECT revoked_at IS NULL AND expires_at>now() FROM agent_keys WHERE id=$1 FOR UPDATE", run.principal.ID).Scan(&active); err != nil {
+		return err
 	}
-	issued = true
-	return result, nil
+	if active {
+		return nil
+	}
+	return refusedAt(403, "agent key is no longer active", refusalProblem{Code: codePermission, Field: "simulation_id", Hint: "the key expired or was revoked; use an active key"})
+}
+
+// insertReceipt stores the receipt row when the configuration version still
+// matches and the key holds fewer than 100 stored receipts, refusing a
+// conflict otherwise.
+func (run *simulationRun) insertReceipt(ctx context.Context, tx pgx.Tx, summary []byte) error {
+	dependencyJSON, err := json.Marshal(run.dependency)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary,dependency,dependency_digest) SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(run.result.ID), run.principal.ID, run.digest, run.result.Version, *run.result.Expires, summary, dependencyJSON, run.dependencyDigest)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	return refusedAt(409, "configuration changed or simulation quota reached; simulate again later", refusalProblem{Code: codeConflict, Field: "simulation_id", Hint: "simulate again after the configuration settles; a key holds at most 100 unexpired receipts"})
 }
 
 // payloadHostSite resolves the application a test payload's host names in
