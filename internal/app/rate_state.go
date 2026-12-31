@@ -87,7 +87,7 @@ func takeRateState(ctx context.Context, call rateStateCall, now time.Time) (bool
 	if len(out) < len(limits) {
 		return false, errors.New("rate-state destination too small")
 	}
-	if shared, _ := ctx.Value(rateStateKey{}).(*sharedRateState); shared != nil && shared.stored.Settings.Backend == "redis" {
+	if shared, ok := ctx.Value(rateStateKey{}).(*sharedRateState); ok && shared != nil && shared.stored.Settings.Backend == "redis" {
 		decisions, _, err := shared.Take(ctx, call.client, limits, now)
 		if err != nil {
 			return false, err
@@ -193,7 +193,10 @@ func (a *App) compileRateState(stored storedRateState) (*sharedRateState, error)
 	if len(stored.Namespace) > 128 || strings.ContainsAny(stored.Namespace, "{}\r\n") || stored.Namespace == "" {
 		return nil, errors.New("invalid rate-state namespace")
 	}
-	raw, _ := json.Marshal(stored)
+	raw, e := json.Marshal(stored)
+	if e != nil {
+		return nil, fmt.Errorf("encode rate-state settings: %w", e)
+	}
 	if old := a.active.Load(); old != nil && old.rateState != nil && old.rateState.fingerprint == hash(string(raw)) {
 		return old.rateState, nil
 	}
@@ -239,7 +242,13 @@ func (s *sharedRateState) newClient() *redis.Client {
 	timeout := time.Duration(settings.TimeoutMS) * time.Millisecond
 	options := &redis.Options{Addr: settings.Address, Username: settings.Username, Password: s.password, Protocol: 2, DisableIdentity: true, MaxRetries: -1, DialerRetries: 1, MaxConcurrentDials: 8, DialTimeout: timeout, ReadTimeout: timeout, WriteTimeout: timeout, PoolTimeout: timeout, ContextTimeoutEnabled: true, PoolSize: 32, MaxActiveConns: 32, MinIdleConns: 0, ConnMaxIdleTime: time.Minute}
 	if settings.TLS {
-		host, _, _ := net.SplitHostPort(settings.Address)
+		host, _, e := net.SplitHostPort(settings.Address)
+		if e != nil {
+			// normalizeRateState rejects unsplittable Redis addresses; keep
+			// the empty server name from the failed split if a stored row
+			// bypasses normalization, and record why.
+			slog.Warn("rate-state TLS server name unavailable", "error", e)
+		}
 		options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
 	}
 	return redis.NewClient(options)

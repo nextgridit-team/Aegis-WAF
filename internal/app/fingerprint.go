@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -207,9 +208,11 @@ func unwrapConnection(conn net.Conn) net.Conn {
 // reversed into a known JA4 dictionary or correlated across applications.
 func (a *App) fingerprintMAC(site int64, ja4 string) string {
 	mac := hmac.New(sha256.New, a.cfg.Key)
-	io.WriteString(mac, "aegis-fingerprint-v1:")
-	io.WriteString(mac, strconv.FormatInt(site, 10))
-	io.WriteString(mac, ":")
-	io.WriteString(mac, ja4)
+	// hash.Hash documents that Write never returns an error; the check
+	// exists so a contract change surfaces instead of silently altering
+	// every stored and rate-limited fingerprint.
+	if _, e := io.WriteString(mac, "aegis-fingerprint-v1:"+strconv.FormatInt(site, 10)+":"+ja4); e != nil {
+		slog.Warn("fingerprint HMAC write failed", "error", e)
+	}
 	return hex.EncodeToString(mac.Sum(nil))
 }

@@ -294,7 +294,7 @@ func (a *App) initialize(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "schema initialization")
 	lockStart := time.Now()
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
 		return e
@@ -427,7 +427,7 @@ func (a *App) refresh(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "snapshot refresh")
 	var version int64
 	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&version); e != nil {
 		return e
@@ -462,4 +462,13 @@ func (a *App) refresh(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// rollbackTx aborts an unfinished transaction. Rolling back after a commit
+// fails with ErrTxClosed, which is expected and not logged; any other failure
+// is surfaced because the transaction's outcome may be unknown.
+func rollbackTx(ctx context.Context, tx pgx.Tx, operation string) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("transaction rollback failed", "operation", operation, "error", e)
+	}
 }

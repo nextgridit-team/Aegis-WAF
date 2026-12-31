@@ -8,7 +8,9 @@ type proxyBufferPool struct{ buffers sync.Pool }
 
 func (p *proxyBufferPool) Get() []byte {
 	if value := p.buffers.Get(); value != nil {
-		return value.(*[proxyBufferBytes]byte)[:]
+		if buffer, ok := value.(*[proxyBufferBytes]byte); ok {
+			return buffer[:]
+		}
 	}
 	return make([]byte, proxyBufferBytes)
 }
