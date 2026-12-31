@@ -6,6 +6,8 @@ report validation, phase and workload comparison, the pass/fail margins and
 the Markdown renderer, and the CLI usage and orchestration paths.
 """
 import importlib.util
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -95,13 +97,13 @@ class ComparisonTest(unittest.TestCase):
 
     def test_latency_growth_fails_at_the_boundary(self):
         base = report(phases=[{"name": "gateway_crs_baseline", "repeat": 0,
-                               "workloads": {"tiny_get": measurement(p50=2.0)}}])
+                               "workloads": {"tiny_get": measurement(p50_ms=2.0)}}])
         at_limit = report(phases=[{"name": "gateway_crs_baseline", "repeat": 0,
-                                   "workloads": {"tiny_get": measurement(p50=3.0)}}])
+                                   "workloads": {"tiny_get": measurement(p50_ms=3.0)}}])
         thresholds = comparison.Thresholds(slowdown=0.50)
         self.assertEqual(comparison.compare_reports(base, at_limit, thresholds).output["result"], "pass")
         beyond = report(phases=[{"name": "gateway_crs_baseline", "repeat": 0,
-                                 "workloads": {"tiny_get": measurement(p50=3.01)}}])
+                                 "workloads": {"tiny_get": measurement(p50_ms=3.01)}}])
         compared = comparison.compare_reports(base, beyond, thresholds)
         self.assertEqual(compared.output["result"], "fail")
         metrics = {row["metric"] for row in compared.output["regressions"]}
@@ -158,14 +160,14 @@ class CliTest(unittest.TestCase):
                 mock.patch.object(cli, "measure_image", side_effect=lambda image, work, side: cli.Result(
                     True, base_report if side == "base" else slow_report)),
             ]
-            with patches[0], patches[1], patches[2]:
+            with patches[0], patches[1], patches[2], contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(argv), 1)
             saved = json.loads((out / "image-speed-comparison.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["result"], "fail")
             self.assertEqual(saved["base"]["image"], "aegis-waf:base")
             self.assertTrue((out / "image-speed-comparison.md").is_file())
             with patches[0], patches[1], mock.patch.object(
-                    cli, "measure_image", return_value=cli.Result(True, base_report)):
+                    cli, "measure_image", return_value=cli.Result(True, base_report)), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(argv), 0)
 
     def test_bare_invocation_prints_help_and_fails(self):
