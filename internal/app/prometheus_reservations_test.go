@@ -16,7 +16,7 @@ func TestInspectionReservationGauge(t *testing.T) {
 	scrape := func() string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		a.prom.handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		a.prom.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 		if w.Code != http.StatusOK {
 			t.Fatalf("metrics status = %d", w.Code)
 		}

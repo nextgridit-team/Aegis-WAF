@@ -160,7 +160,7 @@ const fixtures = {
     application_ids: [],
     applications: [],
     required_permissions: [],
-    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Aegis",
   },
 };
 

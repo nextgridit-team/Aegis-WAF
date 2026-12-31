@@ -109,7 +109,8 @@ type managedInspection struct {
 	// jsonDocuments feeds the members of JSON documents carried inside the
 	// request's text values as arguments (nested_json_inspection.go); one
 	// feeder serves the whole pass, so its bound covers every carrier.
-	jsonDocuments *jsonDocumentFeeder
+	jsonDocuments    jsonDocumentFeeder
+	hasJSONDocuments bool
 }
 
 // managedInspectionBody is the bounded request body prefix one inspection pass
@@ -142,7 +143,11 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	}
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { <-a.managedSlots }) }
-	pass := managedInspectionPass{reliable: len(resolved) > 0 && resolved[0], release: release, declined: map[string]bool{}, body: &managedInspectionBody{}}
+	var body *managedInspectionBody
+	if r.Body != nil && r.Body != http.NoBody {
+		body = &managedInspectionBody{}
+	}
+	pass := managedInspectionPass{reliable: len(resolved) > 0 && resolved[0], release: release, body: body}
 	var conflict []string
 	for attempt := 0; ; attempt++ {
 		result, blocked, status, conflict = a.inspectManagedPass(runtime, options, r, ip, pass)
@@ -156,6 +161,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 			release()
 			result.Inspection = "error"
 			return result, true, http.StatusServiceUnavailable
+		}
+		if pass.declined == nil {
+			pass.declined = map[string]bool{}
 		}
 		for _, name := range conflict {
 			pass.declined[name] = true
@@ -280,6 +288,9 @@ func contextValue[T any](ctx context.Context, key any) T {
 // remotePort extracts the client's TCP port for the transaction's
 // connection metadata; an unparseable remote address records no port.
 func remotePort(remote string) int {
+	if strings.IndexByte(remote, ':') < 0 {
+		return 0
+	}
 	_, port, e := net.SplitHostPort(remote)
 	if e != nil {
 		return 0
@@ -478,18 +489,22 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 				return true, http.StatusForbidden
 			}
 		}
-		added := make(map[string]bool, len(arguments))
-		for _, argument := range arguments {
-			tx.AddGetRequestArgument(argument.name, argument.value)
-			added[argument.name] = true
+		if len(arguments) > 0 {
+			added := make(map[string]bool, len(arguments))
+			for _, argument := range arguments {
+				tx.AddGetRequestArgument(argument.name, argument.value)
+				added[argument.name] = true
+			}
+			d.collectors = append(d.collectors, func() { collectHeaderFields(tx, added, d.result) })
 		}
-		d.collectors = append(d.collectors, func() { collectHeaderFields(tx, added, d.result) })
 	}
 	if d.options.PathInspection == "on" {
 		// Path segments that carry syntax are inspected as arguments
 		// path.<n> (path_inspection.go); over a bound fails closed.
 		added, limit := addPathArguments(tx, d.request.URL.EscapedPath())
-		d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
+		if len(added) > 0 {
+			d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
+		}
 		if limit {
 			d.result.Inspection = "path_limit"
 			if d.options.Mode == "block" {

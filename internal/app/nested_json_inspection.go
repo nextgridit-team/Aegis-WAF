@@ -129,29 +129,61 @@ type jsonDocumentFeeder struct {
 	argumentLimit int
 	// arguments is the argument count the room check started from: the
 	// values the transaction held when it was last counted, plus the
-	// members this feeder added since.
+	// members this feeder added since. counted is false until the first
+	// room check, so a request that carries no document never reads the
+	// transaction's argument slice.
 	arguments int
+	counted   bool
 	fed       int
 	limit     bool
 	seen      map[string]bool
 }
 
+// jsonDocumentMarkers are the bytes a text must hold somewhere to carry a
+// JSON or XML document in any reading the channel reads: a JSON document
+// opens with a brace, an XML document holds markup, and a percent- or
+// backslash-encoded spelling of either holds the escape character. A text
+// without one of them carries no document in any reading, so the cheap test
+// keeps ordinary values out of the walking and the seen map.
+const jsonDocumentMarkers = "{[<%\\"
+
+// carriesDocumentText reports whether a text can hold a document in one of
+// its readings.
+func carriesDocumentText(value string) bool {
+	return strings.ContainsAny(value, jsonDocumentMarkers)
+}
+
+// initJSONDocumentFeeder starts f over one transaction, bounded by the
+// policy's argument limit.
+func initJSONDocumentFeeder(f *jsonDocumentFeeder, tx types.Transaction, argumentLimit int) {
+	*f = jsonDocumentFeeder{tx: tx, argumentLimit: argumentLimit}
+	if state, ok := tx.(plugintypes.TransactionState); ok {
+		f.variables = state.Variables()
+	}
+}
+
 // newJSONDocumentFeeder starts a feeder over one transaction, bounded by
 // the policy's argument limit.
 func newJSONDocumentFeeder(tx types.Transaction, argumentLimit int) *jsonDocumentFeeder {
-	feeder := &jsonDocumentFeeder{tx: tx, argumentLimit: argumentLimit, seen: map[string]bool{}}
-	if state, ok := tx.(plugintypes.TransactionState); ok {
-		feeder.variables = state.Variables()
-		feeder.arguments = len(feeder.variables.ArgsGet().FindAll())
-	}
+	feeder := &jsonDocumentFeeder{}
+	initJSONDocumentFeeder(feeder, tx, argumentLimit)
 	return feeder
+}
+
+// countArguments reads the transaction's current argument count.
+func (f *jsonDocumentFeeder) countArguments() int {
+	if f.variables == nil {
+		return 0
+	}
+	return len(f.variables.ArgsGet().FindAll())
 }
 
 // recount re-reads the transaction's argument count, for a walk that starts
 // after another channel added arguments of its own.
 func (f *jsonDocumentFeeder) recount() {
 	if f.variables != nil {
-		f.arguments = len(f.variables.ArgsGet().FindAll())
+		f.arguments = f.countArguments()
+		f.counted = true
 	}
 }
 
@@ -159,7 +191,14 @@ func (f *jsonDocumentFeeder) recount() {
 // argument: the engine refuses a request whose argument count reaches the
 // policy's limit, and this channel must not put one there.
 func (f *jsonDocumentFeeder) room() bool {
-	return f.variables != nil && f.arguments < f.argumentLimit
+	if f.variables == nil {
+		return false
+	}
+	if !f.counted {
+		f.arguments = f.countArguments()
+		f.counted = true
+	}
+	return f.arguments < f.argumentLimit
 }
 
 // carrier walks one text a value or name travels under: every reading is
@@ -168,12 +207,18 @@ func (f *jsonDocumentFeeder) room() bool {
 // reading over the carrier bound, or one the parser refuses, keeps the raw
 // scoring the text it came from already has.
 func (f *jsonDocumentFeeder) carrier(value string) {
-	if f.limit || len(value) == 0 || len(value) > jsonDocumentMaxCarrierBytes {
+	if f.limit || len(value) == 0 || len(value) > jsonDocumentMaxCarrierBytes || !carriesDocumentText(value) {
 		return
 	}
 	jsonDocumentReadings(value, func(reading string) {
 		if f.limit || len(reading) == 0 || f.seen[reading] {
 			return
+		}
+		if !jsonDocumentCandidate(jsonDocumentTrim(reading)) && !xmlTextCandidateString(reading) {
+			return
+		}
+		if f.seen == nil {
+			f.seen = map[string]bool{}
 		}
 		f.seen[reading] = true
 		if !f.document(reading, 1) {
@@ -215,7 +260,7 @@ func (f *jsonDocumentFeeder) document(reading string, depth int) bool {
 // A text value is never parsed as XML again: one XML layer per text, so
 // the walk of one carrier stays linear in its bytes.
 func (f *jsonDocumentFeeder) xmlTextValues(reading string, depth int) {
-	if depth >= jsonDocumentMaxDepth {
+	if depth >= jsonDocumentMaxDepth || !xmlTextCandidateString(reading) {
 		return
 	}
 	data := utf8Text([]byte(reading))
@@ -252,6 +297,9 @@ func (f *jsonDocumentFeeder) textValue(text string, depth int) {
 	jsonDocumentReadings(text, func(reading string) {
 		if f.limit || len(reading) == 0 || f.seen[reading] {
 			return
+		}
+		if f.seen == nil {
+			f.seen = map[string]bool{}
 		}
 		f.seen[reading] = true
 		if f.document(reading, depth+1) {
@@ -353,9 +401,10 @@ func (f *jsonDocumentFeeder) addMember(text string) {
 // header phase, beside the header and path channels, and starts the
 // pass-wide feeder the later walks continue.
 func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool, int) {
-	feeder := newJSONDocumentFeeder(tx, d.options.ArgumentLimit)
-	d.jsonDocuments = feeder
-	walked := map[string]bool{}
+	initJSONDocumentFeeder(&d.jsonDocuments, tx, d.options.ArgumentLimit)
+	d.hasJSONDocuments = true
+	feeder := &d.jsonDocuments
+	var walked map[string]bool
 	if state, ok := tx.(plugintypes.TransactionState); ok {
 		for _, match := range state.Variables().ArgsGet().FindAll() {
 			value := match.Value()
@@ -363,6 +412,9 @@ func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool
 			case strings.HasPrefix(match.Key(), headerArgumentPrefix), strings.HasPrefix(match.Key(), pathArgumentPrefix):
 				// A header or path value inspected as an argument keeps
 				// the walk the raw loop of its own placement gives it.
+				if walked == nil {
+					walked = map[string]bool{}
+				}
 				walked[match.Key()+"\x00"+value] = true
 				feeder.carrier(value)
 			default:
@@ -373,17 +425,18 @@ func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool
 			}
 		}
 	}
-	for _, name := range sortedHeaderNames(d.request.Header) {
-		// A header's name is walked the way its value is; the name itself
-		// carries no credential.
-		feeder.carrier(name)
-		lower := strings.ToLower(name)
-		if decodeSkippedHeaders[lower] {
-			continue
-		}
-		for _, value := range d.request.Header[name] {
-			if !walked[headerArgumentPrefix+lower+"\x00"+value] {
-				feeder.carrier(value)
+	if headerCarriesDocument(d.request.Header) {
+		for _, name := range sortedHeaderNames(d.request.Header) {
+			// A header's name is walked the way its value is; the name itself
+			// carries no credential.
+			feeder.carrier(name)
+			if decodeSkippedHeader(name) {
+				continue
+			}
+			for _, value := range d.request.Header[name] {
+				if walked == nil || !walked[headerArgumentPrefix+strings.ToLower(name)+"\x00"+value] {
+					feeder.carrier(value)
+				}
 			}
 		}
 	}
@@ -391,26 +444,50 @@ func (d *managedInspection) feedRequestJSONDocuments(tx types.Transaction) (bool
 	return d.noteJSONDocumentLimit(feeder)
 }
 
+// headerCarriesDocument reports whether a header name or value holds a byte
+// that can spell a JSON or XML document: when none does, walking the header
+// map reaches no carrier.
+func headerCarriesDocument(header http.Header) bool {
+	for name, values := range header {
+		if carriesDocumentText(name) {
+			return true
+		}
+		for _, value := range values {
+			if carriesDocumentText(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // feedCookieJSONDocuments walks the cookie values and names the engine
 // parsed from the Cookie header, before the header phase reads them, each
 // the way a value is walked. It continues the pass-wide feeder.
 func (d *managedInspection) feedCookieJSONDocuments(tx types.Transaction) (bool, int) {
 	state, ok := tx.(plugintypes.TransactionState)
-	if !ok || d.jsonDocuments == nil {
+	if !ok || !d.hasJSONDocuments {
 		return false, 0
 	}
+	feeder := &d.jsonDocuments
 	for _, match := range state.Variables().RequestCookies().FindAll() {
-		d.jsonDocuments.carrier(match.Key())
-		d.jsonDocuments.carrier(match.Value())
+		feeder.carrier(match.Key())
+		feeder.carrier(match.Value())
 	}
-	return d.noteJSONDocumentLimit(d.jsonDocuments)
+	return d.noteJSONDocumentLimit(feeder)
 }
 
 // walkPathJSONDocuments walks the path segments that were not added as
 // arguments by the path channel: the escaped path is split before decoding,
 // so an encoded slash stays inside its segment, the way a router binds it.
 func (d *managedInspection) walkPathJSONDocuments(feeder *jsonDocumentFeeder, walked map[string]bool) {
-	for n, raw := range strings.Split(d.request.URL.EscapedPath(), "/") {
+	escaped := d.request.URL.EscapedPath()
+	if !carriesDocumentText(escaped) {
+		return
+	}
+	n := -1
+	for raw := range strings.SplitSeq(escaped, "/") {
+		n++
 		if raw == "" {
 			continue
 		}
@@ -418,7 +495,7 @@ func (d *managedInspection) walkPathJSONDocuments(feeder *jsonDocumentFeeder, wa
 		if err != nil {
 			value = raw
 		}
-		if !walked[pathArgumentPrefix+strconv.Itoa(n)+"\x00"+value] {
+		if walked == nil || !walked[pathArgumentPrefix+strconv.Itoa(n)+"\x00"+value] {
 			feeder.carrier(value)
 		}
 	}
@@ -447,27 +524,29 @@ func (d *managedInspection) feedBodyJSONDocuments(tx types.Transaction, inspecte
 	if !ok {
 		return false, 0
 	}
-	feeder := d.jsonDocuments
-	if feeder == nil {
-		feeder = newJSONDocumentFeeder(tx, d.options.ArgumentLimit)
-		d.jsonDocuments = feeder
+	feeder := &d.jsonDocuments
+	if !d.hasJSONDocuments {
+		initJSONDocumentFeeder(feeder, tx, d.options.ArgumentLimit)
+		d.hasJSONDocuments = true
 	}
 	// The JSON-key channel added arguments of its own since this pass's
 	// request-side walk: re-read the budget before the body carriers.
 	feeder.recount()
 	multipartReader, multipartBody := xmlMultipartReader(d.request, inspected)
 	processor := state.Variables().RequestBodyProcessor().Get()
-	switch {
-	case isURLEncodedForm(d.request):
-		walkFormJSONDocuments(feeder, inspected)
-	case multipartBody:
-		walkMultipartJSONDocuments(feeder, multipartReader)
-	case processor == jsonProcessor:
-		walkJSONStringValues(feeder, inspected)
-	case processor == plainTextProcessor:
-		d.walkPlainJSONDocuments(feeder, inspected)
-	default:
-		feeder.carrier(string(inspected))
+	if bytes.ContainsAny(inspected, jsonDocumentMarkers) {
+		switch {
+		case isURLEncodedForm(d.request):
+			walkFormJSONDocuments(feeder, inspected)
+		case multipartBody:
+			walkMultipartJSONDocuments(feeder, multipartReader)
+		case processor == jsonProcessor:
+			walkJSONStringValues(feeder, inspected)
+		case processor == plainTextProcessor:
+			d.walkPlainJSONDocuments(feeder, inspected)
+		default:
+			feeder.carrier(string(inspected))
+		}
 	}
 	for _, match := range state.Variables().ArgsGet().FindAll() {
 		if strings.HasPrefix(match.Key(), jsonKeyArgumentPrefix) {
@@ -565,11 +644,12 @@ func walkJSONStringValues(feeder *jsonDocumentFeeder, body []byte) {
 			i++
 			continue
 		}
-		text, next := jsonBodyString(body, i)
-		i = next
-		if !jsonObjectKeyAt(body, i) {
+		next := jsonStringEnd(body, i)
+		if !jsonObjectKeyAt(body, next) && bytes.ContainsAny(body[i:next], jsonDocumentMarkers) {
+			text, _ := jsonBodyString(body, i)
 			feeder.carrier(text)
 		}
+		i = next
 	}
 }
 
