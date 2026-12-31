@@ -123,6 +123,43 @@ class CheckDocsTest(unittest.TestCase):
         code, output = self.run_check()
         self.assertEqual(code, 0, output)
 
+    def test_reports_readme_naming_a_version_as_a_finished_release(self) -> None:
+        for line in (
+            "`v1.0.0` is the finished release.",
+            "For the finished release, read [the v1.0.0 page](https://example.com).",
+            "Version 1.0 is released and ready to use.",
+        ):
+            with self.subTest(line=line):
+                (self.root / "README.md").write_text(
+                    "# Project\n\n[the shot](docs/screenshots/one.png)\n\n" + line + "\n",
+                    encoding="utf-8",
+                )
+                code, output = self.run_check()
+                self.assertEqual(code, 1)
+                self.assertIn("names a specific version in a release sentence", output)
+
+    def test_accepts_newest_finished_release_wording_and_version_option(self) -> None:
+        (self.root / "README.md").write_text(
+            "# Project\n\n"
+            "This page describes the newest build. For the newest finished release, "
+            "read [the newest release](https://github.com/example/repo/releases/latest).\n\n"
+            "Pass `--version stable` to install the newest finished release, or "
+            "`--version v1.0.0` to stay on a version. "
+            "[The shot](docs/screenshots/one.png)\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+
+    def test_release_claim_inside_a_code_block_is_ignored(self) -> None:
+        (self.root / "README.md").write_text(
+            "# Project\n\n```sh\nv1.0.0 is the finished release\n```\n\n"
+            "[The shot](docs/screenshots/one.png)\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+
 
 if __name__ == "__main__":
     unittest.main()

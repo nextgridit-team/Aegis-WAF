@@ -10,6 +10,9 @@ It also refuses a prose line longer than 600 characters in the management API
 reference (docs/management-api/ and docs/agent-access.md), outside table rows
 and fenced code blocks: those files keep one sentence per line so that changes
 to different sentences do not collide in git.
+
+It also refuses a README sentence that names a specific version as a finished
+release, because such a sentence goes stale when the next release is published.
 """
 import argparse
 import re
@@ -34,6 +37,12 @@ LINK = re.compile(
 HTML_TARGET = re.compile(r"(?:src|href|srcset)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 EXTERNAL = ("http://", "https://", "mailto:", "tel:", "data:")
+VERSION_OPTION = re.compile(r"--version\s+`?v?\d+\.\d+\.\d+[^\s`]*`?")
+VERSION_MENTION = re.compile(
+    r"\bv\d+\.\d+\.\d+(?:-[0-9A-Za-z]+)?\b|\b[Vv]ersion\s+\d+\.\d+\b"
+)
+RELEASE_WORD = re.compile(r"\breleas(?:e|ed|es|ing)\b", re.I)
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 
 class Result(NamedTuple):
@@ -167,6 +176,19 @@ def long_line_problems(path: Path, number: int, line: str, limit: int | None) ->
     return [f"{path}:{number}: line has {len(line)} characters (limit {limit})"]
 
 
+def release_claim_problems(path: Path, number: int, line: str) -> list[str]:
+    """Report a README sentence that names a specific version as a release."""
+    cleaned = VERSION_OPTION.sub("--version", line)
+    problems: list[str] = []
+    for sentence in SENTENCE_BREAK.split(cleaned):
+        if VERSION_MENTION.search(sentence) and RELEASE_WORD.search(sentence):
+            problems.append(
+                f"{path}:{number}: names a specific version in a release sentence; "
+                "use 'the newest finished release' and link to releases/latest"
+            )
+    return problems
+
+
 def check_markdown(
     path: Path,
     root: Path,
@@ -176,6 +198,7 @@ def check_markdown(
     """Check one Markdown file and record linked picture targets."""
     problems: list[str] = []
     limit = line_limit(path, root)
+    is_readme = path.resolve() == (root / "README.md").resolve()
     in_fence = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if FENCE.match(line):
@@ -187,6 +210,8 @@ def check_markdown(
             for problem in check_target(path, target, root, anchor_cache, linked_pictures):
                 problems.append(f"{path}:{number}: {problem}")
         problems.extend(long_line_problems(path, number, line, limit))
+        if is_readme:
+            problems.extend(release_claim_problems(path, number, line))
     return problems
 
 
