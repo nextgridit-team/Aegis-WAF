@@ -1285,9 +1285,20 @@ async function auditAuthScreens(browser, base, failures) {
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message.slice(0, 200)));
     await attachApi(page, state);
+    let statusHold = null;
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const pathname = new URL(request.url()).pathname;
+      if (
+        request.method() === "GET" &&
+        pathname === "/api/status" &&
+        statusHold
+      ) {
+        const hold = statusHold;
+        statusHold = null;
+        hold.markHeld();
+        await hold.released;
+      }
       if (request.method() === "POST" && pathname === "/api/agent-keys")
         return route.fulfill({ json: { api_key: "ae_live_fixture_show_once" } });
       if (
@@ -1453,6 +1464,60 @@ async function auditAuthScreens(browser, base, failures) {
         }
       }
     }
+
+    // A background refresh while a row menu is open repaints the table: the
+    // menu stays open and focus stays on the menu item. Issue #1273.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate((hash) => {
+      if (location.hash === "#" + hash) location.hash = "#dashboard";
+      location.hash = hash;
+    }, "policies");
+    await waitReady(page, READY.policies);
+    let markHeld;
+    let releaseHeld;
+    const held = new Promise((resolve) => (markHeld = resolve));
+    const released = new Promise((resolve) => (releaseHeld = resolve));
+    statusHold = { markHeld, released };
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await held;
+    const menuRow = page
+      .getByRole("region", { name: "Protection policies", exact: true })
+      .locator("tbody tr")
+      .first();
+    await menuRow.locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "History", exact: true }).first().focus();
+    await page.evaluate(() => {
+      window.__viewReplaced = false;
+      window.__viewObserver = new MutationObserver(() => {
+        window.__viewReplaced = true;
+      });
+      window.__viewObserver.observe(document.getElementById("view"), {
+        childList: true,
+      });
+    });
+    releaseHeld();
+    await page.waitForFunction(() => window.__viewReplaced === true, null, {
+      timeout: 10000,
+    });
+    const keptMenu = await page.evaluate(() => {
+      const toggle = document.querySelector(
+        "[data-row-menu][aria-expanded='true']",
+      );
+      const menu = toggle?.nextElementSibling;
+      const active = document.activeElement;
+      return {
+        open: Boolean(toggle) && menu instanceof HTMLElement && !menu.hidden,
+        focused: active?.textContent?.trim(),
+        focusedInMenu: Boolean(active?.closest(".row-menu")),
+        focusedConnected: Boolean(active?.isConnected),
+      };
+    });
+    assert.equal(keptMenu.open, true, "a background refresh keeps the row menu open");
+    assert.equal(keptMenu.focused, "History", "focus stays on the row menu item");
+    assert.equal(keptMenu.focusedInMenu, true, "focus stays inside the row menu");
+    assert.equal(keptMenu.focusedConnected, true, "the focused item is the current one");
+    await page.evaluate(() => window.__viewObserver?.disconnect());
+    await page.keyboard.press("Escape");
 
     const auth = await auditAuthScreens(browser, base, failures);
     const auditedAuth = auth.audited;

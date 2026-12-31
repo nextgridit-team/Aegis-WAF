@@ -46,6 +46,87 @@ function toggleMenu(toggle: HTMLButtonElement) {
   openMenu(toggle);
 }
 
+/** Open row menu state enough to reopen the same menu on its row after a repaint. */
+export type RowMenuSnapshot = {
+  items: { action: string; id: string; label: string }[];
+  row: string;
+  focus: "toggle" | { item: number } | null;
+};
+
+function menuItems(toggle: HTMLElement): HTMLElement[] {
+  const menu = toggle.nextElementSibling;
+  if (!(menu instanceof HTMLElement) || !menu.classList.contains("row-menu"))
+    return [];
+  return Array.from(menu.querySelectorAll<HTMLElement>(".row-menu-item"));
+}
+
+function itemKey(item: HTMLElement) {
+  return {
+    action: item.dataset.action ?? "",
+    id: item.dataset.id ?? "",
+    label: (item.textContent ?? "").trim(),
+  };
+}
+
+function rowText(toggle: HTMLElement): string {
+  const row = toggle.closest("tr");
+  return row ? (row.innerText || "").replace(/\s+/g, " ").trim() : "";
+}
+
+function matchesItems(toggle: HTMLElement, items: RowMenuSnapshot["items"]) {
+  const current = menuItems(toggle);
+  if (current.length !== items.length) return false;
+  return current.every((item, index) => {
+    const key = itemKey(item);
+    return (
+      key.action === items[index].action &&
+      key.id === items[index].id &&
+      key.label === items[index].label
+    );
+  });
+}
+
+/** Captures an open row menu and its focus so a repaint can reopen it on the same row. */
+export function captureRowMenu(
+  scope: ParentNode = document,
+): RowMenuSnapshot | null {
+  const toggle = scope.querySelector<HTMLElement>(
+    "[data-row-menu][aria-expanded='true']",
+  );
+  if (!toggle) return null;
+  const elements = menuItems(toggle);
+  if (!elements.length) return null;
+  const active = document.activeElement;
+  let focus: RowMenuSnapshot["focus"] = null;
+  if (active === toggle) focus = "toggle";
+  else if (active instanceof HTMLElement) {
+    const index = elements.indexOf(active);
+    if (index >= 0) focus = { item: index };
+  }
+  return { items: elements.map(itemKey), row: rowText(toggle), focus };
+}
+
+/** Reopens the captured row menu and restores its focus when its row is still shown. */
+export function restoreRowMenu(
+  snapshot: RowMenuSnapshot | null,
+  scope: ParentNode = document,
+): void {
+  if (!snapshot) return;
+  const matches = Array.from(
+    scope.querySelectorAll<HTMLElement>("[data-row-menu]"),
+  ).filter((toggle) => matchesItems(toggle, snapshot.items));
+  const toggle =
+    matches.find((candidate) => rowText(candidate) === snapshot.row) ??
+    matches[0];
+  if (!toggle) return;
+  openMenu(toggle as HTMLButtonElement);
+  if (snapshot.focus === "toggle") {
+    toggle.focus({ preventScroll: true });
+  } else if (snapshot.focus) {
+    menuItems(toggle)[snapshot.focus.item]?.focus({ preventScroll: true });
+  }
+}
+
 function moveMenuFocus(event: KeyboardEvent, item: HTMLElement) {
   const menu = item.closest<HTMLElement>(".row-menu");
   if (!menu) return;
