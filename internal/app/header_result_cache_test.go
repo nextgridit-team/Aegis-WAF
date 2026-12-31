@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/corazawaf/coraza/v3"
@@ -268,6 +269,55 @@ func TestHeaderResultCacheSkipsSecretHeaders(t *testing.T) {
 		if runtime.HeaderResults.has(secret.name, secret.value) {
 			t.Errorf("%s must never be cached", secret.name)
 		}
+	}
+}
+
+func TestHeaderResultCacheSkipsMultiValuedHeader(t *testing.T) {
+	a, runtime, options := newHeaderCacheRuntime(t, nil)
+	first, second := "probe-agent-one", "probe-agent-two"
+	spec := loadtest.Request{
+		Name: "multi-value", Method: "GET", Target: "/products?q=chair",
+		Headers: map[string]string{"User-Agent": first, "Accept": "text/html"},
+	}
+	request, err := loadtest.NewRequest(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Add("User-Agent", second)
+	result, blocked, _ := a.inspectManaged(runtime, options, request, netip.MustParseAddr("203.0.113.4"))
+	if blocked || result.Inspection != "complete" {
+		t.Fatalf("request did not complete: blocked=%v inspection=%q", blocked, result.Inspection)
+	}
+	if err := request.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{first, second, first + ", " + second, first + "," + second} {
+		if runtime.HeaderResults.has("user-agent", value) {
+			t.Errorf("a multi-valued header must never be cached: %q", value)
+		}
+	}
+}
+
+func TestHeaderResultCacheSkipsOversizedHeaderValue(t *testing.T) {
+	a, runtime, options := newHeaderCacheRuntime(t, nil)
+	agent := strings.Repeat("a", headerResultMaxValueBytes+1)
+	spec := loadtest.Request{
+		Name: "oversized", Method: "GET", Target: "/products?q=chair",
+		Headers: map[string]string{"User-Agent": agent, "Accept": "text/html"},
+	}
+	request, err := loadtest.NewRequest(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, blocked, _ := a.inspectManaged(runtime, options, request, netip.MustParseAddr("203.0.113.4"))
+	if blocked || result.Inspection != "complete" {
+		t.Fatalf("request did not complete: blocked=%v inspection=%q", blocked, result.Inspection)
+	}
+	if err := request.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.HeaderResults.has("user-agent", agent) {
+		t.Fatal("a value one byte over the bound must never be cached")
 	}
 }
 
