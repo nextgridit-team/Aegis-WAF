@@ -204,6 +204,26 @@ class PublicSectionsTest(unittest.TestCase):
         self.assertIn("After: 0 hard failures, 0 pass-mark failures", rendered)
         self.assertIn("Result: **PASS**", rendered)
 
+    def test_sections_list_left_out_parts(self):
+        normal = _normal_result()
+        normal["left_out"] = [{"part": "dashboard_hashed_layout_check", "reason": "flat layout"}]
+        traffic = _traffic_result()
+        traffic["left_out"] = [{"part": "inspection variant all", "reason": "rule limit"}]
+        before = _snapshot({"legit/a": _record()}, tag="aegis-waf:before")
+        after = _snapshot({"legit/a": _record()}, tag="aegis-waf:after", revision="b" * 40)
+        entry = [{"part": "heldout/css-stylesheets", "reason": "theme-css unsupported"}]
+        before["left_out"] = entry
+        after["left_out"] = entry
+        detection = detection_comparison.compare_snapshots(before, after)
+        public = comparison.build_public_result(normal, traffic, detection, _baseline())
+        rendered = comparison.render_sections(public)
+        self.assertEqual(rendered.count("### Left out (not counted as passed)"), 2)
+        for part in ("dashboard_hashed_layout_check", "inspection variant all",
+                     "heldout/css-stylesheets"):
+            self.assertIn(part, rendered)
+        public_json = json.dumps(public)
+        self.assertIn("inspection variant all", public_json)
+
     def test_detection_section_names_no_case_and_lists_differences_anonymously(self):
         started = _collected()
         rendered = comparison.render_sections(started["public"])
@@ -291,7 +311,9 @@ class CliTest(unittest.TestCase):
         reports = {"normal traffic comparison": _normal_result(),
                    "traffic comparison": _traffic_result(),
                    "detection comparison": detection}
-        with mock.patch.object(cli, "run_component",
+        with mock.patch.object(cli, "shared_capabilities",
+                               return_value=cli.Result(True, "/tmp/capabilities.json")), \
+                mock.patch.object(cli, "run_component",
                                side_effect=lambda component, codes: cli.Result(
                                    True, reports[component.name])), \
                 mock.patch.object(cli, "load_baseline",

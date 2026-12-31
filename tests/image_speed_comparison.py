@@ -140,12 +140,21 @@ def _key_label(key: tuple[str, int, str]) -> str:
     return f"{key[0]} repeat {key[1]} workload {key[2]}"
 
 
+def _left_out(report: dict) -> list:
+    """Return the parts a report left out because an image does not support them."""
+    value = report.get("left_out")
+    return value if isinstance(value, list) else []
+
+
 def compare_reports(base: dict, after: dict, thresholds: Thresholds) -> Result:
     """Compare two validated container speed reports and report every slowdown."""
     for side, report in (("base", base), ("after", after)):
         checked = validate_report(report)
         if not checked.status:
             return Result(False, None, f"{side} report: {checked.error}")
+    base_left, after_left = _left_out(base), _left_out(after)
+    if base_left != after_left:
+        return Result(False, None, "left out parts differ between base and after")
     base_rows = _phase_measurements(base)
     after_rows = _phase_measurements(after)
     if set(base_rows) != set(after_rows):
@@ -171,6 +180,7 @@ def compare_reports(base: dict, after: dict, thresholds: Thresholds) -> Result:
         "thresholds": {"slowdown": thresholds.slowdown},
         "rows": rows,
         "regressions": regressions,
+        "left_out": base_left,
     }, None)
 
 
@@ -203,6 +213,10 @@ def render_markdown(result: dict[str, Any]) -> str:
                 f"| {row['phase']} | {row['repeat']} | {row['workload']} | {metric} | "
                 f"{record['base']} | {record['after']} | {record['change_percent']:+.2f}% | {record['allowed']} |"
             )
+    if result.get("left_out"):
+        lines.extend(["", "Left out (not counted as passed):", ""])
+        for item in result["left_out"]:
+            lines.append(f"- `{item.get('part')}`: {item.get('reason')}")
     if result["regressions"]:
         lines.extend(["", "Clear slowdowns:", ""])
         for row in result["regressions"]:

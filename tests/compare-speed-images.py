@@ -25,6 +25,7 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
 
+import image_capabilities
 import image_speed_comparison
 
 DEPENDENCIES: list[str] = []
@@ -81,6 +82,8 @@ def build_parser() -> FullHelpArgumentParser:
                         help="directory for image-speed-comparison.json / .md (default: current directory)")
     parser.add_argument("--slowdown-percent", type=positive_float, default=50.0,
                         help="allowed throughput drop and latency growth in percent (default: %(default)s)")
+    parser.add_argument("--capabilities", default="",
+                        help="capability JSON shared with another comparison (probed from both images when omitted)")
     return parser
 
 
@@ -115,10 +118,13 @@ def image_present(image: str) -> Result:
     return Result(True, None, None)
 
 
-def run_fixture(image: str, report_path: Path, log_path: Path) -> Result:
+def run_fixture(image: str, report_path: Path, log_path: Path,
+                capabilities_path: Path | None = None) -> Result:
     """Run the container speed fixture for one image, writing its report file."""
     env = os.environ.copy()
     env["AEGIS_BENCHMARK_REPORT"] = str(report_path)
+    if capabilities_path is not None:
+        env["AEGIS_IMAGE_CAPABILITIES"] = str(capabilities_path)
     argv = [sys.executable, str(TESTS / "container-smoke.py"), image]
     try:
         with log_path.open("wb") as log:
@@ -149,14 +155,38 @@ def load_report(path: Path) -> Result:
     return Result(True, report, None)
 
 
-def measure_image(image: str, work_dir: Path, side: str) -> Result:
+def measure_image(image: str, work_dir: Path, side: str,
+                  capabilities_path: Path | None = None) -> Result:
     """Run the fixture for one image and return its loaded speed report."""
     report_path = work_dir / f"{side}-speed-report.json"
     log_path = work_dir / f"{side}-fixture.log"
-    ran = run_fixture(image, report_path, log_path)
+    ran = run_fixture(image, report_path, log_path, capabilities_path)
     if not ran.status:
         return ran
     return load_report(report_path)
+
+
+def shared_capabilities(args: argparse.Namespace, work_dir: Path) -> Result:
+    """Return one capability file both images share, probing each image once."""
+    if args.capabilities:
+        try:
+            image_capabilities.load_capabilities(Path(args.capabilities))
+        except ValueError as error:
+            return Result(False, None, str(error))
+        return Result(True, Path(args.capabilities), None)
+    documents = []
+    for side, image in (("base", args.base_image), ("after", args.after_image)):
+        print(f"probing capabilities of the {side} image {image}", flush=True)
+        try:
+            documents.append(image_capabilities.probe_image(image))
+        except (RuntimeError, OSError, AssertionError) as error:
+            return Result(False, None, f"{side} image {image}: capability probe failed: {error}")
+    path = work_dir / "capabilities.json"
+    try:
+        image_capabilities.write_capabilities(path, image_capabilities.merge_capabilities(documents))
+    except RuntimeError as error:
+        return Result(False, None, str(error))
+    return Result(True, path, None)
 
 
 def side_provenance(image: str, report: dict) -> dict:
@@ -168,6 +198,7 @@ def side_provenance(image: str, report: dict) -> dict:
         "request_types": report.get("request_types"),
         "phase_order": report.get("phase_order"),
         "repeats": report.get("repeats"),
+        "left_out": report.get("left_out") or [],
     }
 
 
@@ -177,10 +208,14 @@ def compare_images(args: argparse.Namespace, work_dir: Path) -> Result:
         present = image_present(image)
         if not present.status:
             return present
-    base = measure_image(args.base_image, work_dir, "base")
+    shared = shared_capabilities(args, work_dir)
+    if not shared.status:
+        return shared
+    capabilities_path = shared.output
+    base = measure_image(args.base_image, work_dir, "base", capabilities_path)
     if not base.status:
         return Result(False, None, f"base: {base.error}")
-    after = measure_image(args.after_image, work_dir, "after")
+    after = measure_image(args.after_image, work_dir, "after", capabilities_path)
     if not after.status:
         return Result(False, None, f"after: {after.error}")
     thresholds = image_speed_comparison.Thresholds(slowdown=args.slowdown_percent / 100.0)

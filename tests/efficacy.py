@@ -58,6 +58,7 @@ from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detection_comparison
 import efficacy_heldout_status
+import image_capabilities
 import protection_variations
 
 def positive_int(value):
@@ -83,6 +84,8 @@ parser.add_argument("--max-variations", type=positive_int, default=protection_va
                     help="upper bound on generated value variations for --variations (default: %(default)s)")
 parser.add_argument("--request-records", default="",
                     help="write decision, matched rules, score and inspection state of every attack, legitimate and held-out request to this JSON file")
+parser.add_argument("--capabilities", default="",
+                    help="capability JSON shared with another build (probed from this image when omitted)")
 args = parser.parse_args()
 if args.heldout_only and args.variations:
     parser.error("--variations cannot be combined with --heldout-only")
@@ -252,6 +255,22 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                                                   f" — {json.dumps(data)[:400]}")
             return data
 
+    def try_api(method, path, body=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port('app', 9090)}{path}",
+            data=None if body is None else json.dumps(body).encode(), method=method,
+            headers={"Content-Type": "application/json", "X-Requested-With": "aegis-waf", "X-CSRF-Token": csrf})
+        try:
+            response = client.open(req, timeout=40)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            raw = response.read()
+            try:
+                data = json.loads(raw) if raw else None
+            except ValueError:
+                data = {"error": raw[:400].decode("utf-8", "replace")}
+            return response.status, data
+
     def public_request(method, path, body=None, headers=None, timeout=60):
         connection = http.client.HTTPConnection("127.0.0.1", port("app", 8080), timeout=timeout)
         with contextlib.closing(connection):
@@ -266,6 +285,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 if line.strip().startswith("{")]
 
     request_attempts = []
+    omitted = []
 
     def add_attempt(name, set_name, request_id, status=None):
         request_attempts.append({"name": name, "set": set_name, "request_id": request_id or "",
@@ -273,6 +293,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
 
     def run_heldout():
         sets = heldout_sets()
+        runnable, left_out = efficacy_lib.heldout_plan(sets, capabilities)
+        omitted.extend(left_out)
+        for item in left_out:
+            print(f"LEFT OUT: {item['part']} — {item['reason']}", flush=True)
         sent = []
         active_declarations = []
 
@@ -283,7 +307,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             # The running snapshot refreshes from the database every 2 seconds.
             time.sleep(3)
 
-        for name, held in sets.items():
+        for name in runnable:
+            held = sets[name]
             wanted = held.get("declarations") or []
             if wanted != active_declarations:
                 apply_declarations(wanted)
@@ -312,7 +337,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             return events
         events = eventually(collect, seconds=60) if sent else {}
         summary = {}
-        for name, held in sets.items():
+        for name in runnable:
+            held = sets[name]
             rows = [s for s in sent if s["set"] == name]
             for row in rows:
                 event = events.get(row["aegis_request_id"], {})
@@ -353,7 +379,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             raise SystemExit(1)
         return summary
 
-    def heldout_markdown(summary):
+    def heldout_markdown(summary, left_out=()):
         lines = ["## Held-out sets", "",
                  "Self-authored per-cause sets in `tests/efficacy/heldout/`, recorded before a fix and not tuned against.", "",
                  "| set | attacks blocked | benign blocked |", "| --- | ---: | ---: |"]
@@ -361,6 +387,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines.append(f"| {name} | {s['attack']['blocked']}/{s['attack']['total']} | "
                          f"{s['benign']['blocked']}/{s['benign']['total']} |")
         lines.append("")
+        if left_out:
+            lines += ["### Left out (not counted as passed)", ""]
+            for item in left_out:
+                lines.append(f"- `{item['part']}`: {item['reason']}")
+            lines.append("")
         for name, s in summary.items():
             if s["unresolved"]:
                 lines.append(f"- `{name}` unresolved responses ({s['unresolved']}, neither a block status nor a "
@@ -413,6 +444,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                              {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
         managed = spec.get("managed_signatures", {})
         paranoia = managed.get("paranoia_level")
+        if args.capabilities:
+            capabilities = image_capabilities.load_capabilities(Path(args.capabilities))
+        else:
+            capabilities = image_capabilities.normalize_capabilities({})
+            capabilities.update(image_capabilities.probe_capabilities(
+                try_api, "", site_id, include=("declarations",)))
 
         def canary_blocked():
             for host in (SITE_HOST, API_SITE_HOST):
@@ -475,6 +512,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "data": {"corpus_sha256": corpus_sha,
                          "heldout_sha256": {set_name: held["sha256"]
                                             for set_name, held in heldout_sets().items()}},
+                "left_out": list(omitted),
                 "requests": records,
             }
             path = Path(args.request_records)
@@ -539,10 +577,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             (out_dir / "heldout-report.json").write_text(json.dumps(
                 {"schema_version": 1, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "aegis": {"commit": aegis_commit, "dirty_tree": aegis_dirty, "image": IMAGE},
+                 "left_out": list(omitted),
                  "heldout": heldout}, indent=2) + "\n")
             (out_dir / "heldout-report.md").write_text("\n".join(
                 ["# Aegis-WAF held-out report", "", f"Aegis commit `{aegis_commit}` (image `{IMAGE}`).", ""]
-                + heldout_markdown(heldout)) + "\n")
+                + heldout_markdown(heldout, omitted)) + "\n")
             print(f"PASS: reports written to {out_dir.resolve()}/heldout-report.json and heldout-report.md", flush=True)
             raise HeldoutDone()
 
@@ -766,6 +805,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                            "signature_ids": r.get("signature_ids") or []} for r in results],
             },
             "heldout": heldout,
+            "left_out": list(omitted),
             "determinism": {"corpus_sha256": corpus_sha,
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
         }
@@ -943,7 +983,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                       "recorded.", ""]
         else:
             lines += ["No false positives.", ""]
-        lines += heldout_markdown(heldout)
+        lines += heldout_markdown(heldout, omitted)
         if variations is not None:
             meta = variations["meta"]
             inspection = variations["inspection"]

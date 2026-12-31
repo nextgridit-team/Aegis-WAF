@@ -13,6 +13,7 @@ import ast
 import base64
 import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
@@ -697,12 +698,48 @@ class CompareTrafficTests(unittest.TestCase):
         self.assertIn("| bundled | json_fields |", text)
         self.assertEqual(written["mode"], "short")
 
+    def test_left_out_parts_are_listed_in_the_report(self):
+        entry = {"part": "inspection variant all", "reason": "exceeds the rule limit"}
+        before = self._report("before", 10.0, 20.0, 1.0)
+        after = self._report("after", 12.0, 10.0, 0.9)
+        before["left_out"] = [entry]
+        after["left_out"] = [entry]
+        comparison = compare_traffic.build_comparison(before, after)
+        self.assertEqual(comparison["left_out"][0]["part"], "inspection variant all")
+        self.assertTrue(comparison["left_out"][0]["before"])
+        self.assertTrue(comparison["left_out"][0]["after"])
+        with tempfile.TemporaryDirectory() as directory:
+            compare_traffic.write_reports(Path(directory), comparison)
+            text = (Path(directory) / "traffic-compare-report.md").read_text(encoding="utf-8")
+        self.assertIn("Left out (not counted as passed)", text)
+        self.assertIn("inspection variant all", text)
+
     def test_parser_prints_help_and_errors(self) -> None:
         parser = compare_traffic.build_parser()
         self.assertEqual(parser.parse_args(["--before", "a", "--after", "b"]).out,
                          "/tmp/aegis-traffic-compare")
         with self.assertRaises(SystemExit):
             parser.parse_args([])
+
+    def test_short_workload_is_refused_with_long_and_unknown_names(self) -> None:
+        parser = compare_traffic.build_parser()
+        valid = parser.parse_args(["--before", "a", "--after", "b",
+                                   "--short-workload", "xml,json_fields"])
+        compare_traffic._validate_short_mode(parser, valid)
+        cases = (
+            (["--before", "a", "--after", "b", "--long", "--short-workload", "xml"],
+             "--short-workload requires short mode"),
+            (["--before", "a", "--after", "b", "--short-workload", "not_a_workload"],
+             "unknown short workload 'not_a_workload'"),
+            (["--before", "a", "--after", "b", "--short-workload", "xml,bogus"],
+             "unknown short workload 'bogus'"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as error:
+                with self.assertRaises(SystemExit) as raised:
+                    compare_traffic.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn(message, error.getvalue())
 
 
 class ShortStreamTests(unittest.TestCase):

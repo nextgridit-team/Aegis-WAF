@@ -44,6 +44,7 @@ import threading
 import time
 from pathlib import Path
 
+import image_capabilities
 import inspection_workloads
 import resource_exhaustion_lib as rx
 import traffic_benchmark_attacks as attacks
@@ -98,7 +99,32 @@ def build_parser() -> FullHelpArgumentParser:
                         help="benchmark to run (default: both)")
     parser.add_argument("--baseline", default="",
                         help="pass-mark baseline JSON (default: tests/traffic_benchmark_baseline.json)")
+    parser.add_argument("--capabilities", default="",
+                        help="capability JSON shared with another build (probed from this image when omitted)")
+    parser.add_argument("--short-workload", action="append", default=None, metavar="NAME",
+                        help="inspection workload for --short, repeatable or comma-separated "
+                             "(names: " + ", ".join(inspection_workloads.WORKLOAD_NAMES)
+                             + "; default: " + SHORT_INSPECTION_WORKLOAD + ")")
     return parser
+
+
+def _resolve_short_workloads(values) -> list[str]:
+    """Return the selected short-mode inspection workloads in report order."""
+    names: list[str] = []
+    for value in values or []:
+        for part in str(value).split(","):
+            name = part.strip()
+            if not name:
+                continue
+            if name not in inspection_workloads.WORKLOAD_NAMES:
+                raise ValueError(f"unknown short workload {name!r}; choose from "
+                                 + ", ".join(inspection_workloads.WORKLOAD_NAMES))
+            if name not in names:
+                names.append(name)
+    if not names:
+        names = [SHORT_INSPECTION_WORKLOAD]
+    order = {name: index for index, name in enumerate(inspection_workloads.WORKLOAD_NAMES)}
+    return sorted(names, key=lambda name: order[name])
 
 
 def _baseline_path(args, parser: FullHelpArgumentParser) -> Path | None:
@@ -197,24 +223,25 @@ def _probe_status(app, host: str, path: str, headers: dict, expected: int) -> bo
 
 
 def _setup_inspection_sites(api: lib.BenchmarkAPI, cert_id: int, subnet: str,
-                            baseline: dict, short: bool) -> tuple[dict, dict]:
+                            baseline: dict, plan: dict) -> tuple[dict, dict]:
     """Create the inspection variants, their rules, policies and contract."""
+    variants = list(plan["variants"])
     sites: dict[str, int] = {}
-    for variant in lib.INSPECTION_VARIANTS:
+    for variant in variants:
         sites[variant] = lib.create_site(
             api, f"Traffic benchmark {variant}", [lib.VARIANT_HOSTS[variant]], cert_id)
         lib.configure_protection(api, sites[variant], [subnet, "127.0.0.0/8"])
-    community_rules = len((baseline["spec"].get("community_mitigations") or {}).get("rules") or [])
-    custom_count = lib.CUSTOM_RULES_SHORT if short else lib.CUSTOM_RULES_PER_VARIANT
-    all_custom = lib.CUSTOM_RULES_SHORT if short else max(1, 100 - community_rules)
     custom_ids = {
-        "custom": _create_rules(api, sites["custom"], "custom", custom_count),
-        "all": _create_rules(api, sites["all"], "all", all_custom),
+        "custom": _create_rules(api, sites["custom"], "custom", plan["custom_counts"]["custom"])
+        if "custom" in variants else [],
+        "all": _create_rules(api, sites["all"], "all", plan["custom_counts"]["all"])
+        if "all" in variants else [],
     }
     policies: dict[str, int] = {}
-    for variant in lib.INSPECTION_VARIANTS:
+    for variant in variants:
         ids = custom_ids.get(variant, [])
-        spec = lib.apply_policy_variant(baseline["spec"], variant, ids)
+        spec = lib.apply_policy_variant(baseline["spec"], variant, ids,
+                                        community_selection=plan["community_selection"])
         assignment = [{"site_id": sites[variant], "source_cidrs": [], "priority": 10000}]
         if variant == "bundled":
             response = api.request("PUT", f"/api/policies/{baseline['id']}", {
@@ -225,18 +252,19 @@ def _setup_inspection_sites(api: lib.BenchmarkAPI, cert_id: int, subnet: str,
         policies[variant] = int(response["id"])
     document = inspection_workloads.contract_document()
     for variant in ("contract", "all"):
-        api.request("POST", f"/api/sites/{sites[variant]}/api-contract",
-                    {"document": document}, expected=201)
+        if variant in variants:
+            api.request("POST", f"/api/sites/{sites[variant]}/api-contract",
+                        {"document": document}, expected=201)
     return sites, policies
 
 
 def _setup_hostile_site(api: lib.BenchmarkAPI, cert_id: int, subnet: str,
-                        baseline: dict) -> int:
+                        baseline: dict, community_selection: str = lib.DEFAULT_COMMUNITY_SELECTION) -> int:
     """Create the hostile-traffic site with the Bundled Block baseline policy."""
     site_id = lib.create_site(
         api, "Traffic benchmark hostile", [lib.HOSTILE_HOST, rx.SITE_HOST], cert_id)
     lib.configure_protection(api, site_id, [subnet, "127.0.0.0/8"])
-    spec = lib.hostile_policy_spec(baseline["spec"])
+    spec = lib.hostile_policy_spec(baseline["spec"], community_selection=community_selection)
     response = api.request("POST", "/api/policies", {
         "spec": spec, "revision": 0,
         "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
@@ -307,19 +335,26 @@ def _heavy_response_ok(body: bytes) -> bool:
             and b"benchmark response start" in body and body.rstrip().endswith(b"</html>"))
 
 
+def _inspection_workloads(args) -> tuple:
+    """Return the inspection-heavy workloads selected for this run."""
+    workloads = inspection_workloads.heavy_requests()
+    if not args.short:
+        return workloads
+    selected = _resolve_short_workloads(getattr(args, "short_workload", None))
+    return tuple(item for item in workloads if item.name in selected)
+
+
 def run_inspection_benchmark(stack: lib.BenchmarkStack, api: lib.BenchmarkAPI,
-                             sites: dict, args) -> dict:
+                             sites: dict, args, plan: dict | None = None) -> dict:
     """Run benchmark 2: inspection-heavy legitimate requests across variants."""
     app = rx.AppTarget(stack, "app", lib.HOSTILE_HOST)
-    hosts = [lib.VARIANT_HOSTS[variant] for variant in lib.INSPECTION_VARIANTS]
+    variants = list(plan["variants"]) if plan else list(lib.INSPECTION_VARIANTS)
+    hosts = [lib.VARIANT_HOSTS[variant] for variant in variants]
     _wait_inspection_ready(app, hosts)
     requests = SHORT_INSPECTION_REQUESTS if args.short else LONG_REQUESTS
     rows = []
-    workloads = inspection_workloads.heavy_requests()
-    if args.short:
-        workloads = tuple(item for item in workloads
-                          if item.name == SHORT_INSPECTION_WORKLOAD)
-    for variant in lib.INSPECTION_VARIANTS:
+    workloads = _inspection_workloads(args)
+    for variant in variants:
         host = lib.VARIANT_HOSTS[variant]
         for workload in workloads:
             row = _measure_inspection(api, app, host, workload, requests)
@@ -328,7 +363,7 @@ def run_inspection_benchmark(stack: lib.BenchmarkStack, api: lib.BenchmarkAPI,
             print(f"INSPECTION {variant}/{workload.name}: "
                   f"{row['per_core_requests_per_second']} req/s/core, p50 {row['p50_ms']} ms, "
                   f"p99 {row['p99_ms']} ms, {row['allocated_bytes_per_request']} B/req", flush=True)
-    return {"mode": "short" if args.short else "long", "configurations": list(lib.INSPECTION_VARIANTS),
+    return {"mode": "short" if args.short else "long", "configurations": variants,
             "workloads": [workload.name for workload in workloads], "requests_per_cell": requests,
             "rows": rows}
 
@@ -977,6 +1012,17 @@ def _hostile_markdown_row(phase: dict) -> str:
         f"{'yes' if phase['passed_without_inspection'] else 'no'} |")
 
 
+def _left_out_markdown(payload: dict) -> list[str]:
+    """Render the parts left out because an image does not support them."""
+    left_out = payload.get("left_out") or []
+    if not left_out:
+        return []
+    lines = ["", "## Left out (not counted as passed)", ""]
+    for item in left_out:
+        lines.append(f"- `{item.get('part')}`: {item.get('reason')}")
+    return lines
+
+
 def write_reports(out_dir: Path, meta: dict, payload: dict) -> None:
     """Write the JSON report and the Markdown results document."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -992,6 +1038,7 @@ def write_reports(out_dir: Path, meta: dict, payload: dict) -> None:
         lines += _inspection_markdown(payload["inspection"])
     if payload.get("hostile"):
         lines += _hostile_markdown(payload["hostile"])
+    lines += _left_out_markdown(payload)
     grading = payload.get("grading") or {}
     lines += ["## Grading", "",
               "- Hard failures: " + ("; ".join(grading.get("hard_failures") or []) or "none"),
@@ -1023,7 +1070,26 @@ def _selected_hosts(args) -> list[str]:
         hosts += [lib.VARIANT_HOSTS[variant] for variant in lib.INSPECTION_VARIANTS]
     if args.benchmark in ("hostile", "both"):
         hosts += [lib.HOSTILE_HOST, rx.SITE_HOST]
+    if not getattr(args, "capabilities", ""):
+        hosts.append(image_capabilities.PROBE_HOST)
     return sorted(set(hosts))
+
+
+def _capabilities_for_run(api: lib.BenchmarkAPI, args, cert_id: int) -> dict:
+    """Load the shared capability file or probe this image's management API."""
+    shared = getattr(args, "capabilities", "")
+    if shared:
+        return image_capabilities.load_capabilities(Path(shared))
+    probe_site = lib.create_site(api, "Traffic benchmark capability probe",
+                                 [image_capabilities.PROBE_HOST], cert_id)
+    try:
+        call = image_capabilities.raw_call(api)
+        capabilities = image_capabilities.normalize_capabilities({})
+        capabilities.update(image_capabilities.probe_capabilities(
+            call, "", probe_site, include=("policy", "contract_import")))
+    finally:
+        api.request("DELETE", f"/api/sites/{probe_site}")
+    return capabilities
 
 
 def _run_with_stack(stack: lib.BenchmarkStack, args, payload: dict,
@@ -1035,20 +1101,30 @@ def _run_with_stack(stack: lib.BenchmarkStack, args, payload: dict,
     cert_id = lib.upload_certificate(api, _selected_hosts(args), stack.temp / "certs")
     subnet = lib.docker_subnet(stack)
     baseline_view = _baseline_view(api)
+    capabilities = _capabilities_for_run(api, args, cert_id)
+    plan = lib.inspection_plan(capabilities, bool(args.short))
+    payload["left_out"] = list(plan["left_out"])
+    payload["capabilities"] = {key: capabilities.get(key) for key in
+                               ("dashboard_layout", "declaration_content_types",
+                                "declaration_import_hosts", "api_contract_import",
+                                "api_contract_enforcement", "policy_selection",
+                                "policy_rule_limit", "community_follow_rules", "images")}
+    for item in payload["left_out"]:
+        print(f"LEFT OUT: {item['part']} — {item['reason']}", flush=True)
     hostile_site = 0
-    if args.benchmark in ("hostile", "both"):
-        hostile_site = _setup_hostile_site(api, cert_id, subnet, baseline_view)
+    if args.benchmark in ("hostile", "both") and plan["hostile_supported"]:
+        hostile_site = _setup_hostile_site(api, cert_id, subnet, baseline_view,
+                                           community_selection=plan["community_selection"])
     stages["api_and_hostile_setup"] = round(time.monotonic() - started, 1)
     if args.benchmark in ("inspection", "both"):
         started = time.monotonic()
-        sites, policies = _setup_inspection_sites(api, cert_id, subnet, baseline_view,
-                                                  bool(args.short))
+        sites, policies = _setup_inspection_sites(api, cert_id, subnet, baseline_view, plan)
         stages["inspection_setup"] = round(time.monotonic() - started, 1)
         started = time.monotonic()
-        payload["inspection"] = run_inspection_benchmark(stack, api, sites, args)
+        payload["inspection"] = run_inspection_benchmark(stack, api, sites, args, plan)
         payload["inspection"]["policies"] = policies
         stages["inspection_run"] = round(time.monotonic() - started, 1)
-    if args.benchmark in ("hostile", "both"):
+    if args.benchmark in ("hostile", "both") and plan["hostile_supported"]:
         started = time.monotonic()
         payload["hostile"] = run_hostile_benchmark(stack, api, hostile_site, args)
         stages["hostile_run"] = round(time.monotonic() - started, 1)
@@ -1064,7 +1140,8 @@ def _grade_payload(payload: dict, marks: dict) -> dict:
         graded = grader(payload[key], marks)
         hard += graded["hard_failures"]
         failed += graded["mark_failures"]
-    return {"hard_failures": hard, "mark_failures": failed}
+    return {"hard_failures": hard, "mark_failures": failed,
+            "left_out": [str(item.get("part")) for item in payload.get("left_out") or []]}
 
 
 def execute(args, baseline_path: Path | None, marks: dict) -> int:
@@ -1097,6 +1174,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.image:
         parser.error("--image must name an Aegis image tag")
+    if args.short_workload and not args.short:
+        parser.error("--short-workload requires --short")
+    try:
+        _resolve_short_workloads(args.short_workload)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.capabilities:
+        try:
+            image_capabilities.load_capabilities(Path(args.capabilities))
+        except ValueError as error:
+            parser.error(str(error))
     baseline_path = _baseline_path(args, parser)
     try:
         marks = _load_marks(baseline_path)
