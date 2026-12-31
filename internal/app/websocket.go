@@ -509,14 +509,14 @@ func (s *websocketSession) setReason(reason string) {
 // evaluateWebsocketPolicy enforces the handshake decision for a WebSocket
 // upgrade before the request is forwarded. It reports whether it already
 // answered the request with a refusal.
-func (f *requestFlow) evaluateWebsocketPolicy() bool {
+func (f *requestFlow) evaluateWebsocketPolicy(r *http.Request) bool {
 	policy := f.policy
-	if policy == nil || policy.websocket == nil || !isWebsocketHandshake(f.r) {
+	if policy == nil || policy.websocket == nil || !isWebsocketHandshake(r) {
 		return false
 	}
-	session := &websocketSession{settings: *policy.websocket, started: time.Now(), inspector: f.newWebsocketInspector(), budgets: &f.app.websocketChecks}
+	session := &websocketSession{settings: *policy.websocket, started: time.Now(), inspector: f.newWebsocketInspector(r), budgets: &f.app.websocketChecks}
 	f.websocket = session
-	f.r = f.r.WithContext(context.WithValue(f.r.Context(), websocketSessionKey{}, session))
+	f.r = r.WithContext(context.WithValue(r.Context(), websocketSessionKey{}, session))
 	if !policy.websocket.Allow {
 		return f.websocketRefuse(session, "websocket_refused", "websocket_refused_would_block", "policy_refused", http.StatusForbidden)
 	}

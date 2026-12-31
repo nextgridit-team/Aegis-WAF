@@ -50,7 +50,7 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 			return err
 		}
 		if response.StatusCode == http.StatusSwitchingProtocols {
-			if session := contextValue[*websocketSession](response.Request.Context(), websocketSessionKey{}); session != nil {
+			if session, ok := response.Request.Context().Value(websocketSessionKey{}).(*websocketSession); ok && session != nil {
 				session.configureCompression(response.Header.Get("Sec-WebSocket-Extensions"))
 			}
 		}
@@ -195,7 +195,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	if f.redirectToHTTPS() {
 		return
 	}
-	if f.evaluateWebsocketPolicy() {
+	if f.evaluateWebsocketPolicy(f.r) {
 		return
 	}
 	if f.websocket != nil {
@@ -348,20 +348,25 @@ func (f *requestFlow) resolveRoute() bool {
 // application's client-IP context, then enforces the application access
 // gate. It reports whether the gate answered the request.
 func (f *requestFlow) applyRequestContext(r *http.Request) bool {
+	ctx := r.Context()
 	s, rt := f.s, f.rt
 	if s.rateState != nil && s.rateState.stored.Settings.Backend == "redis" {
-		r = r.WithContext(context.WithValue(r.Context(), rateStateKey{}, s.rateState))
+		ctx = context.WithValue(ctx, rateStateKey{}, s.rateState)
+		r = r.WithContext(ctx)
 	}
 	secureApplication := r.TLS != nil
 	if protection := s.protection[rt.site.ID]; protection != nil {
 		secureApplication = secureApplication || protection.forwardedProto(r) == "https"
-		r = r.WithContext(context.WithValue(r.Context(), applicationClientIPKey{}, protection.clientIP(r).String()))
+		ctx = context.WithValue(ctx, applicationClientIPKey{}, protection.clientIP(r).String())
+		r = r.WithContext(ctx)
 	}
 	identityState := &applicationIdentityHeaderState{Configured: applicationIdentityHeaderNames(s.applicationAccess[rt.site.ID].Settings)}
-	r = withApplicationIdentityHeaderState(r, identityState)
+	ctx = withApplicationIdentityHeaderState(ctx, identityState)
+	r = r.WithContext(ctx)
 	stripIdentityHeaders(r, identityState.Configured)
 	mark := &applicationAccessExceptionMark{}
-	r = r.WithContext(context.WithValue(r.Context(), applicationAccessExceptionMarkKey{}, mark))
+	ctx = context.WithValue(ctx, applicationAccessExceptionMarkKey{}, mark)
+	r = r.WithContext(ctx)
 	if f.app.applicationAccessGate(f.w, r, rt.site, secureApplication) {
 		return true
 	}

@@ -42,8 +42,15 @@ func main() {
 			os.Exit(1)
 		}
 		client := healthcheckClient(scheme == "https")
+		ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
 		//nolint:gosec // G704: readiness probe to this host's operator-configured management address; redirects are refused
-		r, e := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/readyz")
+		request, e := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+net.JoinHostPort(host, port)+"/readyz", nil)
+		if e != nil {
+			os.Exit(1)
+		}
+		//nolint:gosec // G704: readiness probe to this host's operator-configured management address; redirects are refused
+		r, e := client.Do(request)
 		if e != nil {
 			os.Exit(1)
 		}
@@ -153,8 +160,9 @@ func run() error {
 	var servers []*http.Server
 	var listeners []net.Listener
 	roles := []app.ListenerRole{app.RolePublicHTTP, app.RolePublicHTTPS, app.RoleManagement}
+	var listenConfig net.ListenConfig
 	for i, addr := range []string{cfg.HTTPAddr, cfg.HTTPSAddr, cfg.ManagementAddr} {
-		l, e := net.Listen("tcp", addr)
+		l, e := listenConfig.Listen(ctx, "tcp", addr)
 		if e != nil {
 			for _, old := range listeners {
 				if closeErr := old.Close(); closeErr != nil {
