@@ -61,6 +61,14 @@ const SIZES = {
   "protection-status/dashboard-all-states-1440-light.png": [1440, 1050, true],
   "protection-status/dashboard-all-states-820-light.png": [820, 1000, true],
   "protection-status/dashboard-all-states-390-light.png": [390, 844, true],
+  "first-start/setup-1440-light.png": [1440, 900, false],
+  "first-start/setup-1440-dark.png": [1440, 900, false],
+  "first-start/setup-390-light.png": [390, 844, true],
+  "first-start/setup-390-dark.png": [390, 844, true],
+  "first-start/dashboard-1440-light.png": [1440, 900, true],
+  "first-start/dashboard-1440-dark.png": [1440, 900, true],
+  "first-start/dashboard-390-light.png": [390, 844, true],
+  "first-start/dashboard-390-dark.png": [390, 844, true],
 };
 
 const NOW = "2026-12-25T15:00:00Z";
@@ -1091,6 +1099,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
   const base = `http://127.0.0.1:${server.address().port}`;
   const errors = [];
   const unknown = new Set();
+  let firstStart = false;
+  let emptySites = false;
   let browser;
   try {
     browser = await chromium.launch({
@@ -1107,7 +1117,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       const url = new URL(route.request().url());
       const p = "/api" + url.pathname.slice(4);
       let json;
-      if (p === "/api/setup") json = { setup_required: false };
+      if (p === "/api/setup") json = { setup_required: firstStart };
       else if (p === "/api/login/sso") json = { enabled: false };
       else if (p === "/api/me") json = { username: "operator", csrf: "fixture-docs", role: "owner" };
       else if (p === "/api/status") json = { database_available: true, configuration_version: 51, management_plaintext_non_loopback: false };
@@ -1117,15 +1127,21 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       ];
       else if (p === "/api/address-groups") json = [{ id: 1, name: "Trusted internal", object_ids: [1, 2] }];
       else if (p === "/api/sites") {
-        const rows = sites.map((s) => ({
-          ...s,
-          policies: policies.flatMap((policy) =>
-            policy.applications
-              .filter((a) => a.site_id === s.id)
-              .map((a) => ({ id: policy.id, name: policy.spec.name, mode: policy.spec.mode, revision: policy.revision, source_cidrs: a.source_cidrs, priority: a.priority })),
-          ),
-        }));
-        json = url.searchParams.get("include_totals") ? { applications: rows, protection_totals: protectionTotals() } : rows;
+        if (emptySites) {
+          json = url.searchParams.get("include_totals")
+            ? { applications: [], protection_totals: { protected: 0, watching: 0, partial: 0, unprotected: 0, off: 0 } }
+            : [];
+        } else {
+          const rows = sites.map((s) => ({
+            ...s,
+            policies: policies.flatMap((policy) =>
+              policy.applications
+                .filter((a) => a.site_id === s.id)
+                .map((a) => ({ id: policy.id, name: policy.spec.name, mode: policy.spec.mode, revision: policy.revision, source_cidrs: a.source_cidrs, priority: a.priority })),
+            ),
+          }));
+          json = url.searchParams.get("include_totals") ? { applications: rows, protection_totals: protectionTotals() } : rows;
+        }
       }
       else if (p === "/api/certificates") json = certificates;
       else if (p === "/api/acme/accounts") json = [{ id: 1, email: "ops@example.com", directory: "https://acme-v02.api.letsencrypt.org/directory", tos_accepted_at: "2026-11-01T10:00:00Z" }];
@@ -1169,7 +1185,16 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/dashboard") {
         const sid = Number(url.searchParams.get("site_id")) || 0;
         json = { ...dashboardReport, site_id: sid, protection_totals: protectionTotals(), application_statuses: sites.map((s) => ({ site_id: s.id, name: s.name, protection_status: s.protection_status })) };
-        if (sid) json.recent = accessRows.filter((r) => r.site_id === sid);
+        if (emptySites) {
+          json = {
+            minutes: 15, site_id: 0, at: NOW, connections: 0, inflight: 0, reporting_replicas: 1,
+            geo_updated_at: null, dropped_logs: 0,
+            totals: { requests: 0, blocked: 0, flagged: 0, exempt: 0, errors: 0, rps: 0, clients: 0, mean_duration_ms: 0 },
+            series: [], countries: [], statuses: [], response_statuses: [], signals: [], recent: [], systems: [],
+            protection_totals: { protected: 0, watching: 0, partial: 0, unprotected: 0, off: 0 },
+            application_statuses: [],
+          };
+        } else if (sid) json.recent = accessRows.filter((r) => r.site_id === sid);
       }
       else if (p === "/api/access-logs") json = { rows: accessRows, next_cursor: "" };
       else if (/^\/api\/access-logs\/\d+$/.test(p)) json = detail;
@@ -1229,6 +1254,33 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
         await page.waitForFunction(() => !document.querySelector("#editor[open]"), null, { timeout: 3000 });
       }
     };
+
+    // First start: the setup screen and the empty dashboard's next step, both
+    // themes at desktop and phone widths.
+    firstStart = true;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/");
+    await page.getByRole("heading", { name: "Set up your gateway", exact: true }).waitFor({ timeout: 8000 });
+    await shot("first-start/setup-1440-light.png");
+    await shot("first-start/setup-1440-dark.png", "dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("first-start/setup-390-light.png");
+    await shot("first-start/setup-390-dark.png", "dark");
+    firstStart = false;
+    emptySites = true;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/#dashboard");
+    await page.reload();
+    await page.getByRole("heading", { name: "Add your first application", exact: true }).waitFor({ timeout: 8000 });
+    await page.waitForTimeout(300);
+    await shot("first-start/dashboard-1440-light.png");
+    await shot("first-start/dashboard-1440-dark.png", "dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("first-start/dashboard-390-light.png");
+    await shot("first-start/dashboard-390-dark.png", "dark");
+    emptySites = false;
+    await page.goto(base + "/#dashboard");
+    await page.reload();
 
     // Dashboard overview and protection totals.
     await go("dashboard", "#dashboard-data .dashboard-protection");

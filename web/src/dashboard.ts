@@ -42,12 +42,15 @@ import type { ManagedSignatureResult } from "./signature-sets";
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
+import { button, icon } from "./ui";
 import type { Column, TableRowInput, TableOptions } from "./ui";
+import { firstApplicationGuide } from "./first-application";
 import {
   countProtectionTotals,
   protectionFixButtons,
   protectionStatusBadge,
   protectionTotalsMarkup,
+  watchingOnlyNotice,
   type ProtectionApplication,
   type ProtectionStatus,
   type ProtectionTotals,
@@ -289,18 +292,23 @@ export function makeDashboardUI(d: Deps) {
       pageHeader({
         title: "Dashboard",
         description: "A live view of your applications and the traffic reaching them.",
-        secondary: [
-          '<button class="secondary" data-action="live-map">Live traffic</button>',
-          '<button class="secondary" data-action="protection">Protection settings</button>',
-        ],
+        secondary: sites.length
+          ? [
+              '<button class="secondary" data-action="live-map">Live traffic</button>',
+              '<button class="secondary" data-action="protection">Protection settings</button>',
+            ]
+          : [],
       }) +
       (managementPlaintextNonLoopback
         ? `<div class="notice error" role="alert"><span><strong>Management connection is not encrypted.</strong> This replica serves the management listener over plaintext HTTP on a non-loopback address, so administrator credentials, session cookies and agent keys can be read on the network. Keep the listener on loopback, front it with a TLS-terminating proxy, or enable MANAGEMENT_TLS with a stored certificate.</span></div>`
         : "") +
-      `<div class="dashboard-controls"><label>Application<select id="dashboard-site" aria-label="Application"><option value="">All applications</option>${sites.map((s) => `<option value="${s.id}" ${site === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label><label>Time range<select id="dashboard-range" aria-label="Time range">${[5, 15, 60].map((n) => `<option value="${n}" ${minutes === String(n) ? "selected" : ""}>Last ${n} minutes</option>`).join("")}</select></label><label class="check"><input type="checkbox" id="dashboard-hide-local" ${hideLocal ? "checked" : ""}><span>Hide LAN traffic on maps</span></label><span id="dashboard-freshness" class="muted" role="status">Loading traffic…</span></div><div id="dashboard-data" class="page-stack" aria-busy="true">${loadingMarkup("Dashboard traffic", 6)}</div>`;
+      (sites.length
+        ? `<div class="dashboard-controls"><label>Application<select id="dashboard-site" aria-label="Application"><option value="">All applications</option>${sites.map((s) => `<option value="${s.id}" ${site === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label><label>Time range<select id="dashboard-range" aria-label="Time range">${[5, 15, 60].map((n) => `<option value="${n}" ${minutes === String(n) ? "selected" : ""}>Last ${n} minutes</option>`).join("")}</select></label><label class="check"><input type="checkbox" id="dashboard-hide-local" ${hideLocal ? "checked" : ""}><span>Hide LAN traffic on maps</span></label><span id="dashboard-freshness" class="muted" role="status">Loading traffic…</span></div>`
+        : "") +
+      `<div id="dashboard-data" class="page-stack" aria-busy="true">${loadingMarkup("Dashboard traffic", 6)}</div>`;
     view
-      .querySelector<HTMLSelectElement>("#dashboard-site")!
-      .addEventListener("change", (e) => {
+      .querySelector<HTMLSelectElement>("#dashboard-site")
+      ?.addEventListener("change", (e) => {
         site = (e.target as HTMLSelectElement).value;
         const params = new URLSearchParams(location.hash.split("?")[1]);
         if (site) params.set("site_id", site);
@@ -313,18 +321,20 @@ export function makeDashboardUI(d: Deps) {
         void update().catch(d.handleError);
       });
     view
-      .querySelector<HTMLSelectElement>("#dashboard-range")!
-      .addEventListener("change", (e) => {
+      .querySelector<HTMLSelectElement>("#dashboard-range")
+      ?.addEventListener("change", (e) => {
         minutes = (e.target as HTMLSelectElement).value;
         void update().catch(d.handleError);
       });
-    view.querySelector<HTMLInputElement>("#dashboard-hide-local")!.onchange = (
-      event,
-    ) => {
-      hideLocal = (event.target as HTMLInputElement).checked;
-      saveHideLocalTraffic(hideLocal);
-      void update().catch(d.handleError);
-    };
+    const hideLocalInput = view.querySelector<HTMLInputElement>(
+      "#dashboard-hide-local",
+    );
+    if (hideLocalInput)
+      hideLocalInput.onchange = (event) => {
+        hideLocal = (event.target as HTMLInputElement).checked;
+        saveHideLocalTraffic(hideLocal);
+        void update().catch(d.handleError);
+      };
     await update();
   }
   async function update(options: ReadOptions = {}) {
@@ -386,6 +396,15 @@ export function makeDashboardUI(d: Deps) {
         return;
       }
       const r = dashboardResult.value;
+      if (!sites.length) {
+        if (!target.querySelector(".application-start"))
+          target.innerHTML = firstApplicationGuide({
+            heading: "Add your first application",
+            action: button("new-site", `${icon("plus")}Add application`),
+          });
+        target.removeAttribute("aria-busy");
+        return;
+      }
       let regions: ReturnType<typeof regionPanels> | null = null;
       let regionFailure: FailureKind | null = regionsResult.ok
         ? null
@@ -606,7 +625,15 @@ export function makeDashboardUI(d: Deps) {
             )
           : sectionFailure(costsResult.kind, "Cost of protection")
         : "";
-      target.innerHTML = `${healthVerdictMarkup(verdict, esc)}${metrics}<div class="dashboard-columns dashboard-row-traffic">${trafficPanel}${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}</div><div class="dashboard-columns dashboard-row-map">${worldPanel}${originsPanel}</div>${regions?.recent || ""}<div class="dashboard-columns dashboard-row-shared">${protectionPanel}<div class="dashboard-stack">${resources}${signalsPanel}</div></div>${costSection}${recentRequestsMarkup(r.recent, sites, scope, { esc, table })}`;
+      const watchingNotice = watchingOnlyNotice(
+        scoped.map((app) => ({
+          id: app.id,
+          name: app.name,
+          protection_status: statusBySite.get(app.id),
+        })),
+        canManageActions,
+      );
+      target.innerHTML = `${watchingNotice}${healthVerdictMarkup(verdict, esc)}${metrics}<div class="dashboard-columns dashboard-row-traffic">${trafficPanel}${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}</div><div class="dashboard-columns dashboard-row-map">${worldPanel}${originsPanel}</div>${regions?.recent || ""}<div class="dashboard-columns dashboard-row-shared">${protectionPanel}<div class="dashboard-stack">${resources}${signalsPanel}</div></div>${costSection}${recentRequestsMarkup(r.recent, sites, scope, { esc, table })}`;
       const mapAction = (event: Event) => {
         if (
           event.type === "keydown" &&

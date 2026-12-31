@@ -18,7 +18,7 @@ flowchart TB
     admin["Administrator browser · HTTPS"] -. "Separate management listener per replica" .-> app_a
 ```
 
-- **Two or more Aegis replicas.** The same complete image, one database URL, encryption key and key identifier, and bootstrap secret. Sessions, certificates, policies, locks and logs stay in PostgreSQL, so no sticky sessions are needed.
+- **Two or more Aegis replicas.** The same complete image, one database URL, encryption key and key identifier, and setup code. Sessions, certificates, policies, locks and logs stay in PostgreSQL, so no sticky sessions are needed.
 - **An external TCP load balancer** in pass-through mode. Aegis terminates TLS and keeps the ClientHello, so client TLS fingerprinting stays intact. Public HTTP (port 80, for redirects and HTTP-01) and public HTTPS (port 443) both forward to the replicas' listeners.
 - **PostgreSQL** as the single authoritative store, reached through a stable endpoint. The reference Compose file still runs one PostgreSQL container; the [recovery approach](#postgresql-recovery-approach) below describes the supported HA database arrangements and the failover procedure.
 - **Redis or Dragonfly** when flood and bot-frequency budgets must be consistent across replicas. Without it, budgets are per replica. PostgreSQL keeps all configuration and protection definitions either way ([shared counters](shared-rate-state.md)).

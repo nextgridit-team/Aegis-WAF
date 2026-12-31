@@ -47,6 +47,8 @@ const path = require("node:path");
     let sources = [];
     let syncFails = true;
     let capped = false;
+    let calm = false;
+    let calmKeepsSuccess = false;
     let imported = 0;
     const requests = [];
     const spec = {
@@ -94,6 +96,7 @@ const path = require("node:path");
               last_success: null,
               next_sync: new Date().toISOString(),
               error: "",
+              notice: "",
               candidates: 0,
               pending: 0,
               rule_count: 0,
@@ -105,7 +108,16 @@ const path = require("node:path");
         } else json = sources;
       }
       if (url.pathname === "/api/rule-feeds/1/sync") {
-        if (capped) {
+        if (calm) {
+          sources[0] = {
+            ...sources[0],
+            error: "",
+            notice:
+              "the rules in this build are newer than the last signed release",
+            last_success: calmKeepsSuccess ? sources[0].last_success : null,
+          };
+          json = { synced: true, notice: sources[0].notice };
+        } else if (capped) {
           status = 400;
           sources[0] = {
             ...sources[0],
@@ -125,6 +137,7 @@ const path = require("node:path");
           sources[0] = {
             ...sources[0],
             error: "",
+            notice: "",
             last_success: new Date().toISOString(),
             candidates: 1,
             pending: 1,
@@ -298,8 +311,55 @@ const path = require("node:path");
     await page
       .getByText("Official · not yet synced", { exact: true })
       .waitFor();
+    // A development build whose own rule release is unsigned shows the calm
+    // built-in-rules state, not the error state or its alert banner.
+    calm = true;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    const officialRow = page
+      .locator(".table-wrap tbody tr")
+      .filter({ hasText: "Aegis community mitigations" });
+    await officialRow
+      .getByText("Official · built-in rules", { exact: true })
+      .waitFor();
+    await officialRow.getByText("Built-in rules", { exact: true }).waitFor();
+    await officialRow
+      .getByText(
+        "the rules in this build are newer than the last signed release",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "Rule feed problems." })
+        .count(),
+      0,
+    );
+    calm = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    // The same calm state one upgrade later: a source that already completed a
+    // signed sync keeps its last success and up-to-date status, and must still
+    // show the calm notice beside them.
+    calm = true;
+    calmKeepsSuccess = true;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    await officialRow.getByText("Up to date", { exact: true }).waitFor();
+    await officialRow
+      .getByText(
+        "the rules in this build are newer than the last signed release",
+        { exact: true },
+      )
+      .waitFor();
+    calm = false;
+    calmKeepsSuccess = false;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
       .getByText("Official · signature-verified", { exact: true })
       .waitFor();
     for (const width of [320, 390]) {

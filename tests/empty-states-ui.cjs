@@ -193,14 +193,19 @@ const oneSite = {
 const EMPTY_ROUTES = [
   {
     route: "dashboard",
-    descriptions: [
-      "No traffic in this time range.",
-      "Status codes appear here as requests complete.",
-      "Traffic origins appear here once requests arrive.",
-      "Applications appear here with their protection status.",
-      "Bot and flood signals appear here when traffic triggers them.",
-      "Requests appear here as traffic reaches your applications.",
-    ],
+    // Without an application the dashboard shows the same three-step
+    // first-application guide and main action instead of empty panels.
+    descriptions: [],
+    guide: {
+      heading: "Add your first application",
+      text: [
+        "YOUR FIRST APPLICATION",
+        "Bring your domain, upstream address and certificate together, then review what your application receives.",
+        "Prepare TLS",
+        "Connect your application",
+        "Verify and tune",
+      ],
+    },
   },
   {
     route: "applications",
@@ -688,6 +693,9 @@ const EMPTY_ROUTES = [
     };
 
     // Surfaces the empty-data page walk cannot reach without extra driving.
+    // The dashboard panel exists only with at least one application, so the
+    // per-replica resources empty state is checked with a minimal application.
+    sites = [oneSite];
     await open("dashboard", 1440, "light");
     await page.locator("[data-replica-resources] summary").click();
     await assertSharedEmpty(
@@ -695,6 +703,7 @@ const EMPTY_ROUTES = [
       "Replica resource usage appears here once replicas report.",
       "dashboard per-replica resources",
     );
+    sites = [];
 
     cloudflareTestReport = { ...cloudflareReport, ok: false };
     role = "read_only";
