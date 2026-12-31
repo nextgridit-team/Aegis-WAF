@@ -46,7 +46,34 @@ For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag
 
 ## Go back to an earlier version
 
-Read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build older than a schema change needs the database restored from the backup taken before the update ([backups and recovery](deployment.md#backups-and-recovery)); a build with the same schema needs only the earlier image. Set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. A deployment pinned to a digest follows the digest steps in [record, upgrade and roll back](deployment.md#record-upgrade-and-roll-back).
+Read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build with the same schema needs only the earlier image: set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. A deployment pinned to a digest follows the digest steps in [record, upgrade and roll back](deployment.md#record-upgrade-and-roll-back).
+
+A build older than a schema change needs the database restored from the backup taken before the update. An older build can appear to start on a newer database because its startup schema check only looks for the versions it knows; it does not understand columns or settings added later, and saving configuration through its older API can discard them. Do not put it back in service until the backup is restored. From the deployment directory, with the backup and the original `secrets/encryption_key` present:
+
+1. Stop the application container:
+
+   ```sh
+   docker compose stop app
+   ```
+
+2. Replace the database with the backup (this drops and recreates the `aegis_waf` database, then restores the custom-format dump):
+
+   ```sh
+   docker compose exec -T db psql -U aegis_waf -d postgres -v ON_ERROR_STOP=1 \
+     -c 'DROP DATABASE aegis_waf WITH (FORCE);' \
+     -c 'CREATE DATABASE aegis_waf OWNER aegis_waf;'
+   docker compose exec -T db pg_restore -U aegis_waf -d aegis_waf --no-owner --exit-on-error < aegis-waf.dump
+   ```
+
+3. Point `AEGIS_IMAGE` in `.env` at the earlier version (or use a digest), then start it with the same command as an update:
+
+   ```sh
+   docker compose up -d --pull always --no-deps --wait app
+   ```
+
+4. Sign in and check the applications, policies, certificates and recent access records before serving traffic. The credentials and encrypted values only decrypt with the same `secrets/encryption_key` that was current when the dump was taken.
+
+The release rehearsal runs these same restore steps on its disposable stack and checks that the restored configuration and request decisions match the pre-upgrade state. For an external PostgreSQL server or a different database name, use the equivalent `DROP DATABASE`, `pg_restore` and restore guidance in [backups and recovery](deployment.md#backups-and-recovery).
 
 For database, encryption-key and storage recovery details, see [deployment and operations](deployment.md#backups-and-recovery) and [encryption at rest](encryption-at-rest.md).
 
