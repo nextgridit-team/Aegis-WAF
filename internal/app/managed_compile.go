@@ -71,9 +71,8 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		runtime.HeaderResults = newHeaderResultCache()
 	}
 	if e = attachFamilyEngines(runtime, managedCompileStages{
-		literal:  func() (coraza.WAF, coraza.WAF, error) { return compileLiteralEngines(base, options, known) },
-		stream:   func() (coraza.WAF, error) { return compileStreamEngine(base, options) },
-		anchored: func() (coraza.WAF, error) { return compileAnchoredTextWAF(base, known) },
+		literal: func() (coraza.WAF, coraza.WAF, error) { return compileLiteralEngines(base, options, known) },
+		stream:  func() (coraza.WAF, error) { return compileStreamEngine(base, options) },
 	}); e != nil {
 		return nil, options, e
 	}
@@ -81,19 +80,17 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 }
 
 // managedCompileStages compiles the family members beside the main WAF. It
-// is a set of closures so the partial-family cleanup can be exercised
+// is a pair of closures so the partial-family cleanup can be exercised
 // without a signature set whose main engine succeeds and a sibling fails.
 type managedCompileStages struct {
-	literal  func() (coraza.WAF, coraza.WAF, error)
-	stream   func() (coraza.WAF, error)
-	anchored func() (coraza.WAF, error)
+	literal func() (coraza.WAF, coraza.WAF, error)
+	stream  func() (coraza.WAF, error)
 }
 
-// attachFamilyEngines compiles the decode/literal, streaming and
-// anchored-text engines onto the runtime that already owns the main WAF.
-// When any stage fails, the runtime is closed before returning so the
-// engines compiled so far release their memoized-pattern ownership instead
-// of retaining it forever.
+// attachFamilyEngines compiles the decode/literal and streaming engines onto
+// the runtime that already owns the main WAF. When either stage fails, the
+// runtime is closed before returning so the engines compiled so far release
+// their memoized-pattern ownership instead of retaining it forever.
 func attachFamilyEngines(runtime *managedSignatureRuntime, stages managedCompileStages) error {
 	decodeWAF, literalWAF, e := stages.literal()
 	if e != nil {
@@ -107,12 +104,6 @@ func attachFamilyEngines(runtime *managedSignatureRuntime, stages managedCompile
 		return e
 	}
 	runtime.StreamWAF = streamWAF
-	anchoredWAF, e := stages.anchored()
-	if e != nil {
-		closeManagedRuntime(runtime)
-		return e
-	}
-	runtime.AnchoredTextWAF = anchoredWAF
 	return nil
 }
 

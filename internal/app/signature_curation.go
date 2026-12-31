@@ -112,7 +112,7 @@ func closeManagedRuntime(runtime *managedSignatureRuntime) {
 	if runtime == nil {
 		return
 	}
-	for _, waf := range []any{runtime.WAF, runtime.StreamWAF, runtime.DecodeWAF, runtime.LiteralWAF, runtime.AnchoredTextWAF} {
+	for _, waf := range []any{runtime.WAF, runtime.StreamWAF, runtime.DecodeWAF, runtime.LiteralWAF} {
 		if closer, ok := waf.(experimental.WAFCloser); ok {
 			_ = closer.Close()
 		}
