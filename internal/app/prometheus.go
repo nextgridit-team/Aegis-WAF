@@ -43,6 +43,7 @@ func newGatewayTelemetry(a *App) *gatewayTelemetry {
 		return 0
 	}))
 	registry.MustRegister(connectionMetricGauges(a)...)
+	registry.MustRegister(inspectionReservationGauges(a)...)
 	for _, phase := range []string{"request", "response", "stream_window"} {
 		p.inspection.WithLabelValues(phase)
 	}

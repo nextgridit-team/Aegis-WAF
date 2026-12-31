@@ -103,13 +103,15 @@ def _slowloris_attack(ctx: CaseContext, case_id: str) -> dict:
     """Hold slow-header connections open; count the ones the server closes."""
     count = ctx.count(60, 400)
     hold_ticks = ctx.count(26, 34)  # 13s short, 17s long; ReadHeaderTimeout is 10s
+    bytes_sent = 0
     with contextlib.ExitStack() as stack:
         sockets = _open_sockets(ctx.app.http_port, count, stack)
         for index, sock in enumerate(sockets):
             start = (f"GET {CANARY_PATH}&id={case_id}-{index} HTTP/1.1\r\n"
                      f"Host: {SITE_HOST}\r\nX-Exhaustion-Id: {case_id}-{index}\r\n"
                      f"X-Exhaustion-Canary: {CANARY_MARKER}\r\n").encode()
-            _send(sock, start)
+            if _send(sock, start):
+                bytes_sent += len(start)
         closed = 0
         for _ in range(hold_ticks):
             time.sleep(0.5)
@@ -121,13 +123,15 @@ def _slowloris_attack(ctx: CaseContext, case_id: str) -> dict:
         detail = (f"{closed}/{total} slow-header connections closed by the server "
                   f"within {hold_ticks * 0.5:.0f}s (limit ReadHeaderTimeout 10s)")
         return {"limit": "ReadHeaderTimeout 10s", "fail_mode": "closed",
-                "detail": detail, "verdict": "pass" if closed >= total - 1 else "finding"}
+                "detail": detail, "verdict": "pass" if closed >= total - 1 else "finding",
+                "requests": total, "bytes_sent": bytes_sent}
 
 
 def _slow_body_attack(ctx: CaseContext, case_id: str) -> dict:
     """Trickle a declared-length body; observe whether ReadTimeout closes it."""
     count = ctx.count(8, 32)
     hold_ticks = ctx.count(24, 132)  # 12s short, 66s long; ReadTimeout is 60s
+    bytes_sent = 0
     with contextlib.ExitStack() as stack:
         sockets = _open_sockets(ctx.app.http_port, count, stack)
         for index, sock in enumerate(sockets):
@@ -135,7 +139,8 @@ def _slow_body_attack(ctx: CaseContext, case_id: str) -> dict:
                     f"Host: {SITE_HOST}\r\nX-Exhaustion-Id: {case_id}-{index}\r\n"
                     f"X-Exhaustion-Canary: {CANARY_MARKER}\r\nContent-Type: text/plain\r\n"
                     f"Content-Length: 1000000\r\n\r\n").encode()
-            _send(sock, head + b"a" * 10)
+            if _send(sock, head + b"a" * 10):
+                bytes_sent += len(head) + 10
         closed = 0
         for _ in range(hold_ticks):
             time.sleep(0.5)
@@ -143,8 +148,8 @@ def _slow_body_attack(ctx: CaseContext, case_id: str) -> dict:
                 if _closed_now(sock):
                     sockets.remove(sock)
                     closed += 1
-                else:
-                    _send(sock, b"a" * 10)
+                elif _send(sock, b"a" * 10):
+                    bytes_sent += 10
         if ctx.short:
             detail = (f"{len(sockets)} slow-body connections still open after 12s; "
                       "ReadTimeout 60s is the documented bound and is observed in the long run")
@@ -153,13 +158,15 @@ def _slow_body_attack(ctx: CaseContext, case_id: str) -> dict:
             detail = (f"{closed}/{count} slow-body connections closed by the server within 66s "
                       "(limit ReadTimeout 60s)")
             verdict = "pass" if closed >= count - 1 else "finding"
-        return {"limit": "ReadTimeout 60s", "fail_mode": "closed", "detail": detail, "verdict": verdict}
+        return {"limit": "ReadTimeout 60s", "fail_mode": "closed", "detail": detail,
+                "verdict": verdict, "requests": count, "bytes_sent": bytes_sent}
 
 
 def _idle_keepalive_attack(ctx: CaseContext, case_id: str) -> dict:
     """Open idle keep-alive connections after one request; observe IdleTimeout."""
     count = ctx.count(200, 2000)
     hold_ticks = ctx.count(16, 190)  # 8s short, 95s long; IdleTimeout is 90s
+    bytes_sent = 0
     with contextlib.ExitStack() as stack:
         sockets = _open_sockets(ctx.app.http_port, count, stack)
         request = (f"GET /resource-exhaustion/idle?status=ok HTTP/1.1\r\n"
@@ -170,6 +177,7 @@ def _idle_keepalive_attack(ctx: CaseContext, case_id: str) -> dict:
         for sock in sockets:
             if _send(sock, request) and not _closed_now(sock):
                 alive.append(sock)
+                bytes_sent += len(request)
             else:
                 refused += 1
         closed = 0
@@ -193,7 +201,8 @@ def _idle_keepalive_attack(ctx: CaseContext, case_id: str) -> dict:
                       f"({refused} refused by connection admission, {closed} by IdleTimeout 90s)")
             verdict = "pass" if total_closed >= count - 2 else "finding"
         return {"limit": limit, "fail_mode": "closed (idle, no request pending)",
-                "detail": detail, "verdict": verdict}
+                "detail": detail, "verdict": verdict,
+                "requests": len(sockets), "bytes_sent": bytes_sent}
 
 
 def _tls_handshake_attack(ctx: CaseContext, case_id: str) -> dict:

@@ -68,6 +68,64 @@ The client limit is 5 to 16 times the gateway rate, so these gateway figures are
 
 `python3 tests/compare-speed-images.py --base-image aegis-waf:v1.0.1 --after-image aegis-waf:candidate --out /tmp/speed-images` compares two already-built images instead of two git commits. It runs `tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` once per image on the same host and fails when a phase, repeat or workload's throughput falls or a latency percentile rises by more than 50% (`--slowdown-percent` changes the margin); `AEGIS_BENCHMARK_PHASE_ORDER`, `AEGIS_BENCHMARK_REPEATS` and `AEGIS_COMPARE_PROXIES` pass through to both fixture runs.
 
+## Inspection-heavy and hostile traffic, 2026-12-30
+
+Measured on the first full-matrix baseline capture (4 measured requests per cell and the short hostile phases) on one isolated Compose project (shared host; AMD Ryzen 9 7950X3D 16-Core Processor, 32 CPUs, Linux-7.4.0-3-cachyos-x86_64-with-glibc2.44) from a branch work tree based on commit `dba61e72` (image id `sha256:ba7ecc116bd232bde51a50a9d403c68ad372e5183f06c927c503947faa206ff4`). The one-minute CI short mode now samples one `json_fields` request per configuration; the full release mode (`--long`) runs this inspection matrix. Pass marks in `tests/traffic_benchmark_baseline.json` come from this run. [Raw report](benchmarks/2026-12-30/traffic-benchmark-baseline.json).
+
+### Inspection-heavy legitimate requests
+
+Bodies are under the 1 MiB inspection limit and above 900 KiB, with response inspection on. Requests per second per CPU core divides completed requests by Aegis process CPU seconds; allocated bytes per request comes from `go_memstats_alloc_bytes_total` across the measured requests.
+
+| Variant | Workload | Body bytes | CPU cores used | Req/s per core | p50 ms | p99 ms | Allocated B/req |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| bundled | json_fields | 956801 | 1.012 | 0.2 | 4783.085 | 5322.999 | 106992890.0 |
+| bundled | form_fields | 953599 | 1.009 | 0.2 | 5005.585 | 5395.153 | 113139696.0 |
+| bundled | multipart | 943320 | 1.004 | 0.2 | 4771.508 | 6255.602 | 76487946.0 |
+| bundled | xml | 924053 | 0.987 | 0.1 | 18529.804 | 18893.259 | 154057556.0 |
+| bundled | graphql | 944972 | 0.997 | 0.1 | 6243.686 | 8669.955 | 77162508.0 |
+| bundled | base64 | 924601 | 1.004 | 0.2 | 5482.855 | 6688.495 | 123649388.0 |
+| custom | json_fields | 956801 | 1.007 | 0.2 | 4635.323 | 4707.742 | 105700400.0 |
+| custom | form_fields | 953599 | 1.007 | 0.2 | 4874.857 | 4892.065 | 112422572.0 |
+| custom | multipart | 943320 | 1.005 | 0.2 | 4617.2 | 4745.47 | 76140680.0 |
+| custom | xml | 924053 | 0.998 | 0.1 | 13195.332 | 17056.552 | 153347490.0 |
+| custom | graphql | 944972 | 0.988 | 0.1 | 9440.529 | 9840.948 | 79052078.0 |
+| custom | base64 | 924601 | 1.004 | 0.1 | 5430.965 | 10283.032 | 123597966.0 |
+| community | json_fields | 956801 | 1.009 | 0.2 | 6139.656 | 7088.118 | 123566154.0 |
+| community | form_fields | 953599 | 0.996 | 0.1 | 9657.529 | 10923.196 | 127023080.0 |
+| community | multipart | 943320 | 0.993 | 0.1 | 10590.522 | 10919.313 | 84618704.0 |
+| community | xml | 924053 | 0.991 | 0.1 | 14572.826 | 18626.237 | 165231380.0 |
+| community | graphql | 944972 | 1.007 | 0.2 | 6479.015 | 6595.836 | 89704520.0 |
+| community | base64 | 924601 | 0.998 | 0.1 | 8333.3 | 14358.794 | 146680370.0 |
+| contract | json_fields | 956801 | 0.979 | 0.1 | 9425.186 | 9582.771 | 109686384.0 |
+| contract | form_fields | 953599 | 0.989 | 0.1 | 6074.372 | 10381.728 | 116001488.0 |
+| contract | multipart | 943320 | 1.003 | 0.2 | 4753.065 | 4942.578 | 76261570.0 |
+| contract | xml | 924053 | 1.005 | 0.1 | 10187.379 | 11025.883 | 152925370.0 |
+| contract | graphql | 944972 | 1.004 | 0.2 | 5053.11 | 5715.56 | 82114496.0 |
+| contract | base64 | 924601 | 1.007 | 0.2 | 5256.015 | 6980.13 | 126466410.0 |
+| all | json_fields | 956801 | 1.009 | 0.2 | 6466.85 | 6769.224 | 126814844.0 |
+| all | form_fields | 953599 | 0.997 | 0.1 | 9660.853 | 10235.493 | 131265756.0 |
+| all | multipart | 943320 | 1.003 | 0.1 | 6502.235 | 7159.745 | 85487780.0 |
+| all | xml | 924053 | 1.004 | 0.1 | 11949.596 | 12202.328 | 164802148.0 |
+| all | graphql | 944972 | 1.007 | 0.2 | 6429.462 | 6776.351 | 92036022.0 |
+| all | base64 | 924601 | 1.009 | 0.1 | 7330.982 | 8014.835 | 150072792.0 |
+
+Variants: `bundled` is the bundled CRS ruleset with response inspection on; `custom` adds one policy's maximum of 100 non-matching custom rules; `community` adds the shipped community mitigations and detection pack; `contract` adds an OpenAPI document declaring the benchmark paths; `all` combines them (custom rules fill the remaining policy budget beside the community rules). `api_contracts` reports the imported endpoints per variant, and every row records `response_inspection: block`.
+
+### Hostile traffic beside normal visitors
+
+The four normal visitor shapes from #1240 stream from their own documentation addresses the whole time. Each phase has its own before window, attack window and after window; recovery is when five consecutive correct answers arrive under the baseline latency ceiling. `Uninspected` counts Block-mode requests that reached the upstream fixture with the CRS canary marker or response-inspection canary.
+
+| Phase | Correct before/during/after | Before p50/p99 ms | During p50/p99 ms | After p50/p99 ms | Recovery s | Aegis CPU ms/req | CPU ms/KB | Peak RSS MB | Reservations peak | Uninspected |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| many_connections | 1.0 / 1.0 / 1.0 | 2.969 / 7.872 | 3.932 / 14.958 | 6.826 / 18.557 | 0.485 | 2.131 | 17.7004 | 239.9 | 4 | no |
+| malformed_requests | 1.0 / 1.0 / 1.0 | 6.733 / 19.569 | 6.011 / 22.266 | 6.924 / 18.277 | 0.576 | 1.1858 | 17.685 | 205.8 | 3 | no |
+| slow_headers | 1.0 / 1.0 / 1.0 | 6.998 / 17.188 | 5.735 / 15.507 | 4.546 / 14.039 | 0.387 | 164.3333 | 911.2491 | 220.3 | 2 | no |
+| slow_body | 1.0 / 1.0 / 1.0 | 4.421 / 12.211 | 3.95 / 12.106 | 3.719 / 11.143 | 0.25 | 752.5 | 1601.9958 | 207.5 | 9 | no |
+| expensive_rules | 1.0 / 1.0 / 1.0 | 3.559 / 10.27 | 3.135 / 11.959 | 2.955 / 10.004 | 0.235 | 36.1333 | 9.1952 | 217.2 | 6 | no |
+| mixed | 1.0 / 1.0 / 1.0 | 2.682 / 9.369 | 2.903 / 12.033 | 2.469 / 9.026 | 0.24 | 3.4469 | 9.2336 | 259.8 | 17 | no |
+
+Fixed marks on every phase: the Aegis replica does not crash, restart or get OOM-killed, no request in Block mode passes without inspection, the attack components record requests without errors, normal visitors are measured during the attack and the metric sampler stays up. The baseline's pass marks also bound per-core request rate, latency multiples, allocated bytes per request, normal-visitor correct share, recovery time, attacker CPU cost and peak RSS. Compare two images on the same computer with `python3 tests/compare-traffic.py --before TAG --after TAG` (add `--long` for the full matrix).
+
 ### Earlier accuracy run, 2026-12-25
 
 **Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
