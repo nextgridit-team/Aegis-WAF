@@ -29,6 +29,7 @@ Usage:
 """
 import argparse
 import contextlib
+import hashlib
 import http.client
 import http.cookiejar
 import json
@@ -44,6 +45,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+
+from upgrade_rehearsal import UpgradeDataStep, UpgradeOptions
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDIDATE = "ghcr.io/nextgridit-team/aegis-waf@sha256:1c575c8b4025d5dae489daa06f6912abd521b80750da824badfdc783ae3b2f31"
@@ -153,8 +156,14 @@ class Rehearsal:
         assert value.startswith("127.0.0.1:"), f"port not host-local: {value}"
         return int(value.rsplit(":", 1)[1])
 
-    def overlay_for(self, image, secret_dir, extra=None):
+    def _network_subnet(self, project):
+        digest = hashlib.sha256(f"{self.temp.name}/{project}".encode()).digest()
+        return f"10.{240 + digest[0] % 8}.{digest[1]}.0/24"
+
+    def overlay_for(self, image, secret_dir, extra=None, project=""):
         overlay = {
+            "networks": {"default": {"ipam": {"config": [
+                {"subnet": self._network_subnet(project or str(secret_dir))}]}}},
             "services": {
                 "app": {"image": image, "pull_policy": "never"},
                 "upstream": {
@@ -258,7 +267,7 @@ class Rehearsal:
     def clean_install(self):
         project = self.project("install")
         secrets_dir = self.secrets_dir("install")
-        overlay = self.overlay_for(self.args.image, secrets_dir)
+        overlay = self.overlay_for(self.args.image, secrets_dir, project=project)
         env_patch = {"HTTP_PUBLISH": "127.0.0.1:0", "HTTPS_PUBLISH": "127.0.0.1:0", "MANAGEMENT_PUBLISH": "127.0.0.1:0"}
         os.environ.update(env_patch)
         self.compose(project, overlay, "config", "--quiet")
@@ -375,7 +384,7 @@ class Rehearsal:
             os.chmod(wrong / "encryption_key", 0o600)
             (wrong / "encryption_key").write_text(secrets.token_urlsafe(32) + "\n")
             os.chmod(wrong / "encryption_key", 0o400)
-        restore_overlay = self.overlay_for(self.args.image, wrong)
+        restore_overlay = self.overlay_for(self.args.image, wrong, project=restore)
         self.compose(restore, restore_overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db")
         restore_db = self.container(restore, restore_overlay, "db")
         with open(dump, "rb") as handle:
@@ -392,7 +401,7 @@ class Rehearsal:
         self.records["restore"] = {"wrong_key_login": wrong_login, "wrong_key_readyz": wrong_reachable}
         # Now swap in the original key and confirm continuity.
         self.compose(restore, restore_overlay, "down", "--remove-orphans")
-        restore_overlay = self.overlay_for(self.args.image, restore_secrets)
+        restore_overlay = self.overlay_for(self.args.image, restore_secrets, project=restore)
         self.compose(restore, restore_overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db", "upstream", "app")
         restore_mgmt = f"http://127.0.0.1:{self.port(restore, restore_overlay, 'app', 9090)}"
         restore_web = self.port(restore, restore_overlay, "app", 8080)
@@ -443,7 +452,7 @@ class Rehearsal:
         project = self.project("upgrade")
         self.ensure_image(self.args.previous)
         secrets_dir = self.secrets_dir("install")  # same fixture secrets; fresh volumes
-        overlay = self.overlay_for(self.args.previous, secrets_dir)
+        overlay = self.overlay_for(self.args.previous, secrets_dir, project=project)
         self.compose(project, overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db", "upstream", "app")
         mgmt = f"http://127.0.0.1:{self.port(project, overlay, 'app', 9090)}"
         web = self.port(project, overlay, "app", 8080)
@@ -459,7 +468,7 @@ class Rehearsal:
 
         def swap(image, label):
             nonlocal mgmt, web, overlay
-            overlay = self.overlay_for(image, secrets_dir)
+            overlay = self.overlay_for(image, secrets_dir, project=project)
             # Through the compose helper: a docker failure raises RuntimeError,
             # which main() records as a failed check instead of a traceback
             # (cleanup still runs in the finally block).
@@ -556,7 +565,7 @@ class Rehearsal:
             "pull_policy": "never",
             "environment": {"MANAGEMENT_TLS": "true"},
             "ports": ["127.0.0.1:0:9090"],
-        }})
+        }}, project=project)
         self.compose(project, self.tls_overlay, "up", "--no-build", "--no-deps", "-d", "app_tls")
         port = eventually(lambda: self.port(project, self.tls_overlay, "app_tls", 9090))
         self.tls_port = port
@@ -666,6 +675,10 @@ def main():
     parser.add_argument("--workflow-url", default="https://github.com/nextgridit-team/Aegis-WAF/actions/runs/48125519063")
     parser.add_argument("--report", default="")
     parser.add_argument("--skip-upgrade", action="store_true")
+    parser.add_argument("--skip-upgrade-data", action="store_true",
+                        help="skip the real-data upgrade rehearsal")
+    parser.add_argument("--upgrade-records", type=int, default=100000,
+                        help="access records for the upgrade rehearsal; use a smaller count for pull requests")
     parser.add_argument("--skip-restore", action="store_true")
     parser.add_argument("--skip-mcp", action="store_true")
     args = parser.parse_args()
@@ -682,6 +695,9 @@ def main():
             rehearsal.backup_restore()
         if not args.skip_upgrade:
             rehearsal.upgrade()
+        if not args.skip_upgrade_data:
+            UpgradeDataStep(rehearsal, UpgradeOptions(
+                args.image, args.previous, args.upgrade_records)).run()
     except (AssertionError, RuntimeError, OSError) as error:
         rehearsal.report_failure(error)
         rehearsal.check("rehearsal completed", False, failure_summary(error))
