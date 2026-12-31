@@ -66,6 +66,8 @@ The client limit is 5 to 16 times the gateway rate, so these gateway figures are
 
 `python3 tests/compare-speed.py --base origin/main --out /tmp/speed` extracts the merge base and changed tree, copies the head benchmark definitions into the base tree, runs the benchmark in alternating base/head and head/base rounds on the same runner, and fails on a clear slowdown: allocation bytes and counts may grow by at most 5% and wall-clock time by at most 50%. The `Normal request speed comparison` workflow runs it for pull requests and merge-queue entries; `--allocation-growth-percent` and `--time-growth-percent` change the margins for a one-off run.
 
+`python3 tests/compare-speed-images.py --base-image aegis-waf:v1.0.1 --after-image aegis-waf:candidate --out /tmp/speed-images` compares two already-built images instead of two git commits. It runs `tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` once per image on the same host and fails when a phase, repeat or workload's throughput falls or a latency percentile rises by more than 50% (`--slowdown-percent` changes the margin); `AEGIS_BENCHMARK_PHASE_ORDER`, `AEGIS_BENCHMARK_REPEATS` and `AEGIS_COMPARE_PROXIES` pass through to both fixture runs.
+
 ### Earlier accuracy run, 2026-12-25
 
 **Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
