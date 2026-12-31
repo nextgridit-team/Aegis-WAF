@@ -18,6 +18,10 @@ TEST_DATABASE_URL='postgres://user:password@localhost:5432/testdb?sslmode=disabl
 
 The dashboard bundle is generated at build time and is not stored in the repository; see [Dashboard assets](#dashboard-assets) for the list of generated and committed files. `make build`, `make test`, `make integration` and `make doc-screenshots` build the dashboard first. `make lint` runs the strict golangci-lint profile and `govulncheck` ratcheted to the lines you changed; the rules are written in the [engineering standard](engineering-standards.md). See [verification evidence](verification.md) for checks performed in the implementation environment and remaining deployment checks.
 
+## Comparing detection between two builds
+
+`python3 tests/compare-detection.py --before-image <before> --after-image <after> --out <dir>` runs the attack, legitimate and held-out sets of `tests/efficacy.py` against both images (GoTestWAF cases included) and writes `before-requests.json` and `after-requests.json`: decision, matched rules, anomaly score and inspection state of every request under a stable name (`legit/<id>`, `heldout/<set>/<id>` or `gotestwaf/<test hash>`). It compares the snapshots request by request, writes `detection-comparison.json` and `detection-comparison.md`, and exits 1 on any difference not named in the file passed with `--intended` (one stable request name per line). The script and test data come from the current checkout for both isolated stacks, so only the images differ; `--before-file` and `--after-file` compare two saved snapshots without running a stack.
+
 ## Dashboard assets
 
 Build the dashboard with one command:
