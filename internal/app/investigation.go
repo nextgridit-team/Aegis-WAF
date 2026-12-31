@@ -306,10 +306,15 @@ type pageCursor struct {
 }
 
 func encodePageCursor(c pageCursor) string {
-	payload, _ := json.Marshal(struct {
+	payload, marshalErr := json.Marshal(struct {
 		AT string `json:"at"`
 		ID int64  `json:"id"`
 	}{c.at.UTC().Format(time.RFC3339Nano), c.id})
+	if marshalErr != nil {
+		// Only a formatted timestamp and an integer are encoded, so this
+		// cannot happen for this type; never emit a partial cursor.
+		return ""
+	}
 	return base64.RawURLEncoding.EncodeToString(payload)
 }
 
@@ -644,7 +649,9 @@ func (a *App) exportAccessLogs(w http.ResponseWriter, r *http.Request, _ identit
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", `attachment; filename="access-logs.json"`)
 		w.WriteHeader(200)
-		w.Write(raw)
+		if _, e := w.Write(raw); e != nil {
+			return e
+		}
 		return nil
 	}
 	rows, e := a.db.Query(r.Context(), "SELECT "+accessLogExportColumns+" FROM access_logs WHERE "+where+" ORDER BY "+order+" LIMIT "+strconv.FormatInt(accessExportRowCap+1, 10), args...)

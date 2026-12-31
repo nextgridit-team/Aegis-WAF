@@ -66,11 +66,13 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		if e.evidence != nil {
 			var sample TrafficEvidence
 			if json.Unmarshal(e.evidence.data, &sample) == nil && len(sample.Facts) > 0 {
-				raw, _ := json.Marshal(sample.Facts)
-				text := truncateUTF8(string(raw), 2048)
-				payload = &text
-				truncated = len(raw) > len(text)
-				source = "redacted_request_context"
+				raw, marshalErr := json.Marshal(sample.Facts)
+				if marshalErr == nil {
+					text := truncateUTF8(string(raw), 2048)
+					payload = &text
+					truncated = len(raw) > len(text)
+					source = "redacted_request_context"
+				}
 			}
 		}
 	}

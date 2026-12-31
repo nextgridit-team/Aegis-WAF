@@ -173,7 +173,7 @@ func (a *App) instrumentAgent(server *mcp.Server) {
 				if a.prom != nil {
 					a.prom.actions.WithLabelValues(tool, status).Inc()
 				}
-				principal, _ := ctx.Value(agentContextKey{}).(agentPrincipal)
+				principal := contextValue[agentPrincipal](ctx, agentContextKey{})
 				slog.InfoContext(ctx, "agent action completed", "schema_version", 1, "event", "mcp_action", "timestamp", time.Now().UTC(), "tool", tool, "status", status, "agent_key_id", principal.ID, "duration_ms", time.Since(start).Milliseconds())
 			}()
 			result, err = next(ctx, method, request)
