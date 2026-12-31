@@ -56,13 +56,14 @@ func (a *App) saveDNSCredential(w http.ResponseWriter, r *http.Request, i identi
 			return e
 		}
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if id == 0 {
-			if e := tx.QueryRow(r.Context(), "INSERT INTO dns_credentials(name,token_cipher,key_id) VALUES($1,$2,$3) RETURNING id", body.Name, cipher, a.cfg.KeyID).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO dns_credentials(name,token_cipher,key_id) VALUES($1,$2,$3) RETURNING id", body.Name, cipher, a.cfg.KeyID).Scan(&id); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE dns_credentials SET name=$2,token_cipher=CASE WHEN $3::bytea IS NULL THEN token_cipher ELSE $3 END,key_id=CASE WHEN $3::bytea IS NULL THEN key_id ELSE $4 END,updated_at=now() WHERE id=$1", id, body.Name, cipher, a.cfg.KeyID)
+			tag, e := tx.Exec(ctx, "UPDATE dns_credentials SET name=$2,token_cipher=CASE WHEN $3::bytea IS NULL THEN token_cipher ELSE $3 END,key_id=CASE WHEN $3::bytea IS NULL THEN key_id ELSE $4 END,updated_at=now() WHERE id=$1", id, body.Name, cipher, a.cfg.KeyID)
 			if e != nil {
 				return e
 			}
@@ -70,7 +71,7 @@ func (a *App) saveDNSCredential(w http.ResponseWriter, r *http.Request, i identi
 				return apiError{404, "DNS credential not found"}
 			}
 		}
-		return audit(r.Context(), tx, i.Username, "dns.credential.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "dns.credential.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -83,22 +84,23 @@ func (a *App) deleteDNSCredential(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var used bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM certificates WHERE dns_credential_id=$1 UNION ALL SELECT 1 FROM dns_challenges WHERE credential_id=$1)", id).Scan(&used); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM certificates WHERE dns_credential_id=$1 UNION ALL SELECT 1 FROM dns_challenges WHERE credential_id=$1)", id).Scan(&used); e != nil {
 			return e
 		}
 		if used {
 			return apiError{409, "this credential is assigned to a certificate"}
 		}
-		tag, e := tx.Exec(r.Context(), "DELETE FROM dns_credentials WHERE id=$1", id)
+		tag, e := tx.Exec(ctx, "DELETE FROM dns_credentials WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
 			return apiError{404, "DNS credential not found"}
 		}
-		return audit(r.Context(), tx, i.Username, "dns.credential.deleted", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "dns.credential.deleted", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e

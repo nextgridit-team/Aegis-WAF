@@ -139,5 +139,7 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 	}
 	record := slog.NewRecord(time.Now(), slog.LevelInfo, "request completed", 0)
 	record.AddAttrs(attrs...)
+	// The event is logged outside the request that produced it, so it uses its
+	// own context rather than a request context that may already be done.
 	return logger.Handler().Handle(context.Background(), record)
 }

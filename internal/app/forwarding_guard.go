@@ -121,14 +121,17 @@ func auditForwardingRefusals(dial func(ctx context.Context, network, address str
 					// a differently shaped address.
 					host = address
 				}
-				a.noteForwardingRefusal(site, host, refused.class)
+				a.noteForwardingRefusal(ctx, site, host, refused.class)
 			}
 		}
 		return conn, e
 	}
 }
 
-func (a *App) noteForwardingRefusal(site int64, host, class string) {
+// noteForwardingRefusal records one refusal. The audit write is kept when the
+// request context is already cancelled: it keeps the request's values, drops
+// its cancellation and bounds itself on its own.
+func (a *App) noteForwardingRefusal(ctx context.Context, site int64, host, class string) {
 	if a == nil || a.db == nil {
 		return
 	}
@@ -147,9 +150,9 @@ func (a *App) noteForwardingRefusal(site int64, host, class string) {
 	}
 	a.forwardingAudit[key] = true
 	a.forwardingAuditMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key); e != nil {
+	if _, e := a.db.Exec(writeCtx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key); e != nil {
 		a.forwardingAuditMu.Lock()
 		delete(a.forwardingAudit, key)
 		a.forwardingAuditMu.Unlock()

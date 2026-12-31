@@ -541,10 +541,11 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	} else {
 		s.ID = 0
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if s.ID != 0 && input.UpstreamTLS == nil {
 			var raw []byte
-			e := tx.QueryRow(r.Context(), "SELECT upstream_tls FROM sites WHERE id=$1", s.ID).Scan(&raw)
+			e := tx.QueryRow(ctx, "SELECT upstream_tls FROM sites WHERE id=$1", s.ID).Scan(&raw)
 			if errors.Is(e, pgx.ErrNoRows) {
 				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
@@ -558,7 +559,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		if s.ID != 0 && s.Technologies == nil {
 			// An update that omits technologies keeps the stored labels;
 			// an explicit empty list clears them.
-			e := tx.QueryRow(r.Context(), "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
+			e := tx.QueryRow(ctx, "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
 			if errors.Is(e, pgx.ErrNoRows) {
 				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
@@ -567,11 +568,11 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.ID != 0 {
-			if e := reconcileSiteRecovery(r.Context(), tx, s.ID); e != nil {
+			if e := reconcileSiteRecovery(ctx, tx, s.ID); e != nil {
 				return e
 			}
 			if s.Enabled {
-				pending, deps, e := siteRecoveryState(r.Context(), tx, s.ID)
+				pending, deps, e := siteRecoveryState(ctx, tx, s.ID)
 				if e != nil {
 					return e
 				}
@@ -581,7 +582,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.ID != 0 {
-			access, err := readApplicationAccess(r.Context(), tx, s.ID)
+			access, err := readApplicationAccess(ctx, tx, s.ID)
 			if err != nil {
 				return err
 			}
@@ -603,7 +604,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		}
 		if s.CertificateID != nil {
 			var chain string
-			e := tx.QueryRow(r.Context(), "SELECT chain_pem FROM certificates WHERE id=$1", *s.CertificateID).Scan(&chain)
+			e := tx.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", *s.CertificateID).Scan(&chain)
 			if errors.Is(e, pgx.ErrNoRows) {
 				return refused("certificate not found", refusalProblem{Code: codeNotFound, Field: "certificate_id", Received: *s.CertificateID, Hint: "list certificates and attach an existing certificate id"})
 			}
@@ -620,7 +621,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		}
 		for _, h := range s.Hostnames {
 			var exists bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM site_hosts WHERE hostname=$1 AND site_id<>$2)", h, s.ID).Scan(&exists); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM site_hosts WHERE hostname=$1 AND site_id<>$2)", h, s.ID).Scan(&exists); e != nil {
 				return e
 			}
 			if exists {
@@ -628,11 +629,11 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.ID == 0 {
-			if e := tx.QueryRow(r.Context(), "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
+			tag, e := tx.Exec(ctx, "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
 			if e != nil {
 				return e
 			}
@@ -640,11 +641,11 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 		}
-		if _, e := tx.Exec(r.Context(), "DELETE FROM site_hosts WHERE site_id=$1", s.ID); e != nil {
+		if _, e := tx.Exec(ctx, "DELETE FROM site_hosts WHERE site_id=$1", s.ID); e != nil {
 			return e
 		}
 		for _, h := range s.Hostnames {
-			if _, e := tx.Exec(r.Context(), "INSERT INTO site_hosts(hostname,site_id) VALUES($1,$2)", h, s.ID); e != nil {
+			if _, e := tx.Exec(ctx, "INSERT INTO site_hosts(hostname,site_id) VALUES($1,$2)", h, s.ID); e != nil {
 				return e
 			}
 		}
@@ -653,35 +654,35 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			if marshalErr != nil {
 				return marshalErr
 			}
-			if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", s.ID, raw); e != nil {
+			if _, e := tx.Exec(ctx, "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", s.ID, raw); e != nil {
 				return e
 			}
-			if e := audit(r.Context(), tx, i.Username, "protection.saved", strconv.FormatInt(s.ID, 10)); e != nil {
+			if e := audit(ctx, tx, i.Username, "protection.saved", strconv.FormatInt(s.ID, 10)); e != nil {
 				return e
 			}
 		}
 		if s.Headers != nil {
-			if e := validateSiteIdentityHeaderConflicts(r.Context(), tx, s.ID, *s.Headers); e != nil {
+			if e := validateSiteIdentityHeaderConflicts(ctx, tx, s.ID, *s.Headers); e != nil {
 				return e
 			}
 			raw, marshalErr := json.Marshal(s.Headers)
 			if marshalErr != nil {
 				return marshalErr
 			}
-			if e := storeHeaderSettings(r.Context(), tx, s.ID, raw); e != nil {
+			if e := storeHeaderSettings(ctx, tx, s.ID, raw); e != nil {
 				return e
 			}
-			if e := audit(r.Context(), tx, i.Username, "proxy.headers.saved", strconv.FormatInt(s.ID, 10)); e != nil {
+			if e := audit(ctx, tx, i.Username, "proxy.headers.saved", strconv.FormatInt(s.ID, 10)); e != nil {
 				return e
 			}
 		}
 		if r.Method == "POST" {
-			initialPolicy, e := resolveInitialPolicyID(r.Context(), tx, input.InitialPolicyID)
+			initialPolicy, e := resolveInitialPolicyID(ctx, tx, input.InitialPolicyID)
 			if e != nil {
 				return e
 			}
 			if initialPolicy != 0 {
-				if e := assignInitialPolicy(r.Context(), tx, s.ID, initialPolicy, i.Username); e != nil {
+				if e := assignInitialPolicy(ctx, tx, s.ID, initialPolicy, i.Username); e != nil {
 					return e
 				}
 			}
@@ -691,13 +692,13 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		// against the post-save state on every site save, not only when an
 		// initial policy is attached. The site row above is already updated,
 		// so the distinct-active-config and capacity counts see this change.
-		if e := checkPolicyAssignments(r.Context(), tx); e != nil {
+		if e := checkPolicyAssignments(ctx, tx); e != nil {
 			return e
 		}
-		if e := validateAddressConsumers(r.Context(), tx); e != nil {
+		if e := validateAddressConsumers(ctx, tx); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "site.saved", strconv.FormatInt(s.ID, 10))
+		return audit(ctx, tx, i.Username, "site.saved", strconv.FormatInt(s.ID, 10))
 	})
 	if e != nil {
 		return e
@@ -710,15 +711,16 @@ func (a *App) deleteSite(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "DELETE FROM sites WHERE id=$1", id)
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "DELETE FROM sites WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
 			return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
-		return audit(r.Context(), tx, i.Username, "site.deleted", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "site.deleted", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e

@@ -72,8 +72,9 @@ func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identi
 	if e := decode(w, r, &input); e != nil {
 		return e
 	}
-	e := a.change(r.Context(), func(tx pgx.Tx) error {
-		stored, e := readRateState(r.Context(), tx)
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
+		stored, e := readRateState(ctx, tx)
 		if e != nil {
 			return e
 		}
@@ -85,10 +86,10 @@ func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identi
 		if e != nil {
 			return e
 		}
-		if _, e = tx.Exec(r.Context(), "UPDATE rate_state SET settings=$1,password_cipher=$2,key_id=$3,revision=revision+1 WHERE id", raw, candidate.Cipher, candidate.KeyID); e != nil {
+		if _, e = tx.Exec(ctx, "UPDATE rate_state SET settings=$1,password_cipher=$2,key_id=$3,revision=revision+1 WHERE id", raw, candidate.Cipher, candidate.KeyID); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, actor.Username, "rate_state.updated", candidate.Settings.Backend)
+		return audit(ctx, tx, actor.Username, "rate_state.updated", candidate.Settings.Backend)
 	})
 	if e != nil {
 		return e

@@ -86,8 +86,8 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if e := checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e
 		}
@@ -147,8 +147,8 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 	action := ""
 	policyBound := false
 	verdict := ruleEffectiveness{Scope: ruleScopeNone, Source: ruleSourceStandalone, Policies: []ruleEffectPolicy{}}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		record, e := readRule(ctx, tx, id, true)
 		if e != nil {
 			return e
@@ -220,8 +220,8 @@ func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) er
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if _, e := readRule(ctx, tx, id, true); e != nil {
 			return e
 		}
@@ -251,8 +251,8 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		current, e := readRule(ctx, tx, id, true)
 		if e != nil {
 			return e
@@ -315,8 +315,8 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
 		if e != nil {
 			return e
@@ -428,18 +428,19 @@ func (a *App) saveTrafficSettings(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
 			return apiError{404, "site not found"}
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO traffic_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, data); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO traffic_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, data); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "traffic.settings.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "traffic.settings.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e

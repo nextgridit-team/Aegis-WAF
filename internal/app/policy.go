@@ -624,8 +624,8 @@ func policyAPI(a *App, m *http.ServeMux) {
 		if e = decode(w, r, &body); e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			ctx := r.Context()
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
 			var raw []byte
 			if e := tx.QueryRow(ctx, "SELECT spec FROM policy_revisions WHERE policy_id=$1 AND revision=$2", id, body.Target).Scan(&raw); errors.Is(e, pgx.ErrNoRows) {
 				return refusedAt(404, "policy version not found", refusalProblem{Code: codeNotFound, Field: "target_revision", Received: body.Target, Hint: "read GET /api/policies/{id}/history and use a stored revision number"})
@@ -682,18 +682,19 @@ func policyAPI(a *App, m *http.ServeMux) {
 		if e = decode(w, r, &body); e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "DELETE FROM policies WHERE id=$1 AND revision=$2", id, body.Revision)
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "DELETE FROM policies WHERE id=$1 AND revision=$2", id, body.Revision)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return refusedAt(409, "policy changed or was removed; reload before deleting", refusalProblem{Code: codeConflict, Field: "revision", Received: body.Revision, Hint: "reload the policy and retry the delete with its current revision"})
 			}
-			if e = checkPolicyAssignments(r.Context(), tx); e != nil {
+			if e = checkPolicyAssignments(ctx, tx); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, i.Username, "policy.deleted", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "policy.deleted", strconv.FormatInt(id, 10))
 		})
 		if e != nil {
 			return e
