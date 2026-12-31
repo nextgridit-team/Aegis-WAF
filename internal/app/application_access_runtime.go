@@ -380,7 +380,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	}
 	if !secure {
 		if r.Method == "GET" || r.Method == "HEAD" {
-			http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect)
+			http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect) //nolint:gosec // G710: PublicOrigin is a validated HTTPS origin and safeApplicationReturn reduces the target to a same-origin path
 		} else {
 			http.Error(rec, "HTTPS is required for application authentication", http.StatusUpgradeRequired)
 		}
@@ -388,7 +388,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	}
 	expected, err := url.Parse(access.Settings.PublicOrigin)
 	if err != nil || !strings.EqualFold(r.Host, expected.Host) {
-		http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect)
+		http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect) //nolint:gosec // G710: PublicOrigin is a validated HTTPS origin and safeApplicationReturn reduces the target to a same-origin path
 		return true
 	}
 	if !strings.HasPrefix(r.URL.Path, applicationAuthPrefix) {
@@ -528,7 +528,7 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 	}
 	applicationCookie(w, applicationSessionCookie, session, access.Settings.SessionMinutes*60)
 	applicationCookie(w, cookie.Name, "", -1)
-	http.Redirect(w, r, access.Settings.PublicOrigin+safeApplicationReturn(r.PostForm.Get("return")), http.StatusSeeOther)
+	http.Redirect(w, r, access.Settings.PublicOrigin+safeApplicationReturn(r.PostForm.Get("return")), http.StatusSeeOther) //nolint:gosec // G710: PublicOrigin is a validated HTTPS origin and safeApplicationReturn reduces the target to a same-origin path
 	return nil
 }
 func (a *App) serveApplicationLogout(w http.ResponseWriter, r *http.Request, access applicationAccess) error {

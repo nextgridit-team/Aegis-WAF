@@ -458,7 +458,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 				endpoint = decisions[endpointIndex]
 			}
 			if fingerprintIndex >= 0 {
-				identified = decisions[fingerprintIndex]
+				identified = decisions[fingerprintIndex] //nolint:gosec // G602: limits has at most four entries (client, one endpoint override, fingerprint, application), so the index is in range
 			}
 		}
 		if saturated {
