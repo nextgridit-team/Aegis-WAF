@@ -1,6 +1,6 @@
 # Release gate rehearsal
 
-Procedure version **4** (2026-12-29). Applies to any named Aegis-WAF release.
+Procedure version **5** (2026-12-31). Applies to any named Aegis-WAF release.
 
 This is the reproducible operator check for a published image: it starts the
 image by digest in disposable Compose projects, exercises the minimum set of
@@ -14,7 +14,8 @@ cannot drift apart:
 
 | Artifact                        | Purpose                                                                                                                          |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/release-rehearsal.py`    | Installs the image by digest and drives provenance, protection, backup/restore, upgrade/rollback, metrics and the agent boundary |
+| `tests/release-rehearsal.py`    | Installs the image by digest and drives provenance, protection, backup/restore, upgrade/rollback, real-data upgrade, metrics and the agent boundary |
+| `tests/upgrade-rehearsal.py`    | Fills a v1.0 installation through its API, upgrades it to the candidate, compares objects and request decisions, tests an interrupted first start, the old image and the documented restore |
 | `tests/rehearsal-mcp/main.go`   | Drives the MCP agent surface with real bearer keys (`read`, `scoped`, `receipt`)                                                 |
 | `tests/ai-operator-release-trial.py` | Runs the six operator tasks with a real model through the bundled skill and MCP tools, compares with the previous release |
 | `docs/operator-verification.md` | This procedure: the steps, the expected results and the known ceilings                                                           |
@@ -50,9 +51,15 @@ step, and pulls either image when missing. A full procedure version 4 run on
 `ghcr.io/nextgridit-team/aegis-waf@sha256:43ba7186836f9213a7ec70633338314be81cde6f305f10233e783717defdf91e`
 (v1.0.1-rc1, revision `cc784940b79b`) as candidate and
 `ghcr.io/nextgridit-team/aegis-waf@sha256:208ea1c88479bc8bcbc94bd69394bb9fa69e15f51879fb269e32353ccf483692`
-(v1.0.0, revision `fa55e9ea8a51`) as previous. The section 8 real-agent trial
-has no recorded run yet; each release keeps its trial report with the release
-notes for the next release's comparison.
+(v1.0.0, revision `fa55e9ea8a51`) as previous. Procedure version 5 adds the
+real-data upgrade rehearsal in section 5: it fills the previous release through
+its own API, upgrades a copy with 100,000 access records and captured evidence,
+compares every management object and request decision, kills a first start
+while schema migration waits on the `access_logs` lock, starts the old image on
+the upgraded database, and restores the backup by the steps in
+[updating](updating.md#go-back-to-an-earlier-version). The section 8 real-agent
+trial has no recorded run yet; each release keeps its trial report with the
+release notes for the next release's comparison.
 
 ## Prerequisites
 
@@ -73,13 +80,15 @@ python3 tests/release-rehearsal.py \
   --report /tmp/aegis-rehearsal.json
 ```
 
-`--skip-upgrade`, `--skip-restore` and `--skip-mcp` exist for a partial check
-while iterating; a release gate needs the full run. The script pulls the
-candidate or previous image when its digest is missing locally. When a step
-fails, it prints the command's error output and the last log lines of the
-containers in that step's Compose project. The script exits non-zero if any
-check fails and always removes the containers, networks and volumes it created
-(by Compose project label), then deletes its temporary directory.
+`--skip-upgrade`, `--skip-upgrade-data`, `--skip-restore` and `--skip-mcp` exist
+for a partial check while iterating; a release gate needs the full run. The
+upgrade-data step sends 100,000 access records by default; pass
+`--upgrade-records N` with a smaller count for pull-request iteration. The
+script pulls the candidate or previous image when its digest is missing locally.
+When a step fails, it prints the command's error output and the last log lines
+of the containers in that step's Compose project. The script exits non-zero if
+any check fails and always removes the containers, networks and volumes it
+created (by Compose project label), then deletes its temporary directory.
 
 A named release also runs the real-agent AI-operator trial in section 8 against
 the same candidate image before the release tag is pushed.
@@ -154,6 +163,33 @@ container's image ID and revision label must equal the pinned image the swap
 intended, so a rollback demonstrably serves the previous revision. A rollback
 that fails to serve upgraded data is a held decision for the owner, not
 something to paper over.
+
+The real-data upgrade rehearsal (`--skip-upgrade-data` omits it; default
+100,000 access records, `--upgrade-records N` for a smaller pull-request run)
+starts the previous v1.0 digest on fresh volumes and fills it through its
+management API: certificates, address objects and groups, three applications
+with headers, local protection and traffic capture, declarative rules, a
+policy with every optional option block, baseline and custom community
+selections, a second administrator with a second factor, read and configuration
+agent keys, an OIDC provider with an application access gate, alert rules, a
+channel and saved searches. It sends 100,000 ordinary requests through the
+public proxy with captured evidence, takes a backup and a before snapshot, then
+blocks a reader on `access_logs` and starts the candidate: the migration waits
+for an `ACCESS EXCLUSIVE` lock on `access_logs`, a public request during the
+wait answers 503, and the container is killed mid-migration; the schema stays
+at 49. A clean start then finishes the migration to the latest schema in a few
+seconds, answering requests during it, and the rehearsal compares every
+management object (each difference named and classified as documented or
+runtime; any unexplained change fails), stored row counts, sampled evidence,
+100,000 pre-upgrade access rows and a fixed battery of ordinary and attack
+requests (a refused attack may not become allowed). It then starts the old
+image on the upgraded database (the v1.0.1 image serves and reads the data;
+older builds can do this because they only check the schema versions they
+know, so the docs require a restore before serving traffic), restores the
+backup by the documented steps and checks the restored configuration, counts
+and request decisions match before. The report records timing, lock details,
+the interrupted start, every difference and the restore steps under
+`upgrade_data`.
 
 ### 6. Agent boundary and the simulated receipt
 
