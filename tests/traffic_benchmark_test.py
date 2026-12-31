@@ -328,6 +328,12 @@ class GradingAndReportTests(unittest.TestCase):
         self.assertIn("attack components failed: malformed: RuntimeError: boom",
                       graded["hard_failures"][0])
 
+    def test_hostile_metric_sampler_error_marks(self) -> None:
+        report = {"phases": [self._hostile_phase()], "final_replica": {"crashed": False},
+                  "metric_sampler_error": "connection refused"}
+        graded = main.grade_hostile(report, {})
+        self.assertEqual(graded["hard_failures"], ["metric sampler stopped: connection refused"])
+
     def test_hostile_pass_marks(self) -> None:
         marks = {"hostile": {
             "marks": {"normal_correct_ratio_min": 0.99, "recovery_seconds_max": 5.0,

@@ -26,7 +26,8 @@ finding process, never in a public issue or PR.
 Exit status: 0 when every workload met the fixed marks and the committed pass
 marks; 1 on a hard failure (crash, OOM, reinstated restart, Block-mode request
 without inspection, an attack phase that recorded traffic errors or no attacker
-requests, a failed legitimate request, or a missed pass mark).
+requests, a stopped metric sampler, a failed legitimate request, or a missed
+pass mark).
 """
 
 from __future__ import annotations
@@ -736,6 +737,7 @@ def run_hostile_benchmark(stack: lib.BenchmarkStack, api: lib.BenchmarkAPI,
         sampler.stop()
     return {"mode": "short" if short else "long", "baseline": baseline,
             "normal_ceiling_ms": run.ceiling, "phases": phases,
+            "metric_sampler_error": sampler.error,
             "final_replica": lib.check_replica(stack)}
 
 
@@ -838,6 +840,9 @@ def grade_hostile(report: dict, marks: dict) -> dict:
         hard.append("hostile benchmark produced no phases")
     if (report.get("final_replica") or {}).get("crashed"):
         hard.append("Aegis replica crashed, restarted or was OOM-killed")
+    sampler_error = report.get("metric_sampler_error")
+    if sampler_error:
+        hard.append(f"metric sampler stopped: {sampler_error}")
     hostile = (marks or {}).get("hostile") or {}
     for phase in phases:
         _grade_hostile_fixed(phase, hard)
