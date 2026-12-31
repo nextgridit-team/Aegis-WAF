@@ -144,11 +144,12 @@ func agentAPI(a *App, m *http.ServeMux) {
 		if e := decode(w, r, &input); e != nil {
 			return e
 		}
-		if e := a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := tx.Exec(r.Context(), "UPDATE agent_access SET enabled=$1 WHERE id", input.Enabled); e != nil {
+		ctx := r.Context()
+		if e := a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := tx.Exec(ctx, "UPDATE agent_access SET enabled=$1 WHERE id", input.Enabled); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, i.Username, "agent.access_changed", strconv.FormatBool(input.Enabled))
+			return audit(ctx, tx, i.Username, "agent.access_changed", strconv.FormatBool(input.Enabled))
 		}); e != nil {
 			return e
 		}
@@ -252,15 +253,16 @@ func agentAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		if e = a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "UPDATE agent_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL", id)
+		ctx := r.Context()
+		if e = a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "UPDATE agent_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
 				return apiError{404, "active key not found"}
 			}
-			return audit(r.Context(), tx, i.Username, "agent.key_revoked", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "agent.key_revoked", strconv.FormatInt(id, 10))
 		}); e != nil {
 			return e
 		}
@@ -422,7 +424,7 @@ func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
 		}
 		defer release()
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-		r = r.WithContext(context.WithValue(r.Context(), agentContextKey{}, p))
+		r = r.WithContext(context.WithValue(ctx, agentContextKey{}, p))
 		handler.ServeHTTP(w, r)
 	})
 }

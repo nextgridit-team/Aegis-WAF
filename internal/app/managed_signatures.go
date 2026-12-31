@@ -1006,15 +1006,16 @@ func signatureAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return fmt.Errorf("encode bundled signature set files: %w", e)
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "INSERT INTO signature_sets(id,name,version,digest,rule_count,files) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, raw)
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "INSERT INTO signature_sets(id,name,version,digest,rule_count,files) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, raw)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
 				return nil
 			}
-			return audit(r.Context(), tx, i.Username, "signature_set.loaded", set.ID)
+			return audit(ctx, tx, i.Username, "signature_set.loaded", set.ID)
 		})
 		if e != nil {
 			return e

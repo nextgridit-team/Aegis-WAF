@@ -436,8 +436,8 @@ type applicationIdentityHeaderState struct {
 	Outgoing   map[string]string
 }
 
-func withApplicationIdentityHeaderState(r *http.Request, state *applicationIdentityHeaderState) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), applicationIdentityHeaderStateKey{}, state))
+func withApplicationIdentityHeaderState(ctx context.Context, state *applicationIdentityHeaderState) context.Context {
+	return context.WithValue(ctx, applicationIdentityHeaderStateKey{}, state)
 }
 
 func applicationIdentityHeaderStateFrom(r *http.Request) applicationIdentityHeaderState {

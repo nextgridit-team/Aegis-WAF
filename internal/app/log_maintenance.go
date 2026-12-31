@@ -217,7 +217,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 		}
 		event := accessEventFromStoredRecord(e, requestID)
 		// Historical exports are metadata only. Never infer past sample consent.
-		if err = emitSecurityEvent(logger, event); err != nil {
+		if err = emitSecurityEvent(logger, event); err != nil { //nolint:contextcheck // the event emitter logs outside any request and uses its own context
 			return 0, err
 		}
 		ids = append(ids, e.ID)

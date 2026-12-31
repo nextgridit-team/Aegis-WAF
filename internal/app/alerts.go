@@ -130,13 +130,14 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 			return err
 		}
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		var cipher []byte
 		keyID := ""
 		revision := int64(0)
 		previousProvider := ""
 		if id != 0 {
-			if e := tx.QueryRow(r.Context(), "SELECT config_cipher,key_id,revision,provider FROM notification_channels WHERE id=$1 FOR UPDATE", id).Scan(&cipher, &keyID, &revision, &previousProvider); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT config_cipher,key_id,revision,provider FROM notification_channels WHERE id=$1 FOR UPDATE", id).Scan(&cipher, &keyID, &revision, &previousProvider); e != nil {
 				return e
 			}
 			if in.Revision != revision {
@@ -164,19 +165,19 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 		}
 		if id == 0 {
 			var count int
-			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM notification_channels").Scan(&count); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT count(*) FROM notification_channels").Scan(&count); e != nil {
 				return e
 			}
 			if count >= 32 {
 				return invalid("notification destination limit reached (32)")
 			}
-			if e := tx.QueryRow(r.Context(), "INSERT INTO notification_channels(name,provider,enabled,config_cipher,key_id) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Name, in.Provider, in.Enabled, cipher, keyID).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO notification_channels(name,provider,enabled,config_cipher,key_id) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Name, in.Provider, in.Enabled, cipher, keyID).Scan(&id); e != nil {
 				return e
 			}
-		} else if _, e := tx.Exec(r.Context(), "UPDATE notification_channels SET name=$2,provider=$3,enabled=$4,config_cipher=$5,key_id=$6,revision=revision+1 WHERE id=$1", id, in.Name, in.Provider, in.Enabled, cipher, keyID); e != nil {
+		} else if _, e := tx.Exec(ctx, "UPDATE notification_channels SET name=$2,provider=$3,enabled=$4,config_cipher=$5,key_id=$6,revision=revision+1 WHERE id=$1", id, in.Name, in.Provider, in.Enabled, cipher, keyID); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "notification_channel.saved", itoa(id))
+		return audit(ctx, tx, who.Username, "notification_channel.saved", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -189,22 +190,23 @@ func (a *App) deleteNotificationChannel(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		var used bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM alert_rules WHERE $1=ANY(channel_ids))", id).Scan(&used); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM alert_rules WHERE $1=ANY(channel_ids))", id).Scan(&used); e != nil {
 			return e
 		}
 		if used {
 			return invalid("remove this destination from alert rules first")
 		}
-		tag, e := tx.Exec(r.Context(), "DELETE FROM notification_channels WHERE id=$1", id)
+		tag, e := tx.Exec(ctx, "DELETE FROM notification_channels WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "destination not found"}
 		}
-		return audit(r.Context(), tx, who.Username, "notification_channel.deleted", itoa(id))
+		return audit(ctx, tx, who.Username, "notification_channel.deleted", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -455,10 +457,11 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			return err
 		}
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		if in.SiteID != 0 {
 			var exists bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", in.SiteID).Scan(&exists); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", in.SiteID).Scan(&exists); e != nil {
 				return e
 			}
 			if !exists {
@@ -466,7 +469,7 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			}
 		}
 		var channels int
-		if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM notification_channels WHERE id=ANY($1)", in.ChannelIDs).Scan(&channels); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT count(*) FROM notification_channels WHERE id=ANY($1)", in.ChannelIDs).Scan(&channels); e != nil {
 			return e
 		}
 		if channels != len(in.ChannelIDs) {
@@ -478,34 +481,34 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 		}
 		if id == 0 {
 			var count int
-			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM alert_rules").Scan(&count); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT count(*) FROM alert_rules").Scan(&count); e != nil {
 				return e
 			}
 			if count >= 64 {
 				return invalid("alert rule limit reached (64)")
 			}
-			if e := tx.QueryRow(r.Context(), "INSERT INTO alert_rules(spec,channel_ids) VALUES($1,$2) RETURNING id", raw, in.ChannelIDs).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO alert_rules(spec,channel_ids) VALUES($1,$2) RETURNING id", raw, in.ChannelIDs).Scan(&id); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE alert_rules SET spec=$2,channel_ids=$3,revision=revision+1,created_at=now(),last_emitted=NULL,next_eval=now() WHERE id=$1 AND revision=$4", id, raw, in.ChannelIDs, in.Revision)
+			tag, e := tx.Exec(ctx, "UPDATE alert_rules SET spec=$2,channel_ids=$3,revision=revision+1,created_at=now(),last_emitted=NULL,next_eval=now() WHERE id=$1 AND revision=$4", id, raw, in.ChannelIDs, in.Revision)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "alert rule changed; reload before saving"}
 			}
-			if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+			if e := clearActiveStorageAlerts(ctx, tx, id); e != nil {
 				return e
 			}
 		}
-		if e := recordAlertRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+		if e := recordAlertRuleOfferDecision(ctx, tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
-		if e := recordCertificateRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+		if e := recordCertificateRuleOfferDecision(ctx, tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))
+		return audit(ctx, tx, who.Username, "alert_rule.saved", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -518,18 +521,19 @@ func (a *App) deleteAlertRule(w http.ResponseWriter, r *http.Request, who identi
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "DELETE FROM alert_rules WHERE id=$1", id)
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "DELETE FROM alert_rules WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "alert rule not found"}
 		}
-		if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+		if e := clearActiveStorageAlerts(ctx, tx, id); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "alert_rule.deleted", itoa(id))
+		return audit(ctx, tx, who.Username, "alert_rule.deleted", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -583,15 +587,16 @@ func (a *App) acknowledgeAlert(w http.ResponseWriter, r *http.Request, who ident
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "UPDATE alerts SET acknowledged_at=coalesce(acknowledged_at,now()),acknowledged_by=CASE WHEN acknowledged_at IS NULL THEN $2 ELSE acknowledged_by END WHERE id=$1", id, who.Username)
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "UPDATE alerts SET acknowledged_at=coalesce(acknowledged_at,now()),acknowledged_by=CASE WHEN acknowledged_at IS NULL THEN $2 ELSE acknowledged_by END WHERE id=$1", id, who.Username)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "alert not found"}
 		}
-		return audit(r.Context(), tx, who.Username, "alert.acknowledged", itoa(id))
+		return audit(ctx, tx, who.Username, "alert.acknowledged", itoa(id))
 	})
 	if err != nil {
 		return err
