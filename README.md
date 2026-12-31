@@ -15,6 +15,8 @@
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
 ```
 
+Installed in about 18 seconds: the median of ten fresh installs on a fast desktop, with Docker already installed and the download included. Slower computers and connections take longer.
+
 Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
 [Get started](#getting-started) · [See it](#see-it) · [How well it works](#how-well-it-works) · [Is it right for you?](#is-aegis-right-for-you) · [Guides](docs/README.md) · [Get help](#help-and-feedback)
