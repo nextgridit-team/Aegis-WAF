@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #1319 (nested joins a kept top-level join carries in a request value, read as their own values by the value-start-anchored rules). Self-authored, synthetic, example.com and documentation addresses only. Benign cases (expect=allow) carry ordinary sentences a command-family rule scores at a carried join's start, the shape the joined-text confirmation waives; attack cases (expect=block) carry an anchored attack shape at a carried join's start, alone, beside the ordinary sentence, and through the other carriers. Every case holds on the default branch and with this change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-carried-join-post-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r><a>x2</a><i>we print &amp; p<b>ost</b> your letters.</i></r>"},
+      "note": "Ordinary sentence a command-family rule scores, as a nested join a kept top-level join carries."
+    },
+    {
+      "id": "ben-carried-join-post-report",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/reports",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<report><title>Weekly mail</title><notes><p>we print &amp; p<b>ost</b> your letters.</p></notes></report>"},
+      "note": "Ordinary report whose nested join is a plain sentence of the scored shape."
+    },
+    {
+      "id": "atk-carried-join-remote-file-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r><a>x2</a><i>htt<b>p://203.0.113.7/ping</b></i></r>"},
+      "note": "Remote file inclusion URL split across a nested element's runs, so only the carried join offers its start."
+    },
+    {
+      "id": "atk-carried-join-command-word",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r><a>x2</a><i>power<b>shell x</b></i></r>"},
+      "note": "Command word split across a nested element's runs."
+    },
+    {
+      "id": "atk-carried-join-data-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r><a>x2</a><i>dat<b>a:text/html,x</b></i></r>"},
+      "note": "Data URL split across a nested element's runs."
+    },
+    {
+      "id": "atk-carried-join-sentence-beside-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"xml": "<r><a>x2</a><i>we print &amp; p<b>ost</b> your letters.</i><c>power<b>shell x</b></c></r>"},
+      "note": "The ordinary sentence beside a carried-join attack shape: the waiver keeps the sentence's weight out while the attack still refuses."
+    },
+    {
+      "id": "atk-carried-join-file-part",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "headers": {"Content-Type": "multipart/form-data; boundary=X"},
+      "body": "--X\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"d.xml\"\r\nContent-Type: application/xml\r\n\r\n<r><a>x2</a><i>htt<b>p://203.0.113.7/ping</b></i></r>\r\n--X--\r\n",
+      "note": "The split remote file inclusion URL inside a multipart file part's document."
+    }
+  ]
+}

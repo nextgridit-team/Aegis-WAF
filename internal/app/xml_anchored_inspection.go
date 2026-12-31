@@ -112,3 +112,47 @@ func (d *managedInspection) collectAnchoredTextMatches(tx types.Transaction, tex
 	}
 	return matched
 }
+
+// inspectCarriedJoinedValues runs the joined values and element texts a
+// kept join carries — the values the joined-text walk no longer hands to
+// the decode engine beside the join that contains them — through the
+// anchored-rule engine. Every rule whose pattern can match in the middle of
+// a value finds their text inside that join; the value-start-anchored rules
+// do not, so they get the carried values here as their own values, exactly
+// as the decode engine read them before the join carried them. The
+// threshold decision is the joined-text walk's own: the confirmations judge
+// every match on the value it was made on, so a carried value that is plain
+// prose keeps the waiver it had as a decode-engine value, and the weight a
+// confirmation removes does not count toward the threshold. It returns
+// whether the request must be rejected and the status to use.
+func (d *managedInspection) inspectCarriedJoinedValues(carried []decodeCandidate) (bool, int) {
+	texts := make([]string, len(carried))
+	evidence := make([]decodeCandidate, len(carried))
+	for i, candidate := range carried {
+		texts[i] = candidate.value
+		// The anchored transaction reads the values under the XML
+		// collection key its rules target, so the match data carries that
+		// key; the field and chain keep naming where the value came from.
+		evidence[i] = decodeCandidate{name: "/*", field: candidate.field, chain: candidate.chain, value: candidate.value}
+	}
+	tx, e := d.newDecodeTransaction(d.runtime.AnchoredTextWAF)
+	if e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	if !d.runAnchoredTexts(tx, texts) {
+		closeDecodeTransaction(tx)
+		return true, http.StatusServiceUnavailable
+	}
+	hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
+	d.collectDecodeMatches(tx, evidence)
+	matched := d.joinedTextThreshold(tx, evidence, d.waiverModes(nil))
+	if !matched && !hadBlocking {
+		d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
+	}
+	closeDecodeTransaction(tx)
+	if matched && d.options.Mode == "block" {
+		return true, http.StatusForbidden
+	}
+	return false, 0
+}

@@ -1,0 +1,5 @@
+---
+category: Security
+title: Joined element text in request values is inspected once, inside the join that carries it
+---
+- **An XML document inside a request value has its joined element text inspected in one pass.** The top-level element's join is the one joined value the decode pass inspects for such a value: every nested join is a part of it, so the decode pass no longer reads those again beside the join that contains them. The rules whose patterns anchor at a value start keep reading the carried joins as their own values through the anchored-rule engine, so a pattern anchored at a value start still matches at their start; their matches are judged by the same joined-text confirmations, so a carried join that reads as plain prose keeps its waiver, in Block and in Observe, and they appear in `decoded` under the joined-text chain with the value's own field. A multipart file part keeps every text run as a value beside the joins, because no pass scores the part's raw content; the nested joins a kept top-level join carries move to the anchored-rule engine there as well.

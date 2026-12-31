@@ -306,15 +306,37 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 	// The joined element text of XML request values (issues #738, #747,
 	// #755 and #756) is a derived value like a decoded layer: it rides the
 	// same inspection, including the values the decode pass unwrapped.
-	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
+	// The values a kept top-level join carries — the nested joins of a
+	// request value, whatever carrier it arrived through — are read inside
+	// the join the decode engine inspects; the anchored-rule engine reads
+	// them once more, as their own values, so the rules whose pattern
+	// anchors at a value start keep matching at their start.
+	joined, carried, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
 	if xmlLimit {
 		d.result.Inspection = "xml_limit"
 		if d.options.Mode == "block" {
 			return true, http.StatusForbidden
 		}
 	}
+	if len(carried) > 0 && d.runtime.AnchoredTextWAF == nil {
+		// No anchored-rule engine beside the decode engine: the
+		// carried values stay with the decode engine's own scan.
+		joined = append(joined, carried...)
+	}
 	candidates = append(candidates, joined...)
-	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
+	reject, code := d.inspectCandidates(d.runtime.DecodeWAF, candidates)
+	if reject {
+		return true, code
+	}
+	if len(carried) > 0 && d.runtime.AnchoredTextWAF != nil {
+		// The anchored-rule engine reads the carried values after the
+		// decode engine's own scan, so a refusal the decode engine
+		// already decided keeps its record.
+		if reject, code := d.inspectCarriedJoinedValues(carried); reject {
+			return true, code
+		}
+	}
+	return false, 0
 }
 
 // literalEnvelopeBatches bounds how many envelope transactions one candidate

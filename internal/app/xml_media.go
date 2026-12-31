@@ -97,6 +97,30 @@ func (r aegisXMLRead) coveredTexts() []string {
 	return out
 }
 
+// decodeJoins returns the joined values a request value contributes to the
+// decode engine: the top-level element's join alone when the read kept one —
+// every nested join is a part of it, its text already inside — and otherwise
+// every kept join.
+func (r aegisXMLRead) decodeJoins() []string {
+	if !r.topJoined {
+		return r.joined
+	}
+	return r.joined[len(r.joined)-1:]
+}
+
+// carriedJoins returns the nested joins a kept top-level join carries: the
+// values the decode engine no longer inspects beside the join that contains
+// them. The anchored-rule engine reads them as their own values
+// (xml_anchored_inspection.go), so a pattern anchored at a value start still
+// matches at their start; every other rule finds their text inside the
+// top-level join.
+func (r aegisXMLRead) carriedJoins() []string {
+	if !r.topJoined {
+		return nil
+	}
+	return r.joined[:len(r.joined)-1]
+}
+
 // markAegisXMLValuesLimit flags the transaction when the reader dropped
 // values past the argument limit, as the engine's other body processors do,
 // so the transaction records REQBODY_ERROR and rule 200005 reports the denial.

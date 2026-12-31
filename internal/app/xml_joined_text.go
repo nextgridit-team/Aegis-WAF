@@ -30,16 +30,22 @@ import (
 // whose raw spelling holds an XML reference (#969): the decoder resolves the
 // reference into the text a DOM reader sees, so that text is not a spelling
 // the raw value carries and the pass that scores the raw value cannot see
-// it. A multipart file part contributes every text run of its document,
-// whatever the raw content holds, because no pass scores the part's content
-// at all.
+// it. A multipart file part contributes every text run of its document
+// beside the joins, whatever the raw content holds, because no pass scores
+// the part's content at all.
 //
 // One read contributes at most the policy's argument limit values — the
 // same per-value bound the document confirmation reader follows — beside
 // the top-level element's join, which is always kept, from the runs read so
 // far when a bound ends the input before the root element closes; a
 // document with many distinct text runs keeps the values read so far and
-// the request keeps flowing.
+// the request keeps flowing. The values a kept top-level join carries —
+// the nested joins of a request value, whose text the join already holds,
+// and the element texts a file part's kept joins carry — are read once,
+// inside the join the decode engine inspects, except by the anchored-rule
+// engine (xml_anchored_inspection.go), which reads them as their own values
+// so the rules whose pattern anchors at a value start keep matching at
+// their start, judged by the same joined-text confirmations.
 
 // xmlJoinedTextChain names the transformation from a raw request value to
 // its joined element text in the decoded evidence.
@@ -149,12 +155,14 @@ func (p xmlTextPlace) name(key string) (name, field string) {
 }
 
 // xmlTextWalk accumulates the joined-text candidates of one request: the
-// candidates found so far, the values already walked and whether a bound was
-// hit before a value could be read completely. Its maps and chain are made on
-// the first document read, so a request with no XML-looking value allocates
-// none of them.
+// candidates found so far, the carried values the anchored-rule engine
+// reads, the values already walked and whether a bound was hit before a
+// value could be read completely. Its maps and chain are made on the first
+// document read, so a request with no XML-looking value allocates none of
+// them.
 type xmlTextWalk struct {
 	out        []decodeCandidate
+	anchored   []decodeCandidate
 	seen       map[string]bool
 	limit      bool
 	chain      []string
@@ -170,13 +178,13 @@ func newXMLTextWalk(valueLimit int) xmlTextWalk {
 }
 
 // value walks one request value under the plain joined-text chain: the
-// tight joins of cut text, and the element text runs and attribute values
+// top-level element's join, and the element text runs and attribute values
 // the raw value spells with an XML reference.
 func (w *xmlTextWalk) value(place xmlTextPlace, key, value string) {
 	if !xmlTextCandidateString(value) {
 		return
 	}
-	w.document(place, key, value, nil, xmlReferenceValues)
+	w.document(place, key, value, nil, xmlPlainValueView)
 }
 
 // fileValue walks one file part's content under the part's field: no pass
@@ -186,7 +194,7 @@ func (w *xmlTextWalk) fileValue(place xmlTextPlace, key, value string) {
 	if !xmlTextCandidateString(value) {
 		return
 	}
-	w.document(place, key, value, nil, xmlFilePartValues)
+	w.document(place, key, value, nil, xmlFilePartValueView)
 }
 
 // derived walks one decode candidate's value under its own decoding chain
@@ -200,80 +208,89 @@ func (w *xmlTextWalk) derived(candidate decodeCandidate) {
 	w.documentCandidate(candidate.name, candidate.field, candidate.value, chain)
 }
 
-// xmlReferenceValues returns the element text runs and attribute values of
-// one read whose raw spelling holds an XML reference: the decoder resolved
-// it, so the text a DOM reader sees is not a spelling the raw value
-// carries, and the pass that scores the raw value cannot see it.
-func xmlReferenceValues(read aegisXMLRead) []string {
-	return read.escaped
+// xmlValueView selects the values one read contributes: the texts the decode
+// engine inspects and the carried texts the anchored-rule engine reads as
+// their own values (xml_anchored_inspection.go).
+type xmlValueView func(read aegisXMLRead) (texts, carried []string)
+
+// xmlPlainValueView is the view of a request value the main pass, or the
+// decode pass for a value it unwrapped, already read as a whole: the
+// top-level element's join — every nested join is a part of it, its text
+// already inside — beside the reference-spelled values, with the nested
+// joins carried to the anchored-rule engine.
+func xmlPlainValueView(read aegisXMLRead) (texts, carried []string) {
+	texts = append(slices.Clone(read.decodeJoins()), read.escaped...)
+	return texts, read.carriedJoins()
 }
 
-// xmlFilePartValues returns every text run of one read beside the
-// reference-spelled values: no pass scores a file part's raw content, so a
-// run spelled plainly is as unread as one spelled with references.
-func xmlFilePartValues(read aegisXMLRead) []string {
-	return append(slices.Clone(read.escaped), read.content...)
+// xmlFilePartValueView is the view of a multipart file part: no pass scores
+// the part's raw content, so every text run is inspected as a value of its
+// own beside the joins, whatever the part's content holds. The nested joins
+// a kept top-level join carries move to the anchored-rule engine like every
+// other request value's.
+func xmlFilePartValueView(read aegisXMLRead) (texts, carried []string) {
+	texts = append(slices.Clone(read.escaped), read.content...)
+	texts = append(read.decodeJoins(), texts...)
+	return texts, read.carriedJoins()
 }
 
 // document parses one request value as an XML document and appends the
 // values it yields as decode-engine candidates under name and field,
-// reached through chain, recording whether a bound was hit before the value
-// could be read completely: the tight joins of cut text, and the further
-// values extra selects from the same read. The value is transcoded from a
-// byte-order mark or UTF-16 first — the same text a DOM reader parses — and
-// the parse reads the transcoded bytes. The read follows the walk's
-// per-read value bound: a document past it keeps the values read so far —
-// the top-level element's join among them, which is always kept — from
-// the runs read so far when a bound ends the input before the root element
-// closes — and only
-// the depth bound below records an incomplete inspection.
-func (w *xmlTextWalk) document(place xmlTextPlace, key, value string, chain []string, extra func(aegisXMLRead) []string) {
+// reached through chain, and the carried values for the anchored-rule
+// engine, recording whether a bound was hit before the value could be read
+// completely. The value is transcoded from a byte-order mark or UTF-16
+// first — the same text a DOM reader parses — and the parse reads the
+// transcoded bytes. The read follows the walk's per-read value bound: a
+// document past it keeps the values read so far — the top-level element's
+// join among them, which is always kept — from the runs read so far when a
+// bound ends the input before the root element closes — and only the depth
+// bound below records an incomplete inspection.
+func (w *xmlTextWalk) document(place xmlTextPlace, key, value string, chain []string, view xmlValueView) {
 	name, field := place.name(key)
-	w.documentNamed(name, field, value, chain, extra)
+	w.documentNamed(name, field, value, chain, view)
 }
 
 // documentCandidate parses one decode candidate's value under its own name
 // and field, which differ for a decoded value.
 func (w *xmlTextWalk) documentCandidate(name, field, value string, chain []string) {
-	w.documentNamed(name, field, value, chain, xmlReferenceValues)
+	w.documentNamed(name, field, value, chain, xmlPlainValueView)
 }
 
 // documentNamed is document for a value whose argument name and field are
 // already built.
-func (w *xmlTextWalk) documentNamed(name, field, value string, chain []string, extra func(aegisXMLRead) []string) {
-	read, further, ok := w.readXMLValue(value, extra)
+func (w *xmlTextWalk) documentNamed(name, field, value string, chain []string, view xmlValueView) {
+	read, ok := w.readXMLValue(value)
 	if !ok {
 		return
 	}
-	w.appendTexts(name, field, chain, append(slices.Clone(read.joined), further...))
+	texts, carried := view(read)
+	w.appendTexts(name, field, chain, texts)
+	w.appendCarried(name, field, chain, carried)
 }
 
-// readXMLValue transcode- and parse-checks one value and returns the read
-// and the further values extra selects, reporting false when the value
-// yields no readable document.
-func (w *xmlTextWalk) readXMLValue(value string, extra func(aegisXMLRead) []string) (aegisXMLRead, []string, bool) {
+// readXMLValue transcode- and parse-checks one value and reports whether it
+// yields a readable document. A read that still produced values stands
+// beside a policy error, most often an entity reference beyond the XML 1.0
+// set: the decoder reads it the way a lenient DOM reader does, so that text
+// is what the application joins and it is kept. A read that produced
+// nothing cannot be joined and is left to the raw value's own inspection.
+func (w *xmlTextWalk) readXMLValue(value string) (aegisXMLRead, bool) {
 	data := utf8Text([]byte(value))
 	if !xmlTextCandidate(data) {
-		return aegisXMLRead{}, nil, false
+		return aegisXMLRead{}, false
 	}
 	read, err := readAegisXML(bytes.NewReader(data), aegisXMLLimits{maxDepth: xmlTextMaxDepth, valueLimit: w.valueLimit})
-	further := extra(read)
 	if err == nil {
-		return read, further, true
+		return read, true
 	}
 	if errors.Is(err, errAegisXMLDepth) {
 		w.limit = true
-		return read, nil, false
+		return read, false
 	}
-	// A read that still produced values stands beside a policy error, most
-	// often an entity reference beyond the XML 1.0 set: the decoder reads it
-	// the way a lenient DOM reader does, so that text is what the application
-	// joins and it is kept. A read that produced nothing cannot be joined and
-	// is left to the raw value's own inspection.
-	if !errors.Is(err, errAegisXMLNotDocument) && len(read.joined) == 0 && len(further) == 0 {
-		return read, nil, false
+	if !errors.Is(err, errAegisXMLNotDocument) && len(read.joined) == 0 && len(read.escaped) == 0 && len(read.content) == 0 {
+		return read, false
 	}
-	return read, further, true
+	return read, true
 }
 
 // appendTexts appends the joined-text candidates of one read, building the
@@ -301,23 +318,52 @@ func (w *xmlTextWalk) appendTexts(name, field string, chain, texts []string) {
 	}
 }
 
+// appendCarried appends the carried values of one read for the
+// anchored-rule engine, under the same name, field and chain as the texts:
+// the decode engine inspects the value they are carried by, and the
+// anchored-rule engine reads them as their own values beside it.
+func (w *xmlTextWalk) appendCarried(name, field string, chain []string, carried []string) {
+	if len(carried) == 0 {
+		return
+	}
+	if w.seen == nil {
+		w.seen = map[string]bool{}
+	}
+	if chain == nil {
+		if w.chain == nil {
+			w.chain = []string{xmlJoinedTextChain}
+		}
+		chain = w.chain
+	}
+	for _, text := range carried {
+		key := name + "\x00" + text
+		if w.seen[key] {
+			continue
+		}
+		w.seen[key] = true
+		w.anchored = append(w.anchored, decodeCandidate{name: name, field: field, chain: chain, value: text})
+	}
+}
+
 // xmlTextCandidates returns the joined element text of every request value
-// that parses as an XML document, as decode-engine candidates: the argument,
+// that parses as an XML document, as decode-engine candidates, beside the
+// carried values the anchored-rule engine reads as their own: the argument,
 // cookie, header and path values and the unparsed raw body the decode
 // inspection names, the content of multipart file parts, and the values the
 // decode pass itself unwrapped (a Base64 layer produces a value an
-// application can read through a DOM like any other). The reference-spelled
-// element text and attribute values of every value are contributed as well,
-// and a file part's document contributes every text run. Each read
-// contributes at most valueLimit values, the policy's argument limit,
-// beside the top-level element's join, which is always kept, from the runs
-// read so far when a bound ends the input before the root element closes.
-// limit is true when a bound was hit before the values could be read
-// completely.
-func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decoded []decodeCandidate, valueLimit int) (out []decodeCandidate, limit bool) {
+// application can read through a DOM like any other). The
+// reference-spelled element text and attribute values of every value are
+// contributed as well. Each read contributes at most valueLimit values, the
+// policy's argument limit, beside the top-level element's join, which is
+// always kept, from the runs read so far when a bound ends the input before
+// the root element closes; the nested joins a kept top-level join carries
+// are carried values, read once inside the join the decode engine inspects
+// and once, as their own values, by the anchored-rule engine. limit is true
+// when a bound was hit before the values could be read completely.
+func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decoded []decodeCandidate, valueLimit int) (out, anchored []decodeCandidate, limit bool) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
-		return nil, true
+		return nil, nil, true
 	}
 	w := newXMLTextWalk(valueLimit)
 	wake := &w
@@ -328,8 +374,8 @@ func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decod
 	for _, candidate := range decoded {
 		wake.derived(candidate)
 	}
-	fileOut, fileLimit := xmlFileTextCandidates(r, body, valueLimit)
-	return append(w.out, fileOut...), w.limit || fileLimit
+	fileOut, fileAnchored, fileLimit := xmlFileTextCandidates(r, body, valueLimit)
+	return append(w.out, fileOut...), append(w.anchored, fileAnchored...), w.limit || fileLimit
 }
 
 // xmlArgumentValues walks the argument values. Header values inspected as
@@ -401,28 +447,29 @@ func xmlPathValues(w *xmlTextWalk, variables plugintypes.TransactionVariables, r
 
 // xmlFileTextCandidates returns the joined element text of the content of
 // every multipart file part, as decode-engine candidates under the field
-// FILES:<part name>. body is the inspected body prefix, already bounded by
+// FILES:<part name>, beside the element texts a kept join carries for the
+// anchored-rule engine. body is the inspected body prefix, already bounded by
 // the request body limit and the part count the multipart layer enforces;
 // each part's read follows the walk's per-read value bound, the policy's
 // argument limit. A part the engine reads as a form field is an argument
 // already and is walked with the arguments. limit is true when a bound was
 // hit before the values could be read completely.
-func xmlFileTextCandidates(r *http.Request, body []byte, valueLimit int) (out []decodeCandidate, limit bool) {
+func xmlFileTextCandidates(r *http.Request, body []byte, valueLimit int) (out, anchored []decodeCandidate, limit bool) {
 	reader, ok := xmlMultipartReader(r, body)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	w := newXMLTextWalk(valueLimit)
 	for {
 		part, err := reader.NextRawPart()
 		if err != nil {
-			return w.out, w.limit
+			return w.out, w.anchored, w.limit
 		}
 		if !multipartFilePart(part) {
 			// Discard this part's bytes so the next call reaches its
 			// boundary.
 			if err = part.Close(); err != nil {
-				return w.out, w.limit
+				return w.out, w.anchored, w.limit
 			}
 			continue
 		}

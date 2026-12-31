@@ -46,15 +46,17 @@ type aegisXMLLimits struct {
 // aegisXMLRead is what one read extracted: the attribute values and element
 // content in the order found, the joined element text (below), the element
 // text runs and attribute values whose raw spelling holds an XML reference
-// (below), the element texts a kept join carries (below), and whether values
-// past the limit were dropped. Attribute and content values are what rules
-// inspect one by one, so a body cut at the value limit keeps the prefix.
+// (below), the element texts a kept join carries (below), whether the
+// top-level element's join was kept (below), and whether values past the
+// limit were dropped. Attribute and content values are what rules inspect
+// one by one, so a body cut at the value limit keeps the prefix.
 type aegisXMLRead struct {
 	attrs     []string
 	content   []string
 	joined    []string
 	escaped   []string
 	covered   []bool
+	topJoined bool
 	truncated bool
 }
 
@@ -85,7 +87,9 @@ type aegisXMLRead struct {
 // is always kept: every nested join is a part of it, so it is the one value
 // that carries text cut tightly across runs anywhere in the document. When
 // the input ends before the root element closes, its join is kept from the
-// runs read so far.
+// runs read so far. topJoined records that the root element's join was kept:
+// every nested join is a part of it, so a consumer that inspects the joined
+// value does not inspect those joins again beside it.
 const (
 	xmlJoinTrackDepth = 256     // open elements that track their joined text
 	xmlJoinMaxValues  = 64      // nested-element joins kept per document
@@ -170,7 +174,7 @@ func decodeAegisXML(reader io.Reader, limits aegisXMLLimits, raw *bytes.Buffer) 
 	if err := d.run(reader); err != nil {
 		return aegisXMLRead{}, err
 	}
-	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, covered: d.coveredContent(), truncated: d.truncated}
+	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, covered: d.coveredContent(), topJoined: d.topJoined, truncated: d.truncated}
 	if d.truncated {
 		return out, d.subsetErr
 	}
@@ -218,6 +222,7 @@ type aegisXMLDecoder struct {
 	raw         *bytes.Buffer
 	tokStart    int64
 	tokEnd      int64
+	topJoined   bool
 }
 
 func (d *aegisXMLDecoder) run(reader io.Reader) error {
@@ -475,6 +480,11 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 	}
 	d.joined = append(d.joined, joined)
 	d.markCovered(entry.contentStart)
+	if n == 1 {
+		// The top-level element's join was kept: every nested join is a
+		// part of it.
+		d.topJoined = true
+	}
 }
 
 // markCovered marks the plain element texts from contentStart on as carried
@@ -535,6 +545,9 @@ func (d *aegisXMLDecoder) closeOpenJoinedText() {
 	}
 	d.joined = append(d.joined, joined)
 	d.markCovered(entry.contentStart)
+	// The top-level element's join was kept: every nested join is a part
+	// of it.
+	d.topJoined = true
 }
 
 // flushText stores the text node read so far when it is also worth inspecting
