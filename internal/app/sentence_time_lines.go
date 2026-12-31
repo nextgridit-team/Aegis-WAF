@@ -354,38 +354,6 @@ func sentenceTimeEscapedBreak(prefix string, i int) int {
 	return j
 }
 
-// sentenceTimeWordStart returns the start of the word that stands in front of
-// "time": the listed ordinary word, or the longer word that ends in "time".
-func sentenceTimeWordStart(value string, at []int) int {
-	group := value[at[2]:at[3]]
-	if !strings.HasSuffix(group, " ") && !strings.HasSuffix(group, "\t") {
-		return sentenceTimeRuneWordStart(value, at[3])
-	}
-	end := at[3]
-	for end > at[2] && (value[end-1] == ' ' || value[end-1] == '\t') {
-		end--
-	}
-	start := end
-	for start > 0 && sentenceTimeLetter(value[start-1]) {
-		start--
-	}
-	return start
-}
-
-// sentenceTimeRuneWordStart returns the start of the longer word that ends
-// before end.
-func sentenceTimeRuneWordStart(value string, end int) int {
-	start := end
-	for start > 0 {
-		r, size := utf8.DecodeLastRuneInString(value[:start])
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			break
-		}
-		start -= size
-	}
-	return start
-}
-
 // sentenceTimeBoundary reports whether the "time" ending at end is a word on
 // its own or the end of a word.
 func sentenceTimeBoundary(value string, end int) bool {

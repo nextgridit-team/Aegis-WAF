@@ -50,13 +50,6 @@ func (l *agentEndpointLimiter) waitDuration() time.Duration {
 	return agentEndpointWait
 }
 
-// setWait overrides the bounded wait; tests shorten it.
-func (l *agentEndpointLimiter) setWait(wait time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.wait = wait
-}
-
 // acquire waits up to the configured wait for one admitted request for keyID.
 // The returned release must be called on every path; false means the key's
 // share or the replica total stayed full for the whole wait.

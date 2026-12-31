@@ -245,3 +245,7 @@ func testSchemaConfig(t *testing.T, cfg Config, schema string) Config {
 	out.DatabaseURL = parsed.String()
 	return out
 }
+
+func newManagedValidationCache() *managedValidationCache {
+	return &managedValidationCache{valid: map[string]bool{}}
+}

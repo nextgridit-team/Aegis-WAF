@@ -248,14 +248,6 @@ func closeSimulationBody(request *http.Request) {
 	}
 }
 
-func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload simulationPayload) (string, []int64, error) {
-	explanation, e := simulatePayloadExplanation(ctx, app, snapshot, payload)
-	if e != nil {
-		return "", nil, e
-	}
-	return explanation.Decision, customRuleResultIDs(explanation), nil
-}
-
 // customRuleResultIDs keeps the simulation result's historical rule_ids
 // meaning: the matched custom rule ids, in evaluation order.
 func customRuleResultIDs(explanation requestExplanation) []int64 {

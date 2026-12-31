@@ -100,12 +100,6 @@ type policyRuleUpdate struct {
 	RuleID int64    `json:"rule_id"`
 	Spec   RuleSpec `json:"spec"`
 }
-type policyView struct {
-	ID           int64              `json:"id"`
-	Revision     int64              `json:"revision"`
-	Spec         policySpec         `json:"spec"`
-	Applications []policyAssignment `json:"applications"`
-}
 type compiledPolicyBinding struct {
 	ManagedOptions managedSignatureOptions
 	// ManagedKey/ManagedSet name the shared engine this binding resolves at

@@ -18,10 +18,6 @@ type managedValidationCache struct {
 	valid map[string]bool
 }
 
-func newManagedValidationCache() *managedValidationCache {
-	return &managedValidationCache{valid: map[string]bool{}}
-}
-
 func (c *managedValidationCache) has(key string) bool {
 	if c == nil {
 		return false

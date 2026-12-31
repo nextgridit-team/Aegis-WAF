@@ -117,13 +117,6 @@ func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	return patterns
 }
 
-// unixCommandPattern returns the pattern of 932235 in a rule set, compiled as
-// the engine compiles it, or nil when it cannot be read. Without a pattern
-// nothing is confirmed.
-func unixCommandPattern(set signatureSet) *regexp.Regexp {
-	return unixCommandPatterns(set)[unixCommandRule]
-}
-
 // neutralSentences replaces the ordinary words that begin a sentence on a new
 // line, and "time" inside a sentence, for the pattern of rule 932235.
 func neutralSentences(pattern *regexp.Regexp, files signatureFS, value string) string {
@@ -149,13 +142,6 @@ func neutralSentencesFor(rule int, pattern *regexp.Regexp, files signatureFS, va
 		return neutralTimeStrict(pattern, files, value)
 	}
 	return neutralTime(pattern, files, value)
-}
-
-// onlySentences reports whether the pattern of 932235 finds nothing in the
-// values once the ordinary words in sentences, links, tags, names and menu
-// legends are replaced.
-func onlySentences(pattern *regexp.Regexp, files signatureFS, values []string) bool {
-	return onlySentencesFor(unixCommandRule, pattern, files, values)
 }
 
 // onlySentencesFor reports whether the pattern of rule finds nothing in the
