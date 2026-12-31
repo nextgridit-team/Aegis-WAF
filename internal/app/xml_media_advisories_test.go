@@ -115,6 +115,22 @@ func TestAegisXMLAdvisoryLeadingLineBreak(t *testing.T) {
 	}
 }
 
+// A leading next line (U+0085) in element text is kept the same way: the
+// trimming drops it from the value, while a document reader keeps it at the
+// start of the text node, so the value carrying it stays inspectable.
+func TestAegisXMLElementTextLeadingNextLine(t *testing.T) {
+	read, err := readAegisXMLTest(t, "<r><t>\u0085notes and plans</t></r>", aegisXMLLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(read.content, "\u0085notes and plans") {
+		t.Errorf("leading next line value missing from %q", read.content)
+	}
+	if !slices.Contains(read.content, "notes and plans") {
+		t.Errorf("trimmed value missing from %q", read.content)
+	}
+}
+
 // GHSA-cj6x-9248-qp4j: an entity reference XML 1.0 does not declare is a
 // parse error, while the predefined and character references and references
 // in comments, CDATA sections and processing instructions are accepted.

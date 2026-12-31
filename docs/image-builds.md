@@ -56,8 +56,8 @@ experimental until #708 has measured it on a Raspberry Pi.
 
 | Tag | What you get |
 | --- | --- |
-| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. The tag for most people. |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. The newest features and fixes. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. |
 | A version tag, such as `v1.0.0` | Changes only when you choose another version. Choose a version to stay put. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
@@ -73,13 +73,13 @@ Check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for 
 
 Pushing a `v<major>.<minor>.<patch>` tag runs the same formatting, race and
 browser gates through the **Tagged release** workflow and publishes the image
-with that version tag in addition to the immutable build tag. A version tag is
-the steady choice for production deployments: it changes only when you choose
-another version, and its digest is the strictest form of that choice. A release
-run never moves `latest`: only builds of main (merge, nightly and manual) publish
-it, so `latest` follows main, is rebuilt every night and is not a version. The
-release notes state the database schema version, the sealed recovery-cache
-format and the required upgrade order, and link [updates](updating.md).
+with that version tag in addition to the immutable build tag. A version tag
+stays on that version until you choose another, and its digest is the strictest
+form of that choice. A release run never moves `latest`: only builds of main
+(merge, nightly and manual) publish it, so `latest` follows main, is rebuilt
+every night and is not a version. The release notes state the database schema
+version, the sealed recovery-cache format and the required upgrade order, and
+link [updates](updating.md).
 
 Every final release also points the `stable` tag at the same multi-platform
 image, in the same publish step and without a rebuild. `stable` therefore always
@@ -194,9 +194,10 @@ In Dockge use the update/pull-and-recreate action to install a new image.
 Publishing an image does not restart a running deployment. Nothing updates
 itself: no updater, Docker-socket mount or extra worker container is installed.
 
-Set `AEGIS_IMAGE` in `.env` to `stable`, a version tag (for example
-`ghcr.io/nextgridit-team/aegis-waf:v1.0.0`), a unique build tag or a digest to
-choose an image or roll back. Keep the current PostgreSQL data and secret files.
+Set `AEGIS_IMAGE` in `.env` to a version tag (for example
+`ghcr.io/nextgridit-team/aegis-waf:v1.0.0`), `stable`, a unique build tag or a
+digest to choose an image or roll back; `latest` is the default. Keep the
+current PostgreSQL data and secret files.
 The optional compose.build.yaml overlay is for development source builds; it is
 not required for normal deployment.
 
