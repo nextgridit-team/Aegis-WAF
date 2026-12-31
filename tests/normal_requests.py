@@ -4,8 +4,9 @@ The four shapes match the normal request definitions in #1240
 (tiny_get, page_get, login_form and json_order) so the hostile-traffic
 benchmark streams the same legitimate work as the normal speed test. Keep this
 module as the single Python definition: benchmark code imports it instead of
-copying request details, and the shapes stay aligned with the Go definition on
-the default branch.
+copying request details, and the shapes stay aligned with the Go definition in
+internal/loadtest/loadtest.go. The self-test reads that Go source and fails when
+either definition drifts.
 """
 
 from __future__ import annotations

@@ -9,6 +9,7 @@ network access is needed.
 
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import importlib.util
@@ -64,6 +65,196 @@ def _baseline_view() -> dict:
     }
 
 
+LOADTEST_SOURCE = TESTS.parent / "internal" / "loadtest" / "loadtest.go"
+_GO_METHODS = {"http.MethodGet": "GET", "http.MethodPost": "POST"}
+
+
+def _go_string_end(text: str, start: int) -> int:
+    """Return the index just after the Go string or rune literal at start."""
+    quote = text[start]
+    if quote == "`":
+        end = text.find("`", start + 1)
+        if end < 0:
+            raise ValueError("unterminated Go raw string literal")
+        return end + 1
+    pos = start + 1
+    while pos < len(text):
+        if text[pos] == "\\":
+            pos += 2
+        elif text[pos] == quote:
+            return pos + 1
+        else:
+            pos += 1
+    raise ValueError("unterminated Go string literal")
+
+
+def _go_matching_brace(text: str, start: int) -> int:
+    """Return the index of the brace closing the block opened at start."""
+    depth = 0
+    pos = start
+    while pos < len(text):
+        if text.startswith("//", pos):
+            newline = text.find("\n", pos)
+            pos = len(text) if newline < 0 else newline + 1
+        elif text.startswith("/*", pos):
+            end = text.find("*/", pos + 2)
+            if end < 0:
+                raise ValueError("unterminated Go block comment")
+            pos = end + 2
+        elif text[pos] in "\"`'":
+            pos = _go_string_end(text, pos)
+        elif text[pos] == "{":
+            depth += 1
+            pos += 1
+        elif text[pos] == "}":
+            depth -= 1
+            if depth == 0:
+                return pos
+            pos += 1
+        else:
+            pos += 1
+    raise ValueError("unbalanced Go braces")
+
+
+def _go_split_top_level(text: str) -> list[str]:
+    """Split Go source on top-level commas, respecting literals and nesting."""
+    parts: list[str] = []
+    start = 0
+    depth = 0
+    pos = 0
+    while pos < len(text):
+        ch = text[pos]
+        if ch in "\"`'":
+            pos = _go_string_end(text, pos)
+        elif ch in "{([":
+            depth += 1
+            pos += 1
+        elif ch in "})]":
+            depth -= 1
+            pos += 1
+        elif ch == "," and depth == 0:
+            parts.append(text[start:pos])
+            start = pos + 1
+            pos += 1
+        else:
+            pos += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _go_literal_value(token: str) -> str:
+    """Decode one Go string literal token."""
+    if token.startswith("`"):
+        return token[1:-1].replace("\r", "")
+    value = ast.literal_eval(token)
+    if not isinstance(value, str):
+        raise ValueError(f"not a Go string literal: {token!r}")
+    return value
+
+
+def _go_string_expr(expr: str) -> str:
+    """Join the string literals of one Go string expression."""
+    parts: list[str] = []
+    pos = 0
+    while pos < len(expr):
+        ch = expr[pos]
+        if ch in "\"`":
+            end = _go_string_end(expr, pos)
+            parts.append(_go_literal_value(expr[pos:end]))
+            pos = end
+        elif ch.isspace() or ch == "+":
+            pos += 1
+        else:
+            raise ValueError(f"unexpected token in Go string expression: {expr!r}")
+    return "".join(parts)
+
+
+def _go_fields(inner: str) -> dict[str, str]:
+    """Parse the key: value fields of a Go composite literal body."""
+    fields: dict[str, str] = {}
+    for part in _go_split_top_level(inner):
+        part = part.strip()
+        if not part:
+            continue
+        key, separator, value = part.partition(":")
+        if not separator:
+            raise ValueError(f"malformed Go literal field: {part!r}")
+        fields[key.strip()] = value.strip()
+    return fields
+
+
+def _go_string_map(expr: str) -> dict[str, str]:
+    """Decode a Go map[string]string literal."""
+    prefix = "map[string]string{"
+    if not expr.startswith(prefix) or not expr.endswith("}"):
+        raise ValueError(f"not a Go map[string]string literal: {expr!r}")
+    entries: dict[str, str] = {}
+    for item in _go_split_top_level(expr[len(prefix):-1]):
+        item = item.strip()
+        if not item:
+            continue
+        key, separator, value = item.partition(":")
+        if not separator:
+            raise ValueError(f"malformed Go map entry: {item!r}")
+        entries[_go_string_expr(key)] = _go_string_expr(value)
+    return entries
+
+
+def _go_func_body(text: str, signature: str) -> str:
+    """Return the body of the Go function whose declaration holds signature."""
+    start = text.find(signature)
+    if start < 0:
+        raise ValueError(f"Go function not found: {signature}")
+    brace = text.find("{", start)
+    if brace < 0:
+        raise ValueError(f"Go function body not found: {signature}")
+    return text[brace + 1:_go_matching_brace(text, brace)]
+
+
+def _go_browser_headers(text: str) -> dict[str, str]:
+    """Decode the BrowserHeaders map from the Go loadtest source."""
+    body = _go_func_body(text, "func BrowserHeaders() map[string]string")
+    literal = "map[string]string{"
+    start = body.find("return " + literal)
+    if start < 0:
+        raise ValueError("BrowserHeaders return literal not found")
+    literal_start = start + len("return ")
+    end = _go_matching_brace(body, literal_start + len(literal) - 1)
+    return _go_string_map(body[literal_start:end + 1])
+
+
+def _go_loadtest_shapes() -> list[dict[str, object]]:
+    """Decode the four request shapes from internal/loadtest/loadtest.go."""
+    text = LOADTEST_SOURCE.read_text(encoding="utf-8")
+    body = _go_func_body(text, "func Requests() []Request")
+    literal = "[]Request{"
+    start = body.find("return " + literal)
+    if start < 0:
+        raise ValueError("Requests return literal not found")
+    open_brace = start + len("return ") + len(literal) - 1
+    inner = body[open_brace + 1:_go_matching_brace(body, open_brace)]
+    shapes: list[dict[str, object]] = []
+    for item in _go_split_top_level(inner):
+        item = item.strip()
+        if not item:
+            continue
+        if not (item.startswith("{") and item.endswith("}")):
+            raise ValueError(f"malformed Go request literal: {item!r}")
+        fields = _go_fields(item[1:-1])
+        headers_expr = fields.get("Headers", "map[string]string{}")
+        headers = (_go_browser_headers(text) if headers_expr == "BrowserHeaders()"
+                   else _go_string_map(headers_expr))
+        shapes.append({
+            "name": _go_string_expr(fields["Name"]),
+            "method": _GO_METHODS[fields["Method"]],
+            "target": _go_string_expr(fields["Target"]),
+            "content_type": _go_string_expr(fields.get("ContentType", '""')),
+            "body": _go_string_expr(fields.get("Body", '""')),
+            "headers": headers,
+        })
+    return shapes
+
+
 class NormalRequestTests(unittest.TestCase):
     """The four normal visitor shapes stay aligned with the speed test."""
 
@@ -92,6 +283,19 @@ class NormalRequestTests(unittest.TestCase):
             normal_requests.by_name("missing")
         with self.assertRaises(ValueError):
             normal_requests.headers_for(shape, "", "198.51.100.21")
+
+    def test_shapes_match_go_loadtest(self) -> None:
+        go_shapes = _go_loadtest_shapes()
+        python_shapes = normal_requests.requests()
+        self.assertEqual([shape["name"] for shape in go_shapes],
+                         [shape.name for shape in python_shapes])
+        for go_shape, shape in zip(go_shapes, python_shapes, strict=True):
+            with self.subTest(shape=shape.name):
+                self.assertEqual(go_shape["method"], shape.method)
+                self.assertEqual(go_shape["target"], shape.target)
+                self.assertEqual(go_shape["content_type"], shape.content_type)
+                self.assertEqual(go_shape["body"], shape.body)
+                self.assertEqual(go_shape["headers"], dict(shape.headers))
 
 
 class InspectionWorkloadTests(unittest.TestCase):
