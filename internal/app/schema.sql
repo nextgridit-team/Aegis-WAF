@@ -1143,3 +1143,9 @@ CREATE TABLE IF NOT EXISTS cloudflare_under_attack(
 );
 CREATE INDEX IF NOT EXISTS cloudflare_under_attack_expiry ON cloudflare_under_attack(connection_id, expires_at);
 INSERT INTO schema_version VALUES (74) ON CONFLICT DO NOTHING;
+
+-- Version 75: calm notice on the official rule source while this build's own
+-- rule release is newer than the last signed release (#1278). The column is
+-- empty for every other state; the last signed sync stays in last_success.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS notice text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (75) ON CONFLICT DO NOTHING;

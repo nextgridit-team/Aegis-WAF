@@ -99,7 +99,7 @@ func retireStarterFeed(ctx context.Context, tx pgx.Tx) error {
 // older official URL. A custom URL or removed subscription is never recreated.
 func upgradeCommunityFeedSource(ctx context.Context, tx pgx.Tx) error {
 	for _, oldURL := range []string{legacyCommunityFeedURL, communityV1FeedURL} {
-		rows, e := tx.Query(ctx, "UPDATE rule_feeds SET url=$2,etag='',error='',next_sync=now() WHERE site_id IS NULL AND url=$1 AND NOT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$2) RETURNING id", oldURL, communityFeedURL)
+		rows, e := tx.Query(ctx, "UPDATE rule_feeds SET url=$2,etag='',error='',notice='',next_sync=now() WHERE site_id IS NULL AND url=$1 AND NOT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$2) RETURNING id", oldURL, communityFeedURL)
 		if e != nil {
 			return e
 		}
