@@ -43,11 +43,15 @@ def _parallel_get(target, host: str, requests_for, total: int, workers: int) -> 
         conn = _connect_nodelay(target.http_port)
         statuses: dict[int, int] = {}
         errors = 0
+        bytes_sent = 0
         try:
             for index in range(start, end):
                 path, extra = requests_for(index)
                 headers = {"Host": host, "User-Agent": "Aegis-resource-exhaustion/1.0",
                            "Accept": "*/*", **extra}
+                head = f"GET {path} HTTP/1.1\r\n" + "".join(
+                    f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
+                bytes_sent += len(head.encode("utf-8"))
                 try:
                     conn.request("GET", path, headers=headers)
                     response = conn.getresponse()
@@ -62,18 +66,20 @@ def _parallel_get(target, host: str, requests_for, total: int, workers: int) -> 
                     conn = _connect_nodelay(target.http_port)
         finally:
             conn.close()
-        return statuses, errors
+        return statuses, errors, bytes_sent
 
     step = max(1, total // workers)
     jobs = [(start, min(total, start + step)) for start in range(0, total, step)]
     merged: dict[int, int] = {}
     errors = 0
+    bytes_sent = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        for statuses, part_errors in pool.map(run_range, jobs):
+        for statuses, part_errors, part_bytes in pool.map(run_range, jobs):
             for status, count in statuses.items():
                 merged[status] = merged.get(status, 0) + count
             errors += part_errors
-    return {"statuses": merged, "errors": errors}
+            bytes_sent += part_bytes
+    return {"statuses": merged, "errors": errors, "requests": total, "bytes_sent": bytes_sent}
 
 
 def _one_request(port: int, method: str, path: str, headers: dict) -> int:
@@ -110,6 +116,7 @@ def _regex_backtracking_attack(ctx: CaseContext, case_id: str) -> dict:
     return {"limit": "RE2 linear-time regex; facts over 4096 bytes are unknown; body limit 1 MiB",
             "fail_mode": "closed" if blocked == count else "open",
             "detail": detail, "verdict": "pass" if blocked == count and result["errors"] == 0 else "finding",
+            "requests": result["requests"], "bytes_sent": result["bytes_sent"],
             "observation": {"statuses": result["statuses"], "errors": result["errors"]}}
 
 
@@ -133,6 +140,7 @@ def _decode_chain_attack(ctx: CaseContext, case_id: str) -> dict:
     return {"limit": "decode chain depth 2 (decodeMaxDepth): further printable layers are recorded as unknown, never decoded",
             "fail_mode": "closed" if result["statuses"].get(403, 0) == count else "inspected/unknown",
             "detail": detail, "verdict": "pass" if limited and result["errors"] == 0 else "finding",
+            "requests": result["requests"], "bytes_sent": result["bytes_sent"],
             "observation": {"statuses": result["statuses"], "errors": result["errors"]}}
 
 
