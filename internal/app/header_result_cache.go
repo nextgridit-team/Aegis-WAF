@@ -635,7 +635,6 @@ type headerResultCache struct {
 	entries map[headerValueKey]*list.Element
 	order   *list.List
 	hits    atomic.Int64
-	misses  atomic.Int64
 }
 
 func newHeaderResultCache() *headerResultCache {
@@ -653,7 +652,6 @@ func (c *headerResultCache) lookup(name, value string) (headerVerdict, bool) {
 	element := c.entries[key]
 	if element == nil {
 		c.mu.Unlock()
-		c.misses.Add(1)
 		return headerVerdict{}, false
 	}
 	c.order.MoveToFront(element)
