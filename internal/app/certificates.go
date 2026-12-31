@@ -106,8 +106,11 @@ func parseCertificate(chain, key string, now time.Time) (tls.Certificate, *x509.
 	pair.Leaf = leaf
 	// Verify chain ordering/signatures while allowing private PKI trust roots.
 	for i := 0; i+1 < len(pair.Certificate); i++ {
-		child, _ := x509.ParseCertificate(pair.Certificate[i])
-		parent, _ := x509.ParseCertificate(pair.Certificate[i+1])
+		child, childErr := x509.ParseCertificate(pair.Certificate[i])
+		parent, parentErr := x509.ParseCertificate(pair.Certificate[i+1])
+		if childErr != nil || parentErr != nil {
+			return empty, nil, errors.New("invalid or unordered certificate chain")
+		}
 		if e := child.CheckSignatureFrom(parent); e != nil {
 			return empty, nil, errors.New("invalid or unordered certificate chain")
 		}

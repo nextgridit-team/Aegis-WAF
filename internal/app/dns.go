@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -199,7 +200,9 @@ func (t challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, e
 	}
 	data, e := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	response.Body.Close()
+	if closeErr := response.Body.Close(); closeErr != nil {
+		slog.Warn("DNS API response body close failed", "error", closeErr)
+	}
 	response.Body = io.NopCloser(bytes.NewReader(data))
 	if e != nil {
 		return response, e
@@ -218,18 +221,36 @@ func (t challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		// If persistence fails after creation, immediately undo that one record.
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		//nolint:gosec // G704: cleanup request stays on the Cloudflare API URL of the request just created
-		req, _ := http.NewRequestWithContext(cleanup, http.MethodDelete, r.URL.String()+"/"+url.PathEscape(result.Result.ID), nil)
-		req.Header.Set("Authorization", r.Header.Get("Authorization"))
-		//nolint:gosec // G704: fixed Cloudflare API target of the request just created; the record id is path-escaped
-		res, _ := dnsHTTPClient(15*time.Second, nil).Do(req)
-		if res != nil {
-			res.Body.Close()
+		undoDNSCreation(cleanup, r.URL.String()+"/"+url.PathEscape(result.Result.ID), r.Header.Get("Authorization")) //nolint:contextcheck // undo runs after the provider call context ended
+		if closeErr := response.Body.Close(); closeErr != nil {
+			slog.Warn("DNS API response body close failed", "error", closeErr)
 		}
-		response.Body.Close()
 		return nil, errors.New("DNS challenge persistence failed")
 	}
 	return response, nil
+}
+
+// undoDNSCreation deletes a record created just before persistence failed.
+// The undo is best-effort: the caller returns the persistence failure and logs
+// any undo failure here.
+func undoDNSCreation(ctx context.Context, target, authorization string) {
+	req, e := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil) //nolint:gosec // G704: Cloudflare API URL of the record just created; not user input
+	if e != nil {
+		slog.Warn("DNS challenge undo request could not be built", "error", e)
+		return
+	}
+	req.Header.Set("Authorization", authorization)
+	res, e := dnsHTTPClient(15*time.Second, nil).Do(req) //nolint:gosec // G704: fixed Cloudflare API target of the record just created; not user input
+	if e != nil {
+		slog.Warn("DNS challenge undo request failed", "error", e)
+		return
+	}
+	if res == nil {
+		return
+	}
+	if closeErr := res.Body.Close(); closeErr != nil {
+		slog.Warn("DNS challenge undo response close failed", "error", closeErr)
+	}
 }
 func (p *cloudflareChallenge) Present(ctx context.Context, host, token, response string, job int64) error {
 	if e := ctx.Err(); e != nil {
@@ -361,7 +382,9 @@ func (a *App) cleanupDNSRecords(ctx context.Context, job int64, oldOnly bool) er
 			Success bool `json:"success"`
 		}
 		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result)
-		response.Body.Close()
+		if closeErr := response.Body.Close(); closeErr != nil {
+			slog.Warn("Cloudflare TXT cleanup response close failed", "error", closeErr)
+		}
 		if response.StatusCode != 404 && (response.StatusCode < 200 || response.StatusCode >= 300 || decodeErr != nil || !result.Success) {
 			return errors.New("Cloudflare TXT cleanup rejected; check token permissions")
 		}

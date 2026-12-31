@@ -135,7 +135,7 @@ func (a *App) connectLDAP(ctx context.Context, p storedIdentityProvider) (*ldap.
 	if u.Scheme == "ldaps" {
 		secure := tls.Client(socket, tlsConfig)
 		if e = secure.HandshakeContext(ctx); e != nil {
-			raw.Close()
+			raw.Close() //nolint:gosec,revive // G104: returning the TLS handshake failure; a close error on the failed connection is secondary
 			return nil, nil, e
 		}
 		socket = secure
@@ -143,8 +143,8 @@ func (a *App) connectLDAP(ctx context.Context, p storedIdentityProvider) (*ldap.
 	conn := ldap.NewConn(socket, u.Scheme == "ldaps")
 	conn.Start()
 	conn.SetTimeout(5 * time.Second)
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	cleanup := func() { stop(); conn.Close() }
+	stop := context.AfterFunc(ctx, func() { conn.Close() }) //nolint:gosec // G104: cancellation callback has no caller to return a close error to
+	cleanup := func() { stop(); conn.Close() }              //nolint:gosec // G104: cleanup has no error return
 	if u.Scheme == "ldap" {
 		if e = conn.StartTLS(tlsConfig); e != nil {
 			cleanup()

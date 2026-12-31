@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -132,7 +131,10 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 		return nil, err
 	}
 	p := &protectionPolicy{ProtectionSettings: s}
-	raw, _ := json.Marshal(s)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
 	p.botFingerprint = hash(string(raw))
 	for _, list := range []struct {
 		raw        []string
@@ -245,8 +247,11 @@ func (p *protectionPolicy) clientIP(r *http.Request) netip.Addr {
 
 // transportPeer is the direct connection peer of a request, never a header.
 func transportPeer(r *http.Request) netip.Addr {
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	peer, _ := netip.ParseAddr(host)
+	host := remotePeerHost(r.RemoteAddr)
+	peer, e := netip.ParseAddr(host)
+	if e != nil {
+		return netip.Addr{}
+	}
 	return peer.Unmap()
 }
 
@@ -433,7 +438,10 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		// already chose per client. Absent fingerprints (plain HTTP, or a
 		// handshake that could not be parsed) degrade to the IP-keyed budgets
 		// alone.
-		fingerprint, _ := r.Context().Value(clientFingerprintKey{}).(string)
+		fingerprint := ""
+		if value, ok := r.Context().Value(clientFingerprintKey{}).(string); ok {
+			fingerprint = value
+		}
 		fingerprintIndex := -1
 		if fingerprint != "" {
 			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "fp:" + fingerprint}, p.RequestsPerSecond, p.Burst, rateGroupFingerprint})
@@ -557,7 +565,10 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 		return e
 	}
 	p = compiled.ProtectionSettings
-	raw, _ := json.Marshal(p)
+	raw, marshalErr := json.Marshal(p)
+	if marshalErr != nil {
+		return marshalErr
+	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		var exists bool
 		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {

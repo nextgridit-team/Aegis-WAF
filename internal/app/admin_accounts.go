@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -241,7 +240,7 @@ func (a *App) loginMFA(w http.ResponseWriter, r *http.Request, _ identity) error
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "MFA login")
 	var adminID, attempts int64
 	var username string
 	var expiresAt time.Time
@@ -333,7 +332,7 @@ type adminSession struct {
 // caller commits and then sets the cookie on success.
 func (a *App) createAdminSession(ctx context.Context, r *http.Request, tx pgx.Tx, adminID int64) (adminSession, error) {
 	t, csrf := token(), token()
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := remotePeerHost(r.RemoteAddr)
 	agent := truncateUTF8(strings.ToValidUTF8(strings.ReplaceAll(r.UserAgent(), "\x00", ""), "�"), 300)
 	if _, e := tx.Exec(ctx, "INSERT INTO sessions(token_hash,admin_id,csrf,expires_at,ip,user_agent) VALUES($1,$2,$3,now()+interval '12 hours',$4,$5)", hash(t), adminID, csrf, peer, agent); e != nil {
 		return adminSession{}, e
@@ -358,7 +357,7 @@ func (a *App) mfaEnroll(w http.ResponseWriter, r *http.Request, i identity) erro
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "MFA enrollment")
 	if _, e = tx.Exec(r.Context(), "UPDATE administrators SET totp_pending_cipher=$2,totp_pending_key_id=$3 WHERE id=$1", i.ID, cipher, a.cfg.KeyID); e != nil {
 		return e
 	}
@@ -382,7 +381,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "MFA confirmation")
 	var keyID string
 	var pendingCipher []byte
 	if e = tx.QueryRow(r.Context(), "SELECT totp_pending_cipher,totp_pending_key_id FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pendingCipher, &keyID); e != nil {
@@ -480,7 +479,7 @@ func (a *App) mfaDisable(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "MFA disable")
 	var pw string
 	var ssoOnly bool
 	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
@@ -541,7 +540,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "password change")
 	var pw string
 	var ssoOnly bool
 	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
@@ -602,7 +601,7 @@ func (a *App) resetPassword(w http.ResponseWriter, r *http.Request, _ identity) 
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "password reset")
 	var adminID int64
 	var expiresAt time.Time
 	e = tx.QueryRow(r.Context(), "SELECT admin_id,expires_at FROM admin_reset_tokens WHERE token_hash=$1 AND NOT used FOR UPDATE", hash(b.Token)).Scan(&adminID, &expiresAt)
@@ -659,7 +658,7 @@ func CreateAdminResetToken(ctx context.Context, db *pgxpool.Pool, username strin
 	if e != nil {
 		return "", e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "reset token creation")
 	var adminID int64
 	e = tx.QueryRow(ctx, "SELECT id FROM administrators WHERE username=$1", username).Scan(&adminID)
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -685,9 +684,14 @@ func CreateAdminResetToken(ctx context.Context, db *pgxpool.Pool, username strin
 }
 
 func (a *App) listSessions(w http.ResponseWriter, r *http.Request, i identity) error {
-	c, _ := r.Cookie("aegis_waf_session")
+	// An agent-invoked read carries no browser session cookie; no session is
+	// then marked as the caller's current one.
+	var sessionToken string
+	if c, cookieErr := r.Cookie("aegis_waf_session"); cookieErr == nil {
+		sessionToken = c.Value
+	}
 	var data []byte
-	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT s.id,s.ip,s.user_agent,s.created_at,s.last_seen_at,(s.token_hash=$2) AS current FROM sessions s WHERE s.admin_id=$1 AND s.expires_at>now() ORDER BY s.last_seen_at DESC) x", i.ID, hash(c.Value)).Scan(&data)
+	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT s.id,s.ip,s.user_agent,s.created_at,s.last_seen_at,(s.token_hash=$2) AS current FROM sessions s WHERE s.admin_id=$1 AND s.expires_at>now() ORDER BY s.last_seen_at DESC) x", i.ID, hash(sessionToken)).Scan(&data)
 	if e != nil {
 		return e
 	}
@@ -704,7 +708,7 @@ func (a *App) revokeSession(w http.ResponseWriter, r *http.Request, i identity) 
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "session revocation")
 	tag, e := tx.Exec(r.Context(), "DELETE FROM sessions WHERE id=$1 AND admin_id=$2", id, i.ID)
 	if e != nil {
 		return e
@@ -727,7 +731,7 @@ func (a *App) revokeAllSessions(w http.ResponseWriter, r *http.Request, i identi
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "session revocation")
 	tag, e := tx.Exec(r.Context(), "DELETE FROM sessions WHERE admin_id=$1", i.ID)
 	if e != nil {
 		return e
@@ -782,7 +786,7 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "administrator creation")
 	var exists bool
 	if e = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM administrators WHERE username=$1)", b.Username).Scan(&exists); e != nil {
 		return e
@@ -886,7 +890,7 @@ func (a *App) changeAdministratorRole(w http.ResponseWriter, r *http.Request, i 
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "administrator role change")
 	// Serialize role changes workspace-wide, mirroring the setup flow: the
 	// last-owner guard below counts owners in READ COMMITTED while locking
 	// only the target row, so two owners demoting each other in the same

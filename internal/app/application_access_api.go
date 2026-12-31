@@ -116,7 +116,10 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 		if settings.Type == "ldap" && (input.ClearSecret || input.Secret == "" && !old.HasSecret) {
 			return invalid("LDAP requires a nonempty service bind password")
 		}
-		raw, _ := json.Marshal(settings)
+		raw, marshalErr := json.Marshal(settings)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if id == 0 {
 			if err := tx.QueryRow(ctx, "INSERT INTO identity_providers(settings) VALUES($1) RETURNING id", raw).Scan(&id); err != nil {
 				return err
@@ -208,7 +211,10 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 			if err := tx.QueryRow(ctx, "SELECT hostnames FROM sites WHERE id=$1", id).Scan(&hosts); err != nil {
 				return err
 			}
-			u, _ := url.Parse(settings.PublicOrigin)
+			u, originErr := url.Parse(settings.PublicOrigin)
+			if originErr != nil {
+				return refused("public_origin must match one of this application's hostnames", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: settings.PublicOrigin, Hint: "use the HTTPS origin of one of this application's hostnames"})
+			}
 			matched := false
 			for _, host := range hosts {
 				if host == requestHost(u.Host) {
@@ -235,7 +241,10 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 		if err := validateIdentityTokenConflicts(settings.IdentityToken, siteHeaders); err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(settings)
+		raw, marshalErr := json.Marshal(settings)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if _, err := tx.Exec(ctx, "INSERT INTO application_access(site_id,provider_id,settings) VALUES($1,nullif($2::bigint,0),$3) ON CONFLICT(site_id) DO UPDATE SET provider_id=excluded.provider_id,settings=excluded.settings,revision=application_access.revision+1", id, settings.ProviderID, raw); err != nil {
 			return err
 		}

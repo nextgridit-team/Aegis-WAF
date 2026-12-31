@@ -82,7 +82,10 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 			return e
 		}
 	}
-	data, _ := json.Marshal(spec)
+	data, e := json.Marshal(spec)
+	if e != nil {
+		return e
+	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if e := checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
@@ -170,7 +173,10 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if e = ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
-		data, _ := json.Marshal(record.Spec)
+		data, e := json.Marshal(record.Spec)
+		if e != nil {
+			return e
+		}
 		if _, e = tx.Exec(ctx, "UPDATE rules SET spec=$2,enabled=true,expires_at=now()+$3::integer*interval '1 second',revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, data, body.TTLSeconds, i.Username); e != nil {
 			return e
 		}
@@ -418,7 +424,10 @@ func (a *App) saveTrafficSettings(w http.ResponseWriter, r *http.Request, i iden
 	if e = validateTrafficSettings(settings); e != nil {
 		return invalid(e.Error())
 	}
-	data, _ := json.Marshal(settings)
+	data, e := json.Marshal(settings)
+	if e != nil {
+		return e
+	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		var exists bool
 		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {

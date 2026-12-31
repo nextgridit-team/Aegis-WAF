@@ -84,7 +84,11 @@ func (names addressNames) annotate(raw []byte) ([]byte, error) {
 	if e := json.Unmarshal(event["peer"], &peer); e != nil {
 		return nil, e
 	}
-	event["client_objects"], _ = json.Marshal(names.match(peer))
+	objects, e := json.Marshal(names.match(peer))
+	if e != nil {
+		return nil, e
+	}
+	event["client_objects"] = objects
 	return json.Marshal(event)
 }
 func (names addressNames) annotateList(raw []byte) ([]byte, error) {

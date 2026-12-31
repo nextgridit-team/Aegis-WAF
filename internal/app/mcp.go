@@ -204,8 +204,14 @@ func agentAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		secret := "aegis_mcp_" + base64.RawURLEncoding.EncodeToString(random[:])
-		allowed, _ := json.Marshal(input.Allowed)
-		scopes, _ := json.Marshal(input.Scopes)
+		allowed, e := json.Marshal(input.Allowed)
+		if e != nil {
+			return e
+		}
+		scopes, e := json.Marshal(input.Scopes)
+		if e != nil {
+			return e
+		}
 		storedScope, e := storedScope(scope)
 		if e != nil {
 			return e
@@ -292,7 +298,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "agent authentication")
 	if len(requireEnabled) == 0 || requireEnabled[0] {
 		var enabled bool
 		if e = tx.QueryRow(r.Context(), "SELECT enabled FROM agent_access WHERE id").Scan(&enabled); e != nil {
@@ -389,7 +395,12 @@ func (a *App) authorizeAgent(w http.ResponseWriter, r *http.Request) (agentPrinc
 
 func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		p, _ := r.Context().Value(agentContextKey{}).(agentPrincipal)
+		p, ok := r.Context().Value(agentContextKey{}).(agentPrincipal)
+		if !ok {
+			// The wrapper below always stores the authorized principal; a missing
+			// one gets a server with no tools rather than read access.
+			return mcp.NewServer(&mcp.Implementation{Name: "aegis-waf", Version: "1"}, &mcp.ServerOptions{})
+		}
 		return a.agentServer(p, mux)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -567,7 +578,10 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				}
 				ctx = context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: current, Pattern: pattern, Scope: t.scope, SimulationID: args.SimulationID, CandidateHash: candidate})
 			}
-			r, _ := http.NewRequestWithContext(ctx, t.method, "http://internal"+path, bytes.NewReader(payload))
+			r, reqErr := http.NewRequestWithContext(ctx, t.method, "http://internal"+path, bytes.NewReader(payload))
+			if reqErr != nil {
+				return agentError("operation could not be prepared"), nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult
+			}
 			r.Header.Set("Content-Type", "application/json")
 			if scopeQuery != "" {
 				// A scoped key's dashboard and evidence reads carry the
@@ -578,7 +592,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			output := &agentOutput{header: http.Header{}, status: 200}
 			actor := identity{Username: fmt.Sprintf("agent-key:%d", current.ID), ApplicationScope: current.ApplicationScope, TightenOnly: current.TightenOnly, AgentCaps: current.Caps}
 			if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.tool_called',$2)", actor.Username, t.name); e != nil {
-				return agentError("audit store unavailable"), nil
+				return agentError("audit store unavailable"), nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult
 			}
 			if e := t.endpoint(output, r, actor); e != nil {
 				return agentFailure(e, "operation failed; database unavailable or configuration invalid"), nil

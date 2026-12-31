@@ -406,7 +406,7 @@ func (f *requestFacts) readBody() {
 		f.bodyState = "invalid"
 		return
 	}
-	if _, e = decoder.Token(); e != io.EOF {
+	if _, e = decoder.Token(); !errors.Is(e, io.EOF) {
 		f.bodyState = "invalid"
 		return
 	}

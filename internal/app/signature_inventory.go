@@ -75,7 +75,9 @@ func inventoryForSignatures(set signatureSet) ([]signatureEntry, error) {
 		paranoia := 0
 		for _, tag := range tags {
 			if strings.HasPrefix(tag, "paranoia-level/") {
-				paranoia, _ = strconv.Atoi(strings.TrimPrefix(tag, "paranoia-level/"))
+				if level, err := strconv.Atoi(strings.TrimPrefix(tag, "paranoia-level/")); err == nil {
+					paranoia = level
+				}
 			}
 		}
 		phase := int(rule.Phase())
@@ -176,7 +178,7 @@ func (a *App) signatureInventory(w http.ResponseWriter, r *http.Request, _ ident
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(context.Background())
+	defer rollbackTx(context.Background(), tx, "signature inventory") //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
 	source, e := a.loadSignatureInventorySource(r.Context(), tx, id)
 	if e != nil {
 		return e

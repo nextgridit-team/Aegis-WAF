@@ -531,7 +531,10 @@ func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, m
 		if e != nil {
 			return agentFailure(e, "simulation unavailable; no live changes were applied"), nil
 		}
-		raw, _ := json.Marshal(summary)
+		raw, marshalErr := json.Marshal(summary)
+		if marshalErr != nil {
+			return agentFailure(marshalErr, "simulation summary unavailable"), nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult
+		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
 	})
 }
@@ -643,7 +646,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "simulation transaction")
 	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&result.Version); e != nil {
 		return result, e
 	}
@@ -767,7 +770,10 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			tally.previouslyAllowed++
 		}
 		var evidence TrafficEvidence
-		_ = json.Unmarshal(raw, &evidence)
+		if e = json.Unmarshal(raw, &evidence); e != nil {
+			rows.Close()
+			return result, e
+		}
 		get := func(field, key string) Fact {
 			if field == "method" {
 				return Fact{State: "present", Values: []string{method}}
@@ -910,12 +916,15 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	result.Expires = &expires
 	saved := result
 	saved.ID = "" // Store only the receipt hash, never its bearer value.
-	summary, _ := json.Marshal(saved)
+	summary, marshalErr := json.Marshal(saved)
+	if marshalErr != nil {
+		return result, marshalErr
+	}
 	receiptTx, e := a.db.Begin(ctx)
 	if e != nil {
 		return result, e
 	}
-	defer receiptTx.Rollback(ctx)
+	defer rollbackTx(ctx, receiptTx, "simulation receipt")
 	// Serialize each principal's quota across replicas. No config lock is held
 	// while the offline harness runs.
 	var active bool
