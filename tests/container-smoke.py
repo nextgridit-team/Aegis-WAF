@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             "app_fresh": {"extends": {"file": str(ROOT / "compose.yaml"), "service": "app"}, "image": IMAGE, "pull_policy": "never", "user": "23457:23457", "profiles": ["fresh"]},
             "upstream": {
                 "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001", "entrypoint": ["node"],
-                "command": ["-e", "require('http').createServer((req,res)=>res.end('container verified upstream')).listen(8000,'0.0.0.0')"],
+                "command": ["-e", "require('http').createServer((req,res)=>{req.resume();req.on('end',()=>res.end('container verified upstream'))}).listen(8000,'0.0.0.0')"],
                 "ports": ["127.0.0.1:0:8000"],
                 "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
                 "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         chain, key = temp / "chain.pem", temp / "key.pem"
         run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
             "-keyout", str(key), "-out", str(chain), "-days", "90", "-subj", "/CN=container.example.com",
-            "-addext", "subjectAltName=DNS:container.example.com", "-addext", "basicConstraints=critical,CA:FALSE")
+            "-addext", "subjectAltName=DNS:container.example.com,DNS:contract.container.example.com", "-addext", "basicConstraints=critical,CA:FALSE")
         cert_id = api("app", "/api/certificates", "POST", {"name": "Container verification",
             "chain_pem": chain.read_text(), "private_key_pem": key.read_text()})["id"]
         site_id = api("app", "/api/sites", "POST", {"name": "Container verification", "hostnames": ["container.example.com"],
@@ -210,19 +210,54 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         print("PASS: ordinary access and committed audit JSON in Docker stdout; no credentials/private keys; retention settings shared across replicas", flush=True)
         if os.environ.get("AEGIS_BENCHMARK_REPORT"):
             import importlib.util
+            import platform
             module_spec = importlib.util.spec_from_file_location("latency_benchmark", ROOT / "tests/latency-benchmark.py")
             benchmark = importlib.util.module_from_spec(module_spec)
             module_spec.loader.exec_module(benchmark)
-            report = {"image": IMAGE, "workload": "HTTP/1.1 keep-alive GET, small fixed body; local closed-loop client and Docker ports", "phases": []}
+            loadgen = temp / "aegis-loadgen"
+            built = benchmark.build_loadgen(ROOT, loadgen)
+            if not built.status:
+                raise RuntimeError(built.error)
+            order = benchmark.parse_phase_order(os.environ.get("AEGIS_BENCHMARK_PHASE_ORDER"))
+            if not order.status:
+                raise RuntimeError(order.error)
+            repeats = benchmark.parse_repeats(os.environ.get("AEGIS_BENCHMARK_REPEATS"))
+            if not repeats.status:
+                raise RuntimeError(repeats.error)
+            report = {
+                "image": IMAGE,
+                "workload": "HTTP/1.1 keep-alive requests for the four normal request shapes; Go load generator, local closed-loop client and Docker ports",
+                "client": "tests/loadgen (Go HTTP/1.1 keep-alive)",
+                "request_types": list(benchmark.WORKLOADS),
+                "phase_order": order.output,
+                "repeats": repeats.output,
+                "phases": [],
+            }
+            phase_records = report["phases"]
+
+            def measure_phase(name, service, listener, host="container.example.com", repeat_index=0):
+                config = benchmark.MeasureConfig(loadgen, port(service, listener), host,
+                    benchmark.WORKLOADS, benchmark.DEFAULT_REQUESTS, benchmark.DEFAULT_CONCURRENCY)
+                measured = benchmark.measure_phase(config)
+                if not measured.status:
+                    raise RuntimeError(measured.error)
+                phase_records.append({"name": name, "repeat": repeat_index, "workloads": measured.output})
+
             if os.environ.get("AEGIS_COMPARE_PROXIES") == "1":
                 dc("up", "--no-build", "-d", "reference_haproxy", "reference_nginx")
                 for service in ("reference_haproxy", "reference_nginx"):
-                    eventually(lambda service=service: benchmark.measure(port(service, 8080), requests=16, concurrency=1))
-                    report["phases"].append({"name": service, **benchmark.measure(port(service, 8080))})
+                    def warm_proxy(service=service):
+                        warm_config = benchmark.MeasureConfig(loadgen, port(service, 8080), "container.example.com",
+                            ("tiny_get",), 16, 1)
+                        warm = benchmark.measure_phase(warm_config)
+                        if not warm.status:
+                            raise RuntimeError(warm.error)
+                    eventually(warm_proxy)
+                    measure_phase(service, service, 8080)
                     info = json.loads(run("docker", "inspect", container(service)).stdout)[0]
                     report.setdefault("reference_images", {})[service] = {"tag": info["Config"]["Image"], "image_id": info["Image"]}
-            for name, service, listener in (("direct_upstream", "upstream", 8000), ("gateway_0_rules", "app", 8080)):
-                report["phases"].append({"name": name, **benchmark.measure(port(service, listener))})
+            measure_phase("direct_upstream", "upstream", 8000)
+            measure_phase("gateway_0_rules", "app", 8080)
             installed = 0
             for count in (10, 100):
                 for n in range(installed, count):
@@ -230,45 +265,103 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                     api("app", f"/api/rules/{rule}/activate", "POST", {"action": "observe", "ttl_seconds": 3600})
                 installed = count
                 time.sleep(2.5)
-                report["phases"].append({"name": f"gateway_{count}_rules", **benchmark.measure(port("app", 8080))})
+                measure_phase(f"gateway_{count}_rules", "app", 8080)
+            contract_site_id = api("app", "/api/sites", "POST", {
+                "name": "Container benchmark contract", "hostnames": ["contract.container.example.com"],
+                "upstream": "http://upstream:8000", "certificate_id": cert_id, "redirect_https": False,
+                "preserve_host": True, "enabled": True})["id"]
             baseline = next(policy for policy in api("app", "/api/policies") if policy["built_in"])
-            api("app", f"/api/policies/{baseline['id']}", "PUT", {"spec": baseline["spec"], "revision": baseline["revision"], "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
-            def crs_canary(service="app"):
+            api("app", f"/api/policies/{baseline['id']}", "PUT", {"spec": baseline["spec"], "revision": baseline["revision"],
+                "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
+                                 {"site_id": contract_site_id, "source_cidrs": [], "priority": 10000}]})
+            def crs_canary(service="app", host="container.example.com"):
                 connection = http.client.HTTPConnection("127.0.0.1", port(service, 8080), timeout=5)
                 try:
-                    connection.request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E", headers={"Host": "container.example.com", "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
+                    connection.request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E", headers={"Host": host, "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
                     response = connection.getresponse(); response.read()
                     assert response.status == 403, "CRS baseline is not yet actively blocking the attack canary"
                 finally:
                     connection.close()
             for service in ("app", "app_alt"):
-                eventually(lambda service=service: crs_canary(service))
+                for host in ("container.example.com", "contract.container.example.com"):
+                    eventually(lambda service=service, host=host: crs_canary(service, host))
             report["crs_policy"] = baseline["spec"]["managed_signatures"]
-            report["phases"].append({"name": "gateway_crs_baseline", **benchmark.measure(port("app", 8080))})
-            contract = {"openapi": "3.0.3", "info": {"title": "Container benchmark", "version": "1"},
-                        "paths": {
-                            "/": {"get": {"responses": {"200": {"description": "OK"}}}},
-                            "/healthy": {"get": {"parameters": [{"name": "Accept", "in": "header", "schema": {"type": "string", "enum": ["text/plain"]}}], "responses": {"200": {"description": "OK"}}}},
-                        }}
-            api("app", f"/api/sites/{site_id}/api-contract", "POST", {"document": contract}, 201)
+            contract = {
+                "openapi": "3.0.3",
+                "info": {"title": "Container benchmark", "version": "1"},
+                "paths": {
+                    "/healthy": {"get": {"parameters": [{"name": "Accept", "in": "header", "schema": {"type": "string", "enum": ["text/plain"]}}], "responses": {"200": {"description": "OK"}}}},
+                    "/products": {"get": {
+                        "parameters": [
+                            {"name": "q", "in": "query", "schema": {"type": "string", "minLength": 1, "maxLength": 64}},
+                            {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 1000}},
+                            {"name": "sort", "in": "query", "schema": {"type": "string", "enum": ["price", "name", "rating"]}},
+                        ],
+                        "responses": {"200": {"description": "OK"}}}},
+                    "/login": {"post": {
+                        "requestBody": {"required": True, "content": {"application/x-www-form-urlencoded": {"schema": {
+                            "type": "object", "additionalProperties": False, "required": ["username", "password"],
+                            "properties": {
+                                "username": {"type": "string", "format": "email", "maxLength": 254},
+                                "password": {"type": "string", "minLength": 8, "maxLength": 128},
+                                "remember": {"type": "string", "enum": ["on", "off"]},
+                            }}}}},
+                        "responses": {"200": {"description": "OK"}}}},
+                    "/api/orders": {"post": {
+                        "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                            "type": "object", "additionalProperties": False,
+                            "required": ["order_id", "reference", "customer", "items", "shipping", "payment"],
+                            "properties": {
+                                "order_id": {"type": "string", "minLength": 1, "maxLength": 32},
+                                "reference": {"type": "string", "minLength": 1, "maxLength": 32},
+                                "customer": {"type": "object", "additionalProperties": False,
+                                    "required": ["name", "email"],
+                                    "properties": {"name": {"type": "string", "maxLength": 120}, "email": {"type": "string", "format": "email", "maxLength": 254}}},
+                                "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "additionalProperties": False,
+                                    "required": ["sku", "qty", "price"],
+                                    "properties": {"sku": {"type": "string", "maxLength": 32}, "qty": {"type": "integer", "minimum": 1}, "price": {"type": "number", "minimum": 0}}}},
+                                "shipping": {"type": "object", "additionalProperties": False,
+                                    "required": ["city", "country", "note"],
+                                    "properties": {"city": {"type": "string", "maxLength": 120}, "country": {"type": "string", "maxLength": 2}, "note": {"type": "string", "maxLength": 200}}},
+                                "payment": {"type": "string", "enum": ["invoice", "card", "transfer"]},
+                            }}}}},
+                        "responses": {"200": {"description": "OK"}}}},
+                },
+            }
+            api("app", f"/api/sites/{contract_site_id}/api-contract", "POST", {"document": contract}, 201)
             time.sleep(2.5)
-            report["phases"].append({"name": "gateway_contract_observe", **benchmark.measure(port("app", 8080))})
-            settings = api("app", f"/api/sites/{site_id}/api-contract/enforcement")
-            api("app", f"/api/sites/{site_id}/api-contract/enforcement", "PUT", {"revision": settings["revision"], "schema_violations": "block", "undeclared_endpoints": "block", "exceptions": []})
-            def contract_enforced_canary():
-                connection = http.client.HTTPConnection("127.0.0.1", port("app", 8080), timeout=5)
+            def contract_probe_status(service="app"):
+                connection = http.client.HTTPConnection("127.0.0.1", port(service, 8080), timeout=5)
                 try:
-                    connection.request("GET", "/not-declared", headers={"Host": "container.example.com", "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
+                    connection.request("GET", "/not-declared", headers={"Host": "contract.container.example.com", "User-Agent": "Aegis-benchmark", "Accept": "text/plain"})
                     response = connection.getresponse(); response.read()
-                    assert response.status == 403, "API contract enforcement is not actively blocking an undeclared path"
+                    return response.status
                 finally:
                     connection.close()
-            eventually(contract_enforced_canary)
-            report["phases"].append({"name": "gateway_contract_enforce", **benchmark.measure(port("app", 8080))})
+            def expect_status(got, want):
+                assert got == want, f"API contract probe returned {got}, want {want}"
+            def set_contract_enforcement(mode, expected_status):
+                settings = api("app", f"/api/sites/{contract_site_id}/api-contract/enforcement")
+                if settings["schema_violations"] != mode or settings["undeclared_endpoints"] != mode:
+                    api("app", f"/api/sites/{contract_site_id}/api-contract/enforcement", "PUT", {
+                        "revision": settings["revision"], "schema_violations": mode,
+                        "undeclared_endpoints": mode, "exceptions": []})
+                    time.sleep(2.5)
+                eventually(lambda: expect_status(contract_probe_status(), expected_status), seconds=30)
+            for repeat_index in range(repeats.output):
+                for phase_name in order.output:
+                    if phase_name == "gateway_crs_baseline":
+                        measure_phase("gateway_crs_baseline", "app", 8080, "container.example.com", repeat_index)
+                    elif phase_name == "gateway_contract_observe":
+                        set_contract_enforcement("observe", 200)
+                        measure_phase("gateway_contract_observe", "app", 8080, "contract.container.example.com", repeat_index)
+                    elif phase_name == "gateway_contract_enforce":
+                        set_contract_enforcement("block", 403)
+                        measure_phase("gateway_contract_enforce", "app", 8080, "contract.container.example.com", repeat_index)
+            report["phases"] = benchmark.attach_client_limits(report["phases"])
             image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
             report["image_id"] = image_info["Id"]
             report["source_revision"] = image_info["Config"].get("Labels", {}).get("org.opencontainers.image.revision", "local working tree")
-            import platform
             cpu = next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), platform.machine())
             report["host"] = {"cpu_model": cpu, "available_cpus": len(os.sched_getaffinity(0)), "platform": platform.platform()}
             def security_schema():
@@ -282,6 +375,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             eventually(security_schema)
             report["status_after_load"] = api("app", "/api/status")
             Path(os.environ["AEGIS_BENCHMARK_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
+            print(benchmark.format_table(report["phases"]), flush=True)
             print("PASS: latency benchmark written to " + os.environ["AEGIS_BENCHMARK_REPORT"], flush=True)
             # Restore the fixture's original assignment before testing recovery;
             # outage probes deliberately omit browser headers and are not load tests.
