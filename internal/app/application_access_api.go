@@ -75,8 +75,8 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 			return e
 		}
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var old storedIdentityProvider
 		if id != 0 {
 			var err error
@@ -174,8 +174,8 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 	if e = decode(w, r, &input); e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		old, err := readApplicationAccess(ctx, tx, id)
 		if err != nil {
 			return err
@@ -296,22 +296,23 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
 			var used bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM application_access WHERE provider_id=$1)", id).Scan(&used); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM application_access WHERE provider_id=$1)", id).Scan(&used); e != nil {
 				return e
 			}
 			if used {
 				return apiError{409, "provider is assigned to applications; remove its assignments first"}
 			}
-			tag, e := tx.Exec(r.Context(), "DELETE FROM identity_providers WHERE id=$1", id)
+			tag, e := tx.Exec(ctx, "DELETE FROM identity_providers WHERE id=$1", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{404, "provider not found"}
 			}
-			return audit(r.Context(), tx, actor.Username, "identity_provider.deleted", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, actor.Username, "identity_provider.deleted", strconv.FormatInt(id, 10))
 		})
 		if e != nil {
 			return e
@@ -351,11 +352,12 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if len(id) < 16 || len(id) > 128 {
 			return invalid("invalid session ID")
 		}
-		e := a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := tx.Exec(r.Context(), "DELETE FROM application_sessions WHERE id=$1", id); e != nil {
+		ctx := r.Context()
+		e := a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := tx.Exec(ctx, "DELETE FROM application_sessions WHERE id=$1", id); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, actor.Username, "application_session.revoked", id)
+			return audit(ctx, tx, actor.Username, "application_session.revoked", id)
 		})
 		if e != nil {
 			return e
@@ -368,14 +370,15 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := readApplicationAccess(r.Context(), tx, id); e != nil {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := readApplicationAccess(ctx, tx, id); e != nil {
 				return e
 			}
-			if _, e := tx.Exec(r.Context(), "DELETE FROM application_sessions WHERE site_id=$1", id); e != nil {
+			if _, e := tx.Exec(ctx, "DELETE FROM application_sessions WHERE site_id=$1", id); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, actor.Username, "application_sessions.revoked", fmt.Sprint(id))
+			return audit(ctx, tx, actor.Username, "application_sessions.revoked", fmt.Sprint(id))
 		})
 		if e != nil {
 			return e

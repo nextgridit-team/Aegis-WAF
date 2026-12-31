@@ -297,18 +297,19 @@ func (a *App) saveAIProvider(w http.ResponseWriter, r *http.Request, i identity)
 	if marshalErr != nil {
 		return marshalErr
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var revision int64
-		if e := tx.QueryRow(r.Context(), "SELECT coalesce((SELECT revision FROM ai_provider WHERE id),0)").Scan(&revision); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT coalesce((SELECT revision FROM ai_provider WHERE id),0)").Scan(&revision); e != nil {
 			return e
 		}
 		if revision != input.Revision {
 			return apiError{409, "AI provider changed; reload settings before saving"}
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO ai_provider(id,base_url,key_cipher,key_id,model,models,checked_at,revision) VALUES(true,$1,$2,$3,$4,$5,now(),$6) ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url,key_cipher=excluded.key_cipher,key_id=excluded.key_id,model=excluded.model,models=excluded.models,checked_at=excluded.checked_at,revision=excluded.revision", resolved.BaseURL, ciphertext, a.cfg.KeyID, input.Model, rawModels, revision+1); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO ai_provider(id,base_url,key_cipher,key_id,model,models,checked_at,revision) VALUES(true,$1,$2,$3,$4,$5,now(),$6) ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url,key_cipher=excluded.key_cipher,key_id=excluded.key_id,model=excluded.model,models=excluded.models,checked_at=excluded.checked_at,revision=excluded.revision", resolved.BaseURL, ciphertext, a.cfg.KeyID, input.Model, rawModels, revision+1); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "ai.provider.saved", "provider")
+		return audit(ctx, tx, i.Username, "ai.provider.saved", "provider")
 	})
 	if e != nil {
 		return e
@@ -338,15 +339,16 @@ func aiAPI(a *App, m *http.ServeMux) {
 		if e := decode(w, r, &body); e != nil {
 			return e
 		}
-		e := a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "DELETE FROM ai_provider WHERE id AND revision=$1", body.Revision)
+		ctx := r.Context()
+		e := a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "DELETE FROM ai_provider WHERE id AND revision=$1", body.Revision)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "AI provider changed or was already removed; reload settings"}
 			}
-			return audit(r.Context(), tx, i.Username, "ai.provider.removed", "provider")
+			return audit(ctx, tx, i.Username, "ai.provider.removed", "provider")
 		})
 		if e != nil {
 			return e

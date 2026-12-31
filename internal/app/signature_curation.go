@@ -121,8 +121,9 @@ func closeManagedRuntime(runtime *managedSignatureRuntime) {
 
 func (a *App) createCuratedSet(w http.ResponseWriter, r *http.Request, who identity, name, sourceID string, selected []int) error {
 	var set signatureSet
-	e := a.change(r.Context(), func(tx pgx.Tx) error {
-		source, e := readSignatureSet(r.Context(), tx, sourceID)
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
+		source, e := readSignatureSet(ctx, tx, sourceID)
 		if e != nil {
 			return e
 		}
@@ -131,11 +132,11 @@ func (a *App) createCuratedSet(w http.ResponseWriter, r *http.Request, who ident
 			return e
 		}
 		var count int
-		if e = tx.QueryRow(r.Context(), "SELECT count(*) FROM signature_sets WHERE curation IS NOT NULL").Scan(&count); e != nil {
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM signature_sets WHERE curation IS NOT NULL").Scan(&count); e != nil {
 			return e
 		}
 		var exists bool
-		if e = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM signature_sets WHERE id=$1)", set.ID).Scan(&exists); e != nil {
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM signature_sets WHERE id=$1)", set.ID).Scan(&exists); e != nil {
 			return e
 		}
 		if count >= 64 && !exists {
@@ -149,12 +150,12 @@ func (a *App) createCuratedSet(w http.ResponseWriter, r *http.Request, who ident
 		if marshalErr != nil {
 			return marshalErr
 		}
-		tag, e := tx.Exec(r.Context(), "INSERT INTO signature_sets(id,name,version,digest,rule_count,files,curation) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, files, provenance)
+		tag, e := tx.Exec(ctx, "INSERT INTO signature_sets(id,name,version,digest,rule_count,files,curation) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, files, provenance)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() > 0 {
-			return audit(r.Context(), tx, who.Username, "signature_set.curated", set.ID)
+			return audit(ctx, tx, who.Username, "signature_set.curated", set.ID)
 		}
 		return nil
 	})

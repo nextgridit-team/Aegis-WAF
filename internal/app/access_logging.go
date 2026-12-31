@@ -65,7 +65,9 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 		queueDepth = 64
 	}
 	batches := make(chan []accessEvent, queueDepth)
-	writerCtx, stopWriter := context.WithCancel(context.Background())
+	// The database writer keeps its own cancellation: the final batches must
+	// still drain for up to 3 seconds after the logger context ends.
+	writerCtx, stopWriter := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -111,7 +113,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 			}
 		}
 	}()
-	flush := func() {
+	flush := func() { //nolint:contextcheck // the stdout event emitter logs outside the request action and uses its own context
 		if len(batch) == 0 {
 			return
 		}

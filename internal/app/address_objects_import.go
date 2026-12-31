@@ -118,8 +118,9 @@ func (a *App) importAddressObjects(w http.ResponseWriter, r *http.Request, i ide
 		return refused(addressImportRefusalMessage(len(input.Addresses), problems), problems...)
 	}
 	var result addressImportResult
-	e := a.change(r.Context(), func(tx pgx.Tx) error { //nolint:contextcheck // a.change's transaction callback has no context parameter; it uses the request context directly
-		plan, e := planAddressImport(r.Context(), tx, input, values)
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
+		plan, e := planAddressImport(ctx, tx, input, values)
 		if e != nil {
 			return e
 		}
@@ -127,12 +128,12 @@ func (a *App) importAddressObjects(w http.ResponseWriter, r *http.Request, i ide
 			result = plan.result()
 			return errAddressImportDryRun
 		}
-		if e := applyAddressImport(r.Context(), tx, &plan); e != nil {
+		if e := applyAddressImport(ctx, tx, &plan); e != nil {
 			return e
 		}
 		result = plan.result()
 		resource := fmt.Sprintf("objects=%d groups=%d", result.ObjectsCreated, result.GroupsCreated)
-		return audit(r.Context(), tx, i.Username, "address.objects.import", resource)
+		return audit(ctx, tx, i.Username, "address.objects.import", resource)
 	})
 	if errors.Is(e, errAddressImportDryRun) {
 		respond(w, 200, result)

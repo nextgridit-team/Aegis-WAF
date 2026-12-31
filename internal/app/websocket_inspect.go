@@ -61,8 +61,8 @@ type websocketPreparedMessage struct {
 // inspection reads. The managed runtime is the one the handshake inspection
 // already resolved; a configured signature policy whose engine is not ready is
 // recorded as unavailable so no message is skipped silently.
-func (f *requestFlow) newWebsocketInspector() *websocketInspector {
-	inspector := &websocketInspector{app: f.app, rules: f.activeRules, request: f.r.WithContext(context.WithoutCancel(f.r.Context())), ip: f.clientIP, reliable: f.reliableIdentity}
+func (f *requestFlow) newWebsocketInspector(r *http.Request) *websocketInspector {
+	inspector := &websocketInspector{app: f.app, rules: f.activeRules, request: r.WithContext(context.WithoutCancel(r.Context())), ip: f.clientIP, reliable: f.reliableIdentity}
 	if f.selected != nil && f.selected.ManagedKey != "" && f.selected.ManagedOptions.Mode != "off" {
 		inspector.signatureConfigured = true
 		inspector.runtime = f.managedRuntime
