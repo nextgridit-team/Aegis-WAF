@@ -230,7 +230,7 @@ func xmlPlainValueView(read aegisXMLRead) (texts, carried []string) {
 // other request value's.
 func xmlFilePartValueView(read aegisXMLRead) (texts, carried []string) {
 	texts = append(slices.Clone(read.escaped), read.content...)
-	texts = append(read.decodeJoins(), texts...)
+	texts = append(slices.Clone(read.decodeJoins()), texts...)
 	return texts, read.carriedJoins()
 }
 
