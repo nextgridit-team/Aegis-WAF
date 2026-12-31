@@ -23,6 +23,7 @@ TESTS = Path(__file__).resolve().parent
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 import image_capabilities
+import inspection_workloads
 
 HARNESS = ROOT / "tests" / "traffic-benchmark.py"
 DEFAULT_BASELINE = ROOT / "tests" / "traffic_benchmark_baseline.json"
@@ -56,6 +57,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="inspection workload for short mode (repeatable or comma-separated; "
                              "default: json_fields)")
     return parser
+
+
+def _validate_short_mode(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse --short-workload with --long and validate workload names before probing."""
+    if args.long and args.short_workload:
+        parser.error("--short-workload requires short mode; do not combine it with --long")
+    for value in args.short_workload or []:
+        for part in str(value).split(","):
+            name = part.strip()
+            if name and name not in inspection_workloads.WORKLOAD_NAMES:
+                parser.error(f"unknown short workload {name!r}; choose from "
+                             + ", ".join(inspection_workloads.WORKLOAD_NAMES))
 
 
 def shared_capabilities(args: argparse.Namespace, out_dir: Path) -> Path | None:
@@ -264,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
     args = parser.parse_args(argv)
+    _validate_short_mode(parser, args)
     out_dir = Path(args.out).resolve()
     baseline = args.baseline or (str(DEFAULT_BASELINE) if DEFAULT_BASELINE.is_file() else "")
     out_dir.mkdir(parents=True, exist_ok=True)

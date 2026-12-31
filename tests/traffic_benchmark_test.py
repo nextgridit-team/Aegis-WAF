@@ -13,6 +13,7 @@ import ast
 import base64
 import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
@@ -719,6 +720,26 @@ class CompareTrafficTests(unittest.TestCase):
                          "/tmp/aegis-traffic-compare")
         with self.assertRaises(SystemExit):
             parser.parse_args([])
+
+    def test_short_workload_is_refused_with_long_and_unknown_names(self) -> None:
+        parser = compare_traffic.build_parser()
+        valid = parser.parse_args(["--before", "a", "--after", "b",
+                                   "--short-workload", "xml,json_fields"])
+        compare_traffic._validate_short_mode(parser, valid)
+        cases = (
+            (["--before", "a", "--after", "b", "--long", "--short-workload", "xml"],
+             "--short-workload requires short mode"),
+            (["--before", "a", "--after", "b", "--short-workload", "not_a_workload"],
+             "unknown short workload 'not_a_workload'"),
+            (["--before", "a", "--after", "b", "--short-workload", "xml,bogus"],
+             "unknown short workload 'bogus'"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as error:
+                with self.assertRaises(SystemExit) as raised:
+                    compare_traffic.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn(message, error.getvalue())
 
 
 class ShortStreamTests(unittest.TestCase):
