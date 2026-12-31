@@ -32,8 +32,9 @@ import (
 // urlDecodeUni transform decodes them for matching. Carriers with their own
 // escaping (JSON, XML) carry the attack escaped per that format, which the
 // engine resolves before the rules run. An attack that anchors on a line
-// break is sent behind every line-break spelling (LF, CRLF, a lone CR), so
-// a family rule must read the line start the same way in each of them.
+// break is sent behind every line-start spelling of the mail-command
+// family's line-start vocabulary, so a family rule must read the line start
+// the same way in each of them.
 const (
 	carrierWalkDetections = "../../rules/community/detections/"
 	carrierWalkBoundary   = "carrierwalkboundary"
@@ -59,44 +60,47 @@ func carrierWalkJSONString(payload string) string {
 }
 
 // carrierWalkCarriers lists every carrier the engine offers, in one order.
+// A carrier whose format cannot spell a line start names the line-start
+// spellings it can carry.
 var carrierWalkCarriers = []struct {
-	name  string
-	build func(string) *http.Request
+	name       string
+	build      func(string) *http.Request
+	lineStarts []string
 }{
 	{"query", func(payload string) *http.Request {
 		return decodeRequest(http.MethodGet, "/walk?d="+url.QueryEscape(payload), "", "", nil)
-	}},
+	}, nil},
 	{"form", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "application/x-www-form-urlencoded", "d="+url.QueryEscape(payload), nil)
-	}},
+	}, nil},
 	{"json-value", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "application/json", `{"d":`+carrierWalkJSONString(payload)+`}`, nil)
-	}},
+	}, nil},
 	{"json-name", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "application/json", `{`+carrierWalkJSONString(payload)+`:"v"}`, nil)
-	}},
+	}, nil},
 	{"multipart", func(payload string) *http.Request {
 		body := "--" + carrierWalkBoundary + "\r\nContent-Disposition: form-data; name=\"d\"\r\n\r\n" + payload + "\r\n--" + carrierWalkBoundary + "--\r\n"
 		return decodeRequest(http.MethodPost, "/walk", "multipart/form-data; boundary="+carrierWalkBoundary, body, nil)
-	}},
+	}, nil},
 	{"text-body", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "text/plain", payload, nil)
-	}},
+	}, nil},
 	{"xml-text", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "application/xml", "<r><t>"+carrierWalkXMLText(payload)+"</t></r>", nil)
-	}},
+	}, carrierWalkXMLLineStarts},
 	{"xml-attr", func(payload string) *http.Request {
 		return decodeRequest(http.MethodPost, "/walk", "application/xml", `<r t="`+carrierWalkXMLAttr(payload)+`"/>`, nil)
-	}},
+	}, carrierWalkXMLLineStarts},
 	{"cookie", func(payload string) *http.Request {
 		return decodeRequest(http.MethodGet, "/walk", "", "", map[string]string{"Cookie": "tpl=" + url.QueryEscape(payload)})
-	}},
+	}, nil},
 	{"header", func(payload string) *http.Request {
 		return decodeRequest(http.MethodGet, "/walk", "", "", map[string]string{"X-Walk": url.QueryEscape(payload)})
-	}},
+	}, nil},
 	{"path", func(payload string) *http.Request {
 		return decodeRequest(http.MethodGet, "/walk/"+url.PathEscape(payload), "", "", nil)
-	}},
+	}, nil},
 }
 
 // carrierWalkReasons records why a family may not read a carrier class. The
@@ -148,22 +152,46 @@ var carrierWalkFamilies = map[string]carrierWalkFamily{
 // carrierWalkRuleID matches the id field of a SecRule action list.
 var carrierWalkRuleID = regexp.MustCompile(`"id:(\d+),`)
 
-// carrierWalkLineBreaks lists every line-break spelling a line-anchored
-// attack is sent behind: LF, CRLF and a lone CR. The engine's own XML parse
-// reads all three as one line break, and the walk pins the same reading for
-// every family whose recorded attacks carry a line break.
-var carrierWalkLineBreaks = []string{"\n", "\r\n", "\r"}
+// carrierWalkLineStartSpellings returns every line-start spelling the walk
+// sends a line-anchored attack behind, built from the mail-command family's
+// line-start vocabulary (mailLineSeparators): every line separator of the
+// vocabulary, each plain and each followed by horizontal white space, keeping
+// only the spellings keep accepts.
+func carrierWalkLineStartSpellings(keep func(string) bool) []string {
+	spellings := make([]string, 0, len(mailLineSeparators)*3)
+	for _, kind := range mailLineSeparators {
+		for _, lineStart := range []string{kind.separator, kind.separator + " ", kind.separator + "	"} {
+			if keep(lineStart) {
+				spellings = append(spellings, lineStart)
+			}
+		}
+	}
+	return spellings
+}
+
+// carrierWalkXMLLineStart reports whether an XML body can carry a line-start
+// spelling: XML 1.0 admits no vertical tab and no form feed, literal or
+// referenced, so the engine's XML parse refuses a body carrying one and no
+// family reads the value there.
+func carrierWalkXMLLineStart(lineStart string) bool {
+	return !strings.ContainsAny(lineStart, "\x0b\x0c")
+}
+
+var (
+	carrierWalkLineStarts    = carrierWalkLineStartSpellings(func(string) bool { return true })
+	carrierWalkXMLLineStarts = carrierWalkLineStartSpellings(carrierWalkXMLLineStart)
+)
 
 // carrierWalkSpellings returns the attack and, when it anchors on a line
-// break, the same attack with the line break spelled the other ways.
-func carrierWalkSpellings(attack string) []string {
+// break, the same attack with the line start spelled every given way.
+func carrierWalkSpellings(attack string, lineStarts []string) []string {
 	if !strings.Contains(attack, "\n") {
 		return []string{attack}
 	}
 	normalized := strings.ReplaceAll(attack, "\r\n", "\n")
-	spelled := make([]string, 0, len(carrierWalkLineBreaks))
-	for _, lineBreak := range carrierWalkLineBreaks {
-		spelled = append(spelled, strings.ReplaceAll(normalized, "\n", lineBreak))
+	spelled := make([]string, 0, len(lineStarts))
+	for _, lineStart := range lineStarts {
+		spelled = append(spelled, strings.ReplaceAll(normalized, "\n", lineStart))
 	}
 	return spelled
 }
@@ -234,8 +262,12 @@ func TestDetectionPackCarrierWalk(t *testing.T) {
 				}
 			}
 			for _, attack := range entry.attacks {
-				for _, spelled := range carrierWalkSpellings(attack) {
-					for _, carrier := range carrierWalkCarriers {
+				for _, carrier := range carrierWalkCarriers {
+					lineStarts := carrierWalkLineStarts
+					if carrier.lineStarts != nil {
+						lineStarts = carrier.lineStarts
+					}
+					for _, spelled := range carrierWalkSpellings(attack, lineStarts) {
 						request := carrier.build(spelled)
 						result, _, _ := a.inspectManaged(runtime, options, request, ip)
 						// A forwarded request keeps its inspection reservation

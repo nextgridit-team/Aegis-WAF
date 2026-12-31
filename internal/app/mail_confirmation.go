@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -29,9 +30,11 @@ var (
 	// mailHeaderSource finds the pattern of the rule in the detection pack.
 	mailHeaderSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:600020,`)
 	// quotedHeader is a header line as mail clients quote it. BCC and the MIME
-	// headers are not part of such a quote and always count. The line break
-	// before the name is read in every spelling a value can spell it.
-	quotedHeader = regexp.MustCompile(`[\r\n](?:To|CC|From|Subject|Reply-To):`)
+	// headers are not part of such a quote and always count. The line start
+	// before the name is read in every spelling the family's line-start
+	// vocabulary allows: any of its separators, followed by optional
+	// horizontal white space.
+	quotedHeader = regexp.MustCompile(`[\r\n\x0b\x0c\x{85}][ 	]*(?:To|CC|From|Subject|Reply-To):`)
 	mailTag      = regexp.MustCompile(`<[^>]*>`)
 )
 
@@ -55,32 +58,65 @@ func mailHeaderPattern(pack detectionPack) *regexp.Regexp {
 
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// emptyLine returns the position of the first empty line below some text, or
-// -1. All line breaks must be of one kind — LF, CRLF or a lone CR, the same
-// three spellings the mail rules read — because programs disagree on what an
-// empty line is when a value mixes them.
-func emptyLine(value string) int {
-	end := "\n\n"
-	if strings.Contains(value, "\r") {
-		remainder := strings.ReplaceAll(value, "\r\n", "")
-		switch {
-		case strings.Contains(remainder, "\r") && strings.Contains(remainder, "\n"):
-			return -1
-		case strings.Contains(remainder, "\r"):
-			// A value whose breaks mix lone carriage returns with CRLF pairs
-			// is a mix like every other: the empty line is read as pure
-			// carriage returns only when no CRLF pair is present at all.
-			if strings.Contains(value, "\r\n") {
-				return -1
+// mailLineSeparator is one kind of line separator in the mail-command
+// family's line-start vocabulary: the separator itself and the spelling of an
+// empty line in that kind.
+type mailLineSeparator struct {
+	separator string
+	emptyLine string
+}
+
+// mailLineSeparators lists the line separators of the mail-command family's
+// line-start vocabulary: every line separator the sibling detection families
+// accept, plus next line (U+0085), in the same set in every anchor and
+// separator of the family's rules. The confirmation reads pure spellings
+// from this table and fails closed on every mix; the coverage walk builds
+// its line-start spellings from it.
+var mailLineSeparators = []mailLineSeparator{
+	{"\r\n", "\r\n\r\n"},
+	{"\r", "\r\r"},
+	{"\n", "\n\n"},
+	{"\x0b", "\x0b\x0b"},
+	{"\x0c", "\x0c\x0c"},
+	{"\u0085", "\u0085\u0085"},
+}
+
+// mailSeparatorKinds returns every kind of line separator a value carries,
+// in the table's order. A carriage return directly before a line feed is one
+// CRLF separator, not two kinds.
+func mailSeparatorKinds(value string) []mailLineSeparator {
+	var kinds []mailLineSeparator
+	for i := 0; i < len(value); {
+		found := -1
+		for j, kind := range mailLineSeparators {
+			if strings.HasPrefix(value[i:], kind.separator) {
+				found = j
+				break
 			}
-			end = "\r\r"
-		case strings.Contains(remainder, "\n"):
-			return -1
-		default:
-			end = "\r\n\r\n"
 		}
+		if found < 0 {
+			i++
+			continue
+		}
+		kind := mailLineSeparators[found]
+		if !slices.ContainsFunc(kinds, func(k mailLineSeparator) bool { return k == kind }) {
+			kinds = append(kinds, kind)
+		}
+		i += len(kind.separator)
 	}
-	position := strings.Index(value, end)
+	return kinds
+}
+
+// emptyLine returns the position of the first empty line below some text, or
+// -1. All line breaks must be of one kind, in every spelling the family's
+// line-start vocabulary reads, because programs disagree on what an empty
+// line is when a value mixes them.
+func emptyLine(value string) int {
+	kinds := mailSeparatorKinds(value)
+	if len(kinds) != 1 {
+		return -1
+	}
+	position := strings.Index(value, kinds[0].emptyLine)
 	// An application may trim the value or remove tags from it, which can bring
 	// the header lines to its start. Only text above the empty line prevents it.
 	if position < 0 || !strings.ContainsFunc(mailTag.ReplaceAllString(value[:position], ""), isLetterOrDigit) {
