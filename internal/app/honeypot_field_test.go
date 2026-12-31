@@ -938,3 +938,202 @@ func TestHoneypotFieldValidationAndComposition(t *testing.T) {
 		t.Fatalf("composeHoneypotField = %+v %v", composed, e)
 	}
 }
+
+// TestHoneypotFieldMultipartContinuationHeaders pins that a part whose
+// Content-Disposition is written over continuation lines is removed like an
+// unfolded one.
+func TestHoneypotFieldMultipartContinuationHeaders(t *testing.T) {
+	name := "website_abcdef"
+	bodies := [][]byte{
+		[]byte("--b\r\nContent-Disposition: form-data;\r\n name=\"" + name + "\"\r\n\r\nbot\r\n--b--\r\n"),
+		[]byte("--b\r\nContent-Disposition:\r\n form-data;\r\n name=\"" + name + "\"\r\n\r\nbot\r\n--b--\r\n"),
+		[]byte("--b\r\nX-Note: one\r\n two\r\nContent-Disposition: form-data;\r\n name=\"" + name + "\"\r\n\r\nbot\r\n--b--\r\n"),
+	}
+	for i, body := range bodies {
+		updated, present, filled, ok := stripMultipartField(body, "multipart/form-data; boundary=b", name)
+		if !ok || !present || !filled {
+			t.Fatalf("continuation body %d: ok=%v present=%v filled=%v", i, ok, present, filled)
+		}
+		if bytes.Contains(updated, []byte(name)) || !bytes.Contains(updated, []byte("--b--")) {
+			t.Fatalf("continuation body %d after strip = %q", i, updated)
+		}
+	}
+	// A continuation line before any header line is not a header of its own;
+	// the remaining headers still parse and the field is simply absent.
+	stray := []byte("--b\r\n stray line\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nv\r\n--b--\r\n")
+	updated, present, filled, ok := stripMultipartField(stray, "multipart/form-data; boundary=b", name)
+	if !ok || present || filled || !bytes.Equal(updated, stray) {
+		t.Fatalf("leading continuation body: ok=%v present=%v updated=%q", ok, present, updated)
+	}
+}
+
+// TestHoneypotFieldMultipartContinuationSubmission drives a submission whose
+// part header is written over continuation lines through Public: the part is
+// removed and the signal records.
+func TestHoneypotFieldMultipartContinuationSubmission(t *testing.T) {
+	var received []byte
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = readTestRequestBody(t, r.Body)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writeTestString(t, w, honeypotTestHTML)
+	}))
+	defer up.Close()
+	a := honeypotApp(t, up.URL, honeypotRoutes(t), managedSignatureOptions{}, "web")
+	name := a.honeypotFieldName()
+	body := []byte("--b\r\nContent-Disposition: form-data;\r\n name=\"" + name + "\"\r\n\r\nbot-filled\r\n--b--\r\n")
+	w, event := honeypotProbe(t, a, honeypotCall{method: http.MethodPost, target: "/contact", body: bytes.NewReader(body), headers: map[string]string{"Content-Type": "multipart/form-data; boundary=b"}})
+	if w.Code != http.StatusOK || event.blocked {
+		t.Fatalf("continuation submission: code=%d blocked=%v", w.Code, event.blocked)
+	}
+	if !containsSignal(event.signals, "honeypot_field") {
+		t.Fatalf("honeypot_field signal missing: %v", event.signals)
+	}
+	if bytes.Contains(received, []byte(name)) || bytes.Contains(received, []byte("bot-filled")) {
+		t.Fatalf("honeypot part reached the upstream: %q", received)
+	}
+}
+
+// TestHoneypotFieldUnrewrittenSubmissionStillScored pins that a form
+// submission whose body is left untouched still records the signal when its
+// bytes visibly carry a filled field, while an unfilled field in the same
+// situation does not.
+func TestHoneypotFieldUnrewrittenSubmissionStillScored(t *testing.T) {
+	var received []byte
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = readTestRequestBody(t, r.Body)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writeTestString(t, w, honeypotTestHTML)
+	}))
+	defer up.Close()
+	a := honeypotApp(t, up.URL, honeypotRoutes(t), managedSignatureOptions{}, "web")
+	name := a.honeypotFieldName()
+	pad := string(bytes.Repeat([]byte("x"), 1<<20))
+	cases := []struct {
+		label       string
+		body        string
+		contentType string
+		wantSignal  bool
+	}{
+		{"oversized urlencoded filled", name + "=bot&pad=" + pad, "application/x-www-form-urlencoded", true},
+		{"oversized urlencoded unfilled", name + "=&pad=" + pad, "application/x-www-form-urlencoded", false},
+		{"oversized multipart filled", "--b\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\nbot\r\n--b\r\nContent-Disposition: form-data; name=\"pad\"\r\n\r\n" + pad + "\r\n--b--\r\n", "multipart/form-data; boundary=b", true},
+		{"oversized multipart unfilled", "--b\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n\r\n--b\r\nContent-Disposition: form-data; name=\"pad\"\r\n\r\n" + pad + "\r\n--b--\r\n", "multipart/form-data; boundary=b", false},
+		{"unterminated multipart filled", "--b\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\nbot\r\n", "multipart/form-data; boundary=b", true},
+		{"unterminated multipart without field", "--b\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nv\r\n", "multipart/form-data; boundary=b", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			received = nil
+			w, event := honeypotProbe(t, a, honeypotCall{method: http.MethodPost, target: "/contact", body: strings.NewReader(tc.body), headers: map[string]string{"Content-Type": tc.contentType}})
+			if w.Code != http.StatusOK || event.blocked {
+				t.Fatalf("%s: code=%d blocked=%v", tc.label, w.Code, event.blocked)
+			}
+			if !bytes.Equal(received, []byte(tc.body)) {
+				t.Fatalf("%s: body must be forwarded byte for byte, got %d bytes", tc.label, len(received))
+			}
+			if containsSignal(event.signals, "honeypot_field") != tc.wantSignal {
+				t.Fatalf("%s: honeypot_field signal=%v, want %v (signals %v)", tc.label, containsSignal(event.signals, "honeypot_field"), tc.wantSignal, event.signals)
+			}
+		})
+	}
+}
+
+// TestHoneypotFieldDispositionSpellingsBothPaths pins that every parameter
+// spelling the Content-Disposition reader accepts records the same signal
+// whether the submission body is rewritten or passes through unchanged.
+func TestHoneypotFieldDispositionSpellingsBothPaths(t *testing.T) {
+	var received []byte
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = readTestRequestBody(t, r.Body)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writeTestString(t, w, honeypotTestHTML)
+	}))
+	defer up.Close()
+	a := honeypotApp(t, up.URL, honeypotRoutes(t), managedSignatureOptions{}, "web")
+	name := a.honeypotFieldName()
+	for _, spelling := range []string{
+		`name="` + name + `"`,
+		"name=" + name,
+		`NAME="` + name + `"`,
+		`Name="` + name + `"`,
+		"name*=UTF-8''" + name,
+	} {
+		for _, filled := range []bool{true, false} {
+			label := fmt.Sprintf("%s/filled=%v", spelling, filled)
+			content := ""
+			if filled {
+				content = "bot-filled"
+			}
+			headers := "--b\r\nContent-Disposition: form-data; " + spelling + "\r\n\r\n"
+			// Rewritten path: the framed body loses the part and records the
+			// signal only when the part carried a value.
+			framed := []byte(headers + content + "\r\n--b--\r\n")
+			w, event := honeypotProbe(t, a, honeypotCall{method: http.MethodPost, target: "/contact", body: bytes.NewReader(framed), headers: map[string]string{"Content-Type": "multipart/form-data; boundary=b"}})
+			if w.Code != http.StatusOK || event.blocked {
+				t.Fatalf("%s framed: code=%d blocked=%v", label, w.Code, event.blocked)
+			}
+			if bytes.Contains(received, []byte(name)) {
+				t.Fatalf("%s framed: the field still reached the application: %q", label, received)
+			}
+			if containsSignal(event.signals, "honeypot_field") != filled {
+				t.Fatalf("%s framed: signal=%v, want %v (signals %v)", label, containsSignal(event.signals, "honeypot_field"), filled, event.signals)
+			}
+			// Unrewritten path: the same part in a body the rewriter
+			// declines forwards byte for byte and records the same signal.
+			declined := []byte(headers + content)
+			w, event = honeypotProbe(t, a, honeypotCall{method: http.MethodPost, target: "/contact", body: bytes.NewReader(declined), headers: map[string]string{"Content-Type": "multipart/form-data; boundary=b"}})
+			if w.Code != http.StatusOK || event.blocked {
+				t.Fatalf("%s declined: code=%d blocked=%v", label, w.Code, event.blocked)
+			}
+			if !bytes.Equal(received, declined) {
+				t.Fatalf("%s declined: body must forward byte for byte, got %d bytes", label, len(received))
+			}
+			if containsSignal(event.signals, "honeypot_field") != filled {
+				t.Fatalf("%s declined: signal=%v, want %v (signals %v)", label, containsSignal(event.signals, "honeypot_field"), filled, event.signals)
+			}
+		}
+	}
+	// A part filename equal to the field name does not record the signal on
+	// either path.
+	for _, body := range [][]byte{
+		[]byte("--b\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"" + name + "\"\r\n\r\nbot\r\n--b--\r\n"),
+		[]byte("--b\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"" + name + "\"\r\n\r\nbot\r\n"),
+	} {
+		w, event := honeypotProbe(t, a, honeypotCall{method: http.MethodPost, target: "/contact", body: bytes.NewReader(body), headers: map[string]string{"Content-Type": "multipart/form-data; boundary=b"}})
+		if w.Code != http.StatusOK || containsSignal(event.signals, "honeypot_field") {
+			t.Fatalf("filename spelling must not signal: code=%d signals=%v", w.Code, event.signals)
+		}
+	}
+}
+
+// TestHoneypotFieldUnrewrittenScanWorkBound pins that the read-only scan over
+// an unrewritten form body stays linear: whatever the body's shape, it
+// examines a bounded number of lines for the lines the body holds.
+func TestHoneypotFieldUnrewrittenScanWorkBound(t *testing.T) {
+	name := "website_abcdef"
+	disposition := "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+	shapes := []struct {
+		label string
+		body  []byte
+		want  bool
+	}{
+		{"repeated filled parts", []byte(strings.Repeat("--b\r\n"+disposition+"\r\nbot\r\n", 4000)), true},
+		{"repeated unfilled parts", []byte(strings.Repeat("--b\r\n"+disposition+"\r\n", 4000)), false},
+		{"header lines without blank line", []byte(strings.Repeat(disposition, 20000)), false},
+		{"parameter runs without framing", []byte(strings.Repeat(";name=\""+name+"\"", 40000)), false},
+	}
+	for _, shape := range shapes {
+		var steps int
+		got := formdataNameVisiblyFilled(shape.body, name, &steps)
+		if got != shape.want {
+			t.Fatalf("%s: signal=%v, want %v", shape.label, got, shape.want)
+		}
+		lines := bytes.Count(shape.body, []byte("\n")) + 1
+		if steps == 0 {
+			t.Fatalf("%s: scan recorded no work", shape.label)
+		}
+		if steps > 2*lines {
+			t.Fatalf("%s: scan examined %d lines for a %d-line body", shape.label, steps, lines)
+		}
+	}
+}
