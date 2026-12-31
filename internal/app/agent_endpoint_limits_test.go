@@ -172,3 +172,10 @@ func TestAgentEndpointReleaseRestoresCapacity(t *testing.T) {
 		t.Fatalf("capacity leaked: active=%d auth=%d perKey=%v", l.active, l.auth, l.perKey)
 	}
 }
+
+// setWait overrides the bounded wait; tests shorten it.
+func (l *agentEndpointLimiter) setWait(wait time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.wait = wait
+}

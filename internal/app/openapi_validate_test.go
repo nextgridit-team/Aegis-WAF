@@ -51,7 +51,7 @@ func contractRequestViolations(validator *apiContractValidator, method, target, 
 	for key, value := range headers {
 		r.Header.Set(key, value)
 	}
-	return validator.validateRequest(r)
+	return validator.observeRequest(r).Violations
 }
 
 func contractHasViolation(violations []contractViolation, field, rule string) bool {
@@ -487,7 +487,7 @@ func TestContractBodyReplayAndLimits(t *testing.T) {
 	body := `{"name":"kept"}`
 	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://example.test/b", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	if violations := validator.validateRequest(r); len(violations) != 0 {
+	if violations := validator.observeRequest(r).Violations; len(violations) != 0 {
 		t.Fatalf("valid body rejected: %s", contractViolationSummary(violations))
 	}
 	forwarded, e := io.ReadAll(r.Body)
@@ -498,7 +498,7 @@ func TestContractBodyReplayAndLimits(t *testing.T) {
 	oversized := `{"name":"` + strings.Repeat("a", contractValidateBodyBytes) + `"}`
 	r = httptest.NewRequestWithContext(context.Background(), "POST", "http://example.test/b", strings.NewReader(oversized))
 	r.Header.Set("Content-Type", "application/json")
-	violations := validator.validateRequest(r)
+	violations := validator.observeRequest(r).Violations
 	if len(violations) != 1 || violations[0].Rule != "anomaly" || !strings.Contains(violations[0].Detail, "size") {
 		t.Fatalf("oversized body not an anomaly: %s", contractViolationSummary(violations))
 	}

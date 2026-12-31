@@ -229,10 +229,3 @@ func (v *crawlerVerifier) confirmReverseDNS(ctx context.Context, ip netip.Addr, 
 	}
 	return false
 }
-
-// lookupBudgetGate is the rate limiter's state for tests.
-func (v *crawlerVerifier) lookupBudget() time.Time {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.nextLookup
-}

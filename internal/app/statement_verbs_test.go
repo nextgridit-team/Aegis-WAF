@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	crs "github.com/corazawaf/coraza-coreruleset/crs/v4"
 )
@@ -132,4 +133,47 @@ func BenchmarkTaskVerbs(b *testing.B) {
 			}
 		})
 	}
+}
+
+// onlyTaskVerbs reports whether a value has verbs that the rule matches, and
+// none of them can begin an SQL statement.
+func onlyTaskVerbs(value string) bool {
+	if len(value) > statementMaxBytes || !utf8.ValidString(value) {
+		return false
+	}
+	value = strings.ReplaceAll(value, "+", " ") // as the rule does
+	if statementOther.MatchString(value) {
+		return false
+	}
+	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
+	for _, verb := range verbs {
+		if midlinePlacement(value, verb[0]) {
+			at, _ := statementVerbSpan(verb)
+			if !midlineCompleteStatement(value[at:]) {
+				continue // ordinary prose behind a word and a number
+			}
+			return false
+		}
+		at, _ := statementVerbSpan(verb)
+		text := value[at:]
+		if lineStartSignWord(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
+		if verb[2] >= 0 {
+			return false
+		}
+		if isLevelOneStatementText(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
+		if !isTask(text) {
+			return false
+		}
+	}
+	return len(verbs) > 0
 }

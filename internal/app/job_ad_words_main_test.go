@@ -26,13 +26,24 @@ func mainNeutralTime(pattern *regexp.Regexp, files signatureFS, value string) st
 	if len(found) == 0 {
 		return value
 	}
+	set := sentenceWordNameSet(pattern, files)
+	if set == nil {
+		return value
+	}
 	reads := mainTimeReadings(value)
 	var out []byte
 	copied := 0
 	var names map[string]struct{}
 	namesLoaded := false
 	for _, at := range found {
-		wordStart := sentenceTimeWordStart(value, at)
+		phrase := sentenceTimeNotPhrase
+		if sentenceTimeIsPhrase(value, at) {
+			phrase = sentenceTimeInPhrase
+		}
+		wordStart, ok := sentenceTimeTokenPosition(value, at[1]-len("time"), set, phrase)
+		if !ok {
+			continue
+		}
 		reads.advanceTo(wordStart)
 		risk := reads.riskAt(wordStart)
 		reads.advanceTo(at[1])
@@ -70,12 +81,23 @@ func mainNeutralTimeStrict(pattern *regexp.Regexp, files signatureFS, value stri
 	if len(found) == 0 {
 		return value
 	}
+	set := sentenceWordNameSet(pattern, files)
+	if set == nil {
+		return value
+	}
 	reads := mainTimeReadings(value)
 	names := sentenceCommandNames(pattern, files)
 	out := make([]byte, 0, len(value))
 	copied := 0
 	for _, at := range found {
-		wordStart := sentenceTimeWordStart(value, at)
+		phrase := sentenceTimeNotPhrase
+		if sentenceTimeIsPhrase(value, at) {
+			phrase = sentenceTimeInPhrase
+		}
+		wordStart, ok := sentenceTimeTokenPosition(value, at[1]-len("time"), set, phrase)
+		if !ok {
+			continue
+		}
 		reads.advanceTo(wordStart)
 		risk := reads.riskAt(wordStart)
 		reads.advanceTo(at[1])

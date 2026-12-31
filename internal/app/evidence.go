@@ -56,9 +56,6 @@ type evidenceEvent struct {
 	data        []byte
 }
 
-func defaultTrafficSettings() TrafficSettings {
-	return TrafficSettings{QueryKeys: []string{}, HeaderKeys: []string{}, JSONBodyKeys: []string{}, SampleEvery: 1, MaxPerMinute: 60, RetentionHours: 24}
-}
 func validateTrafficSettings(s TrafficSettings) error {
 	if len(s.RedactPatterns) > 8 {
 		return errors.New("at most eight evidence redaction patterns")
@@ -216,12 +213,6 @@ func capturedFact(field string, f Fact) Fact {
 		out.Values = append(out.Values, clean)
 	}
 	return out
-}
-func (p *capturePolicy) capture(f *requestFacts, results []RuleResult, now time.Time) *evidenceEvent {
-	if !p.permit(now) {
-		return nil
-	}
-	return p.captureAllowed(f, results, now)
 }
 func (p *capturePolicy) captureFact(field string, f Fact) Fact {
 	if f.State != "present" || len(p.redactors) == 0 {

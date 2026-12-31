@@ -21,7 +21,11 @@ func TestCustomEvidenceRedactionBeforePersistence(t *testing.T) {
 	p := &capturePolicy{Settings: settings, budget: &captureBudget{}, redactors: evidenceRedactors(settings)}
 	r := httptest.NewRequest("GET", "http://app.test/customer-123?q=person%40example.test", nil)
 	r.Header.Set("X-Customer", "customer-123")
-	event := p.capture(newRequestFacts(r), nil, time.Now())
+	now := time.Now()
+	if !p.permit(now) {
+		t.Fatal("sampling refused")
+	}
+	event := p.captureAllowed(newRequestFacts(r), nil, now)
 	if event == nil {
 		t.Fatal("missing sample")
 	}

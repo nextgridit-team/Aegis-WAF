@@ -160,8 +160,21 @@ func TestODataSetting(t *testing.T) {
 	if e != nil || out.ODataConfirmation != "off" {
 		t.Errorf("stacked = %q, %v; want off", out.ODataConfirmation, e)
 	}
-	if !(managedSignatureOptions{ODataConfirmation: "on"}).appliesThreshold() {
-		t.Error("OData confirmation alone must apply the threshold")
+}
+
+// TestODataConfirmationKeepsThresholdApplied: with OData confirmation on, a
+// request that also carries an ordinary SQL injection still reaches the
+// inbound threshold and is blocked.
+func TestODataConfirmationKeepsThresholdApplied(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.ODataConfirmation != "on" {
+		t.Fatalf("OData confirmation is %q", options.ODataConfirmation)
+	}
+	target := odataTarget("/odata/Orders", "$top=5", "q=x' UNION SELECT a, b FROM c-- -")
+	result, blocked := inspectOData(a, runtime, options, target, "")
+	if !blocked || !slices.Contains(result.RuleIDs, proseBlockingRule) {
+		t.Fatalf("threshold not applied with OData confirmation on: blocked=%v ids=%v", blocked, result.RuleIDs)
 	}
 }
 

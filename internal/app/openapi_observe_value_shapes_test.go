@@ -114,7 +114,7 @@ func TestContractRepeatedScalarHeaderValidatedEveryValue(t *testing.T) {
 	request := func(set func(header map[string][]string)) []contractViolation {
 		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test/h", nil)
 		set(r.Header)
-		return validator.validateRequest(r)
+		return validator.observeRequest(r).Violations
 	}
 	if violations := request(func(header map[string][]string) {
 		header["X-Token"] = []string{"abc", "def"}

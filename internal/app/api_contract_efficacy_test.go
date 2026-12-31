@@ -63,7 +63,7 @@ func contractRunFixtureCase(validator *apiContractValidator, c contractFixtureCa
 	for key, value := range c.Headers {
 		r.Header.Set(key, value)
 	}
-	return validator.validateRequest(r)
+	return validator.observeRequest(r).Violations
 }
 
 func contractHasCaseViolation(violations []contractViolation, c contractFixtureCase) bool {
@@ -136,7 +136,7 @@ func BenchmarkContractValidation(b *testing.B) {
 		for key, value := range headers {
 			r.Header.Set(key, value)
 		}
-		if violations := validator.validateRequest(r); len(violations) != 0 {
+		if violations := validator.observeRequest(r).Violations; len(violations) != 0 {
 			b.Fatalf("valid request recorded violations: %s", contractViolationSummary(violations))
 		}
 	}

@@ -31,31 +31,31 @@ func TestFloodBudgetAndBotSignals(t *testing.T) {
 	r := httptest.NewRequest("GET", "http://example.test/", nil)
 	r.Header.Set("User-Agent", "sqlmap/1")
 	for n := 0; n < 2; n++ {
-		signals, blocked, _ := a.protect(policy, 1, r, ip, now)
+		signals, blocked, _ := a.protectResolved(policy, 1, r, ip, now, true)
 		if blocked || len(signals) != 1 {
 			t.Fatalf("unexpected initial decision %v %v", signals, blocked)
 		}
 	}
-	signals, blocked, status := a.protect(policy, 1, r, ip, now)
+	signals, blocked, status := a.protectResolved(policy, 1, r, ip, now, true)
 	if !blocked || status != 429 || len(signals) != 2 {
 		t.Fatalf("expected flood decision: %v %v %d", signals, blocked, status)
 	}
-	if _, blocked, _ = a.protect(policy, 2, r, ip, now); blocked {
+	if _, blocked, _ = a.protectResolved(policy, 2, r, ip, now, true); blocked {
 		t.Fatal("rate leaked between applications")
 	}
-	if _, blocked, _ = a.protect(policy, 1, r, ip, now.Add(time.Second)); blocked {
+	if _, blocked, _ = a.protectResolved(policy, 1, r, ip, now.Add(time.Second), true); blocked {
 		t.Fatal("tokens did not refill")
 	}
 	policy.Mode = "observe"
-	if _, blocked, _ = a.protect(policy, 1, r, ip, now.Add(time.Second)); blocked {
+	if _, blocked, _ = a.protectResolved(policy, 1, r, ip, now.Add(time.Second), true); blocked {
 		t.Fatal("observe blocked")
 	}
 	policy.BotMode = "block"
-	if _, blocked, status = a.protect(policy, 3, r, ip, now); !blocked || status != 403 {
+	if _, blocked, status = a.protectResolved(policy, 3, r, ip, now, true); !blocked || status != 403 {
 		t.Fatal("bot did not block")
 	}
 	r.Header.Set("User-Agent", "curl/8")
-	if signals, blocked, _ = a.protect(policy, 3, r, ip, now); blocked || len(signals) != 0 {
+	if signals, blocked, _ = a.protectResolved(policy, 3, r, ip, now, true); blocked || len(signals) != 0 {
 		t.Fatal("ordinary client blocked")
 	}
 }
