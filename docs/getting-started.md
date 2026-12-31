@@ -14,12 +14,12 @@ With Docker it checks the system, Docker, Docker Compose v2, the free disk space
 
 The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
 
-The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
+The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A release without automatic HTTPS, such as `v1.0.0` or a `stable` tag that points to one, installs with the dashboard on this computer only over plain HTTP and prints one sentence with the tunnel command to open it from another computer. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
-| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; for Docker it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
+| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; a release without automatic HTTPS for the dashboard installs with the dashboard on this computer only |
 | `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
 | `--yes` | off | Do not ask before installing into a cluster |
 | `--http-port <port>` | `80` | Host port for web traffic, Docker only |
@@ -28,7 +28,7 @@ The dashboard is published on this computer's private network address over HTTPS
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
 
-The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as `v1.0.0`, is refused unless `--local-only` is given: with `v1.0.0`, Docker installs work with `--local-only` (the dashboard stays on `http://localhost`), together with `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run`; cluster installs work with `--target` and `--yes`, and refuse the Docker-only port options and `--local-only`.
+`latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps any release on this computer; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
 
 ### Install into a cluster
 
@@ -56,12 +56,10 @@ and browse to `http://localhost:9090/` on the same computer. When the installer 
 
 ### Update the script installation
 
-Back up PostgreSQL and the external encryption key first ([backup steps](deployment.md#backups-and-recovery)). Then run in the installation folder:
+Back up PostgreSQL and the external encryption key first ([backup steps](deployment.md#backups-and-recovery)). Then run this one command; it pulls the newest build of the image tag in `.env` and starts it, keeping the keys in `secrets/`, the settings in `.env` and the database:
 
 ```sh
-cd ~/aegis-waf
-docker compose pull app
-docker compose up -d --no-deps --wait app
+cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
 ```
 
 `COMPOSE_FILE` in `.env` keeps the management HTTPS overlay in use. To choose a release tag instead of `latest`, change `AEGIS_IMAGE` in `.env` first and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for schema changes before going back to an older version. The [update and recover](updating.md) guide covers the same steps for other deployments.
@@ -130,14 +128,13 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-To update `latest` or `stable`, pull and start again in the same directory:
+To update `latest`, `stable` or the version tag you installed, run this one command in the deployment directory; it pulls the newest build of that tag and starts it, keeping the keys, settings and data:
 
 ```sh
-docker compose pull app
-docker compose up -d --no-deps --wait app
+docker compose up -d --pull always --no-deps --wait app
 ```
 
-To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. [Update and recover](updating.md) covers rollback and the full sequence.
+To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same command. [Update and recover](updating.md) covers rollback and the full sequence.
 
 ## Add certificates, routing and protection
 

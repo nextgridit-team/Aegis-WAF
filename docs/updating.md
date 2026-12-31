@@ -31,11 +31,10 @@ Keep `secrets/encryption_key` and the other secret files with the dump. The [bac
 Use the same Compose overlays and environment overrides you used for deployment. For `latest` or `stable`, pull and start again:
 
 ```sh
-docker compose pull app
-docker compose up -d --no-deps --wait app
+docker compose up -d --pull always --no-deps --wait app
 ```
 
-For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
+For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same command. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
 
 For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned per policy until you explicitly select or switch to a different stored version; an upgrade makes the bundled version available without changing any policy.
 
