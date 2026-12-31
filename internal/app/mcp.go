@@ -298,7 +298,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "agent authentication")
 	if len(requireEnabled) == 0 || requireEnabled[0] {
 		var enabled bool
 		if e = tx.QueryRow(r.Context(), "SELECT enabled FROM agent_access WHERE id").Scan(&enabled); e != nil {

@@ -646,7 +646,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	defer rollbackTx(ctx, tx)
+	defer rollbackTx(ctx, tx, "simulation transaction")
 	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&result.Version); e != nil {
 		return result, e
 	}
@@ -924,7 +924,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	defer rollbackTx(ctx, receiptTx)
+	defer rollbackTx(ctx, receiptTx, "simulation receipt")
 	// Serialize each principal's quota across replicas. No config lock is held
 	// while the offline harness runs.
 	var active bool

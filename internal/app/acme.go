@@ -143,7 +143,7 @@ func (a *App) registerAccount(w http.ResponseWriter, r *http.Request, i identity
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "ACME account registration")
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700013)"); e != nil {
 		return e
 	}
@@ -242,7 +242,7 @@ func (a *App) retryJob(w http.ResponseWriter, r *http.Request, i identity) error
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "ACME job retry")
 	tag, e := tx.Exec(r.Context(), "UPDATE jobs SET status='queued',next_attempt=now(),updated_at=now() WHERE id=$1 AND status='retry'", id)
 	if e != nil {
 		return e

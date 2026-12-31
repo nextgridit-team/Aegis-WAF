@@ -42,14 +42,6 @@ func respond(w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// rollbackTx releases a transaction that did not commit. pgx reports
-// ErrTxClosed for a rollback after a successful commit, which is expected.
-func rollbackTx(ctx context.Context, tx pgx.Tx) {
-	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
-		slog.Warn("transaction rollback failed", "error", e)
-	}
-}
-
 // remotePeerHost returns the host part of a RemoteAddr-style address. A value
 // without a port is kept as-is so a malformed peer address still lands in its
 // own limit bucket instead of the empty bucket shared by every peer.
@@ -291,7 +283,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "initial administrator setup")
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700011)"); e != nil {
 		return e
 	}
@@ -378,7 +370,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "administrator login")
 	csrf, e := a.createAdminSession(r.Context(), r, tx, id)
 	if e != nil {
 		return e
@@ -410,7 +402,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "logout")
 	if _, e = tx.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", hash(c.Value)); e != nil {
 		return e
 	}
@@ -460,7 +452,7 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(ctx, tx)
+	defer rollbackTx(ctx, tx, "transactional change")
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
 	}

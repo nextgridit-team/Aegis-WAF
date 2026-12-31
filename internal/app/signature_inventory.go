@@ -178,7 +178,7 @@ func (a *App) signatureInventory(w http.ResponseWriter, r *http.Request, _ ident
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(context.Background(), tx) //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
+	defer rollbackTx(context.Background(), tx, "signature inventory") //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
 	source, e := a.loadSignatureInventorySource(r.Context(), tx, id)
 	if e != nil {
 		return e

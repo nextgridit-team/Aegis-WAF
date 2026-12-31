@@ -259,7 +259,7 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 			return e
 		}
 		set, e := readSignatureSet(r.Context(), tx, options.SetID)
-		rollbackTx(r.Context(), tx)
+		rollbackTx(r.Context(), tx, "policy capacity check")
 		if e != nil {
 			return e
 		}

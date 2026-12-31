@@ -167,7 +167,7 @@ func (a *App) saveSavedSearch(w http.ResponseWriter, r *http.Request, i identity
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "saved search save")
 	// Serialize an owner's saves for the transaction's lifetime: the count
 	// cap and the duplicate check are check-then-insert, so without the
 	// lock one owner racing itself could exceed the cap or slip a
@@ -277,7 +277,7 @@ func (a *App) renameSavedSearch(w http.ResponseWriter, r *http.Request, i identi
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "saved search rename")
 	// Same lock as saveSavedSearch: the duplicate check is check-then-update.
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700042, hashtext($1))", owner); e != nil {
 		return e
@@ -319,7 +319,7 @@ func (a *App) deleteSavedSearch(w http.ResponseWriter, r *http.Request, i identi
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(r.Context(), tx)
+	defer rollbackTx(r.Context(), tx, "saved search delete")
 	tag, e := tx.Exec(r.Context(), "DELETE FROM saved_searches WHERE id=$1 AND owner=$2", id, savedSearchOwner(i))
 	if e != nil {
 		return e

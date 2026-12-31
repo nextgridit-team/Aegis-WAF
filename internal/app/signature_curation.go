@@ -254,7 +254,7 @@ func (a *App) signatureSetUpdates(w http.ResponseWriter, r *http.Request, _ iden
 	if e != nil {
 		return e
 	}
-	defer rollbackTx(context.Background(), tx) //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
+	defer rollbackTx(context.Background(), tx, "signature set updates") //nolint:contextcheck // read-only transaction cleanup must outlive a cancelled request context
 	frozen, e := readSignatureSet(r.Context(), tx, r.PathValue("id"))
 	if e != nil {
 		return e
