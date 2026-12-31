@@ -12,6 +12,7 @@ type Source = {
   last_success: string | null;
   next_sync: string;
   error: string;
+  notice: string;
   candidates: number;
   pending: number;
   rule_count: number;
@@ -75,7 +76,7 @@ export function makeFeedsUI(c: Context) {
   // source.
   const trustBadge = (s: Source) =>
     isOfficial(s.url)
-      ? `<span class="badge ${s.error || !s.last_success ? "warning" : "success"}">${s.error ? "Official · sync needs attention" : s.last_success ? "Official · signature-verified" : "Official · not yet synced"}</span>`
+      ? `<span class="badge ${s.error ? "warning" : s.last_success ? "success" : s.notice ? "info" : "warning"}">${s.error ? "Official · sync needs attention" : s.last_success ? "Official · signature-verified" : s.notice ? "Official · built-in rules" : "Official · not yet synced"}</span>`
       : '<span class="badge warning">Custom · untrusted source</span>';
   async function render() {
     const result = await loadArray("Rule sources", () =>
@@ -100,7 +101,7 @@ export function makeFeedsUI(c: Context) {
                             : c.sites().find((site) => site.id === s.site_id)
                                 ?.name || s.site_id,
                         ),
-                        `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
+                        `<span>${s.error ? "Needs attention" : s.last_success ? "Up to date" : s.notice ? "Built-in rules" : "Queued"}</span>${s.error ? `<small class="error-text">${esc(s.error)}</small>` : s.notice ? `<small>${esc(s.notice)}</small>` : ""}<small>Last success: ${esc(date(s.last_success))}</small><small>Next check: ${esc(date(s.next_sync))}</small>`,
                         `<strong>${s.candidates} available</strong><small>${s.rule_count} of ${s.rule_limit} rules stored</small>${s.rule_count > s.rule_limit ? `<small class="error-text">Over the per-source rule cap; further growth is refused</small>` : ""}<small>${s.site_id ? `${s.pending} pending import` : "Select in Policies"}</small>`,
                       ],
                       actions: [
@@ -214,15 +215,21 @@ export function makeFeedsUI(c: Context) {
         } else add(true);
         return true;
       }
-      case "sync-feed":
-        await api(`/rule-feeds/${id}/sync`, "POST", {});
+      case "sync-feed": {
+        const result = await api<{ notice?: string }>(
+          `/rule-feeds/${id}/sync`,
+          "POST",
+          {},
+        );
         await c.refresh();
         c.notice(
-          sources.find((source) => source.id === id)?.site_id
-            ? "Source synced. Review pending candidates before importing."
-            : "Source synced. Following policies are updated automatically; review updates for pinned policies.",
+          result.notice ||
+            (sources.find((source) => source.id === id)?.site_id
+              ? "Source synced. Review pending candidates before importing."
+              : "Source synced. Following policies are updated automatically; review updates for pinned policies."),
         );
         return true;
+      }
       case "review-feed":
         await review(id);
         return true;
