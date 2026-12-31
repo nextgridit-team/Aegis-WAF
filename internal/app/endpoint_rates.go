@@ -102,7 +102,7 @@ func normalizeEndpointRates(rules []endpointRateRuleInput) ([]endpointRateRule, 
 		if rule.RequestsPerSecond < 1 || rule.RequestsPerSecond > 100000 || rule.Burst < rule.RequestsPerSecond || rule.Burst > 1000000 {
 			return nil, refused("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("spec.endpoint_rates[%d].requests_per_second", n), Received: rule.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use requests_per_second 1–100000 and burst at least that and at most 1000000"})
 		}
-		out = append(out, endpointRateRule{PathPattern: rule.PathPattern, Match: rule.Match, RequestsPerSecond: rule.RequestsPerSecond, Burst: rule.Burst, Scope: rule.Scope})
+		out = append(out, endpointRateRule(rule))
 	}
 	return out, nil
 }

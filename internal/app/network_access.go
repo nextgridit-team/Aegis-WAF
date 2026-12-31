@@ -153,7 +153,7 @@ func (p *networkAccessPolicy) evaluate(ip netip.Addr, reliable bool, lookup func
 		country = lookup()
 	}
 	result = networkAccessResult{Decision: "geo_allow", Mode: mode, Country: country, GeoChecked: true}
-	deny := false
+	var deny bool
 	if country == "" {
 		deny = p.Settings.UnknownCountry == "block"
 	} else if p.Settings.GeoStrategy == "allow_selected" {

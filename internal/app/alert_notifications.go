@@ -33,7 +33,7 @@ func validateNotificationConfig(c notificationConfig) error {
 		return invalid("invalid notification URL or secret")
 	}
 	u, e := url.Parse(c.URL)
-	if e != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && c.AllowPrivate)) {
+	if e != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && (u.Scheme != "http" || !c.AllowPrivate)) {
 		return invalid("use HTTPS; HTTP requires explicit private-network access")
 	}
 	if u.Port() != "" {
