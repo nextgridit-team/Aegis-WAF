@@ -411,6 +411,10 @@ type feedSyncSummary struct {
 	RulesDeselected int     `json:"rules_deselected"`
 	RulesAdded      []int64 `json:"rules_added"`
 	RulesUpdated    []int64 `json:"rules_updated"`
+	// Notice carries a calm informational sentence when the sync installed
+	// nothing because the official channel still serves this build's own
+	// unsigned release.
+	Notice string `json:"notice,omitempty"`
 }
 
 // followedPolicy is one enabled follower policy loaded for a catalogue sync.

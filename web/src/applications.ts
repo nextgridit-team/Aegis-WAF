@@ -32,7 +32,9 @@ import {
   protectionStates,
   protectionStatusBadge,
   protectionTotalsMarkup,
+  watchingOnlyNotice,
 } from "./protection-status";
+import { firstApplicationGuide } from "./first-application";
 import { recoveryLabel } from "./config-backup";
 import { outcomeBadge } from "./status";
 import { policyScopePanel } from "./policy-scope-panel";
@@ -232,7 +234,7 @@ export function makeApplications(c: Context) {
       const attentionMarkup = attention.length
         ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>`
         : "";
-      const protectionSummary = `<section class="application-panel application-protection-summary" id="application-protection-summary"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">${esc(site.protection_status?.reason || "Refresh to load protection status.")}</p></div>${protectionFixButtons(site.id, site.protection_status, c.canManage())}</div>${protectionScopeList(site.protection_status)}</section>`;
+      const protectionSummary = `<section class="application-panel application-protection-summary" id="application-protection-summary"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">${esc(site.protection_status?.reason || "Refresh to load protection status.")}${site.protection_status?.state === "watching" ? " Attacks are recorded but not blocked yet." : ""}</p></div>${protectionFixButtons(site.id, site.protection_status, c.canManage())}</div>${protectionScopeList(site.protection_status)}</section>`;
       const routingPanels = `<div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2></div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit application to check connectivity; it does not verify public DNS.</p></section>
 <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; bypass list</h2></div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bypass list</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Clients in the bypass list skip HTTP flood or anti-bot checks. CIDR policy selection requires a reliable client identity.</p></section></div>`;
       const declarationsPanel = `<section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
@@ -292,10 +294,13 @@ export function makeApplications(c: Context) {
         refresh: true,
         primary: button("new-site", `${icon("plus")}Add application`),
       }) +
+      watchingOnlyNotice(state.sites, c.canManage()) +
       `<div class="application-overview-stats"><div><strong>${state.sites.length}</strong><span>Applications</span></div><div><strong>${state.sites.filter((s) => s.enabled).length}</strong><span>Routing enabled</span></div><div><strong>${attentionCount}</strong><span>Need attention</span></div></div>` +
       `<div class="application-protection-totals"><span class="application-eyebrow">PROTECTION STATUS</span>${protectionTotalsMarkup(state.protection_totals || emptyProtectionTotals())}</div>` +
       (!state.sites.length
-        ? `<section class="application-panel application-start"><span class="application-eyebrow">YOUR FIRST APPLICATION</span><h2>Connect it. Choose protection. Verify traffic.</h2><p>Bring your domain, upstream address and certificate together, then review what your application receives.</p><ol><li><strong>Prepare TLS</strong><p>Request a certificate or upload one you already have.</p>${button("issue", "Request certificate", "secondary")}${button("upload", "Upload PEM", "subtle")}</li><li><strong>Connect your application</strong><p>Set its domains and upstream, test the connection, and choose an initial policy. Review its mode before saving.</p>${button("new-site", "Add application", "secondary")}</li><li><strong>Verify and tune</strong><p>Point client DNS at Aegis, send a request and inspect the result here. Observe records matches while allowing traffic.</p></li></ol></section>`
+        ? firstApplicationGuide({
+            heading: "Connect it. Choose protection. Verify traffic.",
+          })
         : `<div class="application-list-region"><div class="application-toolbar"><label class="application-search">Find an application<input type="search" id="application-search" placeholder="Search names, domains or upstreams" value="${esc(query)}"></label><label>Show<select id="application-filter" aria-label="Filter applications"><option value="all">All applications</option><option value="attention">Needs attention</option><option value="paused">Routing paused</option></select></label><label>Protection<select id="protection-filter" aria-label="Filter by protection status"><option value="all">All protection states</option>${protectionStates.map((state) => `<option value="${state}">${protectionLabels[state]}</option>`).join("")}</select></label><span id="application-result-count" class="muted" role="status"></span><span id="application-clear-filter"></span></div><div id="application-list"></div></div>`) +
       `<p class="page-note">${icon("shield")}<span>Each application connects a domain and upstream and shows its protection. <a href="/help.html#proxy-host" target="_blank" rel="noopener noreferrer">About applications</a></span></p>`;
     if (!state.sites.length) return;

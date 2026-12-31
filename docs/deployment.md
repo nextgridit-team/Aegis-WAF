@@ -4,7 +4,7 @@ Start with [Getting started](../README.md#getting-started). For Kubernetes, OKD 
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Setup code generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -89,15 +89,15 @@ Roll back by redeploying the recorded digest the same way. Rollback compatibilit
 
 If a CDN or caching proxy sits in front of the management console, the first update to a build with cache-aware console assets needs one manual step: purge the console's cached files once and reload the page. The page is then revalidated on each load and its scripts and stylesheets use content-hash addresses, so later updates pick up the new build without another purge.
 
-## Bootstrap secrets
+## Setup code
 
-The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
+The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. The `bootstrap_secret` file holds the setup code you enter in the dashboard. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
 
 When `/config` is mounted and writable (common in app-store and container templates), Aegis can start without the script: on first start it creates a missing `encryption_key` and `bootstrap_secret` in `/config`, readable only by its own user (mode 0600). Values set in the environment always win over these files, and existing files are never overwritten. Read the setup code from `/config/bootstrap_secret`; it is not written to the container log and is useless once the first administrator exists. A database that already holds encrypted data is never given a new key: if the key is missing or cannot decrypt the stored data, Aegis stops with a clear message. The container still runs as any non-root user ID with a read-only root filesystem; only `/config` and `/tmp` need to be writable.
 
 The host secret directory has mode 0700; individual mounted files have mode 0444 so a platform-assigned non-root UID can read its container mounts. Keep the host directory private and mount only the secrets each service needs. No persistent application volume is required by the default deployment; PostgreSQL uses the named `postgres` volume.
 
-Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` (or `/config/bootstrap_secret`) locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
+Open `http://localhost:9090` on the Docker host, read the setup code from `secrets/bootstrap_secret` (or `/config/bootstrap_secret`) locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
 
 ## Listener mappings
 
@@ -344,7 +344,7 @@ For updates, pull/recreate only the app while retaining the database and secrets
 | Symptom                                                            | Check                                                                                                                                        |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-in page loads but login does not persist on a LAN IP          | Use HTTPS. `MANAGEMENT_TLS=auto` works by IP address or name after accepting the self-signed warning; otherwise use the HTTPS management hostname. Plain remote HTTP cannot retain Secure cookies. |
-| Bootstrap code rejected                                            | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
+| Setup code rejected                                              | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
 | Port already allocated                                             | Change the deployment's publish variables or remove the conflicting listener. Preserve public port 80 reachability if using HTTP-01.         |
 | Public HTTP returns 421 or TLS handshake fails for an unknown name | Configure the exact application hostname and a valid covering certificate. Unknown hosts are intentionally rejected.                                     |
 | HTTPS upstream cannot be reached                                   | Check container DNS/network access, upstream hostname/certificate trust and the URL. Do not use container localhost for a different service. |

@@ -60,7 +60,7 @@ notes for the next release's comparison.
 - Pull access to the published package (`docker login ghcr.io`); the script
   pulls the candidate and previous images itself when they are missing.
 - Roughly 4 GiB of free disk for two image sets and four throwaway databases.
-- Nothing else. The rehearsal generates its own bootstrap secret, administrator
+- Nothing else. The rehearsal generates its own setup code, administrator
   password, encryption key, certificate and rule fixtures.
 
 ## Run it
@@ -107,7 +107,7 @@ row that resolves to a build with no revision label is not a release artifact.
 Fresh project, fresh volumes, fresh secrets from `scripts/bootstrap-secrets.py`.
 Expect: `aegis-waf healthcheck` inside the container passes; an unauthenticated
 request to `/api/policies` answers 401; `POST /api/setup` with the one-time
-bootstrap secret returns 201; signing in returns a CSRF token and `/api/me`
+setup code returns 201; signing in returns a CSRF token and `/api/me`
 reports the administrator created in that step; an unnamed host is not served
 (421, `unknown hostname`).
 
@@ -277,7 +277,7 @@ decide them.
 
 Use `--report` to keep the JSON report with the release notes. It contains the
 digest, labels, workflow URL, per-check results and fixture counters. It does
-not contain credentials: the bootstrap secret, administrator password,
+not contain credentials: the setup code, administrator password,
 encryption key, certificate material and issued agent keys are generated per
 run, never printed, and replaced with `<one-time credential redacted>` in
 failure text. Do not add environment-specific hostnames, peer addresses or

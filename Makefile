@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test flood-test memory-check docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test flood-test traffic-benchmark traffic-benchmark-long memory-check docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -28,6 +28,12 @@ resource-test:
 flood-test:
 	docker build -t aegis-waf:flood-test .
 	python3 tests/flood-test.py --short --no-build --image aegis-waf:flood-test --out /tmp/aegis-flood-test
+traffic-benchmark:
+	docker build -t aegis-waf:traffic-benchmark .
+	python3 tests/traffic-benchmark.py --short --no-build --image aegis-waf:traffic-benchmark --out /tmp/aegis-traffic-benchmark
+traffic-benchmark-long:
+	docker build -t aegis-waf:traffic-benchmark .
+	python3 tests/traffic-benchmark.py --no-build --image aegis-waf:traffic-benchmark --out /tmp/aegis-traffic-benchmark-long
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py

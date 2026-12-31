@@ -265,7 +265,7 @@ const { createRouteControl } = require("./browser-routes.cjs");
     );
 
     await page
-      .getByLabel("Bootstrap secret", { exact: true })
+      .getByLabel("Setup code", { exact: true })
       .fill("  " + state.secret + "  ");
     await page.getByLabel("Username", { exact: true }).fill("browser-admin");
     await page.getByLabel("Password", { exact: true }).fill(state.password);
@@ -280,10 +280,10 @@ const { createRouteControl } = require("./browser-routes.cjs");
       .getByRole("heading", { name: "Dashboard", exact: true })
       .waitFor();
     await page
-      .getByText("No traffic in this time range.", { exact: false })
+      .getByRole("heading", { name: "Add your first application", exact: true })
       .waitFor();
     await page
-      .getByText("Add an application to see protection status.", { exact: false })
+      .getByRole("button", { name: "Request certificate", exact: true })
       .waitFor();
     assert.doesNotMatch(
       await page.locator("#view").innerText(),

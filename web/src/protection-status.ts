@@ -159,3 +159,23 @@ export function protectionFixButtons(
     ? `<div class="protection-fixes">${buttons.join("")}</div>`
     : "";
 }
+
+/** Says plainly that an application records attacks without blocking them. */
+export function watchingOnlyNotice(
+  sites: {
+    id: number;
+    name: string;
+    protection_status?: ProtectionStatus | null;
+  }[],
+  canManage: boolean,
+): string {
+  const rows = sites
+    .filter((site) => site.protection_status?.state === "watching")
+    .map(
+      (site) =>
+        `<div><p><strong>${esc(site.name)}</strong> is watching only. Attacks are recorded but <strong>not blocked yet</strong>.</p>${protectionFixButtons(site.id, site.protection_status ?? undefined, canManage)}</div>`,
+    );
+  return rows.length
+    ? `<section class="notice warning watching-only-notice" aria-label="Watching only">${rows.join("")}</section>`
+    : "";
+}
