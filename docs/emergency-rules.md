@@ -1,6 +1,6 @@
 # Emergency rules over an assigned policy
 
-An emergency rule attaches an existing scoped native rule — a virtual patch or a source-block rule — to one application for a bounded time, beside the policy the application already uses. A baseline-protected application selects all 100 community mitigations, which fills the policy's 100-rule budget; the emergency overlay sits outside that budget, so adding a virtual patch or source block never changes the policy revision, rule groups or community selection and needs no copy-and-stack workaround.
+An emergency rule attaches an existing scoped native rule — a virtual patch or a source-block rule — to one application for a bounded time, beside the policy the application already uses. A policy can hold up to 100 community mitigations, which fills its 100-rule budget; the emergency overlay sits outside that budget, so adding a virtual patch or source block never changes the policy revision, rule groups or community selection and needs no copy-and-stack workaround.
 
 Use a [temporary block](temporary-blocks.md) for an inline source-CIDR or path-prefix condition. Use an emergency rule when the guard is a full native rule from the rule library (`POST /api/rules` or `propose_rule`): conditions over method, path, headers, query, JSON body or client address, with an observe or block action.
 
