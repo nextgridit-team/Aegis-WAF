@@ -34,19 +34,67 @@ func (aegisXMLBodyProcessor) ProcessRequest(reader io.Reader, v plugintypes.Tran
 	// A body that is not an XML document keeps what was read, as invalid JSON does.
 	col := v.RequestXML()
 	col.Set("//@*", read.attrs)
-	content := read.content
+	content := read.elementTexts()
 	for _, joined := range read.joined {
 		if !slices.Contains(content, joined) {
 			content = append(content, joined)
 		}
 	}
 	col.Set("/*", content)
+	// The carried texts ride the collection under a key no rule reads, for
+	// the anchored-rule pass that still inspects them as their own values
+	// (xml_anchored_rules.go).
+	if carried := read.coveredTexts(); len(carried) > 0 {
+		col.Set(xmlCarriedTextsKey, carried)
+	}
 	if read.truncated {
 		if e := markAegisXMLValuesLimit(v); e != nil {
 			return e
 		}
 	}
 	return err
+}
+
+// xmlCarriedTextsKey is the RequestXML key under which the body processor
+// hands the element texts a kept join carries to the anchored-rule pass. No
+// shipped rule targets the key, and targets select collection keys exactly,
+// so it never reaches the rules that read /* and //@*.
+const xmlCarriedTextsKey = "aegis_carried_element_texts"
+
+// elementTexts returns the element texts of the read that no kept join
+// already carries, in order: the values the reader itself reassembled —
+// element text cut by markup, a text node with its leading line breaks — and
+// the element texts of positions no kept join covers. A consumer that
+// inspects the joined values inspects the carried texts inside them, so it
+// does not inspect those texts again beside the join; the anchored-rule
+// pass inspects the carried texts themselves (xml_anchored_rules.go).
+func (r aegisXMLRead) elementTexts() []string {
+	if len(r.covered) == 0 {
+		return r.content
+	}
+	out := make([]string, 0, len(r.content))
+	for i, value := range r.content {
+		if i < len(r.covered) && r.covered[i] {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+// coveredTexts returns the element texts a kept join carries, the texts
+// elementTexts leaves out, in order.
+func (r aegisXMLRead) coveredTexts() []string {
+	if len(r.covered) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.content))
+	for i, value := range r.content {
+		if i < len(r.covered) && r.covered[i] {
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 // markAegisXMLValuesLimit flags the transaction when the reader dropped
