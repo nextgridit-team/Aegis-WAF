@@ -470,37 +470,104 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
+// siteSaveInput is the application save payload, including the create-only
+// initial policy and the optional upstream TLS override.
+type siteSaveInput struct {
+	Site
+	InitialPolicyID *int64               `json:"initial_policy_id"`
+	UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
+}
+
+// siteSave carries one application save through the transaction steps.
+type siteSave struct {
+	input  siteSaveInput
+	site   Site
+	method string
+	actor  string
+}
+
 func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error {
-	var input struct {
-		Site
-		InitialPolicyID *int64               `json:"initial_policy_id"`
-		UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
-	}
+	var input siteSaveInput
 	if e := decode(w, r, &input); e != nil {
 		return e
 	}
+	site, e := prepareSiteSave(input, r)
+	if e != nil {
+		return e
+	}
+	ctx := r.Context()
+	save := &siteSave{input: input, site: site, method: r.Method, actor: i.Username}
+	if e = a.change(ctx, func(tx pgx.Tx) error {
+		return persistSiteSave(ctx, tx, save)
+	}); e != nil {
+		return e
+	}
+	respond(w, 200, save.site)
+	return nil
+}
+
+// prepareSiteSave validates and normalizes the request in the same order as
+// the original handler: recovery state, upstream TLS override, traffic
+// settings, technologies, initial policy, header and protection blocks, name,
+// hostnames, upstream, redirect and resource id.
+func prepareSiteSave(input siteSaveInput, r *http.Request) (Site, error) {
 	s := input.Site
-	if s.RecoveryPending || len(s.RecoveryDependencies) > 0 {
-		return refused("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route", refusalProblem{Code: codeConflict, Field: "recovery_pending", Received: s.RecoveryPending, Hint: "omit recovery fields and restore dependencies or use the site recovery waiver route"})
+	if e := validateSiteSaveRecovery(s); e != nil {
+		return Site{}, e
 	}
 	if input.UpstreamTLS != nil {
 		s.UpstreamTLS = *input.UpstreamTLS
 	}
-	if e := normalizeSiteTraffic(&s); e != nil {
+	if e := normalizeSiteForSave(&s, r.Method); e != nil {
+		return Site{}, e
+	}
+	if e := validateSiteSaveInitialPolicy(input.InitialPolicyID, r.Method); e != nil {
+		return Site{}, e
+	}
+	if e := normalizeSiteSaveBlocks(&s); e != nil {
+		return Site{}, e
+	}
+	if e := validateSiteSaveFields(&s, r); e != nil {
+		return Site{}, e
+	}
+	return s, nil
+}
+
+func validateSiteSaveRecovery(s Site) error {
+	if s.RecoveryPending || len(s.RecoveryDependencies) > 0 {
+		return refused("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route", refusalProblem{Code: codeConflict, Field: "recovery_pending", Received: s.RecoveryPending, Hint: "omit recovery fields and restore dependencies or use the site recovery waiver route"})
+	}
+	return nil
+}
+
+func normalizeSiteForSave(s *Site, method string) error {
+	if e := normalizeSiteTraffic(s); e != nil {
 		return e
 	}
+	return normalizeSiteSaveTechnologies(s, method)
+}
+
+func normalizeSiteSaveTechnologies(s *Site, method string) error {
 	if s.Technologies != nil {
 		normalized, e := normalizeTechnologyLabels(s.Technologies)
 		if e != nil {
 			return e
 		}
 		s.Technologies = normalized
-	} else if r.Method != "PUT" {
+	} else if method != "PUT" {
 		s.Technologies = []string{}
 	}
-	if input.InitialPolicyID != nil && (*input.InitialPolicyID < 0 || (r.Method != "POST" && *input.InitialPolicyID != 0)) {
-		return refused("initial policy is only supported when creating an application", refusalProblem{Code: codeInvalidValue, Field: "initial_policy_id", Received: *input.InitialPolicyID, Hint: "set initial_policy_id only when creating an application with POST /api/sites"})
+	return nil
+}
+
+func validateSiteSaveInitialPolicy(initialPolicyID *int64, method string) error {
+	if initialPolicyID != nil && (*initialPolicyID < 0 || (method != "POST" && *initialPolicyID != 0)) {
+		return refused("initial policy is only supported when creating an application", refusalProblem{Code: codeInvalidValue, Field: "initial_policy_id", Received: *initialPolicyID, Hint: "set initial_policy_id only when creating an application with POST /api/sites"})
 	}
+	return nil
+}
+
+func normalizeSiteSaveBlocks(s *Site) error {
 	if s.Headers != nil {
 		normalized, e := normalizeHeaders(*s.Headers)
 		if e != nil {
@@ -515,13 +582,28 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		}
 		s.Protection = &compiled.ProtectionSettings
 	}
-	if len(strings.TrimSpace(s.Name)) == 0 || len(s.Name) > 120 {
+	return nil
+}
+
+func validateSiteSaveFields(s *Site, r *http.Request) error {
+	if e := validateSiteSaveName(s.Name); e != nil {
+		return e
+	}
+	return validateSiteSaveTarget(s, r)
+}
+
+func validateSiteSaveName(name string) error {
+	if len(strings.TrimSpace(name)) == 0 || len(name) > 120 {
 		problem := refusalProblem{Code: codeMissingField, Field: "name", Hint: "give the application a name of 1–120 bytes"}
-		if len(s.Name) > 120 {
-			problem = refusalProblem{Code: codeTooLarge, Field: "name", Received: len(s.Name), Limit: maxLimit(120, "bytes"), Hint: "shorten the name to at most 120 bytes"}
+		if len(name) > 120 {
+			problem = refusalProblem{Code: codeTooLarge, Field: "name", Received: len(name), Limit: maxLimit(120, "bytes"), Hint: "shorten the name to at most 120 bytes"}
 		}
 		return refused("site name must be 1–120 characters", problem)
 	}
+	return nil
+}
+
+func validateSiteSaveTarget(s *Site, r *http.Request) error {
 	var e error
 	s.Hostnames, e = domains(s.Hostnames)
 	if e != nil {
@@ -541,171 +623,237 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	} else {
 		s.ID = 0
 	}
-	ctx := r.Context()
-	e = a.change(ctx, func(tx pgx.Tx) error {
-		if s.ID != 0 && input.UpstreamTLS == nil {
-			var raw []byte
-			e := tx.QueryRow(ctx, "SELECT upstream_tls FROM sites WHERE id=$1", s.ID).Scan(&raw)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
-			}
-			if e != nil {
-				return e
-			}
-			if s.UpstreamTLS, e = decodeUpstreamTLS(raw); e != nil {
-				return e
-			}
-		}
-		if s.ID != 0 && s.Technologies == nil {
-			// An update that omits technologies keeps the stored labels;
-			// an explicit empty list clears them.
-			e := tx.QueryRow(ctx, "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
-			}
-			if e != nil {
-				return e
-			}
-		}
-		if s.ID != 0 {
-			if e := reconcileSiteRecovery(ctx, tx, s.ID); e != nil {
-				return e
-			}
-			if s.Enabled {
-				pending, deps, e := siteRecoveryState(ctx, tx, s.ID)
-				if e != nil {
-					return e
-				}
-				if pending {
-					return refusedAt(409, "application is recovery pending: missing "+recoverySummary(deps)+"; restore each missing dependency or waive it before enabling", refusalProblem{Code: codeConflict, Field: "enabled", Received: s.Enabled, Hint: "restore each missing dependency or waive it before enabling the application"})
-				}
-			}
-		}
-		if s.ID != 0 {
-			access, err := readApplicationAccess(ctx, tx, s.ID)
-			if err != nil {
-				return err
-			}
-			if access.Settings.Enabled {
-				origin, originErr := url.Parse(access.Settings.PublicOrigin)
-				if originErr != nil {
-					return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
-				}
-				found := false
-				for _, hostname := range s.Hostnames {
-					if hostname == origin.Hostname() {
-						found = true
-					}
-				}
-				if !found {
-					return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
-				}
-			}
-		}
-		if s.CertificateID != nil {
-			var chain string
-			e := tx.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", *s.CertificateID).Scan(&chain)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return refused("certificate not found", refusalProblem{Code: codeNotFound, Field: "certificate_id", Received: *s.CertificateID, Hint: "list certificates and attach an existing certificate id"})
-			}
-			if e != nil {
-				return e
-			}
-			b, leafErr := pemLeaf(chain)
-			if leafErr != nil || b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
-				return refused("attach a currently valid certificate", refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "attach a certificate that is currently within its validity period"})
-			}
-			if e = covers(b, s.Hostnames); e != nil {
-				return refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "choose a certificate whose DNS names cover every hostname, or update hostnames"})
-			}
-		}
-		for _, h := range s.Hostnames {
-			var exists bool
-			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM site_hosts WHERE hostname=$1 AND site_id<>$2)", h, s.ID).Scan(&exists); e != nil {
-				return e
-			}
-			if exists {
-				return refusedAt(409, "hostname is already assigned to another site", refusalProblem{Code: codeConflict, Field: "hostnames", Received: h, Hint: "remove the hostname from the other application first"})
-			}
-		}
-		if s.ID == 0 {
-			if e := tx.QueryRow(ctx, "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
-				return e
-			}
-		} else {
-			tag, e := tx.Exec(ctx, "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
-			if e != nil {
-				return e
-			}
-			if tag.RowsAffected() == 0 {
-				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
-			}
-		}
-		if _, e := tx.Exec(ctx, "DELETE FROM site_hosts WHERE site_id=$1", s.ID); e != nil {
+	return nil
+}
+
+// persistSiteSave runs every application save transaction step in order: the
+// stored optional fields an update inherits, recovery and access gates, the
+// certificate and hostname checks, the site row and its child rows, the
+// create-only initial policy, the workspace invariants and the audit row.
+func persistSiteSave(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	steps := []func(context.Context, pgx.Tx, *siteSave) error{
+		inheritSiteSaveStored,
+		checkSiteSaveRecovery,
+		checkSiteSaveAccessOrigin,
+		validateSiteSaveCertificate,
+		checkSiteSaveHostnameConflicts,
+		writeSiteSaveSite,
+		rewriteSiteHostnames,
+		writeSiteSaveProtection,
+		writeSiteSaveHeaders,
+		assignSiteSaveInitialPolicy,
+	}
+	for _, step := range steps {
+		if e := step(ctx, tx, save); e != nil {
 			return e
 		}
-		for _, h := range s.Hostnames {
-			if _, e := tx.Exec(ctx, "INSERT INTO site_hosts(hostname,site_id) VALUES($1,$2)", h, s.ID); e != nil {
-				return e
-			}
-		}
-		if s.Protection != nil {
-			raw, marshalErr := json.Marshal(s.Protection)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			if _, e := tx.Exec(ctx, "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", s.ID, raw); e != nil {
-				return e
-			}
-			if e := audit(ctx, tx, i.Username, "protection.saved", strconv.FormatInt(s.ID, 10)); e != nil {
-				return e
-			}
-		}
-		if s.Headers != nil {
-			if e := validateSiteIdentityHeaderConflicts(ctx, tx, s.ID, *s.Headers); e != nil {
-				return e
-			}
-			raw, marshalErr := json.Marshal(s.Headers)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			if e := storeHeaderSettings(ctx, tx, s.ID, raw); e != nil {
-				return e
-			}
-			if e := audit(ctx, tx, i.Username, "proxy.headers.saved", strconv.FormatInt(s.ID, 10)); e != nil {
-				return e
-			}
-		}
-		if r.Method == "POST" {
-			initialPolicy, e := resolveInitialPolicyID(ctx, tx, input.InitialPolicyID)
-			if e != nil {
-				return e
-			}
-			if initialPolicy != 0 {
-				if e := assignInitialPolicy(ctx, tx, s.ID, initialPolicy, i.Username); e != nil {
-					return e
-				}
-			}
-		}
-		// The save path (including PUT) can activate configurations by
-		// flipping a site to enabled, so the assignment invariants are checked
-		// against the post-save state on every site save, not only when an
-		// initial policy is attached. The site row above is already updated,
-		// so the distinct-active-config and capacity counts see this change.
-		if e := checkPolicyAssignments(ctx, tx); e != nil {
-			return e
-		}
-		if e := validateAddressConsumers(ctx, tx); e != nil {
-			return e
-		}
-		return audit(ctx, tx, i.Username, "site.saved", strconv.FormatInt(s.ID, 10))
-	})
+	}
+	// The save path (including PUT) can activate configurations by flipping a
+	// site to enabled, so the assignment invariants are checked against the
+	// post-save state on every site save, not only when an initial policy is
+	// attached. The site row above is already updated, so the distinct-active-
+	// config and capacity counts see this change.
+	if e := checkPolicyAssignments(ctx, tx); e != nil {
+		return e
+	}
+	if e := validateAddressConsumers(ctx, tx); e != nil {
+		return e
+	}
+	return audit(ctx, tx, save.actor, "site.saved", strconv.FormatInt(save.site.ID, 10))
+}
+
+func inheritSiteSaveStored(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if e := inheritSiteSaveUpstreamTLS(ctx, tx, save); e != nil {
+		return e
+	}
+	return inheritSiteSaveTechnologies(ctx, tx, save)
+}
+
+func inheritSiteSaveUpstreamTLS(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.ID == 0 || save.input.UpstreamTLS != nil {
+		return nil
+	}
+	var raw []byte
+	e := tx.QueryRow(ctx, "SELECT upstream_tls FROM sites WHERE id=$1", save.site.ID).Scan(&raw)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: save.site.ID, Hint: "list applications to find a current application id"})
+	}
 	if e != nil {
 		return e
 	}
-	respond(w, 200, s)
+	if save.site.UpstreamTLS, e = decodeUpstreamTLS(raw); e != nil {
+		return e
+	}
 	return nil
 }
+
+func inheritSiteSaveTechnologies(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.ID == 0 || save.site.Technologies != nil {
+		return nil
+	}
+	// An update that omits technologies keeps the stored labels;
+	// an explicit empty list clears them.
+	e := tx.QueryRow(ctx, "SELECT technologies FROM sites WHERE id=$1", save.site.ID).Scan(&save.site.Technologies)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: save.site.ID, Hint: "list applications to find a current application id"})
+	}
+	return e
+}
+
+func checkSiteSaveRecovery(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.ID == 0 {
+		return nil
+	}
+	if e := reconcileSiteRecovery(ctx, tx, save.site.ID); e != nil {
+		return e
+	}
+	if !save.site.Enabled {
+		return nil
+	}
+	pending, deps, e := siteRecoveryState(ctx, tx, save.site.ID)
+	if e != nil {
+		return e
+	}
+	if pending {
+		return refusedAt(409, "application is recovery pending: missing "+recoverySummary(deps)+"; restore each missing dependency or waive it before enabling", refusalProblem{Code: codeConflict, Field: "enabled", Received: save.site.Enabled, Hint: "restore each missing dependency or waive it before enabling the application"})
+	}
+	return nil
+}
+
+func checkSiteSaveAccessOrigin(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.ID == 0 {
+		return nil
+	}
+	access, e := readApplicationAccess(ctx, tx, save.site.ID)
+	if e != nil {
+		return e
+	}
+	if !access.Settings.Enabled || siteHostnamesCoverOrigin(save.site.Hostnames, access.Settings.PublicOrigin) {
+		return nil
+	}
+	return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
+}
+
+func siteHostnamesCoverOrigin(hostnames []string, publicOrigin string) bool {
+	origin, e := url.Parse(publicOrigin)
+	if e != nil {
+		return false
+	}
+	for _, hostname := range hostnames {
+		if hostname == origin.Hostname() {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSiteSaveCertificate(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.CertificateID == nil {
+		return nil
+	}
+	var chain string
+	e := tx.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", *save.site.CertificateID).Scan(&chain)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return refused("certificate not found", refusalProblem{Code: codeNotFound, Field: "certificate_id", Received: *save.site.CertificateID, Hint: "list certificates and attach an existing certificate id"})
+	}
+	if e != nil {
+		return e
+	}
+	b, leafErr := pemLeaf(chain)
+	if leafErr != nil || b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
+		return refused("attach a currently valid certificate", refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *save.site.CertificateID, Hint: "attach a certificate that is currently within its validity period"})
+	}
+	if e = covers(b, save.site.Hostnames); e != nil {
+		return refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *save.site.CertificateID, Hint: "choose a certificate whose DNS names cover every hostname, or update hostnames"})
+	}
+	return nil
+}
+
+func checkSiteSaveHostnameConflicts(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	for _, h := range save.site.Hostnames {
+		var exists bool
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM site_hosts WHERE hostname=$1 AND site_id<>$2)", h, save.site.ID).Scan(&exists); e != nil {
+			return e
+		}
+		if exists {
+			return refusedAt(409, "hostname is already assigned to another site", refusalProblem{Code: codeConflict, Field: "hostnames", Received: h, Hint: "remove the hostname from the other application first"})
+		}
+	}
+	return nil
+}
+
+func writeSiteSaveSite(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	s := &save.site
+	if s.ID == 0 {
+		return tx.QueryRow(ctx, "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID)
+	}
+	tag, e := tx.Exec(ctx, "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), save.input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
+	}
+	return nil
+}
+
+func rewriteSiteHostnames(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if _, e := tx.Exec(ctx, "DELETE FROM site_hosts WHERE site_id=$1", save.site.ID); e != nil {
+		return e
+	}
+	for _, h := range save.site.Hostnames {
+		if _, e := tx.Exec(ctx, "INSERT INTO site_hosts(hostname,site_id) VALUES($1,$2)", h, save.site.ID); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func writeSiteSaveProtection(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.Protection == nil {
+		return nil
+	}
+	raw, marshalErr := json.Marshal(save.site.Protection)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	if _, e := tx.Exec(ctx, "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", save.site.ID, raw); e != nil {
+		return e
+	}
+	return audit(ctx, tx, save.actor, "protection.saved", strconv.FormatInt(save.site.ID, 10))
+}
+
+func writeSiteSaveHeaders(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.site.Headers == nil {
+		return nil
+	}
+	if e := validateSiteIdentityHeaderConflicts(ctx, tx, save.site.ID, *save.site.Headers); e != nil {
+		return e
+	}
+	raw, marshalErr := json.Marshal(save.site.Headers)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	if e := storeHeaderSettings(ctx, tx, save.site.ID, raw); e != nil {
+		return e
+	}
+	return audit(ctx, tx, save.actor, "proxy.headers.saved", strconv.FormatInt(save.site.ID, 10))
+}
+
+func assignSiteSaveInitialPolicy(ctx context.Context, tx pgx.Tx, save *siteSave) error {
+	if save.method != "POST" {
+		return nil
+	}
+	initialPolicy, e := resolveInitialPolicyID(ctx, tx, save.input.InitialPolicyID)
+	if e != nil {
+		return e
+	}
+	if initialPolicy == 0 {
+		return nil
+	}
+	return assignInitialPolicy(ctx, tx, save.site.ID, initialPolicy, save.actor)
+}
+
 func (a *App) deleteSite(w http.ResponseWriter, r *http.Request, i identity) error {
 	id, e := resourceID(r)
 	if e != nil {
