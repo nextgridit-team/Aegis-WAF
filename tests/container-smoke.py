@@ -24,9 +24,41 @@ import urllib.request
 
 import acme_directory
 import dashboard_assets
+import image_capabilities
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = sys.argv[1] if len(sys.argv) > 1 else "aegis-waf:verification"
+
+
+def _parse_arguments(arguments):
+    """Return the image tag and optional capability file from the command line."""
+    image = "aegis-waf:verification"
+    capabilities_path = os.environ.get("AEGIS_IMAGE_CAPABILITIES", "")
+    index = 0
+    while index < len(arguments):
+        if arguments[index] == "--capabilities":
+            if index + 1 >= len(arguments):
+                raise SystemExit("--capabilities requires a file path")
+            capabilities_path = arguments[index + 1]
+            index += 2
+        else:
+            image = arguments[index]
+            index += 1
+    return image, capabilities_path
+
+
+IMAGE, CAPABILITIES_PATH = _parse_arguments(sys.argv[1:])
+capabilities = (image_capabilities.normalize_capabilities(
+    image_capabilities.load_capabilities(Path(CAPABILITIES_PATH)))
+    if CAPABILITIES_PATH else None)
+LEFT_OUT = []
+
+
+def omit(part, reason):
+    """Record and print a part left out because the image does not support it."""
+    LEFT_OUT.append({"part": part, "reason": reason})
+    print(f"LEFT OUT: {part} — {reason}", flush=True)
+
+
 PROJECT = "aegis-verify-" + secrets.token_hex(4)
 
 
@@ -108,10 +140,24 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         return int(value.rsplit(":", 1)[1])
 
     def check_dashboard(service):
-        dashboard_assets.check_served_dashboard(port(service, 9090))
+        port_number = port(service, 9090)
+        if capabilities is not None:
+            layout = capabilities.get("dashboard_layout")
+        else:
+            page = dashboard_assets.fetch_console_asset(port_number, "/").decode("utf-8", "replace")
+            layout = dashboard_assets.page_layout(page)
+        if layout == "hashed":
+            dashboard_assets.check_served_dashboard(port_number)
+            print("PASS: management console serves the built dashboard and the image contains no placeholder", flush=True)
+        elif layout == "flat":
+            omit("dashboard_hashed_layout_check",
+                 "the image serves the older flat /app.js and /style.css layout, not the content-hashed layout")
+        else:
+            dashboard_assets.check_served_dashboard(port_number)
         scan = run("docker", "exec", container(service), "grep", "-q", dashboard_assets.PLACEHOLDER_MARKER, "/usr/local/bin/aegis-waf", check=False)
         assert scan.returncode == 1, "the release image embeds or cannot be checked for the dashboard placeholder"
-        print("PASS: management console serves the built dashboard and the image contains no placeholder", flush=True)
+        if layout == "flat":
+            print("PASS: the release image contains no dashboard placeholder", flush=True)
 
     jar = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -130,6 +176,22 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             if response.status != expected:
                 raise AssertionError(acme_directory.api_failure(path, response.status, expected, data))
             return data
+
+    def try_api(service, path, method="GET", body=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port(service, 9090)}{path}",
+            data=None if body is None else json.dumps(body).encode(), method=method,
+            headers={"Content-Type": "application/json", "X-Requested-With": "aegis-waf", "X-CSRF-Token": csrf})
+        try:
+            response = client.open(req, timeout=40)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            raw = response.read()
+            try:
+                data = json.loads(raw) if raw else None
+            except ValueError:
+                data = {"error": raw[:400].decode("utf-8", "replace")}
+            return response.status, data
 
     def stdout_events(service):
         output = run("docker", "logs", container(service))
@@ -266,14 +328,27 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                 installed = count
                 time.sleep(2.5)
                 measure_phase(f"gateway_{count}_rules", "app", 8080)
-            contract_site_id = api("app", "/api/sites", "POST", {
-                "name": "Container benchmark contract", "hostnames": ["contract.container.example.com"],
-                "upstream": "http://upstream:8000", "certificate_id": cert_id, "redirect_https": False,
-                "preserve_host": True, "enabled": True})["id"]
+            if capabilities is not None:
+                enforcement_supported = bool(capabilities.get("api_contract_enforcement"))
+            else:
+                enforcement_supported = try_api(
+                    "app", f"/api/sites/{site_id}/api-contract/enforcement")[0] == 200
+            applications = [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]
+            contract_site_id = 0
+            if enforcement_supported:
+                contract_site_id = api("app", "/api/sites", "POST", {
+                    "name": "Container benchmark contract", "hostnames": ["contract.container.example.com"],
+                    "upstream": "http://upstream:8000", "certificate_id": cert_id, "redirect_https": False,
+                    "preserve_host": True, "enabled": True})["id"]
+                applications.append({"site_id": contract_site_id, "source_cidrs": [], "priority": 10000})
+            else:
+                omit("gateway_contract_observe",
+                     "the image does not support the API contract enforcement switch")
+                omit("gateway_contract_enforce",
+                     "the image does not support the API contract enforcement switch")
             baseline = next(policy for policy in api("app", "/api/policies") if policy["built_in"])
             api("app", f"/api/policies/{baseline['id']}", "PUT", {"spec": baseline["spec"], "revision": baseline["revision"],
-                "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
-                                 {"site_id": contract_site_id, "source_cidrs": [], "priority": 10000}]})
+                "applications": applications})
             def crs_canary(service="app", host="container.example.com"):
                 connection = http.client.HTTPConnection("127.0.0.1", port(service, 8080), timeout=5)
                 try:
@@ -283,7 +358,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                 finally:
                     connection.close()
             for service in ("app", "app_alt"):
-                for host in ("container.example.com", "contract.container.example.com"):
+                for host in (["container.example.com"]
+                             + (["contract.container.example.com"] if enforcement_supported else [])):
                     eventually(lambda service=service, host=host: crs_canary(service, host))
             report["crs_policy"] = baseline["spec"]["managed_signatures"]
             contract = {
@@ -328,8 +404,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                         "responses": {"200": {"description": "OK"}}}},
                 },
             }
-            api("app", f"/api/sites/{contract_site_id}/api-contract", "POST", {"document": contract}, 201)
-            time.sleep(2.5)
+            if enforcement_supported:
+                api("app", f"/api/sites/{contract_site_id}/api-contract", "POST", {"document": contract}, 201)
+                time.sleep(2.5)
             def contract_probe_status(service="app"):
                 connection = http.client.HTTPConnection("127.0.0.1", port(service, 8080), timeout=5)
                 try:
@@ -350,6 +427,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                 eventually(lambda: expect_status(contract_probe_status(), expected_status), seconds=30)
             for repeat_index in range(repeats.output):
                 for phase_name in order.output:
+                    if phase_name in ("gateway_contract_observe", "gateway_contract_enforce") \
+                            and not enforcement_supported:
+                        continue
                     if phase_name == "gateway_crs_baseline":
                         measure_phase("gateway_crs_baseline", "app", 8080, "container.example.com", repeat_index)
                     elif phase_name == "gateway_contract_observe":
@@ -374,6 +454,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
                     assert event["action"] == "blocked" and event["matched_payload"] is None and event["rule_triggered"]
             eventually(security_schema)
             report["status_after_load"] = api("app", "/api/status")
+            report["left_out"] = list(LEFT_OUT)
+            if capabilities is not None:
+                report["capabilities"] = capabilities
             Path(os.environ["AEGIS_BENCHMARK_REPORT"]).write_text(json.dumps(report, indent=2) + "\n")
             print(benchmark.format_table(report["phases"]), flush=True)
             print("PASS: latency benchmark written to " + os.environ["AEGIS_BENCHMARK_REPORT"], flush=True)

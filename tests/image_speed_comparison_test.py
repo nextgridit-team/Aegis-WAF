@@ -109,6 +109,26 @@ class ComparisonTest(unittest.TestCase):
         metrics = {row["metric"] for row in compared.output["regressions"]}
         self.assertEqual(metrics, {"p50_ms"})
 
+    def test_left_out_parts_must_match_and_are_rendered(self):
+        entry = {"part": "gateway_contract_observe",
+                 "reason": "the image does not support the API contract enforcement switch"}
+        base, after = report(), report()
+        base["left_out"] = [entry]
+        after["left_out"] = [entry]
+        compared = comparison.compare_reports(base, after, comparison.Thresholds())
+        self.assertTrue(compared.status, compared.error)
+        self.assertEqual(compared.output["left_out"], [entry])
+        result = compared.output
+        result["base"] = {"image": "aegis-waf:base", "image_id": "sha256:base", "source_revision": "a" * 40}
+        result["after"] = {"image": "aegis-waf:after", "image_id": "sha256:after", "source_revision": "b" * 40}
+        markdown = comparison.render_markdown(result)
+        self.assertIn("Left out (not counted as passed)", markdown)
+        self.assertIn("gateway_contract_observe", markdown)
+        mismatched = report()
+        failed = comparison.compare_reports(base, mismatched, comparison.Thresholds())
+        self.assertFalse(failed.status)
+        self.assertIn("left out parts differ", failed.error)
+
     def test_phase_sets_must_match(self):
         after = report(phases=[{"name": "gateway_crs_baseline", "repeat": 1,
                                 "workloads": {"tiny_get": measurement()}}])
@@ -157,16 +177,17 @@ class CliTest(unittest.TestCase):
             patches = [
                 mock.patch.object(cli, "require_clean_tree", return_value=cli.Result(True)),
                 mock.patch.object(cli, "image_present", return_value=cli.Result(True)),
-                mock.patch.object(cli, "measure_image", side_effect=lambda image, work, side: cli.Result(
+                mock.patch.object(cli, "shared_capabilities", return_value=cli.Result(True, None)),
+                mock.patch.object(cli, "measure_image", side_effect=lambda image, work, side, caps=None: cli.Result(
                     True, base_report if side == "base" else slow_report)),
             ]
-            with patches[0], patches[1], patches[2], contextlib.redirect_stdout(io.StringIO()):
+            with patches[0], patches[1], patches[2], patches[3], contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(argv), 1)
             saved = json.loads((out / "image-speed-comparison.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["result"], "fail")
             self.assertEqual(saved["base"]["image"], "aegis-waf:base")
             self.assertTrue((out / "image-speed-comparison.md").is_file())
-            with patches[0], patches[1], mock.patch.object(
+            with patches[0], patches[1], patches[2], mock.patch.object(
                     cli, "measure_image", return_value=cli.Result(True, base_report)), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(argv), 0)
 

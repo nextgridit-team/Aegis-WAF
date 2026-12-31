@@ -697,6 +697,22 @@ class CompareTrafficTests(unittest.TestCase):
         self.assertIn("| bundled | json_fields |", text)
         self.assertEqual(written["mode"], "short")
 
+    def test_left_out_parts_are_listed_in_the_report(self):
+        entry = {"part": "inspection variant all", "reason": "exceeds the rule limit"}
+        before = self._report("before", 10.0, 20.0, 1.0)
+        after = self._report("after", 12.0, 10.0, 0.9)
+        before["left_out"] = [entry]
+        after["left_out"] = [entry]
+        comparison = compare_traffic.build_comparison(before, after)
+        self.assertEqual(comparison["left_out"][0]["part"], "inspection variant all")
+        self.assertTrue(comparison["left_out"][0]["before"])
+        self.assertTrue(comparison["left_out"][0]["after"])
+        with tempfile.TemporaryDirectory() as directory:
+            compare_traffic.write_reports(Path(directory), comparison)
+            text = (Path(directory) / "traffic-compare-report.md").read_text(encoding="utf-8")
+        self.assertIn("Left out (not counted as passed)", text)
+        self.assertIn("inspection variant all", text)
+
     def test_parser_prints_help_and_errors(self) -> None:
         parser = compare_traffic.build_parser()
         self.assertEqual(parser.parse_args(["--before", "a", "--after", "b"]).out,

@@ -12,12 +12,18 @@ release matrix; the default is the about-one-minute short mode.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+TESTS = Path(__file__).resolve().parent
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+import image_capabilities
+
 HARNESS = ROOT / "tests" / "traffic-benchmark.py"
 DEFAULT_BASELINE = ROOT / "tests" / "traffic_benchmark_baseline.json"
 
@@ -44,17 +50,50 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", default="/tmp/aegis-traffic-compare", help="directory for both reports and the comparison")
     parser.add_argument("--long", action="store_true", help="use the full release matrix instead of short mode")
     parser.add_argument("--baseline", default="", help="pass-mark file (defaults to the committed baseline when present)")
+    parser.add_argument("--capabilities", default="",
+                        help="capability JSON shared with another comparison (probed from both images when omitted)")
+    parser.add_argument("--short-workload", action="append", default=None, metavar="NAME",
+                        help="inspection workload for short mode (repeatable or comma-separated; "
+                             "default: json_fields)")
     return parser
 
 
-def run_benchmark(image: str, out_dir: Path, long_mode: bool, baseline: str) -> dict:
+def shared_capabilities(args: argparse.Namespace, out_dir: Path) -> Path | None:
+    """Return one capability file both builds share, probing each image once."""
+    if args.capabilities:
+        image_capabilities.load_capabilities(Path(args.capabilities))
+        return Path(args.capabilities)
+    documents = []
+    for side, image in (("before", args.before), ("after", args.after)):
+        print(f"probing capabilities of the {side} image {image}", flush=True)
+        documents.append(image_capabilities.probe_image(image))
+    path = out_dir / "capabilities.json"
+    image_capabilities.write_capabilities(path, image_capabilities.merge_capabilities(documents))
+    return path
+
+
+@dataclass(frozen=True)
+class BenchmarkRun:
+    """Options shared by both benchmark runs."""
+
+    long_mode: bool
+    baseline: str
+    capabilities_path: str
+    short_workloads: list[str] | None
+
+
+def run_benchmark(image: str, out_dir: Path, run: BenchmarkRun) -> dict:
     """Run the traffic benchmark for one image and return its JSON report."""
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, str(HARNESS), "--no-build", "--image", image, "--out", str(out_dir)]
-    if not long_mode:
+    if not run.long_mode:
         command.append("--short")
-    if baseline:
-        command += ["--baseline", baseline]
+        for workload in run.short_workloads or []:
+            command += ["--short-workload", workload]
+    if run.baseline:
+        command += ["--baseline", run.baseline]
+    if run.capabilities_path:
+        command += ["--capabilities", str(run.capabilities_path)]
     result = subprocess.run(command, cwd=ROOT, check=False, timeout=10800)
     report_path = out_dir / "traffic-benchmark-report.json"
     if not report_path.is_file():
@@ -134,6 +173,22 @@ def _compare_hostile(before: dict, after: dict) -> list[dict]:
             for phase_id in sorted(set(old) | set(new))]
 
 
+def _left_out_map(report: dict) -> dict[str, str]:
+    """Return one report's left-out parts keyed by part name."""
+    return {str(item.get("part")): str(item.get("reason"))
+            for item in report.get("left_out") or [] if isinstance(item, dict)}
+
+
+def _compare_left_out(before: dict, after: dict) -> list[dict]:
+    """Merge the left-out lists of both reports, marking which side left each part out."""
+    old, new = _left_out_map(before), _left_out_map(after)
+    entries: list[dict] = []
+    for part in sorted(set(old) | set(new)):
+        entries.append({"part": part, "reason": old.get(part) or new.get(part) or "",
+                        "before": part in old, "after": part in new})
+    return entries
+
+
 def build_comparison(before: dict, after: dict) -> dict:
     """Build the complete comparison document from two reports."""
     return {
@@ -142,6 +197,7 @@ def build_comparison(before: dict, after: dict) -> dict:
         "after": (after.get("meta") or {}),
         "inspection": _compare_inspection(before, after),
         "hostile": _compare_hostile(before, after),
+        "left_out": _compare_left_out(before, after),
         "grading": {"before": before.get("grading") or {}, "after": after.get("grading") or {}},
     }
 
@@ -191,7 +247,13 @@ def write_reports(out_dir: Path, comparison: dict) -> None:
             f"{row['uninspected']['before']}/{row['uninspected']['after']} |")
     lines += ["", "Grading: before hard failures "
               f"{comparison['grading']['before'].get('hard_failures') or 'none'}, after hard failures "
-              f"{comparison['grading']['after'].get('hard_failures') or 'none'}.", ""]
+              f"{comparison['grading']['after'].get('hard_failures') or 'none'}."]
+    left_out = comparison.get("left_out") or []
+    if left_out:
+        lines += ["", "## Left out (not counted as passed)", ""]
+        for row in left_out:
+            lines.append(f"- `{row['part']}` (before {row['before']}, after {row['after']}): {row['reason']}")
+    lines.append("")
     (out_dir / "traffic-compare-report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -204,8 +266,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     out_dir = Path(args.out).resolve()
     baseline = args.baseline or (str(DEFAULT_BASELINE) if DEFAULT_BASELINE.is_file() else "")
-    before = run_benchmark(args.before, out_dir / "before", args.long, baseline)
-    after = run_benchmark(args.after, out_dir / "after", args.long, baseline)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        capabilities = shared_capabilities(args, out_dir)
+        run = BenchmarkRun(args.long, baseline, str(capabilities or ""), args.short_workload)
+        before = run_benchmark(args.before, out_dir / "before", run)
+        after = run_benchmark(args.after, out_dir / "after", run)
+    except (RuntimeError, ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     comparison = build_comparison(before, after)
     write_reports(out_dir, comparison)
     print(f"comparison: {out_dir / 'traffic-compare-report.md'}", flush=True)
