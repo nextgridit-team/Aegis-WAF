@@ -52,7 +52,7 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback(ctx)
+	defer alertRollback(ctx, tx)
 	var id int64
 	var raw []byte
 	var last *time.Time
