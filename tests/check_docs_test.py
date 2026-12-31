@@ -128,6 +128,12 @@ class CheckDocsTest(unittest.TestCase):
             "`v1.0.0` is the finished release.",
             "For the finished release, read [the v1.0.0 page](https://example.com).",
             "Version 1.0 is released and ready to use.",
+            "1.0.0 is the finished release.",
+            "The v1.0 release is finished and ready.",
+            "The 1.0 release is the finished one.",
+            "Version 1 is the finished release.",
+            "v1 is released.",
+            "v1.0.0 is the current stable build.",
         ):
             with self.subTest(line=line):
                 (self.root / "README.md").write_text(
@@ -144,7 +150,8 @@ class CheckDocsTest(unittest.TestCase):
             "This page describes the newest build. For the newest finished release, "
             "read [the newest release](https://github.com/example/repo/releases/latest).\n\n"
             "Pass `--version stable` to install the newest finished release, or "
-            "`--version v1.0.0` to stay on a version. "
+            "`--version v1.0.0` to stay on a version, or `--version v1.0` or "
+            "`--version v1` for an older tag. "
             "[The shot](docs/screenshots/one.png)\n",
             encoding="utf-8",
         )

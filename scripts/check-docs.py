@@ -37,11 +37,19 @@ LINK = re.compile(
 HTML_TARGET = re.compile(r"(?:src|href|srcset)\s*=\s*[\"']([^\"']+)[\"']", re.I)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 EXTERNAL = ("http://", "https://", "mailto:", "tel:", "data:")
-VERSION_OPTION = re.compile(r"--version\s+`?v?\d+\.\d+\.\d+[^\s`]*`?")
-VERSION_MENTION = re.compile(
-    r"\bv\d+\.\d+\.\d+(?:-[0-9A-Za-z]+)?\b|\b[Vv]ersion\s+\d+\.\d+\b"
+VERSION_OPTION = re.compile(
+    r"--version\s+`?v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z]+)?[^\s`]*`?"
 )
-RELEASE_WORD = re.compile(r"\breleas(?:e|ed|es|ing)\b", re.I)
+VERSION_MENTION = re.compile(
+    r"\bv?\d+\.\d+\.\d+(?:-[0-9A-Za-z]+)?\b"
+    r"|\bv?\d+\.\d+\b"
+    r"|\bv\d+\b"
+    r"|\b[Vv]ersion\s+\d+(?:\.\d+)*\b"
+)
+RELEASE_WORD = re.compile(
+    r"\breleas(?:e|ed|es|ing)\b|\bfinished\b|\bcurrent\s+stable\b|\bstable\s+build\b",
+    re.I,
+)
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 
