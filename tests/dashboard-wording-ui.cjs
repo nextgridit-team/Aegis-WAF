@@ -608,6 +608,28 @@ const fixtures = {
       assert.deepEqual(raws, ["sent", "pending", "failed"], "delivery status keeps the raw value in its title");
     }
 
+    // 12. A read-only viewer still sees the watching notice, without the fix
+    //     action, on the dashboard and the Applications list.
+    fixtures["/api/me"] = { ...fixtures["/api/me"], role: "read_only" };
+    for (const [hash, heading] of [["dashboard", "Dashboard"], ["applications", "Applications"]]) {
+      await page.goto(base + "/#" + hash);
+      await page.reload();
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: 15000 });
+      await page.waitForFunction(() => !document.querySelector("#view .loading"));
+      const notice = page.locator(".watching-only-notice").first();
+      await notice.waitFor({ timeout: 15000 });
+      assert.match(
+        await notice.innerText(),
+        /Portal is watching only\. Attacks are recorded but not blocked yet\./,
+        `the ${hash} watching notice keeps stating the state for a read-only viewer`,
+      );
+      assert.equal(
+        await notice.getByRole("button", { name: "Start blocking", exact: true }).count(),
+        0,
+        `the ${hash} watching notice hides Start blocking from a read-only viewer`,
+      );
+    }
+
     assert.deepEqual(errors, [], "no page errors");
     console.log("dashboard wording suite: PASS");
   } finally {
