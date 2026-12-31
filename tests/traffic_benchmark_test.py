@@ -283,6 +283,8 @@ class GradingAndReportTests(unittest.TestCase):
     def _hostile_phase(self, **overrides) -> dict:
         phase = {
             "id": "mixed", "replica": {"crashed": False}, "passed_without_inspection": False,
+            "attack": {"requests": 20, "bytes_sent": 500, "errors": 0,
+                       "components": ["malformed"], "attack_errors": []},
             "visitors": {"before": {"p50_ms": 2.0, "p99_ms": 5.0},
                          "during": {"requests": 10, "correct_ratio": 1.0,
                                     "p50_ms": 3.0, "p99_ms": 8.0},
@@ -309,6 +311,23 @@ class GradingAndReportTests(unittest.TestCase):
         graded = main.grade_hostile({"phases": [no_visitors], "final_replica": {}}, {})
         self.assertEqual(len(graded["hard_failures"]), 1)
 
+    def test_hostile_attack_activity_marks(self) -> None:
+        silent = self._hostile_phase(attack={
+            "requests": 0, "bytes_sent": 0, "errors": 0,
+            "components": ["malformed", "churn"], "attack_errors": []})
+        graded = main.grade_hostile({"phases": [silent], "final_replica": {}}, {})
+        self.assertEqual(len(graded["hard_failures"]), 1)
+        self.assertIn("attack recorded no requests", graded["hard_failures"][0])
+        self.assertIn("malformed, churn", graded["hard_failures"][0])
+        errored = self._hostile_phase(attack={
+            "requests": 20, "bytes_sent": 500, "errors": 1,
+            "components": ["malformed", "churn"],
+            "attack_errors": ["malformed: RuntimeError: boom"]})
+        graded = main.grade_hostile({"phases": [errored], "final_replica": {}}, {})
+        self.assertEqual(len(graded["hard_failures"]), 1)
+        self.assertIn("attack components failed: malformed: RuntimeError: boom",
+                      graded["hard_failures"][0])
+
     def test_hostile_pass_marks(self) -> None:
         marks = {"hostile": {
             "marks": {"normal_correct_ratio_min": 0.99, "recovery_seconds_max": 5.0,
@@ -328,6 +347,28 @@ class GradingAndReportTests(unittest.TestCase):
         bad["resources"]["peak_rss_mb"] = 900.0
         graded = main.grade_hostile({"phases": [bad], "final_replica": {"crashed": False}}, marks)
         self.assertEqual(len(graded["mark_failures"]), 7)
+
+    def test_attack_component_failures_are_recorded(self) -> None:
+        ctx = main.PhaseContext(None, None, None, 0, True, {}, threading.Event(), {}, [])
+
+        def boom() -> dict:
+            raise RuntimeError("broken")
+
+        main._capture(ctx, "boom", boom)
+        self.assertIn("boom: RuntimeError: broken", ctx.errors)
+        self.assertEqual(ctx.results["boom"]["requests"], 0)
+        release = threading.Event()
+
+        def stuck() -> dict:
+            release.wait(2.0)
+            return {"requests": 1, "bytes_sent": 10, "errors": 0, "statuses": {}}
+
+        thread = main._start_capture(ctx, "stuck", stuck)
+        main._join_capture(ctx, "stuck", thread, 0.01)
+        release.set()
+        thread.join(timeout=2.0)
+        self.assertEqual(ctx.results["stuck"]["requests"], 0)
+        self.assertIn("stuck: still running after 0.01 s", ctx.errors)
 
     def test_report_writing_and_helpers(self) -> None:
         meta = {"mode": "short", "image": "aegis:test", "image_id": "sha256:x",

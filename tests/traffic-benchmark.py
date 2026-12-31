@@ -25,7 +25,8 @@ finding process, never in a public issue or PR.
 
 Exit status: 0 when every workload met the fixed marks and the committed pass
 marks; 1 on a hard failure (crash, OOM, reinstated restart, Block-mode request
-without inspection, a failed legitimate request, or a missed pass mark).
+without inspection, an attack phase that recorded traffic errors or no attacker
+requests, a failed legitimate request, or a missed pass mark).
 """
 
 from __future__ import annotations
@@ -349,11 +350,13 @@ class PhaseContext:
 def _capture(ctx: PhaseContext, label: str, function) -> None:
     """Run one attack component and keep its observation or error."""
     try:
-        ctx.results[label] = function()
+        result = function()
     except Exception as failure:  # recorded in the phase row
         ctx.errors.append(f"{label}: {type(failure).__name__}: {failure}")
-        ctx.results[label] = {"requests": 0, "bytes_sent": 0, "errors": 1,
-                              "statuses": {}, "failure": str(failure)}
+        result = {"requests": 0, "bytes_sent": 0, "errors": 1,
+                  "statuses": {}, "failure": str(failure)}
+    if label not in ctx.results:
+        ctx.results[label] = result
 
 
 def _start_capture(ctx: PhaseContext, label: str, function) -> threading.Thread:
@@ -363,18 +366,33 @@ def _start_capture(ctx: PhaseContext, label: str, function) -> threading.Thread:
     return thread
 
 
+def _join_capture(ctx: PhaseContext, label: str, thread: threading.Thread,
+                  timeout: float) -> None:
+    """Join one attack component and record it when it did not finish in time."""
+    thread.join(timeout=timeout)
+    if label in ctx.results:
+        return
+    detail = (f"still running after {timeout:g} s" if thread.is_alive()
+              else "finished without recording an observation")
+    ctx.errors.append(f"{label}: {detail}")
+    ctx.results[label] = {"requests": 0, "bytes_sent": 0, "errors": 1,
+                          "statuses": {}, "failure": detail}
+
+
 def _run_reuse_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run one reused #400 case attack to completion."""
     case = ctx.reused[spec.reuse[0]]
-    _start_capture(ctx, "case", lambda: attacks.run_case_once(case)).join(timeout=180)
+    thread = _start_capture(ctx, "case", lambda: attacks.run_case_once(case))
+    _join_capture(ctx, "case", thread, 180)
 
 
 def _run_timed_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run the malformed stream for the timed phase window."""
     seconds = SHORT_ATTACK_S if ctx.short else LONG_ATTACK_S
     timed = _timed_stop(ctx.stop, seconds)
-    _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
-        ctx.app.http_port, rx.SITE_HOST, timed, ctx.short)).join(timeout=seconds + 30)
+    thread = _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
+        ctx.app.http_port, rx.SITE_HOST, timed, ctx.short))
+    _join_capture(ctx, "malformed", thread, seconds + 30)
     ctx.stop.set()
 
 
@@ -382,8 +400,9 @@ def _run_expensive_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run the #400 expensive-rule cases repeatedly for the window."""
     seconds = SHORT_ATTACK_S if ctx.short else LONG_ATTACK_S
     cases = [ctx.reused[case_id] for case_id in spec.reuse]
-    _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
-        cases, ctx.stop, seconds)).join(timeout=seconds + 30)
+    thread = _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
+        cases, ctx.stop, seconds))
+    _join_capture(ctx, "expensive", thread, seconds + 30)
 
 
 def _run_many_connections_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
@@ -392,33 +411,34 @@ def _run_many_connections_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> N
     idle_thread = _start_capture(ctx, "idle", lambda: attacks.run_case_once(idle_case))
     churn_thread = _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
         ctx.app.http_port, rx.SITE_HOST, ctx.stop, ctx.short))
-    idle_thread.join(timeout=180)
+    _join_capture(ctx, "idle", idle_thread, 180)
     ctx.stop.set()
-    churn_thread.join(timeout=30)
+    _join_capture(ctx, "churn", churn_thread, 30)
 
 
 def _run_mixed_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run all categories together until the short slow cases complete."""
     mixed = attacks.reused_cases(ctx.stack, ctx.app, ctx.api, ctx.site_id, True)
-    slow_threads = [
-        _start_capture(ctx, "slow_headers",
-                       lambda: attacks.run_case_once(mixed["conn.slow_headers"])),
-        _start_capture(ctx, "slow_body", lambda: attacks.run_case_once(mixed["conn.slow_body"])),
+    slow = [
+        ("slow_headers", _start_capture(ctx, "slow_headers",
+                                        lambda: attacks.run_case_once(mixed["conn.slow_headers"]))),
+        ("slow_body", _start_capture(ctx, "slow_body",
+                                     lambda: attacks.run_case_once(mixed["conn.slow_body"]))),
     ]
-    loop_threads = [
-        _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
-            ctx.app.http_port, rx.SITE_HOST, ctx.stop, ctx.short)),
-        _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
-            ctx.app.http_port, rx.SITE_HOST, ctx.stop, ctx.short)),
-        _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
+    loops = [
+        ("malformed", _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
+            ctx.app.http_port, rx.SITE_HOST, ctx.stop, ctx.short))),
+        ("churn", _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
+            ctx.app.http_port, rx.SITE_HOST, ctx.stop, ctx.short))),
+        ("expensive", _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
             [ctx.reused["detection.regex_backtracking"], ctx.reused["detection.decode_chain"]],
-            ctx.stop, None)),
+            ctx.stop, None))),
     ]
-    for thread in slow_threads:
-        thread.join(timeout=180)
+    for label, thread in slow:
+        _join_capture(ctx, label, thread, 180)
     ctx.stop.set()
-    for thread in loop_threads:
-        thread.join(timeout=30)
+    for label, thread in loops:
+        _join_capture(ctx, label, thread, 30)
 
 
 PHASE_RUNNERS = {
@@ -464,34 +484,34 @@ def _short_many_connections(ctx: PhaseContext) -> None:
     stop = threading.Event()
     churn = _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
         ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))
-    idle.join(timeout=SHORT_ATTACK_S + 10)
+    _join_capture(ctx, "idle", idle, SHORT_ATTACK_S + 10)
     stop.set()
-    churn.join(timeout=10)
+    _join_capture(ctx, "churn", churn, 10)
 
 
 def _short_mixed(ctx: PhaseContext) -> None:
     """Run all abbreviated attack streams together for short mode."""
     stop = threading.Event()
     slow = [
-        _start_capture(ctx, "slow_headers", lambda: attacks.run_short_slow_headers(
-            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S)),
-        _start_capture(ctx, "slow_body", lambda: attacks.run_short_slow_body(
-            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S)),
+        ("slow_headers", _start_capture(ctx, "slow_headers", lambda: attacks.run_short_slow_headers(
+            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))),
+        ("slow_body", _start_capture(ctx, "slow_body", lambda: attacks.run_short_slow_body(
+            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))),
     ]
     loops = [
-        _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
-            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True)),
-        _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
-            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True)),
-        _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
+        ("malformed", _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
+            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))),
+        ("churn", _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
+            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))),
+        ("expensive", _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
             [ctx.reused["detection.regex_backtracking"],
-             ctx.reused["detection.decode_chain"]], stop, None)),
+             ctx.reused["detection.decode_chain"]], stop, None))),
     ]
-    for thread in slow:
-        thread.join(timeout=SHORT_ATTACK_S + 10)
+    for label, thread in slow:
+        _join_capture(ctx, label, thread, SHORT_ATTACK_S + 10)
     stop.set()
-    for thread in loops:
-        thread.join(timeout=10)
+    for label, thread in loops:
+        _join_capture(ctx, label, thread, 10)
 
 
 SHORT_PHASE_RUNNERS = {
@@ -826,15 +846,27 @@ def grade_hostile(report: dict, marks: dict) -> dict:
 
 
 def _grade_hostile_fixed(phase: dict, hard: list[str]) -> None:
-    """Apply the two fixed marks and the no-visitor-measurement invariant."""
+    """Apply the fixed marks, attack activity and visitor measurement checks."""
     label = str(phase.get("id", "phase"))
     if (phase.get("replica") or {}).get("crashed"):
         hard.append(f"{label}: Aegis crashed, restarted or was OOM-killed")
     if phase.get("passed_without_inspection"):
         hard.append(f"{label}: a Block-mode request passed without inspection")
+    _grade_attack_activity(label, phase.get("attack") or {}, hard)
     visitors = phase.get("visitors") or {}
     if int((visitors.get("during") or {}).get("requests", 0)) == 0:
         hard.append(f"{label}: no normal visitor requests were recorded during the attack")
+
+
+def _grade_attack_activity(label: str, attack: dict, hard: list[str]) -> None:
+    """Fail a phase whose attack components errored or sent no requests."""
+    errors = [str(error) for error in attack.get("attack_errors") or []]
+    if errors:
+        hard.append(f"{label}: attack components failed: {'; '.join(errors)}")
+    if int(attack.get("requests") or 0) == 0:
+        components = [str(item) for item in attack.get("components") or []]
+        named = ", ".join(components) if components else "none recorded"
+        hard.append(f"{label}: attack recorded no requests (components: {named})")
 
 
 def _phase_marks_for(hostile: dict, label: str) -> dict:
