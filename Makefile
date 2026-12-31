@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test flood-test traffic-benchmark traffic-benchmark-long memory-check docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal new-user-path production-test fmt lint management-api-check resource-test flood-test traffic-benchmark traffic-benchmark-long memory-check docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -44,6 +44,8 @@ rehearsal:
 	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)
 ha-rehearsal:
 	python3 tests/ha-rehearsal.py $(HA_REHEARSAL_ARGS)
+new-user-path:
+	python3 tests/new_user_path.py $(NEW_USER_PATH_ARGS)
 fmt:
 	gofmt -w cmd internal
 	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.ha.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' | sort) ../README.md
