@@ -1,7 +1,7 @@
 ## Emergency rules
 
 An emergency rule attaches an existing scoped native rule (a virtual patch or a source-block rule) to one application for a bounded time on the temporary overlay layer.
-It applies over the application's assigned policy without changing the policy revision, rule groups or community selection, so a baseline protected application keeps all 100 community mitigations.
+It applies over the application's assigned policy without changing the policy revision, rule groups or community selection, so an application keeps its policy's selected community mitigations even when the policy already holds 100 community mitigations.
 Each application may hold at most 5 active or permanent emergency rules, a fixed limit outside the policy's 100-rule budget; reaching it answers 409 `emergency rule limit reached for this application (5 active)`.
 `ttl_seconds` is 60–86400 (24 hours), `reason` is required (1–500 bytes after trimming), and the rule must belong to the named application.
 While an entry is active, moving the rule to another application, rolling it back to a revision that names another application, or deleting it answers 409 `rule is attached to an active emergency rule`; cancel the emergency rule first.
