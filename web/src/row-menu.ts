@@ -149,9 +149,10 @@ export function restoreRowMenu(
     matches.find((candidate) => rowText(candidate) === snapshot.row) ??
     matches[0];
   if (!toggle) return;
-  // A repaint resets a sideways-scrolled table, which can move the row's
-  // button off-screen. A menu with no visible trigger would sit over rows it
-  // does not act on, so leave it closed instead.
+  // A repaint puts a sideways-scrolled table back where the visitor had it,
+  // so a toggle that still lands off-screen belongs to a row they cannot see
+  // or tap. A menu with no visible trigger would sit over rows it does not act
+  // on, so leave it closed instead.
   if (!anchorOnScreen(toggle)) return;
   openMenu(toggle as HTMLButtonElement);
   if (snapshot.focus === "toggle") {
