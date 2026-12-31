@@ -527,7 +527,10 @@ func signatureIDs(files signatureFS) map[int]bool {
 			}
 		}
 		for _, match := range signatureIDPattern.FindAllStringSubmatch(strings.Join(lines, "\n"), -1) {
-			id, _ := strconv.Atoi(match[1])
+			id, e := strconv.Atoi(match[1])
+			if e != nil {
+				continue
+			}
 			out[id] = true
 		}
 	}
@@ -999,7 +1002,10 @@ func signatureAPI(a *App, m *http.ServeMux) {
 		if input.ID != set.ID {
 			return refused("choose a bundled signature set from the catalogue", refusalProblem{Code: codeInvalidValue, Field: "id", Received: input.ID, Hint: "read GET /api/signature-sets/catalogue and use its bundled set id"})
 		}
-		raw, _ := json.Marshal(set.Files)
+		raw, e := json.Marshal(set.Files)
+		if e != nil {
+			return fmt.Errorf("encode bundled signature set files: %w", e)
+		}
 		e = a.change(r.Context(), func(tx pgx.Tx) error {
 			tag, e := tx.Exec(r.Context(), "INSERT INTO signature_sets(id,name,version,digest,rule_count,files) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING", set.ID, set.Name, set.Version, set.Digest, set.RuleCount, raw)
 			if e != nil {
