@@ -31,7 +31,9 @@ import (
 // carry the attack percent-encoded, the spelling a client sends; the rules'
 // urlDecodeUni transform decodes them for matching. Carriers with their own
 // escaping (JSON, XML) carry the attack escaped per that format, which the
-// engine resolves before the rules run.
+// engine resolves before the rules run. An attack that anchors on a line
+// break is sent behind every line-break spelling (LF, CRLF, a lone CR), so
+// a family rule must read the line start the same way in each of them.
 const (
 	carrierWalkDetections = "../../rules/community/detections/"
 	carrierWalkBoundary   = "carrierwalkboundary"
@@ -146,6 +148,26 @@ var carrierWalkFamilies = map[string]carrierWalkFamily{
 // carrierWalkRuleID matches the id field of a SecRule action list.
 var carrierWalkRuleID = regexp.MustCompile(`"id:(\d+),`)
 
+// carrierWalkLineBreaks lists every line-break spelling a line-anchored
+// attack is sent behind: LF, CRLF and a lone CR. The engine's own XML parse
+// reads all three as one line break, and the walk pins the same reading for
+// every family whose recorded attacks carry a line break.
+var carrierWalkLineBreaks = []string{"\n", "\r\n", "\r"}
+
+// carrierWalkSpellings returns the attack and, when it anchors on a line
+// break, the same attack with the line break spelled the other ways.
+func carrierWalkSpellings(attack string) []string {
+	if !strings.Contains(attack, "\n") {
+		return []string{attack}
+	}
+	normalized := strings.ReplaceAll(attack, "\r\n", "\n")
+	spelled := make([]string, 0, len(carrierWalkLineBreaks))
+	for _, lineBreak := range carrierWalkLineBreaks {
+		spelled = append(spelled, strings.ReplaceAll(normalized, "\n", lineBreak))
+	}
+	return spelled
+}
+
 // carrierWalkFamilyRuleIDs parses the rule ids a family file declares.
 func carrierWalkFamilyRuleIDs(t *testing.T, name string) []int {
 	t.Helper()
@@ -212,31 +234,33 @@ func TestDetectionPackCarrierWalk(t *testing.T) {
 				}
 			}
 			for _, attack := range entry.attacks {
-				for _, carrier := range carrierWalkCarriers {
-					request := carrier.build(attack)
-					result, _, _ := a.inspectManaged(runtime, options, request, ip)
-					// A forwarded request keeps its inspection reservation
-					// until its body is closed; the walk closes every
-					// request the way a forwarded request does.
-					if e := request.Body.Close(); e != nil {
-						t.Error(e)
-					}
-					fired := 0
-					for _, id := range result.RuleIDs {
-						for _, familyID := range ids {
-							if id == familyID {
-								fired = id
+				for _, spelled := range carrierWalkSpellings(attack) {
+					for _, carrier := range carrierWalkCarriers {
+						request := carrier.build(spelled)
+						result, _, _ := a.inspectManaged(runtime, options, request, ip)
+						// A forwarded request keeps its inspection reservation
+						// until its body is closed; the walk closes every
+						// request the way a forwarded request does.
+						if e := request.Body.Close(); e != nil {
+							t.Error(e)
+						}
+						fired := 0
+						for _, id := range result.RuleIDs {
+							for _, familyID := range ids {
+								if id == familyID {
+									fired = id
+								}
 							}
 						}
-					}
-					if reason, unread := entry.unread[carrier.name]; unread {
-						if fired != 0 {
-							t.Errorf("attack in carrier %s matched rule %d although the entry records the carrier as not read (%s); update the entry or narrow the target list", carrier.name, fired, reason)
+						if reason, unread := entry.unread[carrier.name]; unread {
+							if fired != 0 {
+								t.Errorf("attack %q in carrier %s matched rule %d although the entry records the carrier as not read (%s); update the entry or narrow the target list", spelled, carrier.name, fired, reason)
+							}
+							continue
 						}
-						continue
-					}
-					if fired == 0 {
-						t.Errorf("family does not read carrier %s (rules matched: %v); widen the family's target list or record the carrier in the entry with its reason", carrier.name, result.RuleIDs)
+						if fired == 0 {
+							t.Errorf("family does not read carrier %s for attack %q (rules matched: %v); widen the family's target list or record the carrier in the entry with its reason", carrier.name, spelled, result.RuleIDs)
+						}
 					}
 				}
 			}

@@ -29,8 +29,9 @@ var (
 	// mailHeaderSource finds the pattern of the rule in the detection pack.
 	mailHeaderSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:600020,`)
 	// quotedHeader is a header line as mail clients quote it. BCC and the MIME
-	// headers are not part of such a quote and always count.
-	quotedHeader = regexp.MustCompile(`\n(?:To|CC|From|Subject|Reply-To):`)
+	// headers are not part of such a quote and always count. The line break
+	// before the name is read in every spelling a value can spell it.
+	quotedHeader = regexp.MustCompile(`[\r\n](?:To|CC|From|Subject|Reply-To):`)
 	mailTag      = regexp.MustCompile(`<[^>]*>`)
 )
 
@@ -55,15 +56,23 @@ func mailHeaderPattern(pack detectionPack) *regexp.Regexp {
 func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // emptyLine returns the position of the first empty line below some text, or
-// -1. All line breaks must be of one kind, because programs disagree on what an
+// -1. All line breaks must be of one kind — LF, CRLF or a lone CR, the same
+// three spellings the mail rules read — because programs disagree on what an
 // empty line is when a value mixes them.
 func emptyLine(value string) int {
 	end := "\n\n"
 	if strings.Contains(value, "\r") {
-		if strings.ContainsAny(strings.ReplaceAll(value, "\r\n", ""), "\r\n") {
+		remainder := strings.ReplaceAll(value, "\r\n", "")
+		switch {
+		case strings.Contains(remainder, "\r") && strings.Contains(remainder, "\n"):
 			return -1
+		case strings.Contains(remainder, "\r"):
+			end = "\r\r"
+		case strings.Contains(remainder, "\n"):
+			return -1
+		default:
+			end = "\r\n\r\n"
 		}
-		end = "\r\n\r\n"
 	}
 	position := strings.Index(value, end)
 	// An application may trim the value or remove tags from it, which can bring
