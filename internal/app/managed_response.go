@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/netip"
@@ -52,7 +53,9 @@ type managedResponseState struct {
 
 func (s *managedResponseState) Close() {
 	if s.tx != nil {
-		s.tx.Close()
+		if e := s.tx.Close(); e != nil {
+			slog.Warn("closing the managed response inspection transaction failed", "error", e)
+		}
 		s.tx = nil
 	}
 	s.once.Do(func() {
@@ -263,8 +266,8 @@ func (s *managedResponseState) reject(reason string) error {
 }
 
 func inspectManagedResponse(response *http.Response) error {
-	s, _ := response.Request.Context().Value(managedResponseKey{}).(*managedResponseState)
-	if s == nil || s.tx == nil {
+	s, ok := response.Request.Context().Value(managedResponseKey{}).(*managedResponseState)
+	if !ok || s == nil || s.tx == nil {
 		return nil
 	}
 	return s.inspect(response)
@@ -286,7 +289,9 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 			err = s.reject("error")
 		}
 		collectManagedMatches(tx, s.options, s.runtime, s.result)
-		tx.Close()
+		if e := tx.Close(); e != nil {
+			slog.Warn("closing the managed response inspection transaction failed", "error", e)
+		}
 		s.tx = nil
 		if !buffered {
 			s.Close()
@@ -311,7 +316,12 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		s.result.ResponseInspection = "no_body"
 		return nil
 	}
-	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	mediaType, _, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if mediaErr != nil {
+		// An absent or malformed Content-Type has no media type; keep the
+		// existing empty-type fallthrough so body eligibility is unchanged.
+		mediaType = ""
+	}
 	if mediaType == "text/event-stream" || s.site.TrafficProfile == "streaming" {
 		return s.stream(response, mediaType)
 	}

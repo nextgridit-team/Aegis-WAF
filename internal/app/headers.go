@@ -163,8 +163,14 @@ func forwardingIdentity(r *http.Request) proxyIdentity {
 	if identity, ok := r.Context().Value(proxyIdentityKey{}).(proxyIdentity); ok {
 		return identity
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	ip, _ := netip.ParseAddr(host)
+	ip := netip.Addr{}
+	if host, _, e := net.SplitHostPort(r.RemoteAddr); e == nil {
+		if parsed, parseErr := netip.ParseAddr(host); parseErr == nil {
+			ip = parsed
+		}
+	}
+	// A malformed peer address leaves ip invalid, which keeps
+	// X-Forwarded-For empty instead of forwarding an unverified value.
 	proto := "http"
 	if r.TLS != nil {
 		proto = "https"

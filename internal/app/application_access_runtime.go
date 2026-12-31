@@ -141,7 +141,11 @@ func applicationPage(w http.ResponseWriter, status int, title, message, action, 
 	applicationAuthHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_ = applicationLoginTemplate.Execute(w, map[string]any{"Title": title, "Message": message, "Action": action, "CSRF": csrf, "Return": returnTo, "Button": button, "Login": login})
+	if e := applicationLoginTemplate.Execute(w, map[string]any{"Title": title, "Message": message, "Action": action, "CSRF": csrf, "Return": returnTo, "Button": button, "Login": login}); e != nil {
+		// Headers are already sent; a partial page can only be logged, not
+		// replaced with an error response.
+		slog.Warn("rendering the application login page failed", "error", e)
+	}
 }
 func (a *App) logApplicationAuthRequest(r *http.Request, site Site, start time.Time, status int, requestID string) {
 	peer := verifiedClientIP(r)
@@ -208,7 +212,7 @@ func (a *App) createApplicationSession(ctx context.Context, access applicationAc
 	if e != nil {
 		return "", e
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx, "application session creation")
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700040)"); e != nil {
 		return "", e
 	}
@@ -230,7 +234,10 @@ func (a *App) createApplicationSession(ctx context.Context, access applicationAc
 		return "", apiError{401, "identity token expired"}
 	}
 	session := token()
-	raw, _ := json.Marshal(identity)
+	raw, e := json.Marshal(identity)
+	if e != nil {
+		return "", fmt.Errorf("encode application session identity: %w", e)
+	}
 	if _, e = tx.Exec(ctx, "INSERT INTO application_sessions(id,token_hash,site_id,provider_id,access_revision,provider_revision,identity,origin,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", token(), hash(session), access.SiteID, p.ID, access.Revision, p.Revision, raw, access.Settings.PublicOrigin, until); e != nil {
 		return "", e
 	}
@@ -379,8 +386,8 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		}
 		return true
 	}
-	expected, _ := url.Parse(access.Settings.PublicOrigin)
-	if !strings.EqualFold(r.Host, expected.Host) {
+	expected, err := url.Parse(access.Settings.PublicOrigin)
+	if err != nil || !strings.EqualFold(r.Host, expected.Host) {
 		http.Redirect(rec, r, access.Settings.PublicOrigin+safeApplicationReturn(r.URL.RequestURI()), http.StatusPermanentRedirect) //nolint:gosec // G710: PublicOrigin is a validated HTTPS origin and safeApplicationReturn reduces the target to a same-origin path
 		return true
 	}
@@ -472,7 +479,9 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		if errors.As(e, &api) {
 			status, message = api.status, api.message
 		}
-		_ = a.applicationAuthAudit(ctx, site.ID, provider.ID, "application_auth.denied", "")
+		if auditErr := a.applicationAuthAudit(ctx, site.ID, provider.ID, "application_auth.denied", ""); auditErr != nil {
+			slog.Warn("application auth audit failed", "error", auditErr)
+		}
 		http.Error(rec, message, status)
 	}
 	return true
@@ -524,10 +533,16 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 }
 func (a *App) serveApplicationLogout(w http.ResponseWriter, r *http.Request, access applicationAccess) error {
 	cookie, e := r.Cookie(applicationSessionCookie)
-	if e != nil {
-		applicationPage(w, 200, "Signed out", "Your application session has ended.", "", "", "", "", false)
-		return nil
+	if e == nil {
+		return a.finishApplicationLogout(w, r, access, cookie)
 	}
+	// An absent session cookie is already the signed-out state; show the
+	// signed-out page rather than reporting a request error.
+	applicationPage(w, 200, "Signed out", "Your application session has ended.", "", "", "", "", false)
+	return nil
+}
+
+func (a *App) finishApplicationLogout(w http.ResponseWriter, r *http.Request, access applicationAccess, cookie *http.Cookie) error {
 	if r.Method == "GET" {
 		applicationPage(w, 200, "Sign out", "End this application's session. Your identity provider session is managed separately.", applicationAuthPrefix+"logout", hash(cookie.Value+":logout"), "/", "Sign out", false)
 		return nil
@@ -536,13 +551,13 @@ func (a *App) serveApplicationLogout(w http.ResponseWriter, r *http.Request, acc
 		return apiError{405, "method not allowed"}
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if e = r.ParseForm(); e != nil {
+	if e := r.ParseForm(); e != nil {
 		return invalid("invalid sign-out form")
 	}
 	if r.Header.Get("Origin") != access.Settings.PublicOrigin || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(hash(cookie.Value+":logout"))) != 1 {
 		return apiError{403, "invalid sign-out request"}
 	}
-	if _, e = a.db.Exec(r.Context(), "DELETE FROM application_sessions WHERE token_hash=$1 AND site_id=$2", hash(cookie.Value), access.SiteID); e != nil {
+	if _, e := a.db.Exec(r.Context(), "DELETE FROM application_sessions WHERE token_hash=$1 AND site_id=$2", hash(cookie.Value), access.SiteID); e != nil {
 		return e
 	}
 	applicationCookie(w, applicationSessionCookie, "", -1)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -156,7 +157,7 @@ func (s *connectionRequestState) expireIdle() {
 	if s.enforce {
 		s.cancel(errConnectionIdle)
 		if s.responseStarted.Load() {
-			_ = http.NewResponseController(s.writer).SetWriteDeadline(s.expiredWriteDeadline(time.Now()))
+			setConnectionWriteDeadline(s.writer, s.expiredWriteDeadline(time.Now()))
 		}
 	}
 }
@@ -173,7 +174,7 @@ func (s *connectionRequestState) finish(w http.ResponseWriter) {
 		s.durationTimer.Stop()
 	}
 	if s.enforce {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		setConnectionWriteDeadline(w, time.Time{})
 	}
 	s.cancel(nil)
 	s.release()
@@ -213,7 +214,7 @@ func (s *connectionRequestState) writeDeadline(w http.ResponseWriter, _ int) {
 	if s.durationExceeded.Load() || s.idleExceeded.Load() {
 		deadline = s.expiredWriteDeadline(now)
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	setConnectionWriteDeadline(w, deadline)
 }
 func (s *connectionRequestState) disableIdle() {
 	s.mu.Lock()
@@ -244,7 +245,7 @@ func (a *App) beginConnectionLimits(r *http.Request, p *protectionPolicy, site i
 			if s.enforce {
 				s.cancel(errConnectionDuration)
 				if s.responseStarted.Load() {
-					_ = http.NewResponseController(s.writer).SetWriteDeadline(s.expiredWriteDeadline(time.Now()))
+					setConnectionWriteDeadline(s.writer, s.expiredWriteDeadline(time.Now()))
 				}
 			}
 		}
@@ -278,8 +279,8 @@ func (b *progressUpstreamBody) Read(p []byte) (int, error) {
 	return n, e
 }
 func prepareLimitedResponse(response *http.Response) {
-	s, _ := response.Request.Context().Value(connectionRequestKey{}).(*connectionRequestState)
-	if s == nil {
+	s, ok := response.Request.Context().Value(connectionRequestKey{}).(*connectionRequestState)
+	if !ok || s == nil {
 		return
 	}
 	s.progress()
@@ -299,4 +300,14 @@ func connectionFailure(ctx context.Context) (string, bool) {
 		return "upstream_duration_exceeded", true
 	}
 	return "", false
+}
+
+// setConnectionWriteDeadline applies the connection limit's write deadline.
+// Wrappers that cannot carry a deadline report http.ErrNotSupported, which is
+// expected (for example test recorders); other failures are logged so a
+// silently lost limit stays visible.
+func setConnectionWriteDeadline(w http.ResponseWriter, deadline time.Time) {
+	if e := http.NewResponseController(w).SetWriteDeadline(deadline); e != nil && !errors.Is(e, http.ErrNotSupported) {
+		slog.Warn("setting the connection write deadline failed", "error", e)
+	}
 }

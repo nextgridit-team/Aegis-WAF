@@ -869,7 +869,9 @@ func (a *App) writeSnapshotCache(s *snapshot) error {
 	directory, e := os.Open(filepath.Dir(a.cfg.SnapshotCacheFile))
 	if e == nil {
 		defer directory.Close()
-		_ = directory.Sync()
+		if e = directory.Sync(); e != nil {
+			return e
+		}
 	}
 	return nil
 }

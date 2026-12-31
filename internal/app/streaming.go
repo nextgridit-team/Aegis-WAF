@@ -33,7 +33,13 @@ func normalizeSiteTraffic(site *Site) error {
 }
 func newSiteProxy(target *url.URL, site Site, headers HeaderSettings, a *App) *httputil.ReverseProxy {
 	proxy := newProxyWithHeaders(target, preserveHost(site.PreserveHost), headers)
-	transport := proxy.Transport.(*http.Transport)
+	transport, ok := proxy.Transport.(*http.Transport)
+	if !ok {
+		// newProxyWithHeaders always builds an HTTP transport; fail closed
+		// instead of panicking if that contract ever changes.
+		proxy.Transport = rejectedUpstreamTransport{errors.New("proxy transport is not an HTTP transport")}
+		return proxy
+	}
 	if a != nil {
 		// Refused forwarding destinations are audited with their class, like
 		// the upstream probe, deduplicated per site, host and class.
