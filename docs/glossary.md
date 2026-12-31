@@ -51,7 +51,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Replicas and shared rate state](#replicas)
 - [Audit events and access logs](#audit)
 - [Local traffic map location](#local-location)
-- [Bootstrap secret](#bootstrap)
+- [Setup code](#bootstrap)
 - [Upstream TLS trust](#upstream-tls)
 - [Allowed HTTP methods](#http-methods)
 - [API starting settings](#api-start)
@@ -545,11 +545,11 @@ Configure the gateway public IP and load a location database first. Automatic IP
 
 <a id="bootstrap"></a>
 
-## Bootstrap secret
+## Setup code
 
-This is the one-time setup secret created when Aegis was deployed. It proves you are allowed to create the first administrator account.
+This is the one-time code created when Aegis was deployed. It proves you are allowed to create the first administrator account.
 
-Obtain it from the person who deployed Aegis or the deployment secret file. It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share bootstrap values in screenshots or support requests.
+The install script shows it; otherwise read it from secrets/bootstrap_secret (or /config/bootstrap_secret). It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share the setup code in screenshots or support requests.
 
 [Configuration guide](deployment.md)
 

@@ -1275,6 +1275,29 @@ async function auditAuthScreens(browser, base, failures) {
           theme,
         );
         const where = `${screen.name} ${theme} ${viewport.width}px`;
+        if (screen.setup) {
+          assert.equal(
+            await page.getByLabel("Setup code", { exact: true }).count(),
+            1,
+            `${where}: setup asks for the Setup code`,
+          );
+          const cardText = await page.locator(".auth-card").innerText();
+          assert.match(
+            cardText,
+            /Use a unique password of 14–72 bytes\./,
+            `${where}: setup states the password rule`,
+          );
+          assert.match(
+            cardText,
+            /Your setup code is shown by the install script or kept in secrets\/bootstrap_secret\./,
+            `${where}: setup says where the setup code is shown`,
+          );
+          assert.doesNotMatch(
+            cardText,
+            /alert rules/i,
+            `${where}: setup help no longer explains alert rules`,
+          );
+        }
         const audit = await page.evaluate(auditView);
         checkedText += audit.textChecks;
         for (const bad of audit.sizeBad)

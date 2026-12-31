@@ -246,7 +246,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	// Deployment secret files already trim surrounding whitespace; pasted codes do too.
 	provided, expected := sha256.Sum256([]byte(strings.TrimSpace(body.Secret))), sha256.Sum256([]byte(a.cfg.BootstrapSecret))
 	if subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
-		return apiError{403, "bootstrap secret rejected"}
+		return apiError{403, "setup code rejected"}
 	}
 	if len(body.Username) < 3 || len(body.Username) > 64 || strings.TrimSpace(body.Username) != body.Username || len(body.Password) < 14 || len(body.Password) > 72 {
 		return invalid("username must be 3–64 characters; password must be 14–72 bytes")

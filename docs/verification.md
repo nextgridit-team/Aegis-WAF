@@ -115,7 +115,7 @@ Cloudflare DNS credentials and TXT record IDs are encrypted/tracked through Post
 
 Theme selection follows the system by default; the manual toggle persists in browser storage. Both authenticated and setup/login screens include the toggle. Screenshot review identified and corrected a light-only certificate inventory surface in dark mode.
 
-Pasted bootstrap codes now trim surrounding whitespace on the server and in the browser. A new integration check first failed with the previous HTTP 403 rejection, then passed after normalization. The setup code is visible to avoid password-manager substitution; administrator passwords retain their exact contents.
+Pasted setup codes now trim surrounding whitespace on the server and in the browser. A new integration check first failed with the previous HTTP 403 rejection, then passed after normalization. The setup code is visible to avoid password-manager substitution; administrator passwords retain their exact contents.
 
 The final candidate passed `go test -race -count=1 ./...` and `go vet` against disposable PostgreSQL on Nexus, strict TypeScript checks, and the browser suite with real Pebble HTTP-01 validation. Added browser assertions cover system-theme following, manual override persistence across reloads, dark inventory contrast, token write-only behavior, invalid credential input, DNS-01 selection without a port-80 checkbox, and inline Cloudflare connection preserving the certificate request. The original 24 responsive layout checks and certificate/proxy/rule flows also passed. Synthetic Cloudflare/DNS-01 integration tests passed; no live Cloudflare credentials were used by those tests.
 
