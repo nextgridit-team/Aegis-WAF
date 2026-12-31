@@ -308,9 +308,10 @@ func addressAPI(a *App, m *http.ServeMux) {
 						}
 					}
 				}
-				e = a.change(r.Context(), func(tx pgx.Tx) error {
+				ctx := r.Context()
+				e = a.change(ctx, func(tx pgx.Tx) error {
 					if method == "DELETE" {
-						tag, err := tx.Exec(r.Context(), "DELETE FROM "+table+" WHERE id=$1", id)
+						tag, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE id=$1", id)
 						if err != nil {
 							return err
 						}
@@ -319,7 +320,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 						}
 					} else {
 						var duplicate bool
-						if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE lower(name)=lower($1) AND id<>$2)", in.Name, id).Scan(&duplicate); e != nil {
+						if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+" WHERE lower(name)=lower($1) AND id<>$2)", in.Name, id).Scan(&duplicate); e != nil {
 							return e
 						}
 						if duplicate {
@@ -333,7 +334,7 @@ func addressAPI(a *App, m *http.ServeMux) {
 						}
 						if method == "POST" {
 							var count int
-							if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM "+table).Scan(&count); e != nil {
+							if e := tx.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); e != nil {
 								return e
 							}
 							limit := 1024
@@ -343,11 +344,11 @@ func addressAPI(a *App, m *http.ServeMux) {
 							if count >= limit {
 								return refused("address inventory capacity reached", refusalProblem{Code: codeTooMany, Received: count, Limit: maxLimit(limit, "entries"), Hint: "delete an unused address entry before adding another"})
 							}
-							if e := tx.QueryRow(r.Context(), "INSERT INTO "+table+"(name,description,"+column+") VALUES($1,$2,$3) RETURNING id", in.Name, in.Description, value).Scan(&id); e != nil {
+							if e := tx.QueryRow(ctx, "INSERT INTO "+table+"(name,description,"+column+") VALUES($1,$2,$3) RETURNING id", in.Name, in.Description, value).Scan(&id); e != nil {
 								return e
 							}
 						} else {
-							tag, e := tx.Exec(r.Context(), "UPDATE "+table+" SET name=$2,description=$3,"+column+"=$4,updated_at=now() WHERE id=$1", id, in.Name, in.Description, value)
+							tag, e := tx.Exec(ctx, "UPDATE "+table+" SET name=$2,description=$3,"+column+"=$4,updated_at=now() WHERE id=$1", id, in.Name, in.Description, value)
 							if e != nil {
 								return e
 							}
@@ -357,14 +358,14 @@ func addressAPI(a *App, m *http.ServeMux) {
 						}
 					}
 					if kind == "objects" && method != "DELETE" && in.IsLocal != nil {
-						if _, e := tx.Exec(r.Context(), "UPDATE address_objects SET is_local=$2 WHERE id=$1", id, *in.IsLocal); e != nil {
+						if _, e := tx.Exec(ctx, "UPDATE address_objects SET is_local=$2 WHERE id=$1", id, *in.IsLocal); e != nil {
 							return e
 						}
 					}
-					if e := validateAddressConsumers(r.Context(), tx); e != nil {
+					if e := validateAddressConsumers(ctx, tx); e != nil {
 						return e
 					}
-					return audit(r.Context(), tx, i.Username, "address."+kind+"."+strings.ToLower(method), strconv.FormatInt(id, 10))
+					return audit(ctx, tx, i.Username, "address."+kind+"."+strings.ToLower(method), strconv.FormatInt(id, 10))
 				})
 				if e != nil {
 					return e

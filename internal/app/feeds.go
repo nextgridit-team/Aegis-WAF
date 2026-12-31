@@ -470,9 +470,10 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	var id int64
-	e := a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
 		var total int
-		if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM rule_feeds").Scan(&total); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT count(*) FROM rule_feeds").Scan(&total); e != nil {
 			return e
 		}
 		if total >= 20 {
@@ -480,7 +481,7 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		}
 		if body.SiteID == 0 {
 			var exists bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$1)", body.URL).Scan(&exists); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$1)", body.URL).Scan(&exists); e != nil {
 				return e
 			}
 			if exists {
@@ -492,23 +493,23 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		if body.SiteID < 0 {
 			return refused("invalid application scope", refusalProblem{Code: codeInvalidValue, Field: "site_id", Received: body.SiteID, Hint: "use 0 for the workspace or an existing application id"})
 		}
-		if e := tx.QueryRow(r.Context(), "SELECT $1::bigint=0 OR EXISTS(SELECT 1 FROM sites WHERE id=$1)", body.SiteID).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT $1::bigint=0 OR EXISTS(SELECT 1 FROM sites WHERE id=$1)", body.SiteID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
 			return refused("choose an existing application", refusalProblem{Code: codeNotFound, Field: "site_id", Received: body.SiteID, Hint: "list applications and use an existing site_id"})
 		}
-		if e := tx.QueryRow(r.Context(), "INSERT INTO rule_feeds(name,url,site_id) VALUES($1,$2,nullif($3::bigint,0)) RETURNING id", body.Name, body.URL, body.SiteID).Scan(&id); e != nil {
+		if e := tx.QueryRow(ctx, "INSERT INTO rule_feeds(name,url,site_id) VALUES($1,$2,nullif($3::bigint,0)) RETURNING id", body.Name, body.URL, body.SiteID).Scan(&id); e != nil {
 			return e
 		}
 		if body.SiteID == 0 && body.URL == communityFeedURL {
 			// An explicitly restored official source can be followed again. Its
 			// previous policies stay pinned until the administrator opts in.
-			if _, e := tx.Exec(r.Context(), "INSERT INTO built_in_rule_feeds(key,feed_id) VALUES('aegis-community',$1) ON CONFLICT(key) DO UPDATE SET feed_id=excluded.feed_id WHERE built_in_rule_feeds.feed_id IS NULL", id); e != nil {
+			if _, e := tx.Exec(ctx, "INSERT INTO built_in_rule_feeds(key,feed_id) VALUES('aegis-community',$1) ON CONFLICT(key) DO UPDATE SET feed_id=excluded.feed_id WHERE built_in_rule_feeds.feed_id IS NULL", id); e != nil {
 				return e
 			}
 		}
-		return audit(r.Context(), tx, i.Username, "feed.created", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "feed.created", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -522,8 +523,8 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	imported := []int64{}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var site int64
 		e := tx.QueryRow(ctx, "SELECT coalesce(site_id,0) FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&site)
 		if errors.Is(e, pgx.ErrNoRows) {
@@ -633,18 +634,19 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			if e := pinCommunityFollowers(r.Context(), tx, id); e != nil {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			if e := pinCommunityFollowers(ctx, tx, id); e != nil {
 				return e
 			}
-			tag, e := tx.Exec(r.Context(), "DELETE FROM rule_feeds WHERE id=$1", id)
+			tag, e := tx.Exec(ctx, "DELETE FROM rule_feeds WHERE id=$1", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
 				return apiError{404, "feed not found"}
 			}
-			return audit(r.Context(), tx, i.Username, "feed.deleted", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "feed.deleted", strconv.FormatInt(id, 10))
 		})
 		if e != nil {
 			return e

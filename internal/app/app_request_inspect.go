@@ -11,6 +11,7 @@ import (
 // resolves the identity facts every later stage shares: client IP, network
 // access, exemptions and the site's active rule set.
 func (f *requestFlow) resolvePolicyContext(r *http.Request) {
+	ctx := r.Context()
 	s, rt := f.s, f.rt
 	f.policy = s.protection[rt.site.ID]
 	f.clientIP, f.reliableIdentity = f.policy.resolveClientIP(r)
@@ -37,13 +38,15 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 			f.network = decision
 		}
 	}
-	f.applyClientFingerprint(f.r)
+	ctx, r = f.applyClientFingerprint(ctx, r)
 	// Field learning (#326, stage 1): arm the inspection's field capture
 	// when the effective policy observes. The capture itself is bounded and
 	// the store is fed only from the deferred access closure, for allowed
 	// requests only.
 	if f.policy != nil && f.policy.FieldLearning != nil && f.policy.FieldLearning.Mode == "observe" {
-		f.r = f.r.WithContext(context.WithValue(f.r.Context(), fieldLearningKey{}, true))
+		ctx = context.WithValue(ctx, fieldLearningKey{}, true)
+		r = r.WithContext(ctx)
+		f.r = r
 	}
 }
 
@@ -51,15 +54,17 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 // request context. Fingerprinting is a per-site privacy opt-in. The stored
 // and keyed form is the site-scoped install-key HMAC; absent fingerprints
 // (plain HTTP, unparseable handshakes) leave the identity dimension off.
-func (f *requestFlow) applyClientFingerprint(r *http.Request) {
+func (f *requestFlow) applyClientFingerprint(ctx context.Context, r *http.Request) (context.Context, *http.Request) {
 	if f.policy == nil || !f.policy.ClientFingerprinting {
-		return
+		return ctx, r
 	}
 	f.fingerprint = f.app.connectionFingerprint(f.rt.site.ID, r)
 	if f.fingerprint != "" {
-		r = r.WithContext(context.WithValue(r.Context(), clientFingerprintKey{}, f.fingerprint))
+		ctx = context.WithValue(ctx, clientFingerprintKey{}, f.fingerprint)
+		r = r.WithContext(ctx)
 	}
 	f.r = r
+	return ctx, r
 }
 
 // runProtection applies the resolved protection policy to the request when

@@ -141,11 +141,12 @@ func localLocationAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		if e = a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := tx.Exec(r.Context(), "UPDATE local_location SET public_ip=$1 WHERE id", ip); e != nil {
+		ctx := r.Context()
+		if e = a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := tx.Exec(ctx, "UPDATE local_location SET public_ip=$1 WHERE id", ip); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, i.Username, "geolocation.local_reference_saved", "gateway")
+			return audit(ctx, tx, i.Username, "geolocation.local_reference_saved", "gateway")
 		}); e != nil {
 			return e
 		}

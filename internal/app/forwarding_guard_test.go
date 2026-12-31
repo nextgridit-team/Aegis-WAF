@@ -209,13 +209,13 @@ func TestForwardingRefusalAuditRetriesAfterFailedWrite(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events RENAME TO audit_events_withheld"); e != nil {
 		t.Fatal("withhold audit table:", e)
 	}
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events_withheld RENAME TO audit_events"); e != nil {
 		t.Fatal("restore audit table:", e)
 	}
 	// The same refusal after recovery must be recorded, not suppressed by the
 	// claim taken for the failed attempt.
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	var count int
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil {
 		t.Fatal(e)
@@ -224,8 +224,27 @@ func TestForwardingRefusalAuditRetriesAfterFailedWrite(t *testing.T) {
 		t.Fatalf("refusal not retried after a failed write: rows=%d", count)
 	}
 	// Deduplication still holds once the event exists.
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil || count != 1 {
 		t.Fatalf("stored refusal not deduplicated: rows=%d err=%v", count, e)
+	}
+}
+
+// The forwarding refusal audit is written even when the request context that
+// triggered the refused dial has already been cancelled: the audit record
+// keeps the request values and uses its own bounded time limit.
+func TestForwardingRefusalAuditSurvivesCancelledContext(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	const key = "9:198.51.100.9:link_local"
+	a.noteForwardingRefusal(ctx, 9, "198.51.100.9", "link_local")
+	var count int
+	if e := a.db.QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 1 {
+		t.Fatalf("cancelled context dropped the forwarding refusal audit record: rows=%d", count)
 	}
 }

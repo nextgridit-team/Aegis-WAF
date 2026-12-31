@@ -52,11 +52,12 @@ func logSettingsAPI(a *App, mux *http.ServeMux) {
 		if input.AuditRetentionHours < 0 || input.AuditRetentionHours > 8760 {
 			return invalid("audit_retention_hours must be 0–8760, where 0 keeps the current audit window")
 		}
-		err := a.change(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		err := a.change(ctx, func(tx pgx.Tx) error {
 			// Zero preserves the current audit window; the audit window is a
 			// forensic floor and may never fall below the traffic-log window.
 			var auditHours int
-			if e := tx.QueryRow(r.Context(), "SELECT audit_retention_hours FROM log_settings WHERE id FOR SHARE").Scan(&auditHours); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT audit_retention_hours FROM log_settings WHERE id FOR SHARE").Scan(&auditHours); e != nil {
 				return e
 			}
 			if input.AuditRetentionHours > 0 {
@@ -65,14 +66,14 @@ func logSettingsAPI(a *App, mux *http.ServeMux) {
 			if auditHours < input.RetentionHours {
 				return invalid("audit_retention_hours must be at least the traffic-log retention window")
 			}
-			tag, err := tx.Exec(r.Context(), "UPDATE log_settings SET retention_hours=$1,audit_retention_hours=$2,revision=revision+1 WHERE id AND revision=$3", input.RetentionHours, auditHours, input.Revision)
+			tag, err := tx.Exec(ctx, "UPDATE log_settings SET retention_hours=$1,audit_retention_hours=$2,revision=revision+1 WHERE id AND revision=$3", input.RetentionHours, auditHours, input.Revision)
 			if err != nil {
 				return err
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "log settings changed; reload before saving"}
 			}
-			return audit(r.Context(), tx, actor.Username, "logging.retention.updated", itoa(int64(input.RetentionHours))+" hours, audits "+itoa(int64(auditHours))+" hours")
+			return audit(ctx, tx, actor.Username, "logging.retention.updated", itoa(int64(input.RetentionHours))+" hours, audits "+itoa(int64(auditHours))+" hours")
 		})
 		if err != nil {
 			return err

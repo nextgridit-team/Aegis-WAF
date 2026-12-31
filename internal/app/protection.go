@@ -569,21 +569,22 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 	if marshalErr != nil {
 		return marshalErr
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
 			return refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
 			return e
 		}
-		if e := validateAddressConsumers(r.Context(), tx); e != nil {
+		if e := validateAddressConsumers(ctx, tx); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "protection.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "protection.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
