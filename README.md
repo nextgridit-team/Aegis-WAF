@@ -89,7 +89,7 @@ You need a computer or server with [Docker](https://docs.docker.com/get-started/
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
 ```
 
-It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version; a release without automatic HTTPS installs with the dashboard on this computer only. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
 It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
 
