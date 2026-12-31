@@ -9,6 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const https = require("node:https");
 const { execFileSync } = require("node:child_process");
+const { createRouteControl } = require("./browser-routes.cjs");
 (async () => {
   const state = JSON.parse(
     fs.readFileSync(process.env.BROWSER_CREDENTIALS_FILE, "utf8"),
@@ -27,6 +28,7 @@ const { execFileSync } = require("node:child_process");
     viewport: { width: 1440, height: 1000 },
     reducedMotion: "reduce",
   });
+  const routes = createRouteControl(page);
   const exceptions = [];
   page.on("pageerror", (e) => exceptions.push(e.message));
   const dialogs = [];
@@ -1462,7 +1464,7 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("button",{name:"Set local network location",exact:true}).click();
     const originalReference=(await (await page.request.get(base+"/api/geolocation/local")).json()).public_ip;
     let detectionCalls=0;
-    await page.route("**/api/geolocation/local/detect",async route=>{
+    await routes.intercept("**/api/geolocation/local/detect",async route=>{
       detectionCalls++;
       await route.fulfill(detectionCalls===1?{json:{public_ip:"8.8.8.8",source:"replica_egress",provider:"ipify"}}:{status:503,json:{error:"Public IP detection unavailable. Enter the address manually or try again.",operator_message:true}});
     });
@@ -1475,7 +1477,7 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByText(/Public IP detection unavailable/).waitFor();
     assert.equal(await dialog().getByLabel("Gateway public IP",{exact:true}).inputValue(),"216.160.83.56");
     assert.equal(await dialog().getByRole("button",{name:"Save local location",exact:true}).isEnabled(),true);
-    await page.unroute("**/api/geolocation/local/detect");
+    await routes.release("**/api/geolocation/local/detect");
     await screenshot("detect-gateway-public-ip");
     await dialog().getByRole("button",{name:"Save local location",exact:true}).click();
     await message("Local location saved").waitFor();
@@ -1506,7 +1508,7 @@ const { execFileSync } = require("node:child_process");
     assert.ok(await responseBreakdown.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"desktop response status columns should all fit");
     await responseBreakdown.locator("..").screenshot({path:path.join(out,"response-status-breakdown.png")});
     const liveRequests=[];
-    await page.route("**/api/live-traffic**",async route=>{
+    await routes.intercept("**/api/live-traffic**",async route=>{
       liveRequests.push(route.request().url());
       const response=await route.fetch();const data=await response.json();
       if(data.gateway_location?.country==='US')data.gateway_location.map_point={latitude:47,longitude:-122};
@@ -1544,10 +1546,10 @@ const { execFileSync } = require("node:child_process");
     await page.setViewportSize({width:1440,height:1000});
     await nav("Dashboard").click();
     await page.getByRole('checkbox',{name:'Hide LAN traffic on maps',exact:true}).waitFor();
-    await page.unroute("**/api/live-traffic**");
+    await routes.release("**/api/live-traffic**");
     // Map interaction uses synthetic regional aggregates; database enrichment is
     // independently verified with a real MMDB fixture in Go integration tests.
-    await page.route("**/api/dashboard/regions?**",async route=>{
+    await routes.intercept("**/api/dashboard/regions?**",async route=>{
       const target=new URL(route.request().url());
       await route.fulfill({json:{country:"US",region:target.searchParams.get("region")||"",minutes:15,site_id:0,regions:[{region_code:"WA",region_name:"Washington",requests:7,blocked:2}],recent:[]}});
     });
@@ -1570,8 +1572,8 @@ const { execFileSync } = require("node:child_process");
     await screenshot("regional-map");
     await page.getByRole("button",{name:"Back to world",exact:true}).click();
     await page.locator('[data-map-country="US"]').waitFor();
-    await page.unroute("**/api/dashboard/regions?**");
-    await page.route("**/api/dashboard/regions?**",async route=>{
+    await routes.release("**/api/dashboard/regions?**");
+    await routes.intercept("**/api/dashboard/regions?**",async route=>{
       await route.fulfill({json:{country:"US",region:"",minutes:15,site_id:0,regions:[],recent:[]}});
     });
     await page.locator('[data-map-country="US"]').click();
@@ -1589,7 +1591,7 @@ const { execFileSync } = require("node:child_process");
     );
     await page.getByRole("button",{name:"Back to world",exact:true}).click();
     await page.locator('[data-map-country="US"]').waitFor();
-    await page.unroute("**/api/dashboard/regions?**");
+    await routes.release("**/api/dashboard/regions?**");
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const label of [
