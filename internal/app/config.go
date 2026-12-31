@@ -118,7 +118,7 @@ func secret(name string) (string, error) {
 		return "", fmt.Errorf("set only %s or %s_FILE", name, name)
 	}
 	if f != "" {
-		b, e := os.ReadFile(f)
+		b, e := os.ReadFile(f) //nolint:gosec // G304,G703: operator-configured secret file path from the environment, not request-derived
 		if e != nil {
 			return "", fmt.Errorf("read %s_FILE: %w", name, e)
 		}

@@ -240,7 +240,7 @@ func alpnChars(value []byte) string {
 
 func ja4Hex(v uint16) string {
 	encoded := make([]byte, 4)
-	hex.Encode(encoded, []byte{byte(v >> 8), byte(v)})
+	hex.Encode(encoded, []byte{byte(v >> 8), byte(v)}) //nolint:gosec // G115: the low byte is the intentional second byte of the big-endian uint16 encoding
 	return string(encoded)
 }
 

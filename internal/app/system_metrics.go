@@ -24,7 +24,7 @@ type systemSampler struct {
 }
 
 func readMetric(path string) string {
-	b, e := os.ReadFile(path)
+	b, e := os.ReadFile(path) //nolint:gosec // G304: every caller passes a fixed cgroup or proc path; no request input
 	if e != nil {
 		return ""
 	}
@@ -64,7 +64,7 @@ func (s *systemSampler) sample() systemMetrics {
 	} else {
 		var r syscall.Rusage
 		if syscall.Getrusage(syscall.RUSAGE_SELF, &r) == nil {
-			usage = uint64(r.Utime.Sec+r.Stime.Sec)*1e9 + uint64(r.Utime.Usec+r.Stime.Usec)*1000
+			usage = uint64(r.Utime.Sec+r.Stime.Sec)*1e9 + uint64(r.Utime.Usec+r.Stime.Usec)*1000 //nolint:gosec // G115: getrusage reports non-negative CPU time counters
 			available = true
 		}
 	}

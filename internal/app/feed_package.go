@@ -94,7 +94,7 @@ func boundedZipDirectory(raw []byte, ruleCount, detectionCount, extra int) error
 	if start+size != uint64(end) {
 		return invalid("invalid catalogue ZIP directory bounds")
 	}
-	pos := int(start)
+	pos := int(start) //nolint:gosec // G115: start is a 32-bit ZIP offset bounded by end, which is a valid slice index
 	total := uint64(0)
 	for n := 0; n < count; n++ {
 		name, extra, comment, expanded, e := checkZipEntryHeader(raw, pos, end)
