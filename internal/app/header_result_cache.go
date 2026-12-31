@@ -657,13 +657,16 @@ func (c *headerResultCache) lookup(name, value string) (headerVerdict, bool) {
 		return headerVerdict{}, false
 	}
 	c.order.MoveToFront(element)
+	// The verdict is copied while the lock is held: a later store for the
+	// same value replaces it in place.
 	entry, ok := element.Value.(*headerResultEntry)
+	var verdict headerVerdict
+	if ok {
+		verdict = entry.verdict
+	}
 	c.mu.Unlock()
 	c.hits.Add(1)
-	if !ok {
-		return headerVerdict{}, false
-	}
-	return entry.verdict, true
+	return verdict, ok
 }
 
 // store records the verdict for one header value, replacing an earlier one for
