@@ -37,6 +37,18 @@ func TestQuotedMail(t *testing.T) {
 	if !quotes("Hi", "Hi\n\n\nTo: a") || quotes() {
 		t.Error("wrong verdict on several values or on none")
 	}
+	// A value whose line breaks mix a lone carriage return with CRLF pairs
+	// fails closed like every other mix, whichever of the two comes first:
+	// two structurally identical values must not take opposite verdicts by
+	// carriage-return adjacency alone.
+	for _, value := range []string{"Hi\r\r\nTo: b", "Hi\r\n\rTo: b", "Hi\r\n\r\rTo: b"} {
+		if !matches(value) {
+			t.Errorf("the rule does not match %q", value)
+		}
+		if quotes(value) {
+			t.Errorf("confirmed a mixed line-break spelling: %q", value)
+		}
+	}
 }
 
 func TestInjectedMailHeadersCount(t *testing.T) {
@@ -47,6 +59,7 @@ func TestInjectedMailHeadersCount(t *testing.T) {
 		"one header": "a@example.com\r\nTo: b", "no empty line": "Hi\r\n" + quotedMail, "header above the empty line": "Hi\r\nTo: b\r\n\r\n" + quotedMail, "starts with an empty line": "\r\n\r\nx\r\nTo: b", "white space above": " \t\r\n\r\nTo: b", "NUL above": "\x00\n\n\nTo: b", "tags above": "<b></b>\n\n\nTo: b", "punctuation above": ".\n\n\nTo: b",
 		"line with a space": "Hi\r\n \r\nTo: b", "mixed line breaks": "Hi\n\nx\r\nTo: b", "mixed, LF later": "Hi\r\n\r\nx\nTo: b", "lone CR": "Hi\n\n\rx\nTo: b",
 		"lone CR, no empty line": "Hi\r" + strings.ReplaceAll(quotedMail, "\r\n", "\r"), "lone CR, header above the empty line": "Hi\rFrom: b\r\r" + strings.ReplaceAll(quotedMail, "\r\n", "\r"), "lone CR mixed with LF": "Hi\r\r\n\nTo: b",
+		"lone CR mixed with CRLF, CR before the pair": "Hi\r\r\nTo: b", "lone CR mixed with CRLF, pair before the CR": "Hi\r\n\rTo: b",
 		"BCC": quoted + "\r\nBCC: b", "MIME header": quoted + "\r\nContent-Type: text/html", "sender": quoted + "\r\nMAIL FROM:<b>", "recipient": quoted + "\r\nRCPT TO:<b>", "recipient with plus": quoted + "\r\nRCPT+TO:<b>", "data": quoted + "\r\nDATA\r\nb", "reset": quoted + "\r\nRSET", "IMAP": quoted + "\r\nA001 SELECT b",
 		"encoded line break": quoted + "%0d%0aTo: b", "encoded line feed above": "Hi%0aTo: b\n\nx", "encoded name": quoted + "\r\n%54o: b", "encoded empty line": "Hi%0a%0aTo: b", "encoded command": quoted + "%0aRSET", "%u form": quoted + "%u000aTo: b", "too long": quoted + strings.Repeat("a", mailMaxBytes),
 	} {

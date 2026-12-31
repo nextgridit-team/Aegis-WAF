@@ -67,6 +67,12 @@ func emptyLine(value string) int {
 		case strings.Contains(remainder, "\r") && strings.Contains(remainder, "\n"):
 			return -1
 		case strings.Contains(remainder, "\r"):
+			// A value whose breaks mix lone carriage returns with CRLF pairs
+			// is a mix like every other: the empty line is read as pure
+			// carriage returns only when no CRLF pair is present at all.
+			if strings.Contains(value, "\r\n") {
+				return -1
+			}
 			end = "\r\r"
 		case strings.Contains(remainder, "\n"):
 			return -1
