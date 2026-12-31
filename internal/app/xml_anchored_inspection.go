@@ -113,16 +113,16 @@ func (d *managedInspection) collectAnchoredTextMatches(tx types.Transaction, tex
 	return matched
 }
 
-// inspectCarriedJoinedValues runs the joined values and element texts a
-// kept join carries — the values the joined-text walk no longer hands to
-// the decode engine beside the join that contains them — through the
-// anchored-rule engine. Every rule whose pattern can match in the middle of
-// a value finds their text inside that join; the value-start-anchored rules
-// do not, so they get the carried values here as their own values, exactly
-// as the decode engine read them before the join carried them. The
-// threshold decision is the joined-text walk's own: the confirmations judge
-// every match on the value it was made on, so a carried value that is plain
-// prose keeps the waiver it had as a decode-engine value, and the weight a
+// inspectCarriedJoinedValues runs the nested joins a kept top-level join
+// carries — the values the joined-text walk no longer hands to the decode
+// engine beside the join that contains them — through the anchored-rule
+// engine. Every rule whose pattern can match in the middle of a value finds
+// their text inside that join; the value-start-anchored rules do not, so
+// they get the carried joins here as their own values, exactly as the
+// decode engine read them before the join carried them. The threshold
+// decision is the joined-text walk's own: the confirmations judge every
+// match on the value it was made on, so a carried join that is plain prose
+// keeps the waiver it had as a decode-engine value, and the weight a
 // confirmation removes does not count toward the threshold. It returns
 // whether the request must be rejected and the status to use.
 func (d *managedInspection) inspectCarriedJoinedValues(carried []decodeCandidate) (bool, int) {
