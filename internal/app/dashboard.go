@@ -34,6 +34,7 @@ type liveCounts struct {
 	ConnectionRefusalsMemory  int64 `json:"connection_refusals_memory,omitempty"`
 }
 
+// ConnectionContext stores the client connection and its TLS state in ctx for later request handling.
 func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context {
 	ctx = context.WithValue(ctx, connectionKey{}, c)
 	if provider, ok := c.(tlsStateProvider); ok {
@@ -41,6 +42,8 @@ func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context
 	}
 	return ctx
 }
+
+// ConnectionState tracks connection lifecycle metrics for the management dashboard.
 func (a *App) ConnectionState(c net.Conn, state http.ConnState) {
 	a.metrics.mu.Lock()
 	defer a.metrics.mu.Unlock()
@@ -156,7 +159,7 @@ func (a *App) updateGeo(w http.ResponseWriter, r *http.Request, i identity) erro
 	if e != nil {
 		return apiError{502, "country database download failed; existing database retained"}
 	}
-	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {
 		return apiError{502, "country database download failed; existing database retained"}

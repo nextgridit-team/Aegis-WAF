@@ -13,7 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Limits are local to each replica. No database round trip occurs on the request path.
+// ProtectionSettings holds the per-site protection limits, which are local to each
+// replica. No database round trip occurs on the request path.
 type ProtectionSettings struct {
 	BotChallenge          botChallengeSettings `json:"bot_challenge"`
 	TrustedAddresses      addressSelection     `json:"trusted_addresses"`

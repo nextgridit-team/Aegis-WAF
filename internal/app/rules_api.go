@@ -607,7 +607,7 @@ func ruleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/rules/{id}/rollback", a.wrap(true, a.rollbackRule))
 	m.HandleFunc("GET /api/rules/{id}/history", a.wrap(true, a.listRuleHistory))
 	m.HandleFunc("POST /api/rules/replay", a.wrap(true, a.replayRule))
-	m.HandleFunc("GET /api/rules/schema", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
+	m.HandleFunc("GET /api/rules/schema", a.wrap(true, func(w http.ResponseWriter, _ *http.Request, _ identity) error {
 		respond(w, 200, json.RawMessage(ruleSchema))
 		return nil
 	}))

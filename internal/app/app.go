@@ -22,6 +22,7 @@ import (
 //go:embed schema.sql
 var schema string
 
+// Site is one stored application site and its routing, TLS and blocking configuration.
 type Site struct {
 	AccessRequired    bool                `json:"access_required"`
 	UpstreamTLS       upstreamTLSSettings `json:"upstream_tls"`
@@ -132,6 +133,8 @@ type accessEvent struct {
 	signals                                              []string
 	exemptions                                           []string
 }
+
+// App owns the gateway configuration, database pool, compiled policies and background workers.
 type App struct {
 	canaryRecorder                canaryRecorder
 	ruleSetWatchRecorder          ruleSetWatchRecorder
@@ -247,6 +250,7 @@ type App struct {
 	memoryPressureRead    func() (used, limit uint64, ok bool)
 }
 
+// New validates cfg, opens the database pool and builds an App ready to initialize.
 func New(ctx context.Context, cfg Config) (*App, error) {
 	pc, e := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if e != nil {
@@ -276,6 +280,8 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	return a, nil
 }
+
+// Close releases the database pool and stops engine warm-up.
 func (a *App) Close() {
 	a.stopEngineWarm()
 	if s := a.active.Load(); s != nil {
@@ -371,6 +377,8 @@ func (a *App) initialize(ctx context.Context) error {
 	a.initialized.Store(true)
 	return nil
 }
+
+// Background runs the application background workers until ctx is cancelled.
 func (a *App) Background(ctx context.Context) {
 	logDone := make(chan struct{})
 	logCtx, cancelLogs := context.WithCancel(ctx)

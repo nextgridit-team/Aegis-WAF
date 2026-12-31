@@ -162,7 +162,7 @@ func presetScopedExclusions(ids []string, known map[int]bool) []signatureExcepti
 
 // listApplicationPresets serves the opt-in preset catalogue for the dashboard
 // and agent surfaces.
-func (a *App) listApplicationPresets(w http.ResponseWriter, r *http.Request, _ identity) error {
+func (a *App) listApplicationPresets(w http.ResponseWriter, _ *http.Request, _ identity) error {
 	presets, _, e := applicationPresetCatalogue()
 	if e != nil {
 		return e

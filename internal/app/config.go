@@ -62,6 +62,7 @@ func ParseManagementTLS(value string) (ManagementTLSMode, error) {
 	return ManagementTLSOff, nil
 }
 
+// Config is the gateway configuration assembled from environment variables and config files.
 type Config struct {
 	SnapshotCacheFile   string
 	SnapshotCacheMaxAge time.Duration

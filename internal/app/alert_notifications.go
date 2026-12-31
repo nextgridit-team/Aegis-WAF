@@ -115,8 +115,9 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 		case "webhook", "automation":
 			stamp := strconv.FormatInt(time.Now().Unix(), 10)
 			mac := hmac.New(sha256.New, []byte(c.Secret))
-			mac.Write([]byte(stamp + "."))
-			mac.Write(body)
+			// hash.Hash documents that Write never returns an error.
+			_, _ = mac.Write([]byte(stamp + "."))
+			_, _ = mac.Write(body)
 			request.Header.Set("X-Aegis-Timestamp", stamp)
 			request.Header.Set("X-Aegis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		}
