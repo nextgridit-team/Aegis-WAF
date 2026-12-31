@@ -33,14 +33,61 @@ func (aegisXMLBodyProcessor) ProcessRequest(reader io.Reader, v plugintypes.Tran
 	}
 	col := v.RequestXML()
 	col.Set("//@*", read.attrs)
-	content := read.content
+	content := read.elementTexts()
 	for _, joined := range read.joined {
 		if !slices.Contains(content, joined) {
 			content = append(content, joined)
 		}
 	}
 	col.Set("/*", content)
+	// The carried texts ride the collection under a key no rule reads, for
+	// the anchored-rule pass that still inspects them as their own values
+	// (xml_anchored_rules.go).
+	if carried := read.coveredTexts(); len(carried) > 0 {
+		col.Set(xmlCarriedTextsKey, carried)
+	}
 	return nil
+}
+
+// xmlCarriedTextsKey is the RequestXML key under which the body processor
+// hands the element texts a kept join carries to the anchored-rule pass. No
+// shipped rule targets the key, and targets select collection keys exactly,
+// so it never reaches the rules that read /* and //@*.
+const xmlCarriedTextsKey = "aegis_carried_element_texts"
+
+// elementTexts returns the element texts of the read that no kept join
+// already carries, in order: the element texts of positions no kept join
+// covers. A consumer that inspects the joined values inspects the carried
+// texts inside them, so it does not inspect those texts again beside the
+// join; the anchored-rule pass inspects the carried texts themselves
+// (xml_anchored_rules.go).
+func (r aegisXMLRead) elementTexts() []string {
+	if len(r.covered) == 0 {
+		return r.content
+	}
+	out := make([]string, 0, len(r.content))
+	for i, value := range r.content {
+		if i < len(r.covered) && r.covered[i] {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+// coveredTexts returns the element texts a kept join carries, the texts
+// elementTexts leaves out, in order.
+func (r aegisXMLRead) coveredTexts() []string {
+	if len(r.covered) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.content))
+	for i, value := range r.content {
+		if i < len(r.covered) && r.covered[i] {
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 func (aegisXMLBodyProcessor) ProcessResponse(io.Reader, plugintypes.TransactionVariables, plugintypes.BodyProcessorOptions) error {
@@ -60,14 +107,21 @@ type aegisXMLLimits struct {
 // aegisXMLRead is what one read extracted: the attribute values and element
 // content in the order found, the joined element text (below), the element
 // text runs and attribute values whose raw spelling holds an XML reference
-// (below), and whether values past the limit were dropped.
+// (below), the element texts a kept join carries (below), and whether values
+// past the limit were dropped.
 type aegisXMLRead struct {
 	attrs     []string
 	content   []string
 	joined    []string
 	escaped   []string
+	covered   []bool
 	truncated bool
 }
+
+// Covered element texts. A kept join is the same text as the element texts it
+// joins, read as one value: the texts a kept join carries are marked in
+// covered, in parallel with content, so a consumer that inspects the joined
+// value does not inspect those texts again beside it.
 
 // Reference-spelled values. The decoder resolves a character or named
 // reference into the text a DOM reader sees, so a value produced from a
@@ -96,13 +150,15 @@ const (
 )
 
 // aegisXMLJoinedText tracks the joined text of one open element: where its
-// runs start in the shared buffer of all text runs, and whether two of them
-// have met without white space.
+// runs start in the shared buffer of all text runs, whether two of them
+// have met without white space, and where its element texts start in the
+// content list.
 type aegisXMLJoinedText struct {
-	start  int
-	tight  bool
-	hasRun bool
-	endsSp bool
+	start        int
+	contentStart int
+	tight        bool
+	hasRun       bool
+	endsSp       bool
 }
 
 // readAegisXML parses one XML document into attribute values, element
@@ -116,7 +172,7 @@ func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error)
 	if err := d.run(io.TeeReader(reader, &raw)); err != nil {
 		return aegisXMLRead{}, err
 	}
-	return aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, truncated: d.truncated}, nil
+	return aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, covered: d.coveredContent(), truncated: d.truncated}, nil
 }
 
 // aegisXMLDecoder holds the state of one token pass over a document.
@@ -124,6 +180,7 @@ type aegisXMLDecoder struct {
 	limits    aegisXMLLimits
 	attrs     []string
 	content   []string
+	covered   []bool
 	joined    []string
 	escaped   []string
 	joinStack []aegisXMLJoinedText
@@ -232,7 +289,7 @@ func (d *aegisXMLDecoder) token(token xml.Token) error {
 
 func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 	if len(d.joinStack) < xmlJoinTrackDepth {
-		d.joinStack = append(d.joinStack, aegisXMLJoinedText{start: d.joinText.Len()})
+		d.joinStack = append(d.joinStack, aegisXMLJoinedText{start: d.joinText.Len(), contentStart: len(d.content)})
 	}
 	d.depth++
 	if d.limits.maxDepth > 0 && d.depth > d.limits.maxDepth {
@@ -335,6 +392,39 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 		d.joinBytes += len(joined)
 	}
 	d.joined = append(d.joined, joined)
+	d.markCovered(entry.contentStart)
+}
+
+// markCovered marks the element texts from contentStart on as carried by a
+// kept join.
+func (d *aegisXMLDecoder) markCovered(contentStart int) {
+	if contentStart >= len(d.content) {
+		return
+	}
+	d.ensureMarks()
+	for i := contentStart; i < len(d.content); i++ {
+		d.covered[i] = true
+	}
+}
+
+// ensureMarks grows the coverage marks to the content list's length.
+func (d *aegisXMLDecoder) ensureMarks() {
+	if len(d.covered) >= len(d.content) {
+		return
+	}
+	grown := make([]bool, len(d.content))
+	copy(grown, d.covered)
+	d.covered = grown
+}
+
+// coveredContent returns the coverage marks of the read, parallel to content
+// and nil when no kept join carries any element text.
+func (d *aegisXMLDecoder) coveredContent() []bool {
+	if d.covered == nil {
+		return nil
+	}
+	d.ensureMarks()
+	return d.covered
 }
 
 // closeOpenJoinedText keeps the joined text accumulated for the top-level
@@ -359,6 +449,7 @@ func (d *aegisXMLDecoder) closeOpenJoinedText() {
 		return
 	}
 	d.joined = append(d.joined, joined)
+	d.markCovered(entry.contentStart)
 }
 
 // room reports whether one more value can be kept and records that the value
