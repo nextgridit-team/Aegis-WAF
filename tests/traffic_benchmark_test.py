@@ -24,6 +24,7 @@ import threading
 import types
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -714,12 +715,148 @@ class CompareTrafficTests(unittest.TestCase):
         self.assertIn("Left out (not counted as passed)", text)
         self.assertIn("inspection variant all", text)
 
-    def test_parser_prints_help_and_errors(self) -> None:
+    def test_parser_prints_help_and_errors(self):
         parser = compare_traffic.build_parser()
         self.assertEqual(parser.parse_args(["--before", "a", "--after", "b"]).out,
                          "/tmp/aegis-traffic-compare")
         with self.assertRaises(SystemExit):
             parser.parse_args([])
+
+    def test_series_compares_medians_and_shows_ranges(self):
+        before = [self._report("before", rate, 20.0, 1.0) for rate in (10.0, 11.0, 12.0)]
+        after = [self._report("after", rate, 10.0, 0.9) for rate in (15.0, 16.0, 17.0)]
+        comparison = compare_traffic.build_comparison(before, after)
+        self.assertEqual(comparison["result"], "pass")
+        self.assertEqual(comparison["rounds_per_side"], 3)
+        row = comparison["inspection"][0]
+        rate = row["per_core_requests_per_second"]
+        self.assertEqual(rate["before"], 11.0)
+        self.assertEqual(rate["after"], 16.0)
+        self.assertEqual(rate["before_range"], [10.0, 12.0])
+        self.assertEqual(rate["after_range"], [15.0, 17.0])
+        self.assertEqual(rate["change_pct"], 45.45)
+        with tempfile.TemporaryDirectory() as directory:
+            compare_traffic.write_reports(Path(directory), comparison)
+            text = (Path(directory) / "traffic-compare-report.md").read_text(encoding="utf-8")
+        self.assertIn("11.0 (10.0-12.0) -> 16.0 (15.0-17.0) (+45.5%)", text)
+
+    def test_disturbed_comparison_reports_load_and_is_not_pass_or_fail(self):
+        load = {"available": True, "load_1m_median": 2.5, "load_1m_max": 3.1,
+                "cpu_busy_percent": 42.0}
+        pacing = {
+            "disturbed": True,
+            "reason": "round 1 stayed disturbed after 3 attempts: control moved 25.0%",
+            "control_tolerance": 0.1, "control": None, "rounds": [],
+            "attempts": [{"pair": 1, "attempt": 1, "order": ["before", "after"],
+                          "accepted": False, "control": 112.5,
+                          "controls": {"before": 100.0, "after": 125.0},
+                          "load": {"before": load, "after": load}}],
+        }
+        comparison = compare_traffic.build_comparison([], [], pacing=pacing)
+        self.assertEqual(comparison["result"], "disturbed")
+        self.assertTrue(comparison["disturbed"])
+        with tempfile.TemporaryDirectory() as directory:
+            compare_traffic.write_reports(Path(directory), comparison)
+            text = (Path(directory) / "traffic-compare-report.md").read_text(encoding="utf-8")
+        self.assertIn("Result: DISTURBED", text)
+        self.assertIn("Disturbed: round 1 stayed disturbed", text)
+        self.assertIn("## Measurement rounds", text)
+        self.assertIn("before 2.5/3.1 (42.0% busy)", text)
+        self.assertEqual(compare_traffic.exit_code_for_result("disturbed"), 3)
+
+    def test_main_measures_three_alternating_pairs(self):
+        calls = []
+
+        class FakeLoadSampler:
+            def start(self):
+                pass
+
+            def stop(self):
+                return {"available": True, "load_1m_median": 1.0, "load_1m_max": 1.2,
+                        "cpu_busy_percent": 10.0}
+
+        class FakeControlSampler:
+            def start(self):
+                pass
+
+            def stop(self):
+                return {"median": 100.0, "min": 99.0, "max": 101.0, "samples": 2}
+
+        def fake_run(image, out_dir, run):
+            calls.append(image)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return self._report(image, 10.0, 20.0, 1.0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            with mock.patch.object(compare_traffic, "shared_capabilities", return_value=None), \
+                    mock.patch.object(compare_traffic, "run_benchmark", side_effect=fake_run), \
+                    mock.patch.object(compare_traffic.speed_rounds, "LoadSampler", FakeLoadSampler), \
+                    mock.patch.object(compare_traffic.speed_rounds, "ControlSampler", FakeControlSampler), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = compare_traffic.main(["--before", "before-image", "--after", "after-image",
+                                             "--out", str(out)])
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, ["before-image", "after-image", "after-image",
+                                     "before-image", "before-image", "after-image"])
+            saved = json.loads((out / "traffic-compare-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["result"], "pass")
+            self.assertEqual(len(saved["rounds"]), 3)
+            self.assertEqual(saved["rounds_per_side"], 3)
+
+    def test_main_ends_disturbed_when_control_keeps_moving(self):
+        controls = iter([100.0, 130.0] * 10)
+
+        class FakeLoadSampler:
+            def start(self):
+                pass
+
+            def stop(self):
+                return {"available": True}
+
+        class FakeControlSampler:
+            def start(self):
+                pass
+
+            def stop(self):
+                return {"median": next(controls), "min": 1.0, "max": 1.0, "samples": 1}
+
+        def fake_run(image, out_dir, run):
+            return self._report(image, 10.0, 20.0, 1.0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            with mock.patch.object(compare_traffic, "shared_capabilities", return_value=None), \
+                    mock.patch.object(compare_traffic, "run_benchmark", side_effect=fake_run), \
+                    mock.patch.object(compare_traffic.speed_rounds, "LoadSampler", FakeLoadSampler), \
+                    mock.patch.object(compare_traffic.speed_rounds, "ControlSampler", FakeControlSampler), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = compare_traffic.main(["--before", "before-image", "--after", "after-image",
+                                             "--out", str(out)])
+            self.assertEqual(code, 3)
+            saved = json.loads((out / "traffic-compare-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["result"], "disturbed")
+
+    def test_shared_capabilities_probes_both_images_and_merges_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            args = types.SimpleNamespace(capabilities="", before="before-image", after="after-image")
+            documents = []
+
+            def fake_write(path, data):
+                documents.append((path, data))
+
+            with mock.patch.object(compare_traffic.image_capabilities, "probe_image",
+                                   side_effect=lambda image: {"image": image}), \
+                    mock.patch.object(compare_traffic.image_capabilities, "merge_capabilities",
+                                      side_effect=lambda items: {"merged": sorted(item["image"] for item in items)}), \
+                    mock.patch.object(compare_traffic.image_capabilities, "write_capabilities",
+                                      side_effect=fake_write), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                path = compare_traffic.shared_capabilities(args, out)
+            self.assertEqual(path, out / "capabilities.json")
+            self.assertEqual(documents[0][0], out / "capabilities.json")
+            self.assertEqual(documents[0][1], {"merged": ["after-image", "before-image"]})
 
     def test_short_workload_is_refused_with_long_and_unknown_names(self) -> None:
         parser = compare_traffic.build_parser()

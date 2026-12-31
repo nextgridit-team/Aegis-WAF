@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Compare normal-request speed between two Aegis images.
 
-Runs ``tests/container-smoke.py`` with ``AEGIS_BENCHMARK_REPORT`` once per
-image in turn on the same host and compares every phase, repeat and workload's
-throughput and latency percentiles with ``tests/image_speed_comparison.py``.
-Both images must already exist locally (build or pull them first).
+Runs ``tests/container-smoke.py`` with ``AEGIS_BENCHMARK_REPORT`` for both
+images in alternating rounds (before, after, after, before, at least three
+pairs) on the same host, repeats a round when the direct-upstream control
+moves by more than 10 percent, and compares the medians of every phase, repeat
+and workload's throughput and latency percentiles with
+``tests/image_speed_comparison.py``. Every round records the host load by
+other processes; each median is shown with its range. Both images must
+already exist locally (build or pull them first).
 ``AEGIS_BENCHMARK_PHASE_ORDER``, ``AEGIS_BENCHMARK_REPEATS`` and
 ``AEGIS_COMPARE_PROXIES`` pass through to the fixture unchanged. The exit
-status is 0 for a pass, 1 for a clear slowdown and 2 for a usage or setup
-error.
+status is 0 for a pass, 1 for a clear slowdown, 2 for a usage or setup error
+and 3 when the rounds stayed disturbed.
 """
 from __future__ import annotations
 
@@ -27,10 +31,12 @@ sys.path.insert(0, str(TESTS))
 
 import image_capabilities
 import image_speed_comparison
+import speed_rounds
 
 DEPENDENCIES: list[str] = []
 FIXTURE_TIMEOUT_SECONDS = 7200
 PREFLIGHT_TIMEOUT_SECONDS = 60
+DISTURBED_EXIT_CODE = 3
 
 
 class Result(NamedTuple):
@@ -70,7 +76,7 @@ def build_parser() -> FullHelpArgumentParser:
             "Examples:\n"
             "  %(prog)s --base-image aegis-waf:v1.0.1 --after-image aegis-waf:v1.0.2 --out /tmp/speed-images\n"
             "  %(prog)s --base-image aegis-waf:v1.0.1 --after-image aegis-waf:release --slowdown-percent 25\n"
-            "Exit status: 0 pass, 1 clear slowdown, 2 usage or setup error."
+            "Exit status: 0 pass, 1 clear slowdown, 2 usage or setup error, 3 disturbed."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -127,6 +133,7 @@ def run_fixture(image: str, report_path: Path, log_path: Path,
         env["AEGIS_IMAGE_CAPABILITIES"] = str(capabilities_path)
     argv = [sys.executable, str(TESTS / "container-smoke.py"), image]
     try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("wb") as log:
             completed = subprocess.run(argv, cwd=ROOT, env=env, stdout=log,
                                        stderr=subprocess.STDOUT, check=False,
@@ -157,13 +164,24 @@ def load_report(path: Path) -> Result:
 
 def measure_image(image: str, work_dir: Path, side: str,
                   capabilities_path: Path | None = None) -> Result:
-    """Run the fixture for one image and return its loaded speed report."""
+    """Run the fixture for one image and return its speed measurement."""
     report_path = work_dir / f"{side}-speed-report.json"
     log_path = work_dir / f"{side}-fixture.log"
-    ran = run_fixture(image, report_path, log_path, capabilities_path)
+    load_sampler = speed_rounds.LoadSampler()
+    load_sampler.start()
+    try:
+        ran = run_fixture(image, report_path, log_path, capabilities_path)
+    finally:
+        load = load_sampler.stop()
     if not ran.status:
         return ran
-    return load_report(report_path)
+    loaded = load_report(report_path)
+    if not loaded.status:
+        return loaded
+    control = speed_rounds.direct_upstream_control(loaded.output)
+    if not control.status:
+        return Result(False, None, f"speed report {report_path.name}: {control.error}")
+    return Result(True, speed_rounds.Measurement(control.output, load, loaded.output), None)
 
 
 def shared_capabilities(args: argparse.Namespace, work_dir: Path) -> Result:
@@ -202,8 +220,26 @@ def side_provenance(image: str, report: dict) -> dict:
     }
 
 
+def _measure_callback(args: argparse.Namespace, work_dir: Path,
+                      capabilities_path: Path | None):
+    """Build the paced-round callback that measures one side for one attempt."""
+    def measure(side: str, pair_index: int, attempt: int):
+        image = args.base_image if side == "before" else args.after_image
+        attempt_dir = work_dir / f"round-{pair_index + 1}-attempt-{attempt}"
+        return measure_image(image, attempt_dir, side, capabilities_path)
+    return measure
+
+
+def _first_report(paced: dict, side: str) -> dict:
+    """Return the first accepted round's report for one side, or an empty map."""
+    rounds = paced.get("rounds") or []
+    if not rounds:
+        return {}
+    return rounds[0][side].report
+
+
 def compare_images(args: argparse.Namespace, work_dir: Path) -> Result:
-    """Measure both images, compare their reports and return the result."""
+    """Measure both images in paced rounds, compare medians and return the result."""
     for image in (args.base_image, args.after_image):
         present = image_present(image)
         if not present.status:
@@ -211,21 +247,33 @@ def compare_images(args: argparse.Namespace, work_dir: Path) -> Result:
     shared = shared_capabilities(args, work_dir)
     if not shared.status:
         return shared
-    capabilities_path = shared.output
-    base = measure_image(args.base_image, work_dir, "base", capabilities_path)
-    if not base.status:
-        return Result(False, None, f"base: {base.error}")
-    after = measure_image(args.after_image, work_dir, "after", capabilities_path)
-    if not after.status:
-        return Result(False, None, f"after: {after.error}")
+    paced = speed_rounds.run_paced_rounds(
+        _measure_callback(args, work_dir, shared.output),
+        progress=lambda message: print(message, flush=True))
+    if not paced.status:
+        return paced
+    summary = speed_rounds.round_summaries(paced.output)
     thresholds = image_speed_comparison.Thresholds(slowdown=args.slowdown_percent / 100.0)
-    compared = image_speed_comparison.compare_reports(base.output, after.output, thresholds)
+    base_provenance = side_provenance(args.base_image, _first_report(paced.output, "before"))
+    after_provenance = side_provenance(args.after_image, _first_report(paced.output, "after"))
+    if paced.output["disturbed"]:
+        result = {
+            **summary, "result": "disturbed",
+            "thresholds": {"slowdown": thresholds.slowdown},
+            "rounds_per_side": len(paced.output["rounds"]),
+            "rows": [], "regressions": [], "left_out": [],
+            "base": base_provenance, "after": after_provenance,
+        }
+        return Result(True, result, None)
+    rounds = paced.output["rounds"]
+    base_reports = [entry["before"].report for entry in rounds]
+    after_reports = [entry["after"].report for entry in rounds]
+    compared = image_speed_comparison.compare_report_series(base_reports, after_reports, thresholds)
     if not compared.status:
         return compared
     result = {
-        **compared.output,
-        "base": side_provenance(args.base_image, base.output),
-        "after": side_provenance(args.after_image, after.output),
+        **compared.output, **summary,
+        "base": base_provenance, "after": after_provenance,
     }
     return Result(True, result, None)
 
@@ -241,6 +289,15 @@ def write_outputs(out_dir: Path, result: dict) -> Result:
     except OSError as error:
         return Result(False, None, f"cannot write comparison output: {error}")
     return Result(True, {"json": json_path, "markdown": md_path}, None)
+
+
+def exit_code_for_result(result: dict) -> int:
+    """Return the process exit code for a completed comparison result."""
+    if result.get("result") == "pass":
+        return 0
+    if result.get("result") == "disturbed":
+        return DISTURBED_EXIT_CODE
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     print(image_speed_comparison.render_markdown(result), end="")
     print(f"JSON: {written.output['json']}")
     print(f"Markdown: {written.output['markdown']}")
-    return 0 if result["result"] == "pass" else 1
+    return exit_code_for_result(result)
 
 
 if __name__ == "__main__":

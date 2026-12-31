@@ -135,6 +135,27 @@ def compare_metric(metric: str, base: float, after: float, slowdown: float) -> d
     }
 
 
+def _median(values: list[float]) -> float:
+    """Return the median of a non-empty list of numbers."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def compare_metric_samples(metric: str, base_values: list[float], after_values: list[float],
+                           slowdown: float) -> dict[str, Any]:
+    """Compare one metric's medians and keep each side's sample range."""
+    if not base_values or not after_values:
+        raise ValueError("median comparison needs at least one value on each side")
+    base_median, after_median = _median(base_values), _median(after_values)
+    record = compare_metric(metric, base_median, after_median, slowdown)
+    record["base_range"] = [round(min(base_values), 3), round(max(base_values), 3)]
+    record["after_range"] = [round(min(after_values), 3), round(max(after_values), 3)]
+    return record
+
+
 def _key_label(key: tuple[str, int, str]) -> str:
     """Render one phase, repeat and workload key for error and table text."""
     return f"{key[0]} repeat {key[1]} workload {key[2]}"
@@ -146,42 +167,103 @@ def _left_out(report: dict) -> list:
     return value if isinstance(value, list) else []
 
 
-def compare_reports(base: dict, after: dict, thresholds: Thresholds) -> Result:
-    """Compare two validated container speed reports and report every slowdown."""
-    for side, report in (("base", base), ("after", after)):
+def _validate_series(reports: Any, side: str) -> Result:
+    """Validate a non-empty report series and return its reports."""
+    if not isinstance(reports, list) or not reports:
+        return Result(False, None, f"{side} report series is empty")
+    for index, report in enumerate(reports, start=1):
         checked = validate_report(report)
         if not checked.status:
-            return Result(False, None, f"{side} report: {checked.error}")
-    base_left, after_left = _left_out(base), _left_out(after)
-    if base_left != after_left:
-        return Result(False, None, "left out parts differ between base and after")
-    base_rows = _phase_measurements(base)
-    after_rows = _phase_measurements(after)
-    if set(base_rows) != set(after_rows):
-        missing = sorted(set(base_rows) ^ set(after_rows))
-        labels = ", ".join(_key_label(key) for key in missing)
-        return Result(False, None, f"phase sets differ between base and after: {labels}")
+            return Result(False, None, f"{side} report {index}: {checked.error}")
+    return Result(True, reports, None)
+
+
+def _series_left_out(reports: list[dict], side: str) -> Result:
+    """Require every report in a series to record the same left-out parts."""
+    first = _left_out(reports[0])
+    for index, report in enumerate(reports[1:], start=2):
+        if _left_out(report) != first:
+            return Result(False, None, f"{side} report {index}: left out parts differ within the series")
+    return Result(True, first, None)
+
+
+def _series_indexes(reports: list[dict], side: str) -> Result:
+    """Index every report's measurements and require identical phase sets."""
+    indexes = [_phase_measurements(report) for report in reports]
+    expected = set(indexes[0])
+    for index, measurements in enumerate(indexes[1:], start=2):
+        if set(measurements) != expected:
+            missing = sorted(expected ^ set(measurements))
+            labels = ", ".join(_key_label(key) for key in missing)
+            return Result(False, None, f"phase sets differ between {side} rounds: {labels}")
+    return Result(True, indexes, None)
+
+
+def _series_side(reports: list[dict], side: str) -> Result:
+    """Validate one side's report series and return its left-out list and indexes."""
+    validated = _validate_series(reports, side)
+    if not validated.status:
+        return validated
+    left = _series_left_out(reports, side)
+    if not left.status:
+        return left
+    indexes = _series_indexes(reports, side)
+    if not indexes.status:
+        return indexes
+    return Result(True, (left.output, indexes.output), None)
+
+
+def _compare_series_rows(keys: list[tuple[str, int, str]], base_indexes: list[dict],
+                         after_indexes: list[dict], slowdown: float) -> tuple[list[dict], list[dict]]:
+    """Build metric comparison rows and regressions for every report key."""
     rows: list[dict[str, Any]] = []
     regressions: list[dict[str, Any]] = []
-    for key in sorted(base_rows):
-        base_measurement = base_rows[key]
-        after_measurement = after_rows[key]
+    for key in keys:
         metrics: dict[str, Any] = {}
         for metric in METRICS:
-            record = compare_metric(metric, float(base_measurement[metric]),
-                                    float(after_measurement[metric]), thresholds.slowdown)
+            base_values = [float(index[key][metric]) for index in base_indexes]
+            after_values = [float(index[key][metric]) for index in after_indexes]
+            record = compare_metric_samples(metric, base_values, after_values, slowdown)
             metrics[metric] = record
             if record["regression"]:
                 regressions.append({"phase": key[0], "repeat": key[1],
                                     "workload": key[2], "metric": metric, **record})
         rows.append({"phase": key[0], "repeat": key[1], "workload": key[2], "metrics": metrics})
+    return rows, regressions
+
+
+def compare_report_series(base_reports: list[dict], after_reports: list[dict],
+                          thresholds: Thresholds) -> Result:
+    """Compare the medians of several reports per side and keep their ranges."""
+    base = _series_side(base_reports, "base")
+    if not base.status:
+        return base
+    after = _series_side(after_reports, "after")
+    if not after.status:
+        return after
+    base_left, base_indexes = base.output
+    after_left, after_indexes = after.output
+    if base_left != after_left:
+        return Result(False, None, "left out parts differ between base and after")
+    if set(base_indexes[0]) != set(after_indexes[0]):
+        missing = sorted(set(base_indexes[0]) ^ set(after_indexes[0]))
+        labels = ", ".join(_key_label(key) for key in missing)
+        return Result(False, None, f"phase sets differ between base and after: {labels}")
+    rows, regressions = _compare_series_rows(
+        sorted(base_indexes[0]), base_indexes, after_indexes, thresholds.slowdown)
     return Result(True, {
         "result": "fail" if regressions else "pass",
         "thresholds": {"slowdown": thresholds.slowdown},
+        "rounds_per_side": len(base_reports),
         "rows": rows,
         "regressions": regressions,
         "left_out": base_left,
     }, None)
+
+
+def compare_reports(base: dict, after: dict, thresholds: Thresholds) -> Result:
+    """Compare two validated container speed reports and report every slowdown."""
+    return compare_report_series([base], [after], thresholds)
 
 
 def _side_sentence(side: str, record: dict[str, Any] | None) -> str:
@@ -196,23 +278,56 @@ def _side_sentence(side: str, record: dict[str, Any] | None) -> str:
     return ", ".join(parts) + "."
 
 
-def render_markdown(result: dict[str, Any]) -> str:
-    """Render the image speed comparison as a Markdown summary."""
-    lines = [f"Image speed comparison: **{result['result'].upper()}**", ""]
-    lines.append(_side_sentence("Base", result.get("base")) + " " + _side_sentence("After", result.get("after")))
-    lines.extend([
-        "",
-        f"Margin: throughput drop and latency growth up to {result['thresholds']['slowdown'] * 100:.0f}%.",
-        "",
-        "| Phase | Repeat | Workload | Metric | Base | After | Change | Allowed |",
+def _median_cell(record: dict[str, Any], side: str) -> str:
+    """Render one side's median with its range beside it."""
+    span = record.get(f"{side}_range")
+    if isinstance(span, (list, tuple)) and len(span) == 2:
+        return f"{record.get(side)} ({span[0]}-{span[1]})"
+    return str(record.get(side))
+
+
+def _round_markdown_lines(entries: list[dict[str, Any]]) -> list[str]:
+    """Render the measured round attempts with control value and host load."""
+    lines = [
+        "", "Rounds (control and host load while each measurement ran; "
+        "load is median/max of the 1-minute load average and CPU busy percent):", "",
+        "| Pair | Attempt | Order | Accepted | Control | Host load |",
+        "| ---: | ---: | --- | --- | ---: | --- |",
+    ]
+    for entry in entries:
+        order = "/".join(str(side) for side in entry.get("order") or [])
+        loads = entry.get("load") or {}
+        parts = []
+        for side in ("before", "after"):
+            item = loads.get(side) or {}
+            if item.get("available"):
+                parts.append(f"{side} {item.get('load_1m_median')}/{item.get('load_1m_max')} "
+                             f"({item.get('cpu_busy_percent')}% busy)")
+        accepted = "yes" if entry.get("accepted", True) else "no"
+        lines.append(f"| {entry.get('pair')} | {entry.get('attempt')} | {order} | {accepted} | "
+                     f"{entry.get('control')} | {'; '.join(parts) or 'unavailable'} |")
+    return lines
+
+
+def _comparison_rows_markdown(result: dict[str, Any]) -> list[str]:
+    """Render the phase, repeat and workload speed table rows."""
+    lines = [
+        "", "Each median is followed by its minimum-to-maximum range across the accepted rounds.",
+        "", "| Phase | Repeat | Workload | Metric | Base | After | Change | Allowed |",
         "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: |",
-    ])
+    ]
     for row in result["rows"]:
         for metric, record in row["metrics"].items():
             lines.append(
                 f"| {row['phase']} | {row['repeat']} | {row['workload']} | {metric} | "
-                f"{record['base']} | {record['after']} | {record['change_percent']:+.2f}% | {record['allowed']} |"
-            )
+                f"{_median_cell(record, 'base')} | {_median_cell(record, 'after')} | "
+                f"{record['change_percent']:+.2f}% | {record['allowed']} |")
+    return lines
+
+
+def _comparison_notes_markdown(result: dict[str, Any]) -> list[str]:
+    """Render the optional left-out parts and clear slowdown lists."""
+    lines: list[str] = []
     if result.get("left_out"):
         lines.extend(["", "Left out (not counted as passed):", ""])
         for item in result["left_out"]:
@@ -222,6 +337,22 @@ def render_markdown(result: dict[str, Any]) -> str:
         for row in result["regressions"]:
             lines.append(
                 f"- {row['phase']} repeat {row['repeat']} {row['workload']} {row['metric']}: "
-                f"{row['base']} -> {row['after']} (allowed {row['allowed']})"
-            )
+                f"{row['base']} -> {row['after']} (allowed {row['allowed']})")
+    return lines
+
+
+def render_markdown(result: dict[str, Any]) -> str:
+    """Render the image speed comparison as a Markdown summary."""
+    lines = [f"Image speed comparison: **{result['result'].upper()}**", ""]
+    if result.get("reason"):
+        lines.extend([f"Reason: {result['reason']}", ""])
+    lines.append(_side_sentence("Base", result.get("base")) + " " + _side_sentence("After", result.get("after")))
+    lines.extend([
+        "",
+        f"Margin: throughput drop and latency growth up to {result['thresholds']['slowdown'] * 100:.0f}%.",
+    ])
+    if result.get("attempts") or result.get("rounds"):
+        lines.extend(_round_markdown_lines(result.get("attempts") or result["rounds"]))
+    lines.extend(_comparison_rows_markdown(result))
+    lines.extend(_comparison_notes_markdown(result))
     return "\n".join(lines) + "\n"
