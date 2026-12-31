@@ -30,6 +30,7 @@ Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
 """
 import argparse
 import base64
+from collections import Counter
 import contextlib
 import hashlib
 import http.client
@@ -55,6 +56,7 @@ from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CO
                           heldout_expand, heldout_sets, replay_request_specs, run)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import detection_comparison
 import efficacy_heldout_status
 import protection_variations
 
@@ -79,11 +81,17 @@ parser.add_argument("--variations", action="store_true",
                     help="also replay generated value variations (recorded values in four forms, commands with prefixes, separators and options) and record inspection completeness and harmless control values")
 parser.add_argument("--max-variations", type=positive_int, default=protection_variations.MAX_VARIATION_TOTAL,
                     help="upper bound on generated value variations for --variations (default: %(default)s)")
+parser.add_argument("--request-records", default="",
+                    help="write decision, matched rules, score and inspection state of every attack, legitimate and held-out request to this JSON file")
 args = parser.parse_args()
 if args.heldout_only and args.variations:
     parser.error("--variations cannot be combined with --heldout-only")
+if args.request_records and args.variations:
+    parser.error("--request-records cannot be combined with --variations")
 IMAGE = args.image
 PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
+REQUEST_RECORDS = bool(args.request_records)
+RECORDER_PACKAGE = "./tests/efficacy/gotestwaf-recorder"
 
 def gotestwaf_upstream_requests(upstream_lines):
     """Return the GoTestWAF requests the echo upstream logged, in order: method,
@@ -133,6 +141,12 @@ def attach_upstream_requests(misses, requests):
     return matched
 
 
+def format_request_set_counts(attempts):
+    """Return the recorded request count of each set, sorted by set name."""
+    counts = Counter(attempt["set"] for attempt in attempts)
+    return ", ".join(f"{name} {counts[name]}" for name in sorted(counts))
+
+
 with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     temp = Path(temp)
     (temp / "scripts").mkdir()
@@ -145,11 +159,26 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     if not args.no_build:
         print(f"building Aegis image from {ROOT} as {IMAGE}", flush=True)
         run("docker", "build", "-t", IMAGE, str(ROOT))
+    image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
+    recorder_bin = temp / "gotestwaf-recorder"
+    if REQUEST_RECORDS:
+        # The recorder is a small Go proxy: it forwards every request the
+        # gateway accepts, including GoTestWAF's custom-method non-CRUD cases,
+        # which Node's HTTP parser rejected before any proxy code ran.
+        run("env", "CGO_ENABLED=0", "GOOS=linux", "go", "build", "-C", str(ROOT),
+            "-o", str(recorder_bin), RECORDER_PACKAGE)
+        # The container runs as an unprivileged user, so the mounted binary
+        # must be executable by it whatever this shell's umask is.
+        recorder_bin.chmod(0o755)
 
+    app_override = {"image": IMAGE, "pull_policy": "never"}
+    if REQUEST_RECORDS:
+        app_override["networks"] = {"default": {}}
+    else:
+        app_override["networks"] = {"default": {"aliases": [SITE_HOST]}}
     override = {
         "services": {
-            "app": {"image": IMAGE, "pull_policy": "never",
-                    "networks": {"default": {"aliases": [SITE_HOST]}}},
+            "app": app_override,
             "upstream": {
                 "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
                 "entrypoint": ["node"], "command": ["/echo/upstream-echo.cjs"],
@@ -178,6 +207,15 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         "secrets": {name: {"file": str(secret_dir / name)} for name in
                     ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
     }
+    if REQUEST_RECORDS:
+        override["services"]["recorder"] = {
+            "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
+            "entrypoint": ["/echo/gotestwaf-recorder"],
+            "volumes": [f"{recorder_bin}:/echo/gotestwaf-recorder:ro"],
+            "networks": {"default": {"aliases": [SITE_HOST]}},
+            "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
+            "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+        }
     overlay = temp / "override.json"
     overlay.write_text(json.dumps(override))
     env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
@@ -227,6 +265,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         return [json.loads(line) for line in output.stdout.splitlines()
                 if line.strip().startswith("{")]
 
+    request_attempts = []
+
+    def add_attempt(name, set_name, request_id, status=None):
+        request_attempts.append({"name": name, "set": set_name, "request_id": request_id or "",
+                                 "status": status})
+
     def run_heldout():
         sets = heldout_sets()
         sent = []
@@ -256,6 +300,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 assert request_id, f"held-out {name}/{case['id']}: response carried no X-Request-ID"
                 sent.append({"set": name, "id": case["id"], "expect": case["expect"], "status": status,
                              "aegis_request_id": request_id, "note": case.get("note", "")})
+                add_attempt(f"heldout/{name}/{case['id']}", "heldout", request_id, status)
         if active_declarations:
             apply_declarations([])
             active_declarations = []
@@ -330,8 +375,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         pass
 
     try:
+        run_started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
         dc("config", "--quiet")
-        dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app")
+        up_services = ["db", "upstream", "app"] + (["recorder"] if REQUEST_RECORDS else [])
+        dc("up", "--no-build", "--wait", "--wait-timeout", "120", *up_services)
         print(f"PASS: isolated stack up (compose project {PROJECT}, random localhost ports)", flush=True)
         password = secrets.token_urlsafe(32)
         api("/api/setup", "POST", {"username": "efficacy-admin", "password": password,
@@ -377,7 +424,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
               "attack canary blocked on the web and api sites", flush=True)
 
-        def fetch_variation_rows(wanted, since):
+        def fetch_access_rows(wanted, since):
             collected = {}
             cursor = ""
             for _ in range(400):
@@ -393,6 +440,48 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 if not cursor or len(collected) == len(wanted):
                     break
             return collected
+
+        def write_request_records():
+            wanted = {attempt["request_id"] for attempt in request_attempts if attempt["request_id"]}
+            rows = {}
+            if wanted:
+                def collect_rows():
+                    found = fetch_access_rows(wanted, run_started)
+                    missing = wanted - set(found)
+                    assert not missing, f"{len(missing)} request records are missing from the access log"
+                    return found
+                rows = eventually(collect_rows, seconds=120)
+            events = {event["request_id"]: event for event in docker_log_events("app")
+                      if "request_id" in event}
+            records = {}
+            for attempt in request_attempts:
+                name = attempt["name"]
+                if name in records:
+                    suffix = 2
+                    while f"{name}#{suffix}" in records:
+                        suffix += 1
+                    name = f"{name}#{suffix}"
+                record = detection_comparison.build_record(
+                    events.get(attempt["request_id"]), rows.get(attempt["request_id"]),
+                    attempt.get("status"))
+                record["set"] = attempt["set"]
+                records[name] = record
+            snapshot = {
+                "schema_version": detection_comparison.SCHEMA_VERSION,
+                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "image": {"tag": IMAGE, "id": image_info["Id"],
+                          "source_revision": (image_info["Config"].get("Labels") or {}).get(
+                              "org.opencontainers.image.revision", "local build")},
+                "data": {"corpus_sha256": corpus_sha,
+                         "heldout_sha256": {set_name: held["sha256"]
+                                            for set_name, held in heldout_sets().items()}},
+                "requests": records,
+            }
+            path = Path(args.request_records)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
+            print(f"PASS: request records written to {path} ({len(records)} requests: "
+                  f"{format_request_set_counts(request_attempts)})", flush=True)
 
         def run_variations():
             if managed.get("detection_pack") is not True:
@@ -416,7 +505,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             wanted = {row["aegis_request_id"] for row in sent}
 
             def collect_rows():
-                found = fetch_variation_rows(wanted, since)
+                found = fetch_access_rows(wanted, since)
                 missing = len(wanted) - len(found)
                 assert not missing, f"{missing} variation requests missing from the access log"
                 return found
@@ -443,6 +532,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
 
         if args.heldout_only:
             heldout = run_heldout()
+            if REQUEST_RECORDS:
+                write_request_records()
             out_dir = Path(args.out)
             out_dir.mkdir(parents=True, exist_ok=True)
             (out_dir / "heldout-report.json").write_text(json.dumps(
@@ -464,6 +555,17 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         blocked, bypassed = tp["summary"]["blocked_tests"], tp["summary"]["bypassed_tests"]
         unresolved, failed = tp["summary"]["unresolved_tests"], tp["summary"]["failed_tests"]
         assert total > 0, "GoTestWAF sent no attack requests"
+        if REQUEST_RECORDS:
+            captured = [line for line in docker_log_events("recorder") if line.get("gotestwaf_test")]
+            lost = [line for line in captured if line.get("error") or not line.get("request_id")]
+            assert not lost, f"GoTestWAF recorder could not forward {len(lost)} requests: {lost[:3]}"
+            for line in captured:
+                add_attempt(f"gotestwaf/{line['gotestwaf_test']}", "gotestwaf", line["request_id"],
+                            line.get("status"))
+            incomplete = detection_comparison.gotestwaf_capture_problem(len(captured), gtw)
+            assert not incomplete, incomplete
+            print(f"PASS: GoTestWAF recorder captured {len(captured)} requests, every one GoTestWAF counted",
+                  flush=True)
         if unresolved or failed:
             print(f"WARNING: GoTestWAF left {unresolved} unresolved and {failed} failed attack tests", flush=True)
         print(f"PASS: attack phase — GoTestWAF {total} test cases: blocked {blocked}, bypassed {bypassed}, "
@@ -510,6 +612,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                             "method": entry["method"],
                             "path": entry["path"], "note": entry["note"], "body_len": len(body) if body else 0,
                             "status": status, "aegis_request_id": request_id})
+            add_attempt(f"legit/{entry['id']}", "legit", request_id, status)
 
         def collect_logs():
             events = docker_log_events("app")
@@ -578,6 +681,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
 
         heldout = run_heldout()
         variations = run_variations() if args.variations else None
+        if REQUEST_RECORDS:
+            write_request_records()
         categories = {}
         for entry, result in zip(corpus["requests"], results):
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
@@ -594,7 +699,6 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                          for i, m in enumerate(gtw.get("true_positive_tests_payloads", {}).get("bypassed", []))]
         upstream_requests = gotestwaf_upstream_requests(upstream_lines)
         misses_matched = attach_upstream_requests(attack_misses, upstream_requests)
-        image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
         gtw_image_info = json.loads(run("docker", "image", "inspect", GOTESTWAF_IMAGE).stdout)[0]
         report = {
             "schema_version": 2,
