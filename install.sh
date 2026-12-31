@@ -86,8 +86,9 @@ usage() {
         "  --dry-run                 Show what would happen and change nothing" \
         "  -h, --help                Show this help" \
         "" \
-        "With Docker it downloads compose.yaml and the images for one build into the folder, creates the" \
-        "keys in secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
+        "With Docker it downloads compose.yaml for one build into the folder, downloads the Aegis and" \
+        "database images, creates the keys in secrets/ and starts Aegis. It does not install Docker" \
+        "and never uses sudo." \
         "The docker dashboard is served over HTTPS on a private network address, or on" \
         "localhost when there is no private address or the chosen release has no" \
         "automatic HTTPS; it is never published on a public address." \
