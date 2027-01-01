@@ -345,10 +345,10 @@ func TestSaveSiteBrokenRequestBodies(t *testing.T) {
 		},
 		{
 			name:    "wrong field type",
-			request: rawSiteRequest{"POST", "/api/sites", "application/json", `{"name":5}`},
+			request: rawSiteRequest{"POST", "/api/sites", "application/json", `{"initial_policy_id":"five"}`},
 			status:  400,
-			message: `invalid JSON request: field "name" has the wrong type: expected a string, got number`,
-			code:    codeInvalidType, field: "name", hint: "provide a string",
+			message: `invalid JSON request: field "initial_policy_id" has the wrong type: expected an integer, got string`,
+			code:    codeInvalidType, field: "initial_policy_id", hint: "provide an integer",
 		},
 		{
 			name:    "malformed json",
