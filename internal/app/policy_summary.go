@@ -37,6 +37,8 @@ type policySummaryView struct {
 	Applications                json.RawMessage         `json:"applications"`
 	Counts                      policyCounts            `json:"counts"`
 	ClientRiskZeroWeightsNotice bool                    `json:"client_risk_zero_weights_notice"`
+	CommunitySelectionNotice    bool                    `json:"community_selection_notice"`
+	CommunitySelectionOffer     *policyCommunityOffer   `json:"community_selection_offer,omitempty"`
 	CreatedBy                   string                  `json:"created_by"`
 	UpdatedBy                   string                  `json:"updated_by"`
 	RuleSetUpdate               *policyRuleSetUpdate    `json:"rule_set_update,omitempty"`
@@ -100,11 +102,20 @@ func policySummaryQuery(where string) string {
 		policyProvenanceColumns + "," +
 		listRuleCountExpr() + " AS rules," + listExclusionCountExpr() + " AS exclusions," +
 		"CASE WHEN jsonb_typeof(p.spec->'groups')='array' THEN jsonb_array_length(p.spec->'groups') ELSE 0 END AS groups," +
-		policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id"
+		policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice," +
+		communitySelectionNoticeExpr() + " AS community_selection_notice," +
+		"coalesce(p.spec->'community_mitigations'->>'update_mode','') AS community_update_mode," +
+		"coalesce(p.spec->'community_mitigations'->>'selection','') AS community_selection," +
+		communityOfficialGoneCountExpr() + " AS community_gone_count," +
+		policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id"
 }
 
 func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where string, args []any) error {
 	bundled, e := bundledSignatureSet()
+	if e != nil {
+		return e
+	}
+	_, selection, e := a.officialFeedSelectionState(r.Context())
 	if e != nil {
 		return e
 	}
@@ -117,8 +128,9 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 	for rows.Next() {
 		var view policySummaryView
 		var applications, curationRaw, rollbackRaw, watchSettingsRaw, watchLatestRaw []byte
-		var setID, setName, setVersion string
-		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.CreatedBy, &view.UpdatedBy, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
+		var setID, setName, setVersion, communityUpdateMode, communitySelection string
+		var communityGoneCount int
+		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.CreatedBy, &view.UpdatedBy, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &view.CommunitySelectionNotice, &communityUpdateMode, &communitySelection, &communityGoneCount, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
 			return e
 		}
 		view.Applications = json.RawMessage(applications)
@@ -131,6 +143,7 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 		if view.RuleSetWatch == nil && view.RuleSetUpdate != nil && view.RuleSetUpdate.SwitchAvailable {
 			view.RuleSetWatch = defaultPolicyRuleSetWatchView()
 		}
+		view.CommunitySelectionOffer = communitySummaryOffer(communityUpdateMode, communitySelection, communityGoneCount, selection)
 		out = append(out, view)
 	}
 	if e = rows.Err(); e != nil {
@@ -156,6 +169,10 @@ func (a *App) getPolicyForScope(w http.ResponseWriter, r *http.Request, id int64
 	if e != nil {
 		return e
 	}
+	feedID, selection, e := a.officialFeedSelectionState(r.Context())
+	if e != nil {
+		return e
+	}
 	query := "SELECT to_jsonb(x) FROM (SELECT " + policyListColumns() + "," + policyListProjection + "," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + " WHERE p.id=$1"
 	args := []any{id}
 	if scope != nil {
@@ -175,6 +192,22 @@ func (a *App) getPolicyForScope(w http.ResponseWriter, r *http.Request, id int64
 	if e != nil {
 		return e
 	}
+	if out, e = a.augmentPolicyCommunityObject(out, feedID, selection); e != nil {
+		return e
+	}
 	respond(w, 200, json.RawMessage(out))
 	return nil
+}
+
+// augmentPolicyCommunityObject adds the Recommended offer to one complete
+// policy read object by id.
+func (a *App) augmentPolicyCommunityObject(data []byte, feedID int64, sel releaseSelection) ([]byte, error) {
+	var item map[string]json.RawMessage
+	if e := json.Unmarshal(data, &item); e != nil {
+		return nil, e
+	}
+	if e := augmentPolicyCommunityFieldsFull(item, feedID, sel); e != nil {
+		return nil, e
+	}
+	return json.Marshal(item)
 }
