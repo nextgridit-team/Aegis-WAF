@@ -24,6 +24,7 @@ export type CommunitySelection = {
   selection?: "recommended" | "all";
   mode?: "inherit" | "observe" | "block";
   technologies?: string[];
+  rule_ids?: number[];
   rules: {
     rule_id: number;
     spec: CommunityRule["spec"];

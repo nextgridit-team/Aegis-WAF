@@ -28,7 +28,7 @@ Permissions are scopes: `read` (always included: application, policy, rule and c
 
 ## Read when a task needs it
 
-The bundled skill also carries two references. Call `get_agent_skill` with `{"file":"references/permissions.md"}` for connection setup and error handling, and with `{"file":"references/playbooks.md"}` for task templates: tool examples, network and policy semantics, request investigation, live-attack response, false-positive tuning, rule proposals, change proposals, application and certificate setup, feeds/Geo/network controls, rollback, alerts, community mitigations, curated signature sets, OIDC/LDAP access, and client-risk investigation and forgiveness. Call one only when the task needs it.
+The bundled skill also carries two references. Call `get_agent_skill` with `{"file":"references/permissions.md"}` for connection setup and error handling, and with `{"file":"references/playbooks.md"}` for task templates: tool examples, network and policy semantics, request investigation, live-attack response, false-positive tuning, rule proposals, change proposals, application and certificate setup, feeds/Geo/network controls, application field declarations, rollback, alerts, community mitigations, curated signature sets, OIDC/LDAP access, and client-risk investigation and forgiveness. Call one only when the task needs it.
 
 ## Investigate evidence carefully
 
