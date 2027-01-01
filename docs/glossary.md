@@ -339,7 +339,7 @@ Aegis does not choose the most specific CIDR automatically: configured priority 
 
 These are focused rules supplied by the community feed for particular vulnerabilities or attack patterns. Select the recommended set, all current rules or only the ones suitable for your applications.
 
-Community enforcement can follow policy mode, observe, or block. Policy Observe and Off cap enforcement, including catalogue rules in custom groups. Review coverage and compatibility: some guards reject legitimate operations. Following the official feed adopts the reviewed recommended set by default; choose All available for the active catalogue up to the 100-rule cap. Following applies additions, revisions, retirements and withdrawals after successful sync. Leave it off to keep pinned selections and refresh them manually. Disabled selections stay disabled; rollback pins the restored revision.
+Community enforcement can follow policy mode, observe, or block. Policy Observe and Off cap enforcement, including catalogue rules in custom groups. Review coverage and compatibility: some guards reject legitimate operations. New following policies adopt the reviewed recommended set by default; choose All available for the active catalogue up to the 100-rule cap, and when the feed carries more rules the rules a policy already has come first. An update never takes rules away from an existing policy: existing following policies keep All available and the recommended set is offered. Following applies additions, revisions, retirements and withdrawals after successful sync. Leave it off to keep pinned selections and refresh them manually. Disabled selections stay disabled; rollback pins the restored revision.
 
 [Configuration guide](rule-feeds.md)
 

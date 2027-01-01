@@ -265,7 +265,13 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	if rolled.Community.UpdateMode != "pinned" || len(rolled.Community.Rules) != len(old) {
 		t.Fatal("rollback was not pinned")
 	}
-	// A release that cannot fit a policy is rejected as one transaction.
+	// A release with more active rules than the 100-rule limit: each following
+	// policy keeps the rules it already has first and fills the remaining room
+	// in feed order, so the release is accepted and no policy exceeds 100.
+	existingEntries := []string{}
+	for name := range all {
+		existingEntries = append(existingEntries, strings.TrimSuffix(name, ".json"))
+	}
 	for n := 0; n < 2; n++ {
 		clone := revised
 		clone.ID = fmt.Sprintf("capacity-new-%d", n)
@@ -273,20 +279,41 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		all[clone.ID+".json"], _ = json.Marshal(clone)
 	}
 	release.Store(followFixture(t, authority, manifest.Revision+3, all))
-	if _, e := a.syncFeedNow(ctx, feedID, "test"); e == nil {
-		t.Fatal("oversized automatic policy accepted")
+	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
+		t.Fatal("bounded automatic policy refused", e)
 	}
 	var stored int
 	var failure string
 	if e := a.db.QueryRow(ctx, "SELECT manifest_revision,error FROM rule_feeds WHERE id=$1", feedID).Scan(&stored, &failure); e != nil {
 		t.Fatal(e)
 	}
-	if stored != manifest.Revision+2 || failure == "" {
-		t.Fatal("failed release damaged last-good catalogue or hid failure", stored, failure)
+	if stored != manifest.Revision+3 || failure != "" {
+		t.Fatal("bounded release did not publish the catalogue", stored, failure)
 	}
-	_, rev = readFollowingPolicy(ctx, t, a, targets[1].id)
-	if rev != 2 {
-		t.Fatal("failed release changed policy history", rev)
+	added := 0
+	for _, target := range targets[1:4] {
+		spec, rev := readFollowingPolicy(ctx, t, a, target.id)
+		if rev != 3 || len(spec.Community.Rules) != 100 {
+			t.Fatalf("bounded policy %s: rules=%d revision=%d, want 100 at revision 3", target.name, len(spec.Community.Rules), rev)
+		}
+		seen := map[string]bool{}
+		for _, rule := range spec.Community.Rules {
+			seen[rule.Feed.EntryID] = true
+		}
+		for _, entry := range existingEntries {
+			if !seen[entry] {
+				t.Fatalf("bounded policy %s dropped existing rule %s", target.name, entry)
+			}
+		}
+		if seen["capacity-new-0"] {
+			added++
+		}
+		if seen["capacity-new-1"] {
+			t.Fatal("policy exceeded the 100-rule limit with a second new rule")
+		}
+	}
+	if added < 1 {
+		t.Fatal("remaining rule room was not filled in feed order")
 	}
 	api.call("DELETE", fmt.Sprintf("/api/rule-feeds/%d", feedID), nil, 200)
 	for _, target := range targets {
@@ -398,7 +425,7 @@ func TestCommunityFollowMigration(t *testing.T) {
 			}
 		})
 	}
-	t.Run("baseline pre-follow policy selects recommended", func(t *testing.T) {
+	t.Run("baseline pre-follow policy keeps all available", func(t *testing.T) {
 		s := spec
 		c := *spec.Community
 		s.Community = &c
@@ -418,7 +445,7 @@ func TestCommunityFollowMigration(t *testing.T) {
 			t.Fatal(e)
 		}
 		got, rev := readFollowingPolicy(ctx, t, a, id)
-		if got.Community.UpdateMode != "follow" || got.Community.Selection != "recommended" || rev != 2 {
+		if got.Community.UpdateMode != "follow" || got.Community.Selection != "all" || rev != 2 {
 			t.Fatalf("baseline pre-follow migration: mode=%q selection=%q rev=%d", got.Community.UpdateMode, got.Community.Selection, rev)
 		}
 	})
@@ -453,7 +480,7 @@ func TestCommunityFollowMigration(t *testing.T) {
 			t.Fatal(e)
 		}
 		got, rev := readFollowingPolicy(ctx, t, a, id)
-		if got.Community.Selection != "recommended" || got.Community.UpdateMode != "follow" || rev != 2 {
+		if got.Community.Selection != "all" || got.Community.UpdateMode != "follow" || rev != 2 {
 			t.Fatalf("selection migration: mode=%q selection=%q rev=%d", got.Community.UpdateMode, got.Community.Selection, rev)
 		}
 		var migrated int
