@@ -470,27 +470,16 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-// siteSaveInput is the application save payload, including the create-only
-// initial policy and the optional upstream TLS override.
-type siteSaveInput struct {
-	Site
-	InitialPolicyID *int64               `json:"initial_policy_id"`
-	UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
-}
-
-// siteSave carries one application save through the transaction steps.
-type siteSave struct {
-	input  siteSaveInput
-	site   Site
-	method string
-	actor  string
-}
-
 func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error {
-	var input siteSaveInput
-	if e := decode(w, r, &input); e != nil {
+	var request struct {
+		Site
+		InitialPolicyID *int64               `json:"initial_policy_id"`
+		UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
+	}
+	if e := decode(w, r, &request); e != nil {
 		return e
 	}
+	input := siteSaveInput{Site: request.Site, InitialPolicyID: request.InitialPolicyID, UpstreamTLS: request.UpstreamTLS}
 	site, e := prepareSiteSave(input, r)
 	if e != nil {
 		return e

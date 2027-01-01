@@ -59,3 +59,19 @@ func assignInitialPolicy(ctx context.Context, tx pgx.Tx, siteID, policyID int64,
 	}
 	return audit(ctx, tx, actor, "policy.application_assigned", strconv.FormatInt(policyID, 10))
 }
+
+// siteSaveInput is the application save payload, including the create-only
+// initial policy and the optional upstream TLS override.
+type siteSaveInput struct {
+	Site
+	InitialPolicyID *int64               `json:"initial_policy_id"`
+	UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
+}
+
+// siteSave carries one application save through the transaction steps.
+type siteSave struct {
+	input  siteSaveInput
+	site   Site
+	method string
+	actor  string
+}
