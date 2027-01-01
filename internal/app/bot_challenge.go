@@ -508,6 +508,8 @@ func (a *App) issueBotClearance(ctx context.Context, tx pgx.Tx, b botRequest, cl
 	}
 	return clearance, nil
 }
+
+// BotChallengeWorker removes expired bot challenges and clearances until ctx is cancelled.
 func (a *App) BotChallengeWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

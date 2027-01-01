@@ -173,7 +173,7 @@ func newCloudflareChallenge(ctx context.Context, token string, client *http.Clie
 	}
 	provider, e := cloudflare.NewDNSProviderConfig(&cloudflare.Config{AuthToken: token, ZoneToken: token, TTL: 120, PropagationTimeout: 2 * time.Minute, PollingInterval: 2 * time.Second, HTTPClient: client})
 	if e != nil {
-		return nil, errors.New("Cloudflare provider configuration failed")
+		return nil, errors.New("cloudflare provider configuration failed")
 	}
 	return &cloudflareChallenge{provider: provider}, nil
 }
@@ -254,7 +254,7 @@ func undoDNSCreation(ctx context.Context, target, authorization string) {
 		slog.Warn("DNS challenge undo response close failed", "error", closeErr)
 	}
 }
-func (p *cloudflareChallenge) Present(ctx context.Context, host, token, response string, job int64) error {
+func (p *cloudflareChallenge) Present(ctx context.Context, host, token, response string, _ int64) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -271,7 +271,7 @@ func (p *cloudflareChallenge) CleanUp(ctx context.Context, job int64) error {
 	var result error
 	for _, v := range p.presented {
 		if e := p.provider.CleanUp(v.host, v.token, v.response); e != nil {
-			result = errors.New("Cloudflare TXT cleanup failed")
+			result = errors.New("cloudflare TXT cleanup failed")
 		}
 	}
 	return result
@@ -281,7 +281,7 @@ func waitDNSRecord(ctx context.Context, host, response string) error {
 	// Public resolvers avoid mistaking private split-DNS records for propagation.
 	for {
 		for _, server := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
-			resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, server)
 			}}
 			query, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -378,7 +378,7 @@ func (a *App) cleanupDNSRecords(ctx context.Context, job int64, oldOnly bool) er
 		req.Header.Set("Authorization", "Bearer "+string(token))
 		response, e := dnsHTTPClient(15*time.Second, a.dnsTransport).Do(req)
 		if e != nil {
-			return errors.New("Cloudflare TXT cleanup unavailable")
+			return errors.New("cloudflare TXT cleanup unavailable")
 		}
 		var result struct {
 			Success bool `json:"success"`
@@ -388,7 +388,7 @@ func (a *App) cleanupDNSRecords(ctx context.Context, job int64, oldOnly bool) er
 			slog.Warn("Cloudflare TXT cleanup response close failed", "error", closeErr)
 		}
 		if response.StatusCode != 404 && (response.StatusCode < 200 || response.StatusCode >= 300 || decodeErr != nil || !result.Success) {
-			return errors.New("Cloudflare TXT cleanup rejected; check token permissions")
+			return errors.New("cloudflare TXT cleanup rejected; check token permissions")
 		}
 		if _, e = a.db.Exec(ctx, "DELETE FROM dns_challenges WHERE id=$1", i.id); e != nil {
 			return e

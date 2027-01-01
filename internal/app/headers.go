@@ -13,12 +13,14 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+// HSTSSettings configures the Strict-Transport-Security response header.
 type HSTSSettings struct {
 	Enabled           bool `json:"enabled"`
 	MaxAgeSeconds     int  `json:"max_age_seconds"`
 	IncludeSubdomains bool `json:"include_subdomains"`
 }
 
+// HeaderSettings configures HSTS and per-site request and response header changes.
 type HeaderSettings struct {
 	HSTS             *HSTSSettings     `json:"hsts,omitempty"`
 	ForwardedHeaders string            `json:"forwarded_headers"`

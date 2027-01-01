@@ -18,7 +18,9 @@ import (
 // Used only by management/evidence queries, never routing or inspection.
 const evidenceRetentionWindowSQL = "(SELECT make_interval(hours=>retention_hours) FROM log_settings WHERE id)"
 
-// Capture is disabled by default. Field values require a per-site allowlist.
+// TrafficSettings selects which traffic fields are captured, which are redacted and
+// the sampling limits. Capture is disabled by default. Field values require a
+// per-site allowlist.
 type TrafficSettings struct {
 	SecurityEventsDisabled bool     `json:"security_events_disabled"`
 	SecuritySamples        bool     `json:"security_samples"`
@@ -42,6 +44,8 @@ type capturePolicy struct {
 	Settings  TrafficSettings
 	budget    *captureBudget
 }
+
+// TrafficEvidence is the stored record of one captured request and its rule results.
 type TrafficEvidence struct {
 	SchemaVersion int             `json:"schema_version"`
 	Facts         map[string]Fact `json:"facts"`

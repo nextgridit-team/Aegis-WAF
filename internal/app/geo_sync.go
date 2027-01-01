@@ -153,6 +153,8 @@ func (a *App) syncNextGeo(ctx context.Context) (bool, error) {
 	})
 	return true, e
 }
+
+// GeoSyncWorker downloads and installs pending geolocation databases until ctx is cancelled.
 func (a *App) GeoSyncWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()

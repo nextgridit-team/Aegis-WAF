@@ -23,16 +23,21 @@ const maxRulesTotal = 1000
 const maxInspectionBytes = 64 << 10
 const maxFieldBytes = 4096
 
+// RuleScope limits a custom rule to one site and an optional path prefix.
 type RuleScope struct {
 	SiteID     int64  `json:"site_id"`
 	PathPrefix string `json:"path_prefix,omitempty"`
 }
+
+// RuleCondition matches one request field value in a custom rule.
 type RuleCondition struct {
 	Field string          `json:"field"`
 	Key   string          `json:"key,omitempty"`
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value"`
 }
+
+// RuleSpec is the stored definition of one custom rule.
 type RuleSpec struct {
 	SchemaVersion int             `json:"schema_version"`
 	Name          string          `json:"name"`
@@ -72,6 +77,8 @@ type compiledRule struct {
 	Action                   string
 	Expires                  time.Time
 }
+
+// RuleResult records how one custom rule matched or did not match a request.
 type RuleResult struct {
 	PolicyID       int64  `json:"policy_id,omitempty"`
 	PolicyRevision int64  `json:"policy_revision,omitempty"`
@@ -80,6 +87,8 @@ type RuleResult struct {
 	Action         string `json:"action"`
 	Result         string `json:"result"`
 }
+
+// Fact is one extracted request value under a named state such as present or absent.
 type Fact struct {
 	State  string   `json:"state"`
 	Values []string `json:"values,omitempty"`
