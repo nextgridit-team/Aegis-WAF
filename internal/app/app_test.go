@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -93,12 +92,17 @@ func TestProxyTrustAndStreaming(t *testing.T) {
 			t.Error("host not preserved")
 		}
 		w.WriteHeader(201)
-		io.WriteString(w, "first\n")
-		http.NewResponseController(w).Flush()
-		io.WriteString(w, "second\n")
+		writeTestString(t, w, "first\n")
+		if e := http.NewResponseController(w).Flush(); e != nil {
+			t.Errorf("flush response: %v", e)
+		}
+		writeTestString(t, w, "second\n")
 	}))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
+	u, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
 	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/path?secret=omit", nil)
@@ -125,7 +129,10 @@ func TestProxyTrustAndStreaming(t *testing.T) {
 func TestTLSRequiresConfiguredSNICurrentCertificate(t *testing.T) {
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"app.example.com"}, 1, now.Add(-time.Hour), now.Add(time.Hour))
-	pair, _, _ := parseCertificate(chain, key, now)
+	pair, _, e := parseCertificate(chain, key, now)
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := &App{}
 	a.active.Store(&snapshot{routes: map[string]*route{"app.example.com": {cert: &pair}}})
 	selectCert := a.TLSConfig().GetCertificate
@@ -158,7 +165,7 @@ func TestHostAndUpstreamValidation(t *testing.T) {
 }
 func TestOriginAndUnauthenticatedCSRF(t *testing.T) {
 	a := &App{}
-	handler := a.wrap(false, func(w http.ResponseWriter, r *http.Request, _ identity) error { return nil })
+	handler := a.wrap(false, func(_ http.ResponseWriter, _ *http.Request, _ identity) error { return nil })
 	for _, origin := range []string{"https://evil.example", "null"} {
 		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://localhost/api/login", strings.NewReader("{}"))
 		r.Header.Set("Origin", origin)
@@ -196,7 +203,7 @@ func TestNewReplicaUnreadyWithoutDatabase(t *testing.T) {
 }
 
 func TestProxyProtocolUpgrade(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		conn, buffer, e := http.NewResponseController(w).Hijack()
 		if e != nil {
 			t.Error(e)
@@ -204,17 +211,26 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 		}
 		defer conn.Close()
 		fmt.Fprint(buffer, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-		buffer.Flush()
+		if e = buffer.Flush(); e != nil {
+			t.Error(e)
+			return
+		}
 		line, e := buffer.ReadString('\n')
 		if e != nil {
 			t.Error(e)
 			return
 		}
 		fmt.Fprint(buffer, line)
-		buffer.Flush()
+		if e = buffer.Flush(); e != nil {
+			t.Error(e)
+			return
+		}
 	}))
 	defer upstream.Close()
-	u, _ := url.Parse(upstream.URL)
+	u, e := url.Parse(upstream.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := &App{access: make(chan accessEvent, 1)}
 	a.active.Store(&snapshot{routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
 	front := httptest.NewServer(http.HandlerFunc(a.Public))
@@ -224,7 +240,9 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if e = conn.SetDeadline(time.Now().Add(3 * time.Second)); e != nil {
+		t.Fatal(e)
+	}
 	fmt.Fprint(conn, "GET /socket HTTP/1.1\r\nHost: app.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
 	reader := bufio.NewReader(conn)
 	response, e := http.ReadResponse(reader, &http.Request{Method: "GET"})
@@ -240,7 +258,9 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 	if e != nil || line != "upgrade payload\n" {
 		t.Fatalf("upgrade echo: %q %v", line, e)
 	}
-	conn.Close()
+	if e = conn.Close(); e != nil {
+		t.Fatalf("close connection: %v", e)
+	}
 	select {
 	case log := <-a.access:
 		if log.status != 101 {
@@ -252,9 +272,12 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 }
 
 func TestProxyRejectsUntrustedUpstreamTLS(t *testing.T) {
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "must not be reached") }))
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeTestString(t, w, "must not be reached") }))
 	defer upstream.Close()
-	u, _ := url.Parse(upstream.URL)
+	u, e := url.Parse(upstream.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newProxy(u, true)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com", nil))

@@ -19,7 +19,10 @@ func TestForwardingDataplaneIgnoresEnvProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
 	t.Setenv("http_proxy", "http://127.0.0.1:9")
 	t.Setenv("https_proxy", "http://127.0.0.1:9")
-	target, _ := url.Parse("http://upstream.invalid./")
+	target, e := url.Parse("http://upstream.invalid./")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	transport, ok := proxy.Transport.(*http.Transport)
 	if !ok {
@@ -34,7 +37,10 @@ func TestForwardingDataplaneIgnoresEnvProxy(t *testing.T) {
 // URL literals: link-local covers every cloud metadata endpoint, and an
 // unspecified literal reaches local services on the proxy host itself.
 func TestForwardingDataplaneRefusesLinkLocalAndUnspecified(t *testing.T) {
-	target, _ := url.Parse("http://[fe80::1]/")
+	target, e := url.Parse("http://[fe80::1]/")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
@@ -47,13 +53,16 @@ func TestForwardingDataplaneRefusesLinkLocalAndUnspecified(t *testing.T) {
 }
 
 func TestForwardingDataplaneRefusesUnspecifiedLiteral(t *testing.T) {
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("local service"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("local service"))
 	}))
 	t.Cleanup(local.Close)
 	// Dialing the unspecified literal reaches loopback services on this host:
 	// without a guard the forwarded request is served by the local listener.
-	target, _ := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	target, e := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
@@ -68,11 +77,14 @@ func TestForwardingDataplaneRefusesUnspecifiedLiteral(t *testing.T) {
 // Private, unique-local and loopback upstreams are the normal WAF topology —
 // the guard must not over-block them.
 func TestForwardingDataplaneKeepsLoopbackUpstreams(t *testing.T) {
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("loopback upstream"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("loopback upstream"))
 	}))
 	t.Cleanup(local.Close)
-	target, _ := url.Parse(local.URL)
+	target, e := url.Parse(local.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
@@ -87,7 +99,10 @@ func TestForwardingEnvProxyOptIn(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
 	t.Setenv("http_proxy", "http://127.0.0.1:9")
 	t.Setenv("FORWARD_USE_ENV_PROXY", "1")
-	target, _ := url.Parse("http://upstream.invalid./")
+	target, e := url.Parse("http://upstream.invalid./")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	transport, ok := proxy.Transport.(*http.Transport)
 	if !ok {
@@ -102,7 +117,10 @@ func TestForwardingEnvProxyOptIn(t *testing.T) {
 // the refusal then no longer classifies the destination.
 func TestForwardingLinkLocalOptIn(t *testing.T) {
 	t.Setenv("FORWARD_ALLOW_LINK_LOCAL", "1")
-	target, _ := url.Parse("http://[fe80::1]/")
+	target, e := url.Parse("http://[fe80::1]/")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
@@ -168,11 +186,14 @@ func TestForwardingGuardNamesWrappedRefusalClasses(t *testing.T) {
 func TestForwardingRefusalAudited(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("local service"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("local service"))
 	}))
 	t.Cleanup(local.Close)
-	target, _ := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	target, e := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	if e != nil {
+		t.Fatal(e)
+	}
 	site := Site{ID: 7, Hostnames: []string{"guard.test"}, TrafficProfile: "api"}
 	for n := 0; n < 2; n++ {
 		proxy := newSiteProxy(target, site, HeaderSettings{}, a)
