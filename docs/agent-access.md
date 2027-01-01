@@ -43,7 +43,7 @@ It is a starting point for your own workflow, not a built-in inference service.
 
 | Permission             | Available tools                                                                                                                                       | Effect                                                                                          |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_api_contract_inventory`, `get_api_contract_violations`, `list_undeclared_endpoints`, `check_protection`, `get_agent_identity` | Workspace metadata, aggregates, configuration, API contract inventory summaries, violation counts and undeclared endpoints, the built-in protection check over maintained server-side samples, what changed since a cursor and the calling key's own id/name/actor; no request records or retained request samples |
+| Read (always included) | `get_dashboard`, `get_posture`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_api_contract_inventory`, `get_api_contract_violations`, `list_undeclared_endpoints`, `check_protection`, `get_agent_identity` | Workspace metadata, aggregates, configuration, API contract inventory summaries, violation counts and undeclared endpoints, the built-in protection check over maintained server-side samples, one application's posture summary (policy, current counts, upstream health, baseline, top rules and open alerts), what changed since a cursor and the calling key's own id/name/actor; no request records or retained request samples |
 | Evidence               | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | The live traffic summary and its bounded event tail, filtered/cursor-paginated request metadata and client addresses, retained request facts, offline custom-rule replay and read-only request decision explanations; missing/expired facts remain unavailable |
 | Draft                  | `propose_rule`                                                                                                                                        | Creates a disabled rule; does not update or activate existing rules                             |
 | Propose                | `propose_change`, `list_proposals`                                                                                                                    | Stages a simulated change for a person to approve or reject in the console; cannot apply changes |
@@ -117,6 +117,11 @@ See [request decision explanation](management-api/24-request-explanations.md).
 It sends nothing to the application, stores and counts nothing, needs no simulation receipt, requires Read permission and the application in the key's scope, and never echoes traffic.
 Compare its counts before and after a change to see whether attacks stay blocked and ordinary requests keep passing.
 See [built-in protection check](management-api/34-protection-check.md).
+
+`get_posture` returns one application's posture summary from one bounded database snapshot: its `policy` (`id`, `revision`, `mode`), the current 15-minute `requests`, `blocked`, `clients`, `upstream_5xx`, `mean_duration_ms` and `signals`, the trailing 4-hour `baseline` (`requests_per_15m`, `blocked_per_15m`, with `fallback` true and the current window's counts when history is thin), the `deltas` against that baseline, up to ten `top_rules` and the `open_alerts` count.
+Its `input` is `{site_id}`.
+It requires Read permission and the application in the key's scope, and the default answer is at most 4 KB.
+See [posture summary](management-api/35-posture.md).
 
 ## Required simulation before live protection changes
 

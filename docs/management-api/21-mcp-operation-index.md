@@ -74,9 +74,10 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies/{id}/rule-set-update` | read |
+| `GET /api/policy-capacity` | read |
 | `GET /api/policies` | read |
 | `GET /api/policies/{id}` | read |
-| `GET /api/policy-capacity` | read |
+| `GET /api/posture` | read |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
 | `GET /api/rule-catalog` | read |

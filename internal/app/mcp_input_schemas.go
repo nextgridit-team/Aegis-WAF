@@ -33,6 +33,8 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
 	case "get_changes":
 		return agentInputSpec{schema: changesFilterSchema(), optional: true}
+	case "get_posture":
+		return agentInputSpec{schema: postureInputSchema()}
 	case "explain_request":
 		return agentInputSpec{schema: explainRequestInputSchema()}
 	case "check_protection":

@@ -491,8 +491,7 @@ Updated 2026-12-31:
 2. **`get_attack_summary`:** shipped as `GET /live-traffic/summary` in #556
    (PR #637), default answer at most 8 KB, with the per-application status and
    grouped incidents. See [the live traffic summary](management-api/08-dashboards.md).
-3. **`get_posture`:** not shipped. [Current limitations](limitations.md) records
-   that there is no per-application posture summary; #1346 tracks it.
+3. **`get_posture`:** shipped as `GET /api/posture` in #1346, default answer at most 4 KB, with the per-application policy, current window and upstream health, trailing 4-hour baseline and deltas, top rules and open alerts. See [the posture summary](management-api/35-posture.md).
 4. **`get_changes`:** shipped in #614 (PR #672) as `GET /api/changes`. See
    [the change feed](management-api/26-change-feed.md).
 5. **Expiring scoped exclusions:** shipped. `managed_signatures.scoped_exclusions`
