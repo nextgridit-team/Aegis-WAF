@@ -377,7 +377,6 @@ func TestPolicyStackRejectsMixedSignatureSets(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
-	ids := make([]int, 0, 4)
 	entries, e := inventoryForSignatures(set)
 	if e != nil {
 		t.Fatal(e)
@@ -392,7 +391,7 @@ func TestPolicyStackRejectsMixedSignatureSets(t *testing.T) {
 	if len(eligible) < 4 {
 		t.Fatal("fixture set lacks enough selectable rule IDs")
 	}
-	ids = eligible[:4]
+	ids := eligible[:4]
 	curated := map[string]any{"name": "Curated subset", "source_set_id": set.ID, "selected_rule_ids": ids}
 	var curatedView struct {
 		ID string `json:"id"`

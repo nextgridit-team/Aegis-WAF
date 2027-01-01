@@ -61,17 +61,17 @@ func TestAddressObjectsIntegration(t *testing.T) {
 	}
 	localID := mustID(t, c.call("POST", "/api/address-objects", map[string]any{"name": "LAN", "value": "10.0.0.0/8", "is_local": true}, 200))
 	for _, replica := range []*App{a, b} {
-		assertLocalReplica(t, replica, "10.2.3.4", true)
+		assertLocalReplica(t, replica)
 	}
 	c.call("PUT", fmt.Sprintf("/api/address-objects/%d", localID), map[string]any{"name": "LAN renamed", "value": "10.0.0.0/8"}, 200)
-	assertLocalReplica(t, b, "10.2.3.4", true)
+	assertLocalReplica(t, b)
 	// Ambiguous equal-prefix flags stay unmapped.
 	duplicate := mustID(t, c.call("POST", "/api/address-objects", map[string]any{"name": "Other LAN", "value": "10.0.0.0/8"}, 200))
-	assertLocalReplica(t, b, "10.2.3.4", false)
+	assertNotLocalReplica(t, b)
 	c.call("DELETE", fmt.Sprintf("/api/address-objects/%d", duplicate), nil, 200)
-	assertLocalReplica(t, b, "10.2.3.4", true)
+	assertLocalReplica(t, b)
 	c.call("PUT", fmt.Sprintf("/api/address-objects/%d", localID), map[string]any{"name": "LAN", "value": "10.0.0.0/8", "is_local": false}, 200)
-	assertLocalReplica(t, b, "10.2.3.4", false)
+	assertNotLocalReplica(t, b)
 	c.call("PUT", "/api/geolocation/local", map[string]string{"public_ip": ""}, 200)
 	if decodeLocalSetting(t, c.call("GET", "/api/geolocation/local", nil, 200)) != "" {
 		t.Fatal("reference not cleared")

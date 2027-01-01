@@ -91,7 +91,7 @@ func TestPolicyRuleActionCeiling(t *testing.T) {
 								t.Fatal("observed rule result was not persisted", e)
 							}
 							var output bytes.Buffer
-							if e := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); e != nil {
+							if e := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); e != nil { //nolint:contextcheck // test calls the event emitter directly, without a request context
 								t.Fatal(e)
 							}
 							var logged map[string]any

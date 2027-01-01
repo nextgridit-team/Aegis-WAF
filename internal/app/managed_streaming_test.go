@@ -147,6 +147,9 @@ func TestManagedSignaturesPreserveWebSocketUpgrade(t *testing.T) {
 		if e != nil || response.StatusCode != 101 {
 			t.Fatal("upgrade rejected", n, e, response)
 		}
+		if e := response.Body.Close(); e != nil {
+			t.Fatal("close upgrade response body", e)
+		}
 		io.WriteString(conn, "ping")
 		payload := make([]byte, 4)
 		if _, e = io.ReadFull(reader, payload); e != nil || string(payload) != "ping" {

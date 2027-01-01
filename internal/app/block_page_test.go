@@ -182,14 +182,14 @@ func TestFloodDenialStatusPreserved(t *testing.T) {
 	settings.Burst = 1
 	settings.BotMode = "off"
 	a := blockTestApp(t, Site{ID: 12, Hostnames: []string{"blocked.test"}}, settings, deadTestTarget(t))
-	w, event := allowedRequest(a)
+	w, _ := allowedRequest(a)
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("first request status %d, want 502", w.Code)
 	}
 	if w.Header().Get("X-Request-ID") == "" {
 		t.Fatal("first response carries no X-Request-ID header")
 	}
-	w, event = allowedRequest(a)
+	w, event := allowedRequest(a)
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("second request status %d, want 429", w.Code)
 	}

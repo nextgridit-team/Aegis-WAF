@@ -237,8 +237,8 @@ func TestCommunityAssignmentCapacity(t *testing.T) {
 		}
 	}
 	distinctRules := len(distinctKeys)
-	assign := func(n, want int) []byte {
-		return api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
+	assign := func(n, want int) {
+		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
 	}
 	restore := func(entries int) *App {
 		t.Helper()

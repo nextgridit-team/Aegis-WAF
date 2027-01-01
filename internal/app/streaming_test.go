@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -132,7 +133,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 		if cap(body.window) > 4096 || len(body.window) > 4096 {
 			t.Fatal("unbounded window")
 		}
-		if e == io.EOF {
+		if errors.Is(e, io.EOF) {
 			break
 		}
 		if e != nil {

@@ -645,7 +645,7 @@ func TestConcurrentBootstrap(t *testing.T) {
 		}(index, base)
 	}
 	one, two := <-codes, <-codes
-	if !((one == 201 && two == 409) || (one == 409 && two == 201)) {
+	if (one != 201 || two != 409) && (one != 409 || two != 201) {
 		t.Fatalf("bootstrap race returned %d and %d", one, two)
 	}
 	var count int
