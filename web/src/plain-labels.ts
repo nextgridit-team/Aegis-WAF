@@ -239,6 +239,7 @@ const auditActions: Labels = {
   "policy.canary_rolled_back": "Canary rolled back",
   "policy.canary_started": "Canary started",
   "policy.client_risk_zero_kept": "Zero client-risk weights kept",
+  "policy.community_selection_kept": "Community rules kept on Recommended",
   "policy.created": "Policy created",
   "policy.deleted": "Policy deleted",
   "policy.feed_follow_migrated": "Policy moved to feed following",

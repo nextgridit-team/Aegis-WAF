@@ -183,6 +183,18 @@ export type RuleSetWatch = {
   comparison_reason?: string;
   latest?: RuleSetWatchRun;
 };
+export type CommunityOfferRule = {
+  rule_id: number;
+  entry_id: string;
+  name: string;
+};
+export type CommunitySelectionOffer = {
+  current: string;
+  recommended: string;
+  recommended_count: number;
+  rules_that_would_go: CommunityOfferRule[];
+  preview: { available: boolean; query: string };
+};
 export type Policy = {
   built_in?: boolean;
   built_in_key?: string;
@@ -191,6 +203,8 @@ export type Policy = {
   spec: Spec;
   applications: Assignment[];
   client_risk_zero_weights_notice?: boolean;
+  community_selection_notice?: boolean;
+  community_selection_offer?: CommunitySelectionOffer;
   rule_set_update?: RuleSetUpdate;
   rule_set_rollback?: RuleSetRollback;
   rule_set_watch?: RuleSetWatch;

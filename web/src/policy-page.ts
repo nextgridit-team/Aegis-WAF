@@ -180,8 +180,7 @@ export type PolicyEditorState = {
   signaturePreset?: SignatureSet;
 };
 function readEditorState(raw: unknown): PolicyEditorState {
-  if (!raw || typeof raw !== "object")
-    return { assignmentFocus: false };
+  if (!raw || typeof raw !== "object") return { assignmentFocus: false };
   const value = raw as Record<string, unknown>;
   const draft = value.exceptionDraft as Record<string, unknown> | undefined;
   const exceptionDraft =
@@ -384,6 +383,23 @@ export function makePoliciesPage(c: C) {
           `<div class="notice warning client-risk-notice" role="status" data-client-risk-zero-notice="${p.id}"><div><strong>${esc(p.spec.name)} · deception client-risk signals are off</strong><p>Trap-path weight scores requests to decoy routes that legitimate clients never ask for; canary-trip weight scores requests carrying a planted decoy credential. Both weights are 0 now, so these signals add nothing to a client's risk score. Restoring sets them to 8 and 100. The earlier policy editor saved these zeros silently.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="client-risk-restore-defaults" data-id="${p.id}">Restore defaults</button><button type="button" class="secondary compact" data-action="client-risk-keep-off" data-id="${p.id}">Keep them off</button></div></div></div>`,
       )
       .join("");
+    const communityNotices = policies
+      .map((p) => {
+        const parts: string[] = [];
+        if (p.community_selection_notice && p.spec.community_mitigations) {
+          parts.push(
+            `<div class="notice warning community-selection-notice" role="status" data-community-selection-notice="${p.id}"><div><strong>${esc(p.spec.name)} · community rules moved to Recommended</strong><p>The last update limited this policy to ${p.spec.community_mitigations.rules.length} rules. Use All available to restore every active rule.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="community-selection-use-all" data-id="${p.id}">Use All available</button><button type="button" class="secondary compact" data-action="community-selection-keep" data-id="${p.id}">Keep recommended</button></div></div></div>`,
+          );
+        }
+        const offer = p.community_selection_offer;
+        if (offer && offer.rules_that_would_go.length) {
+          parts.push(
+            `<div class="notice community-selection-offer" role="status" data-community-selection-offer="${p.id}"><div><strong>${esc(p.spec.name)} · Recommended community set offered</strong><p>Recommended (${offer.recommended_count}) removes ${offer.rules_that_would_go.length} rules from this policy.</p><details class="advanced"><summary>Rules that would go</summary><p>${esc(offer.rules_that_would_go.map((rule) => rule.name).join(", "))}</p></details><div class="row-actions"><button type="button" class="secondary compact" data-action="community-offer-preview" data-id="${p.id}">Preview effect</button><button type="button" class="secondary compact" data-action="community-offer-use-recommended" data-id="${p.id}">Use Recommended</button></div></div></div>`,
+          );
+        }
+        return parts.join("");
+      })
+      .join("");
     const ruleSetNotices = policies
       .filter((p) => p.rule_set_update)
       .map((p) => {
@@ -426,7 +442,10 @@ export function makePoliciesPage(c: C) {
                     cells: [
                       `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
                       modeBadge(p.spec.mode),
-                      `${p.spec.community_mitigations?.enabled ? `${plural(p.spec.community_mitigations.rules.length, "community mitigation")} · ` : ""}${plural(p.spec.groups.length, "group")} · ${plural(p.spec.groups.reduce((n, g) => n + g.rules.length, 0), "rule")}${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
+                      `${p.spec.community_mitigations?.enabled ? `${plural(p.spec.community_mitigations.rules.length, "community mitigation")} · ` : ""}${plural(p.spec.groups.length, "group")} · ${plural(
+                        p.spec.groups.reduce((n, g) => n + g.rules.length, 0),
+                        "rule",
+                      )}${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
                       `<span>${p.applications.length} assigned</span>`,
                     ],
                     actions: [
@@ -473,6 +492,7 @@ export function makePoliciesPage(c: C) {
       }) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
       clientRiskNotices +
+      communityNotices +
       ruleSetNotices +
       rollbackNotices +
       watchNotices +
@@ -590,7 +610,9 @@ export function makePoliciesPage(c: C) {
       }) +
       '<div id="route-message" aria-live="polite"></div>' +
       '<form id="policy-form"></form>';
-    const form = document.getElementById("policy-form") as HTMLFormElement | null;
+    const form = document.getElementById(
+      "policy-form",
+    ) as HTMLFormElement | null;
     if (!form) return;
     const context: PolicyFormContext = {
       api,
@@ -630,7 +652,9 @@ export function makePoliciesPage(c: C) {
         policyMode === "block" &&
         managedSignatures.mode === "block" &&
         scopedExceptionFingerprint(scopedExceptions) !==
-          scopedExceptionFingerprint(p?.spec.managed_signatures?.scoped_exclusions)
+          scopedExceptionFingerprint(
+            p?.spec.managed_signatures?.scoped_exclusions,
+          )
       ) {
         const affected = applicationImpactText(
           applicationCount(assignments),
@@ -805,6 +829,43 @@ export function makePoliciesPage(c: C) {
         c.notice(`Policy switched to ${preview.available.version}.`);
       });
   }
+  async function previewCommunityOffer(id: number) {
+    const p = policies.find((item) => item.id === id);
+    const offer = p?.community_selection_offer;
+    if (!p || !offer) return;
+    const preview = await api<RuleSetPreview>(
+      `/policies/${id}/rule-set-update?${offer.preview.query}`,
+    );
+    const traffic = preview.recorded_traffic;
+    const coveredApps = traffic
+      ? `${traffic.covered_applications} application${traffic.covered_applications === 1 ? "" : "s"}`
+      : "";
+    const trafficText = traffic
+      ? traffic.sampled_requests
+        ? `${traffic.evaluated_requests} of ${traffic.sampled_requests} recorded requests in the last ${traffic.lookback_minutes} minutes were re-evaluated for ${coveredApps}: ${traffic.newly_blocked} newly blocked, ${traffic.newly_unblocked} newly allowed, ${traffic.unknown_requests} unknown.${traffic.sample_truncated ? " The sample was truncated." : ""}`
+        : `No recorded requests in the last ${traffic.lookback_minutes} minutes for the ${coveredApps} using this policy.`
+      : "";
+    const warnings = traffic?.warnings?.length
+      ? `<small>${traffic.warnings.map(esc).join(" ")}</small>`
+      : "";
+    c.openEditor(
+      `Recommended community set · ${p.spec.name}`,
+      `<p class="form-intro">Recommended (${offer.recommended_count}) removes ${offer.rules_that_would_go.length} rules from this policy.</p><details class="advanced"><summary>Rules that would go</summary><p>${esc(offer.rules_that_would_go.map((rule) => rule.name).join(", "))}</p></details><div class="info-panel"><h3>Recorded traffic</h3><p>${esc(trafficText)}</p>${warnings}</div><form id="community-offer-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Close</button><button type="submit" class="primary" data-label="Use Recommended">Use Recommended</button></div></form>`,
+    );
+    c.formHandler("community-offer-form", async () => {
+      const spec = structuredClone(p.spec);
+      if (spec.community_mitigations)
+        spec.community_mitigations.selection = "recommended";
+      await api(`/policies/${id}`, "PUT", {
+        revision: p.revision,
+        spec,
+        applications: p.applications,
+      });
+      await c.closeEditor();
+      await c.refresh();
+      c.notice("Policy now uses the Recommended community set.");
+    });
+  }
   async function handle(
     action: string | undefined,
     id: number,
@@ -917,6 +978,57 @@ export function makePoliciesPage(c: C) {
         c.notice("Trap-path and canary-trip weights kept off for this policy.");
         return true;
       }
+      case "community-selection-use-all": {
+        if (!p?.spec.community_mitigations) return true;
+        const catalogue = await api<
+          { id: number; official?: boolean; retired?: boolean }[]
+        >("/rule-catalog?summary=true&limit=200");
+        const spec = structuredClone(p.spec);
+        if (spec.community_mitigations) {
+          spec.community_mitigations.selection = "all";
+          spec.community_mitigations.rule_ids = catalogue
+            .filter((rule) => rule.official && !rule.retired)
+            .map((rule) => rule.id);
+        }
+        await api(`/policies/${id}`, "PUT", {
+          revision: p.revision,
+          spec,
+          applications: p.applications,
+        });
+        await c.refresh();
+        c.notice(
+          "All available community rules restored. The policy was saved with a new revision.",
+        );
+        return true;
+      }
+      case "community-selection-keep": {
+        if (!p) return true;
+        await api(
+          `/policies/${id}/community-selection-notice/keep-recommended`,
+          "POST",
+          { revision: p.revision },
+        );
+        await c.refresh();
+        c.notice("Recommended community rules kept for this policy.");
+        return true;
+      }
+      case "community-offer-use-recommended": {
+        if (!p?.spec.community_mitigations) return true;
+        const spec = structuredClone(p.spec);
+        if (spec.community_mitigations)
+          spec.community_mitigations.selection = "recommended";
+        await api(`/policies/${id}`, "PUT", {
+          revision: p.revision,
+          spec,
+          applications: p.applications,
+        });
+        await c.refresh();
+        c.notice("Policy now uses the Recommended community set.");
+        return true;
+      }
+      case "community-offer-preview":
+        await previewCommunityOffer(id);
+        return true;
       case "rollback-policy": {
         if (!p) return true;
         const target = Number(button.dataset.version);
@@ -974,10 +1086,9 @@ export function makePoliciesPage(c: C) {
     c.formHandler("signature-policy-form", async (data) => {
       const id = Number(data.get("policy")) || undefined;
       await c.closeEditor();
-      c.navigate(
-        id === undefined ? "policies/new" : `policies/${id}/edit`,
-        { signaturePreset: set },
-      );
+      c.navigate(id === undefined ? "policies/new" : `policies/${id}/edit`, {
+        signaturePreset: set,
+      });
     });
   }
   async function openPolicy(
