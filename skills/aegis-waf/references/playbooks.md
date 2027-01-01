@@ -192,6 +192,10 @@ Read `/api/rule-feeds` and `/api/rule-catalog`; sync the source if needed. Inspe
 5. Apply the identical assignment with its receipt, read back the revision and verify an authorized real sign-in. A real denied-user check confirms the emitted claims and restriction. Do not claim provider setup complete on configuration readback alone. If the operator enables identity header forwarding, set the selected fields and optional header names, confirm the application is reachable only through Aegis, and test a real signed-in request for the expected headers.
 6. Revoke individual or application-wide sessions when membership must be rechecked; membership otherwise persists until session expiry. Disabling an assigned provider denies access; disabling application access makes that application public.
 
+## Policy save details
+
+A policy save returns the stored revision, applications, their protection status and `rollback_revision`, plus `warnings` when a saved scoped exception meets the same rule unexcluded in another client scope on the same application after that scope's policies compose; `GET /api/protection-settings` includes every application with `default: true` when no settings were saved, and `POST /api/protection-settings/batch` applies one partial settings overlay to a list of applications under one simulation receipt and one all-or-nothing save; a scoped exclusion may name a signature inventory `rule_categories` entry (for example `APPLICATION ATTACK SQLI`) for a path and parameter instead of listing up to 20 rule ids. When simulating a policy assignment over an application's own saved flood limits, read `flood_limit_effects` to see whether the compiled binding serving its clients — composed where policies stack, or a higher-priority overlapping scope — keeps, changes or stops those limits; `effective_policies` names the policies that supply them.
+
 ## What needs a person
 
 - Account, bootstrap, login/session and new MCP-key creation is console-only, never through MCP.
