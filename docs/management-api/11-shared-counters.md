@@ -34,6 +34,9 @@ When a request's decayed score crosses the log threshold, its access row gains t
 Every forgive is audited as `risk.client_forgiven` with the actor, the record id and the prior score and tier.
 The investigation listing and export gain `min_risk_tier` (`log`/`challenge`/`block`/`long_block`) alongside the existing client IP/CIDR filter, on the same cursor and export paths: a tier matches rows carrying any signal at or above it (`risk_elevated` for log, `risk_challenge` for challenge, `risk_block` for block, `risk_long_block` for long block).
 MCP reaches the reads with the `evidence` scope and the forgive mutation with `enforce` — it changes live traffic handling immediately; weight and threshold tuning rides the existing policy `PUT` at `enforce`.
+The client-risk routes are workspace-wide: an agent key with an `application_scope` and an application-scoped administrator are refused on them, and a key with `tighten_only` may not call the forgive mutation.
+Forgiveness needs no `simulate_rule_impact` receipt: it is not a gated protection route, is called directly through `management_operation`, and `simulate_rule_impact` refuses it as an operation that needs no receipt; it cannot be staged with `propose_change` either.
+With the memory rate-state backend each replica keeps its own risk records; Redis/Dragonfly shares them.
 
 `GET /api/field-learning?site_id=1` lists one application's observed field shapes (#326, stage 1): per endpoint (method and normalized path class) and field (source `query` or `body`, plus the name), the sample count, the distinct-client count (a keyed hash, never an address; the counter saturates at 128 distinct clients), the observed length range and per-shape counts (`numeric`, `identifier`, `prose`, `markup`, `search`, `mixed`).
 The summaries hold shapes and counts only — never a request value — are bounded per application, endpoint and field, and expire after 24 hours without traffic.

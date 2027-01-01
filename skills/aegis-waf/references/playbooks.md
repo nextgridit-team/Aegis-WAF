@@ -146,6 +146,53 @@ For CIDR controls create one IP/subnet per object, group objects and reference t
 
 To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}` after a single simulation receipt; `site_ids` names up to 100 applications and `all_applications` covers every application the key may manage, creating one block row and id per application with the shared expiry, reason and audit. Review the per-application `applications` list in the simulation result; `cancel_temporary_block` stops one block id early. The assigned policy stays unchanged, and each created block counts against a tighten-only key's active-block cap.
 
+## Investigate a client-risk record and decide whether to forgive
+
+Use this flow when a client is being challenged or blocked by its accumulated risk score, or an operator asks whether a client record should be forgiven. It uses only MCP: the client-risk routes have no convenience tool. The operator's authorization, change budget and data-sharing rules still apply.
+
+### 1. Discover the application and its risk settings
+
+1. Call `list_applications` (Read) for the application's `site_id`; `get_posture` (Read) gives its policy and current counts in one bounded answer when a first overview helps.
+2. Read the policy and its `client_risk` block with `get_policy` (Read): `mode` (`off`, `observe` or `enforce`), `weights`, `thresholds` (`log`, `challenge`, `block` and `long_block`), `half_life_s`, `block_minutes` and `escalation_factor`. Absence means the feature is off. Stacked policies compose and a higher-priority overlapping scope keeps its own clients, so read the policy that actually serves this client; the record itself carries the thresholds and half-life it is judged against. Keep the policy id and revision.
+3. `observe` only records the score (the `risk_elevated` signal on access rows) and never changes a response; `enforce` acts on the tier ladder.
+
+### 2. Read the record
+
+1. Call `management_read` on `GET /api/client-risk?site_id=<id>&limit=50` (Evidence). The listing is score-descending with an opaque `next_cursor`; `limit` is 1–100 (default 50) and unknown filters are refused. Scores decay continuously, so pages are a snapshot. Fetch the operation's contract entry for `GET /api/client-risk` with `get_management_contract` when you need the exact payload. Example using a discovered application id:
+
+```json
+{"method":"GET","path":"/api/client-risk?site_id=1&limit=50"}
+```
+
+2. Call `management_read` on `GET /api/client-risk/{id}` (Evidence) for one evidence object and read every field:
+   - `id` is the record's opaque id, the value the forgive route takes; `identity_kind` is `ip` or `fingerprint`, and `client_ip` is the resolved address as a display hint.
+   - `score` is the decayed score rounded to an integer, `half_life_s` its decay half-life, `tier` its standing class (`none`, `log`, `challenge`, `block` or `long_block`), and `first_seen` / `last_seen` its span.
+   - `expires_at` is when the record expires without new contributions (ten half-lives, bounded 1–72 hours); `blocked_until` is the end of a standing enforcement block, `null` while unblocked.
+   - `contributions` gives a `count` and `points` for each signal class: managed-signature rule hits including below-threshold matches, scanner-path requests, upstream 4xx responses, challenge failures, rate denials, deception trap hits, canary trips, `robots_ignored`, `honeypot_fields`, and the bot intelligence classes `session_behaviour`, `endpoint_sequences` and `bot_reputation`. It carries classes and counts only, never request content.
+3. Separate accumulated risk from the other controls before acting. A rule match is a single-request refusal by a managed signature or custom rule, and forgiveness leaves it in place. A temporary block is the separate overlay listed by `GET /api/temporary-blocks` (Read) with its own end time. A CIDR allow or exemption is policy network access, not a risk decision. Open the blocked request with `get_request_details` or `list_access_logs` (Evidence) and read the access-row signals (`risk_elevated`, `risk_challenge`, `risk_block`, `risk_long_block`) and matched rule ids; `explain_request` (Evidence) decides a recorded request offline and reports live rate, bot and client-risk state as unknown, so an allow there is not proof about the score.
+4. State the uncertainty: contributions are aggregate counts, not a request list, and one request's points are not attributable. An IP record can cover several people behind NAT, a proxy or a mobile egress when client fingerprinting is off, and a request whose identity the trusted-proxy configuration cannot resolve resolves to the proxy's own address and is not scored (except through its fingerprint when one was captured). The upstream-4xx contribution lands after the response completes, and a record can decay below its tier while you read it. Never present the score as proof a client is malicious, and never quote request paths, argument values, headers, cookies or sample content: cite the record id and request or evidence ids with counts.
+
+### 3. Forgive only within the operator's grant
+
+Forgiving zeroes the record and clears any standing block in one operation. It is not an exemption or an allowlist and changes no policy or rule: the client starts from zero, can accumulate again, and its next requests are judged by the same controls. It does not cancel a temporary block or undo a per-request refusal. Use it for a client whose record is a false result or whose ordinary traffic accumulated weak signals; during a live attack follow **Respond to a live attack** instead. A forgive changes live traffic handling immediately, so it requires the operator's grant for that client and application; when the grant or the key's scope does not cover it, present the record and the concrete request and stop.
+
+1. Keep the record id, score, tier, `blocked_until`, `expires_at` and contribution counts before changing anything.
+2. The route is not simulation-gated: `simulate_rule_impact` refuses `POST /api/client-risk/{id}/forgive` as an operation that needs no simulation receipt, so call it directly through `management_operation` and never invent a `simulation_id`.
+3. Call `management_operation` on `POST /api/client-risk/{id}/forgive` (Enforce) with no input. The response `{"forgiven":true,"prior_score":14,"prior_tier":"log"}` is the receipt; every forgive is audited as `risk.client_forgiven` with the actor, record id and prior score and tier.
+4. A foreign, expired or already-forgiven id answers 404 with no existence oracle and audits nothing. That means there is nothing to forgive: re-list the application's records instead of retrying the id.
+5. Boundaries: the client-risk routes are workspace-wide, so a key with an `application_scope` and a scoped administrator are refused on them; a `tighten_only` key may not forgive. A Propose key cannot stage a forgive with `propose_change` because only simulation-gated operations can be proposed. With any of those, do not try another route or another key: report the record and ask a person.
+
+### 4. Confirm and report
+
+1. Read back: `GET /api/client-risk/{id}` (Evidence) must now answer 404, the record must be gone from `GET /api/client-risk?site_id=<id>` (Evidence), and `GET /api/audit?action=risk.client_forgiven` (Read) shows the actor, record id and prior state.
+2. Verify ordinary handling: `list_access_logs` (Evidence) for that client and application after the forgive shows normal results without `risk_block`, `risk_challenge` or `risk_elevated`, and an approved benign request or the application's health check is served normally. Never send attack traffic to a real upstream without explicit test authorization. With the local memory rate-state backend each replica keeps its own risk records, so a forgive clears only the replica that served it; a Redis or Dragonfly backend shares one record.
+3. Report the application and policy, record id, prior score and tier, the forgive response, the audit entry, the readback and benign check, and what remains unknown. Forgive cannot be undone: the accumulated counts are deleted, and the client starts a fresh record from new traffic.
+
+### When the record expires or the shared backend is unavailable
+
+- An expired record is gone from the shared backend: a Redis or Dragonfly record expires at its `expires_at` and the list, explain and forgive answer 404 and audit nothing, while a local memory record past `expires_at` is removed on the next contribution's cleanup pass and can still answer briefly until then. Any block stored on the record ended with it. A client that returns starts from zero. Confirm normal handling with `list_access_logs` when the operator expected a block, and never report an expiry as a failed forgive.
+- When the shared rate-state backend cannot serve the risk store, the list, explain and forgive routes answer 503 (`risk state unavailable`), and an enforcing client-risk control fails closed: an ordinary request that reaches its tier evaluation answers 503 rather than being forwarded on a guessed tier, with no fallback to local scoring, while Observe-mode requests continue with `risk_state_unavailable` on the access row. Report the failure, keep the intended forgive and retry later within the operator's budget; do not switch the rate-state backend and do not claim the change without readback.
+
 ## Respond to a live attack
 
 Use this flow when an attack is running against an application now. It joins finding the source, choosing the smallest response that stops it, testing ordinary traffic, applying, confirming and undoing. The operator's authorization, change-rate budget and blast-radius limits still apply; stop at "When to stop and ask a person" when a step needs them.

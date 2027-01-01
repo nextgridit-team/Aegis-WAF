@@ -692,9 +692,8 @@ func (a *App) cancelTemporaryBlockTx(ctx context.Context, tx pgx.Tx, i identity,
 	if e != nil {
 		return site, e
 	}
-	if i.TightenOnly && createdBy != i.Username {
-		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only cancel their own temporary blocks")
-		return site, refused("tighten-only keys may only cancel their own temporary blocks", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "cancel a temporary block this key created"})
+	if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only cancel their own temporary blocks", Hint: "cancel a temporary block this key created"}); e != nil {
+		return site, e
 	}
 	if cancelledAt != nil || !time.Now().Before(expires) {
 		return site, refusedAt(409, "temporary block is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active temporary block can be cancelled"})

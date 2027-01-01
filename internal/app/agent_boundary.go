@@ -812,6 +812,31 @@ func (a *App) agentOwnRule(ctx context.Context, tx pgx.Tx, i identity, ruleID in
 	return nil
 }
 
+// agentRefuseTightenOnly records and returns one tighten-only refusal
+// (#224): the audit row the key's recent-refusals list is built from, and
+// the structured refusal the caller hands back.
+func (a *App) agentRefuseTightenOnly(ctx context.Context, i identity, message string, problem refusalProblem) error {
+	a.auditTightenRefusal(ctx, i.Username, message)
+	return refused(message, problem)
+}
+
+// agentRowOwnership names one row another actor created, for agentOwnsRow.
+type agentRowOwnership struct {
+	ID        int64
+	CreatedBy string
+	Message   string
+	Hint      string
+}
+
+// agentOwnsRow refuses a tighten-only key changing a row another actor
+// created (#224). The message and hint name the surface.
+func (a *App) agentOwnsRow(ctx context.Context, i identity, row agentRowOwnership) error {
+	if !i.TightenOnly || row.CreatedBy == i.Username {
+		return nil
+	}
+	return a.agentRefuseTightenOnly(ctx, i, row.Message, refusalProblem{Code: codeTightenOnly, Field: "id", Received: row.ID, Hint: row.Hint})
+}
+
 // tightenPolicySave runs the tighten-only policy classifier for one save
 // inside the save's own transaction (#224): the spec delta may not loosen,
 // and the assignment set may not drop an application, because un-assigning
