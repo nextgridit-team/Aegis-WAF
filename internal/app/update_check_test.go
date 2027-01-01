@@ -388,6 +388,27 @@ func TestUpdateCheckMissingRightsStopsTheUpdate(t *testing.T) {
 	}
 }
 
+func TestUpdateCheckBackfillFailureStopsTheUpdate(t *testing.T) {
+	cfg := testDB(t)
+	conn := updateCheckTestConn(t, cfg)
+	baseline := updateCheckBaselinePolicyID(t, conn)
+	updateCheckTestExec(t, conn, `INSERT INTO audit_events(actor,action,resource) VALUES('test','policy.feed_selection_migrated',$1)`, fmt.Sprintf("%d", baseline))
+	updateCheckTestExec(t, conn, `CREATE FUNCTION update_check_fail_backfill() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'notice decisions unavailable'; END $$; CREATE TRIGGER update_check_fail_backfill BEFORE INSERT ON policy_notice_decisions FOR EACH ROW EXECUTE FUNCTION update_check_fail_backfill()`)
+	before := updateCheckDatabaseFingerprint(t, conn)
+	report, e := CheckUpdate(context.Background(), cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	after := updateCheckDatabaseFingerprint(t, conn)
+	if before != after {
+		t.Fatalf("the database changed during the check:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	rendered := RenderUpdateCheck(report)
+	if report.Result != UpdateCheckDoNotUpdate || !strings.Contains(rendered, "the start-up database steps failed") {
+		t.Fatalf("backfill failure not reported:\n%s", rendered)
+	}
+}
+
 func TestUpdateCheckReportsFreeSpaceWhenPathIsReadable(t *testing.T) {
 	cfg := testDB(t)
 	cfg.DatabaseVolumePath = t.TempDir()

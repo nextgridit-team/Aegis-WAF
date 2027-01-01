@@ -221,7 +221,10 @@ func runUpdateCheckTrial(ctx context.Context, a *App, cfg Config, report *Update
 	}
 	start := time.Now()
 	if initErr := withUpdateCheckSavepoint(ctx, tx, "update_check_initialize", func() error {
-		return a.initializeTx(ctx, tx)
+		if e := a.initializeTx(ctx, tx); e != nil {
+			return e
+		}
+		return backfillCommunitySelectionMoved(ctx, tx)
 	}); initErr != nil {
 		report.Failed = true
 		report.Elapsed = time.Since(start)
