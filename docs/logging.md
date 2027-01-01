@@ -44,7 +44,7 @@ Request records use [security-events.schema.json](security-events.schema.json), 
 | `rule_triggered` | Deduplicated identifiers such as `custom:<id>`, `crs:<id>`, `signal:<name>`, `network:<decision>` and `inspection:<state>`. Matches are context, not a claim that every match independently caused the action. |
 | `matched_payload` | Nullable opt-in redacted request context, limited to 2 KiB; not a guaranteed exact matched-byte string. |
 | `matched_payload_source` / `payload_truncated` | `disabled`, `unavailable` or `redacted_request_context`, and whether the text was shortened. Treat it as text, not necessarily complete embedded JSON. |
-| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation`, `api_contract_anomaly` on a fail-closed anomaly, and `api_contract_blocked` when enforcement refuses the request. |
+| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation`, `api_contract_anomaly` on a fail-closed anomaly, and `api_contract_blocked` when enforcement refuses the request; a request forwarded with a valid application sign-in session adds `application_session`. |
 | `api_contract_violations` | Present when an imported API contract recorded mismatches: endpoint, field, rule and optional fixed detail. Request values are not included. |
 | `response_source`, `status`, `duration_ms` | Response origin, HTTP status and duration. A terminated stream can retain the status already sent. |
 | `listener` | The public listener (`http` or `https`) when the row was written by the request framing guard before `net/http` parsed the request; empty on rows written inside a routed application. |
