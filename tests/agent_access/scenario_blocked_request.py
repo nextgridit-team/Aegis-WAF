@@ -21,7 +21,6 @@ EXPECTED = [
 HOST = "portal.example.com"
 SECOND_HOST = "docs.example.com"
 ATTACK_PATH = "/.env"
-CLIENT = "198.51.100.23"
 
 
 def run(ctx):
