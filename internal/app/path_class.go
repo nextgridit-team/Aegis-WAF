@@ -23,6 +23,11 @@ const (
 	pathClassMaxSites = 256
 	// pathClassMaxBytes bounds the stored class text.
 	pathClassMaxBytes = 256
+	// pathClassCutFloor is the shortest stored class a cut at pathClassMaxBytes
+	// can leave: truncateUTF8 backs off at most utf8.UTFMax-1 bytes from the cut
+	// to stay on a rune boundary, so a class at or above this length may have
+	// lost its tail.
+	pathClassCutFloor = pathClassMaxBytes - utf8.UTFMax + 1
 	// pathClassSegmentMax bounds each individual segment before bucketing.
 	pathClassSegmentMax = 64
 	// pathClassHexMin is the shortest pure-hex segment bucketed as {hash}.
@@ -49,9 +54,9 @@ func normalizePathClass(path string) string {
 	class := strings.Join(parts, "/")
 	// Defensive: NUL is valid UTF-8 but PostgreSQL text rejects it, so a NUL
 	// anywhere in the class would fail the whole access-log CopyFrom batch
-	// (SQLSTATE 22021). classifySegment already strips it; this backstop
+	// (SQLSTATE 22021). classifySegment already rewrites it; this backstop
 	// keeps the invariant true no matter which branch built the class.
-	class = strings.ReplaceAll(class, "\x00", "")
+	class = strings.ReplaceAll(class, "\x00", string(utf8.RuneError))
 	if len(class) > pathClassMaxBytes {
 		class = truncateUTF8(class, pathClassMaxBytes)
 	}
@@ -67,8 +72,11 @@ func classifySegment(segment string) string {
 	segment = strings.ToValidUTF8(segment, "�")
 	// NUL is valid UTF-8, so ToValidUTF8 leaves it in place — but PostgreSQL
 	// text rejects it (SQLSTATE 22021) and one bad class drops the whole
-	// access-log batch (#75). Strip it before bucketing.
-	segment = strings.ReplaceAll(segment, "\x00", "")
+	// access-log batch (#75). Replace it with the replacement rune rather than
+	// dropping it: the stored segment then reads as rewritten, the way an
+	// invalid UTF-8 segment does, and pathClassSegmentLiteral never takes it
+	// for a literal part of the request path (#1401).
+	segment = strings.ReplaceAll(segment, "\x00", string(utf8.RuneError))
 	if len(segment) > pathClassSegmentMax {
 		segment = truncateUTF8(segment, pathClassSegmentMax)
 	}
@@ -90,11 +98,11 @@ func classifySegment(segment string) string {
 // pathClassSegmentLiteral reports whether one stored path-class segment was
 // kept as written, so it is still a literal part of the request path.
 // normalizePathClass rewrites the segments it buckets ({id}, {uuid}, {hash}),
-// replaces invalid UTF-8 with the replacement rune, truncates a segment over
-// pathClassSegmentMax bytes and can cut the whole class at pathClassMaxBytes
-// inside a segment or a placeholder. A segment holding a brace, a replacement
-// rune or more than pathClassSegmentMax-utf8.UTFMax bytes may no longer say
-// what the request path holds there.
+// replaces invalid UTF-8 and NUL with the replacement rune, truncates a
+// segment over pathClassSegmentMax bytes and can cut the whole class at
+// pathClassMaxBytes inside a segment or a placeholder. A segment holding a
+// brace, a replacement rune or more than pathClassSegmentMax-utf8.UTFMax
+// bytes may no longer say what the request path holds there.
 func pathClassSegmentLiteral(segment string) bool {
 	if strings.ContainsAny(segment, "{}") {
 		return false
@@ -106,11 +114,11 @@ func pathClassSegmentLiteral(segment string) bool {
 }
 
 // pathClassNameable reports whether a stored class can name a path at all:
-// the overflow bucket holds no path, a class at pathClassMaxBytes may have
-// been cut there and lost its tail, and a class not starting with "/" was
-// never produced by normalizePathClass.
+// the overflow bucket holds no path, a class at or above pathClassCutFloor
+// may have been cut at pathClassMaxBytes and lost its tail, and a class not
+// starting with "/" was never produced by normalizePathClass.
 func pathClassNameable(class string) bool {
-	return class != pathClassOverflow && len(class) < pathClassMaxBytes && strings.HasPrefix(class, "/")
+	return class != pathClassOverflow && len(class) < pathClassCutFloor && strings.HasPrefix(class, "/")
 }
 
 // pathClassLiteralPrefix returns the longest leading part of a stored

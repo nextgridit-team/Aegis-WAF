@@ -114,6 +114,18 @@ func TestPathClassLiteralPrefix(t *testing.T) {
 	if len(capped) != pathClassMaxBytes || !strings.HasSuffix(capped, "/{i") {
 		t.Fatalf("capped class = %q (len %d), want a %d-byte class cut inside a placeholder", capped, len(capped), pathClassMaxBytes)
 	}
+	// A cut at pathClassMaxBytes that lands inside a multibyte rune backs off to
+	// a rune boundary, so a class that was cut can be stored below the byte cap.
+	runeCut := "/" + strings.Join([]string{lit, lit, lit, lit, strings.Repeat("é", 8), ".."}, "/")
+	runed := normalizePathClass(runeCut)
+	if len(runed) != 255 || !utf8.ValidString(runed) {
+		t.Fatalf("rune-backoff class = %q (len %d), want a valid class cut back to 255 bytes", runed, len(runed))
+	}
+	atFloor := "/" + strings.Join([]string{lit, lit, lit, lit, strings.Repeat("y", 8)}, "/")
+	belowFloor := "/" + strings.Join([]string{lit, lit, lit, lit, strings.Repeat("y", 7)}, "/")
+	if len(atFloor) != 253 || len(belowFloor) != 252 {
+		t.Fatalf("floor fixtures: at floor %d bytes, below floor %d bytes, want 253 and 252", len(atFloor), len(belowFloor))
+	}
 	cases := []struct{ name, class, want string }{
 		{"static path", "/search", "/search"},
 		{"nested static path", "/api/v1/items", "/api/v1/items"},
@@ -148,6 +160,10 @@ func TestPathClassLiteralPrefix(t *testing.T) {
 		{"dot path alone withholds", "/.", ""},
 		{"repeated slashes alone withhold", "//", ""},
 		{"class cut at the byte cap names nothing", capped, ""},
+		{"class at the rune-backoff floor names nothing", atFloor, ""},
+		{"class below the rune-backoff floor stays", belowFloor, belowFloor},
+		{"class cut with rune backoff names nothing", runed, ""},
+		{"NUL-rewritten segment ends the prefix", "/api/" + string(utf8.RuneError) + "b/settings", "/api/"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,6 +180,13 @@ func TestPathClassLiteralPrefix(t *testing.T) {
 // narrower than the whole application unless the request is the root path.
 func TestPathClassLiteralPrefixMatchesRequestPath(t *testing.T) {
 	floorSegment := strings.Repeat("z", pathClassSegmentMax-utf8.UTFMax)
+	longSegment := strings.Repeat("z", 60)
+	runeCutPath := "/" + strings.Join([]string{longSegment, longSegment, longSegment, longSegment, strings.Repeat("é", 8), ".."}, "/")
+	if class := normalizePathClass(runeCutPath); len(class) != 255 {
+		t.Fatalf("rune-backoff fixture class %q (len %d), want 255 bytes", class, len(class))
+	}
+	atFloorPath := "/" + strings.Join([]string{longSegment, longSegment, longSegment, longSegment, strings.Repeat("y", 8)}, "/")
+	belowFloorPath := "/" + strings.Join([]string{longSegment, longSegment, longSegment, longSegment, strings.Repeat("y", 7)}, "/")
 	cases := []struct{ name, path, want string }{
 		{"root", "/", "/"},
 		{"static", "/search", "/search"},
@@ -179,6 +202,11 @@ func TestPathClassLiteralPrefixMatchesRequestPath(t *testing.T) {
 		{"truncated segment ends the prefix", "/api/items/" + strings.Repeat("z", pathClassSegmentMax+1), "/api/items/"},
 		{"dot-dot before a literal", "/x/../y/9", "/y/"},
 		{"dot-dot to the root", "/../api/items/7", "/api/items/"},
+		{"class cut by rune backoff withholds", runeCutPath, ""},
+		{"class at the cut floor withholds", atFloorPath, ""},
+		{"class below the cut floor stays", belowFloorPath, belowFloorPath},
+		{"NUL-rewritten segment ends the prefix", "/a/\x00b", "/a/"},
+		{"NUL-rewritten leading segment withholds", "/\x00a/b", ""},
 	}
 	for _, tc := range cases {
 		class := normalizePathClass(tc.path)

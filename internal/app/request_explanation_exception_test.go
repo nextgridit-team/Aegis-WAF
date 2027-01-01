@@ -123,6 +123,8 @@ func TestExplainRecordedSuggestionNeverWidensPastRequestPath(t *testing.T) {
 		{"retained path kept", "/search", "", "/search", "/search"},
 		{"retained path resolving to the root withheld", "/x/..", "", "/x/..", ""},
 		{"retained root path kept", "/", "", "/", "/"},
+		{"NUL-rewritten class ends the prefix", "", normalizePathClass("/a/\x00b"), "/a/\x00b", "/a/"},
+		{"NUL-rewritten leading segment withheld", "", normalizePathClass("/\x00a/b"), "/\x00a/b", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
