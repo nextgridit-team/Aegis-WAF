@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -466,6 +467,149 @@ func TestFormatSpecifierRunsNestedEncodedTextPasses(t *testing.T) {
 			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
 			if blocked || slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
 				t.Errorf("%q, %s: blocked=%v rules=%v", value, request.name, blocked, result.RuleIDs)
+			}
+		}
+	}
+}
+
+// formatSpecifierRunEncodedOrdinaryText is ordinary text that a client
+// stores percent-encoded, the shape issue #1358 reports: an encoded space
+// followed by an ordinary word (for example "a" before another encoded
+// space and the next word), one-letter words, a number and unit, an umlaut
+// sentence and an address carrying another address, a letter in quotation
+// marks, a letter before an ellipsis or an emoji, and a single Latin letter
+// inside Chinese, Japanese, Greek and Russian text. None of them is a
+// format string.
+var formatSpecifierRunEncodedOrdinaryText = []string{
+	"This is a simple note",
+	"Please send a copy to me",
+	"I have a dog and a cat",
+	"Add a discount code",
+	"20 a day",
+	"Grüße aus München",
+	"next=https://example.com/search?q=This is a simple note",
+	"The note is \"a…\" here",
+	"Wait a… then go",
+	"Note a😀 here",
+	"文字a文字",
+	"中文 a 中文",
+	"かなaかな",
+	"αaβ",
+	"яaю",
+}
+
+// formatSpecifierRunPercentEncode encodes a value with percent escapes and
+// %20 for spaces, as clients storing cookie values do.
+func formatSpecifierRunPercentEncode(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+}
+
+// formatSpecifierRunEncodedRequests returns the placements issue #1358
+// names for an ordinary value: a cookie value encoded twice (a cookie value
+// has no parser decoding before the rule's own decoding), a query value, a
+// form field and a path segment encoded twice where a request parser
+// decodes once before the rule reads the value, and a JSON document in a
+// cookie.
+func formatSpecifierRunEncodedRequests(t testing.TB, value string) []struct {
+	name string
+	r    *http.Request
+} {
+	t.Helper()
+	twice := formatSpecifierRunPercentEncode(formatSpecifierRunPercentEncode(value))
+	thrice := formatSpecifierRunPercentEncode(twice)
+	document, e := json.Marshal(map[string]string{"note": value})
+	if e != nil {
+		t.Fatal(e)
+	}
+	jsonCookie := formatSpecifierRunPercentEncode(formatSpecifierRunPercentEncode(string(document)))
+	return []struct {
+		name string
+		r    *http.Request
+	}{
+		{"cookie", decodeRequest("GET", "/notes", "", "", map[string]string{"Cookie": "note=" + twice})},
+		{"query", decodeRequest("GET", "/notes?note="+thrice, "", "", nil)},
+		{"form", decodeRequest("POST", "/notes", "application/x-www-form-urlencoded", "note="+thrice, nil)},
+		{"path", decodeRequest("GET", "/files/"+thrice, "", "", nil)},
+		{"json cookie", decodeRequest("GET", "/notes", "", "", map[string]string{"Cookie": "meta=" + jsonCookie})},
+	}
+}
+
+// formatSpecifierRunLowercasePercentEncode encodes every byte with a
+// lowercase hexadecimal percent escape, as some clients and proxies do.
+func formatSpecifierRunLowercasePercentEncode(value string) string {
+	const lowerHex = "0123456789abcdef"
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(lowerHex[c>>4])
+		b.WriteByte(lowerHex[c&15])
+	}
+	return b.String()
+}
+
+// TestFormatSpecifierRunsLowercaseHexDigitsPass: ordinary encoded text whose
+// hexadecimal digits are lowercase keeps passing in a cookie value that
+// reaches the rule one decoding layer down, with an encoded space or another
+// escape before and after a one-letter word and with an ellipsis, an emoji,
+// an umlaut sentence or a non-Latin sentence around it.
+func TestFormatSpecifierRunsLowercaseHexDigitsPass(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{
+		"Wait a… then go",
+		"Note a😀 here",
+		"Grüße aus München",
+		"文字a文字",
+		"The note is \"a…\" here",
+	} {
+		twice := formatSpecifierRunLowercasePercentEncode(formatSpecifierRunLowercasePercentEncode(value))
+		request := decodeRequest("GET", "/notes", "", "", map[string]string{"Cookie": "note=" + twice})
+		result, _ := inspectAdvisory(t, a, runtime, options, request)
+		if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+			t.Errorf("%q, lowercase cookie: rule matched: %v", value, result.RuleIDs)
+		}
+	}
+}
+
+// TestFormatSpecifierRunsOrdinaryEncodedTextPasses: ordinary percent-encoded
+// text whose complete percent escapes are followed by ordinary words keeps
+// passing in the cookie, query, form and path placements, with prose
+// confirmation on and off. Rule 600201 no longer reads an encoded space or
+// another complete percent escape followed by a word as a format specifier.
+func TestFormatSpecifierRunsOrdinaryEncodedTextPasses(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range formatSpecifierRunEncodedOrdinaryText {
+		for _, request := range formatSpecifierRunEncodedRequests(t, value) {
+			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
+			if blocked || slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+				t.Errorf("%q, %s: blocked=%v rules=%v", value, request.name, blocked, result.RuleIDs)
+			}
+		}
+	}
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack, _ := bundledDetectionPack(t)
+	offOptions := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ProseConfirmation: "off"}
+	off, offOptions, e := compilePackRuntime(t, set, offOptions, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if closer, ok := off.WAF.(interface{ Close() error }); ok {
+		defer closer.Close()
+	}
+	for _, value := range formatSpecifierRunEncodedOrdinaryText {
+		for _, request := range formatSpecifierRunEncodedRequests(t, value) {
+			if _, blocked := inspectAdvisory(t, a, off, offOptions, request.r); blocked {
+				t.Errorf("%q, %s, prose off: blocked", value, request.name)
 			}
 		}
 	}
