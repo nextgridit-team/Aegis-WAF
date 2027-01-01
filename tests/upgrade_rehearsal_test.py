@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import update_protection as update
 import upgrade_rehearsal as upgrade
 
 
@@ -191,6 +192,75 @@ class HelperTests(unittest.TestCase):
     def test_clear_log_line_ignores_unrelated_tail(self):
         logs = "starting\ndatabase connection failed\n"
         self.assertEqual(upgrade._clear_log_line(logs), "")
+
+
+class UpdateProtectionStepTests(unittest.TestCase):
+    @staticmethod
+    def _result(lost_kind: str = "") -> dict[str, object]:
+        policies = {}
+        for key in update.POLICY_KEYS:
+            lost = ([{"kind": lost_kind, "name": "heldout/a/b"}]
+                    if lost_kind and key == "basic" else [])
+            count = 5 if key == "own" else 100
+            update_mode = "follow" if key in ("basic", "follow") else "pinned"
+            rule_ids = list(range(1, count + 1))
+            policies[key] = {
+                "before": {"rule_count": count, "selection": None,
+                           "update_mode": update_mode, "rule_ids": rule_ids},
+                "after": {"rule_count": count,
+                          "selection": "recommended" if key in ("basic", "follow") else None,
+                          "update_mode": update_mode, "rule_ids": rule_ids},
+                "comparison": {"missing_names": [], "added_names": [],
+                               "refused_before": 10, "refused_after": 9,
+                               "lost_count": len(lost), "lost_refusals": lost,
+                               "ordinary": {"total": 1, "refused_before": 1,
+                                            "refused_after": 0}},
+            }
+        return {"policies": policies}
+
+    def test_execute_records_all_checks(self):
+        harness = type("Harness", (), {"temp": Path("/tmp"), "records": {},
+                                       "calls": []})()
+        harness.require = lambda name, ok, failure: harness.calls.append((name, ok, failure))
+        with mock.patch.object(update, "run_comparison",
+                               return_value=self._result()) as run:
+            upgrade.UpdateProtectionStep(harness, "before", "after").execute()
+        run.assert_called_once()
+        options = run.call_args.args[0]
+        self.assertEqual((options.feed_mode, options.profile, options.use_gotestwaf),
+                         ("blocked", "small", False))
+        self.assertTrue(all(ok for _, ok, _ in harness.calls))
+        self.assertEqual(len(harness.calls), 4)
+        self.assertIn("update_protection", harness.records)
+
+    def test_execute_fails_when_a_refused_attack_passes(self):
+        harness = type("Harness", (), {"temp": Path("/tmp"), "records": {},
+                                       "calls": []})()
+        harness.require = lambda name, ok, failure: harness.calls.append((name, ok, failure))
+        with mock.patch.object(update, "run_comparison",
+                               return_value=self._result("attack")):
+            upgrade.UpdateProtectionStep(harness, "before", "after").execute()
+        failed = [name for name, ok, _ in harness.calls if not ok]
+        self.assertEqual(failed, ["update protection: refused attacks stay refused"])
+
+    def test_execute_flags_pinned_rule_set_and_count_changes(self):
+        cases = (
+            ("rule_ids", [9, 8, 7, 6, 5], "pinned policy rule set changed"),
+            ("rule_count", 4, "pinned policy rule count changed"),
+        )
+        for field, value, expected in cases:
+            with self.subTest(field=field):
+                result = self._result()
+                result["policies"]["own"]["after"][field] = value
+                harness = type("Harness", (), {"temp": Path("/tmp"), "records": {},
+                                               "calls": []})()
+                harness.require = (lambda name, ok, failure, calls=harness.calls:
+                                   calls.append((name, ok, failure)))
+                with mock.patch.object(update, "run_comparison", return_value=result):
+                    upgrade.UpdateProtectionStep(harness, "before", "after").execute()
+                failed = [(name, failure) for name, ok, failure in harness.calls if not ok]
+                self.assertEqual(failed, [
+                    ("update protection: pinned policies keep their rule set", expected)])
 
 
 if __name__ == "__main__":
