@@ -93,7 +93,7 @@ func (s *websocketSession) inspectTextMessageAt(payload []byte, now time.Time) *
 	if websocketMessagePlain(payload) {
 		return nil
 	}
-	candidates, _, limited := websocketMessageCandidates(payload)
+	candidates, limited := websocketMessageCandidates(payload)
 	prepared := websocketPreparedMessage{candidates: candidates, limited: limited}
 	reservation, level := s.reserveFullCheck(now, websocketEstimateWork(len(payload), len(candidates)))
 	if level != "" {
@@ -152,7 +152,7 @@ func (s *websocketSession) inspectionFailureViolation(outcome websocketInspectOu
 // message. Both passes still run when the other is unavailable so matches are
 // recorded as completely as the configuration allows.
 func (in *websocketInspector) inspect(payload []byte) websocketInspectOutcome {
-	candidates, _, limited := websocketMessageCandidates(payload)
+	candidates, limited := websocketMessageCandidates(payload)
 	return in.inspectPrepared(payload, websocketPreparedMessage{candidates: candidates, limited: limited})
 }
 

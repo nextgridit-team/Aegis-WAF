@@ -64,7 +64,7 @@ func jsonKeyArguments(body []byte) (out []jsonKeyArgument, limit bool) {
 			i = next
 			continue
 		}
-		key, _ := jsonBodyString(body, i)
+		key := jsonBodyString(body, i)
 		i = next
 		// A string a colon follows is an object key; the count names every
 		// key, skipped ones included, so json_key.<n> keeps its position.
@@ -97,15 +97,14 @@ func jsonSpace(c byte) bool {
 }
 
 // jsonBodyString reads the string literal opening at body[start] (its
-// opening quote) and returns its decoded text with the index after its
-// closing quote. Escapes decode the way the application receives them; an
-// unknown escape stays as written; an unterminated literal ends at its own
-// position, at the end of the body.
-func jsonBodyString(body []byte, start int) (string, int) {
+// opening quote) and returns its decoded text. Escapes decode the way the
+// application receives them; an unknown escape stays as written; an
+// unterminated literal ends at its own position, at the end of the body.
+func jsonBodyString(body []byte, start int) string {
 	for i := start + 1; i < len(body); i++ {
 		switch body[i] {
 		case '"':
-			return string(body[start+1 : i]), i + 1
+			return string(body[start+1 : i])
 		case '\\':
 			return jsonBodyStringEscaped(body, start)
 		}
@@ -115,27 +114,27 @@ func jsonBodyString(body []byte, start int) (string, int) {
 
 // jsonBodyStringEscaped reads a string literal that holds an escape, or one
 // that is unterminated: the escape-aware decoder behind jsonBodyString.
-func jsonBodyStringEscaped(body []byte, start int) (string, int) {
+func jsonBodyStringEscaped(body []byte, start int) string {
 	var out strings.Builder
 	i := start + 1
 	for i < len(body) {
 		switch c := body[i]; {
 		case c == '"':
-			return out.String(), i + 1
+			return out.String()
 		case c != '\\':
 			out.WriteByte(c)
 			i++
 		case i+1 >= len(body):
 			// A trailing backslash ends the literal; the key text before it
 			// survives, and the scan continues after the body.
-			return out.String(), len(body)
+			return out.String()
 		default:
 			text, width := jsonStringEscape(body, i)
 			out.WriteString(text)
 			i += width
 		}
 	}
-	return out.String(), len(body)
+	return out.String()
 }
 
 // jsonStringEnd returns the index after the closing quote of the string
