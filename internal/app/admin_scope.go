@@ -135,6 +135,7 @@ var adminQuerySiteRoutes = map[string]bool{
 var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
+	"GET /api/posture":              true,
 	"GET /api/suggestions":          true,
 	"GET /api/protection-settings":  true,
 }
