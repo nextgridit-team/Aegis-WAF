@@ -39,7 +39,11 @@ func loadActionReportTemporaryBlock(ctx context.Context, q rowQuerier, id int64,
 	}
 	action.SourceCIDRs = nonNilStrings(action.SourceCIDRs)
 	end := reportTemporaryBlockEnd(now, expires, cancelled, &action)
-	target = actionReportTarget{action: action, sourceCIDRs: action.SourceCIDRs, pathPrefix: matchPath(action.PathPrefix), windowStart: action.StartedAt}
+	pathPrefix := ""
+	if action.PathPrefix != "" {
+		pathPrefix = normalizePathClass(matchPath(action.PathPrefix))
+	}
+	target = actionReportTarget{action: action, sourceCIDRs: action.SourceCIDRs, pathPrefix: pathPrefix, windowStart: action.StartedAt}
 	target.windowEnd = reportWindowEnd(now, end)
 	return target, nil
 }
