@@ -24,6 +24,13 @@ type ruleRecord struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 	Revision  int64      `json:"revision"`
 }
+
+// ruleActivationInput is one rule activation request: the action to store
+// and the lifetime it is activated for.
+type ruleActivationInput struct {
+	Action     string `json:"action"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
 type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
@@ -133,10 +140,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 	return nil
 }
 func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) error {
-	var body struct {
-		Action     string `json:"action"`
-		TTLSeconds int    `json:"ttl_seconds"`
-	}
+	var body ruleActivationInput
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
@@ -160,6 +164,9 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
 				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
 				return refused("tighten-only keys must activate blocking rules for 60–3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "activate the blocking rule with ttl_seconds between 60 and 3600"})
+			}
+			if e := a.tightenRuleActivation(ctx, tx, i, record, body); e != nil {
+				return e
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
 				return e
@@ -317,6 +324,12 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	ctx := r.Context()
 	e = a.change(ctx, func(tx pgx.Tx) error {
+		if _, e := readRule(ctx, tx, id, true); e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
 		attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
 		if e != nil {
 			return e
@@ -651,6 +664,34 @@ func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleS
 	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
 		return refused("tighten-only keys must keep blocking rules between 60 and 3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: next.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "keep blocking rules between 60 and 3600 seconds"})
+	}
+	return nil
+}
+
+// tightenRuleActivation refuses a tighten-only key's activation that would
+// weaken a rule protecting traffic now (#224): a weaker action than the
+// stored one always, and — for a rule another actor owns — an earlier end
+// than the rule's current activation ends. Activating a rule that protects
+// nothing now only adds protection and stays allowed, whoever created it.
+func (a *App) tightenRuleActivation(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	if !record.Enabled || record.ExpiresAt == nil || !time.Now().Before(*record.ExpiresAt) {
+		return nil // the rule protects nothing now
+	}
+	if record.Spec.Action == "block" && body.Action != "block" {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: body.Action, Hint: "keep action block or use a key without tighten_only"})
+	}
+	owned, e := ruleOwnedByActor(ctx, tx, record.ID, i.Username)
+	if e != nil {
+		return e
+	}
+	if owned {
+		return nil
+	}
+	if time.Now().Add(time.Duration(body.TTLSeconds) * time.Second).Before(*record.ExpiresAt) {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot replace another actor's rule with an earlier end", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Hint: "keep the rule's current end or add a rule of your own"})
 	}
 	return nil
 }
