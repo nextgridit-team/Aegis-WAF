@@ -193,9 +193,9 @@ func capturedFact(field string, f Fact) Fact {
 		// captured value carrying NUL — a %00 path, a percent-decoded
 		// query value, a JSON body value — fails the traffic_evidence
 		// CopyFrom inside storeAccessBatch's transaction and rolls back
-		// the whole access batch with it (#81). Strip it the way
-		// path_class does (#75) so every attacker-influenced byte that
-		// reaches the jsonb is NUL-free.
+		// the whole access batch with it (#81). Strip it here (path_class
+		// replaces it with the replacement rune, #75) so every
+		// attacker-influenced byte that reaches the jsonb is NUL-free.
 		v = strings.ReplaceAll(v, "\x00", "")
 		clean := valueSecrets.ReplaceAllString(v, "[redacted]")
 		if clean != v {

@@ -80,6 +80,9 @@ func TestExplainRecordedSuggestionCarriesRowPath(t *testing.T) {
 	if got := recordedSuggestion(blockRaw, "/search", "/other"); got == nil || got.PathPrefix != "/search" {
 		t.Fatalf("retained path suggestion = %+v", got)
 	}
+	if got := recordedSuggestion(blockRaw, "/api/admin", normalizePathClass("/api/admi\x00n")); got == nil || got.PathPrefix != "/api/" {
+		t.Fatalf("retained path beside a rewritten class suggested %+v, want path prefix /api/", got)
+	}
 	if got := recordedSuggestion(blockRaw, "", "/api/items/{id}"); got == nil || got.PathPrefix != "/api/items/" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
 		t.Fatalf("path class suggestion = %+v", got)
 	}
@@ -125,6 +128,8 @@ func TestExplainRecordedSuggestionNeverWidensPastRequestPath(t *testing.T) {
 		{"retained root path kept", "/", "", "/", "/"},
 		{"NUL-rewritten class ends the prefix", "", normalizePathClass("/a/\x00b"), "/a/\x00b", "/a/"},
 		{"NUL-rewritten leading segment withheld", "", normalizePathClass("/\x00a/b"), "/\x00a/b", ""},
+		{"NUL-rewritten class overrides the retained path", "/api/admin", normalizePathClass("/api/admi\x00n"), "/api/admi\x00n", "/api/"},
+		{"NUL-rewritten leading class withholds the retained path", "/api/admin", normalizePathClass("/\x00api/admin"), "/\x00api/admin", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

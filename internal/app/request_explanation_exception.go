@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // suggestedException is the narrowest scoped exclusion that would allow a
@@ -78,13 +79,18 @@ func recordedManagedSuggestion(managedRaw []byte, knownPath string) *suggestedEx
 // recorded row carries. The retained request path is used when the row has
 // it; otherwise the row's recorded path class supplies the leading literal
 // segments of the request path, resolved the way a scoped exclusion matches
-// them. When neither names a path the suggestion is withheld, and
-// assembleSuggestion also withholds a path that resolves to every path on the
-// application: a suggestion naming only parameters, or a wider prefix than
-// the recorded request, is not the narrow exclusion it promises.
+// them. A path class carrying the replacement rune marks a request path that
+// was rewritten when it was classified (a NUL or invalid byte), so the
+// retained path is not trusted for such a row either: it may name a path the
+// request never spelled, and the class prefix, which ends before that segment,
+// covers the request instead. When no path can be named the suggestion is
+// withheld, and assembleSuggestion also withholds a path that resolves to
+// every path on the application: a suggestion naming only parameters, or a
+// wider prefix than the recorded request, is not the narrow exclusion it
+// promises.
 func recordedSuggestion(managedRaw []byte, retainedPath, pathClass string) *suggestedException {
 	prefix := retainedPath
-	if prefix == "" {
+	if prefix == "" || strings.ContainsRune(pathClass, utf8.RuneError) {
 		prefix = pathClassLiteralPrefix(pathClass)
 	}
 	if prefix == "" {
