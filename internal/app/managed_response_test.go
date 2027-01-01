@@ -24,7 +24,7 @@ func TestManagedResponseSignatures(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("X-Upstream-Secret", "must-not-leak-on-block")
-				io.WriteString(w, sqlLeak)
+				writeTestString(t, w, sqlLeak)
 			}))
 			defer up.Close()
 			a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: mode})
@@ -83,11 +83,15 @@ func TestManagedResponseLimitsAndPreservation(t *testing.T) {
 			if test.encoding != "" {
 				var b bytes.Buffer
 				z := gzip.NewWriter(&b)
-				z.Write([]byte(payload))
-				z.Close()
+				if _, e := z.Write([]byte(payload)); e != nil {
+					t.Fatal(e)
+				}
+				if e := z.Close(); e != nil {
+					t.Fatal(e)
+				}
 				payload = b.String()
 			}
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				content := test.content
 				if content == "" {
 					content = "text/plain"
@@ -97,9 +101,11 @@ func TestManagedResponseLimitsAndPreservation(t *testing.T) {
 					w.Header().Set("Content-Encoding", test.encoding)
 				}
 				if test.chunked {
-					http.NewResponseController(w).Flush()
+					if e := http.NewResponseController(w).Flush(); e != nil {
+						t.Errorf("flush response: %v", e)
+					}
 				}
-				io.WriteString(w, payload)
+				writeTestString(t, w, payload)
 			}))
 			defer up.Close()
 			a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: test.mode, ResponseBodyLimit: 4096, ResponseBodyLimitAction: test.action})
@@ -123,7 +129,10 @@ func TestManagedResponseLimitsAndPreservation(t *testing.T) {
 
 func TestManagedRequestPartialAndBoundary(t *testing.T) {
 	t.Parallel()
-	set, _ := bundledSignatureSet()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
 	for _, kind := range []string{"binary", "multipart", "json", "form", "attack"} {
 		t.Run(kind, func(t *testing.T) {
 			payload := strings.Repeat("a", 8192)
@@ -132,9 +141,16 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 			case "multipart":
 				var b bytes.Buffer
 				form := multipart.NewWriter(&b)
-				file, _ := form.CreateFormFile("upload", "large.txt")
-				io.WriteString(file, payload)
-				form.Close()
+				file, e := form.CreateFormFile("upload", "large.txt")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e := io.WriteString(file, payload); e != nil {
+					t.Fatal(e)
+				}
+				if e := form.Close(); e != nil {
+					t.Fatal(e)
+				}
 				payload = b.String()
 				content = form.FormDataContentType()
 			case "json":
@@ -175,7 +191,9 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 				t.Fatalf("partial upload rejected: %d %+v", status, result)
 			}
 			actual, e := io.ReadAll(r.Body)
-			r.Body.Close()
+			if closeErr := r.Body.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
 			if e != nil || string(actual) != payload {
 				t.Fatal("upload changed", e)
 			}
@@ -198,7 +216,9 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 	if blocked || result.Inspection != "complete" {
 		t.Fatalf("exact limit rejected: %d %+v", status, result)
 	}
-	r.Body.Close()
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
 }
 
 func TestManagedInspectionOptionValidation(t *testing.T) {
@@ -229,9 +249,9 @@ func TestManagedResponseScopedExclusionAndThreshold(t *testing.T) {
 		{name: "exception outside path", path: "/public", threshold: 4, excluded: true, wantBlock: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/plain")
-				io.WriteString(w, sqlLeak)
+				writeTestString(t, w, sqlLeak)
 			}))
 			defer up.Close()
 			options := managedSignatureOptions{Mode: "block", ResponseMode: "block", OutboundThreshold: test.threshold}
@@ -259,8 +279,10 @@ func TestManagedResponseStallCancelsUpstream(t *testing.T) {
 	canceled := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		io.WriteString(w, "prefix")
-		http.NewResponseController(w).Flush()
+		writeTestString(t, w, "prefix")
+		if e := http.NewResponseController(w).Flush(); e != nil {
+			t.Errorf("flush upstream response: %v", e)
+		}
 		<-r.Context().Done()
 		close(canceled)
 	}))
