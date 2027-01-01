@@ -199,8 +199,8 @@ signal; bounds 0–100). Zero is the only way a signal stops being recorded —
 there is no separate "record but do not score" switch (one mechanism, no
 shadow configuration).
 
-**Open decision from #197 (weak signals scoring instead of blocking) — see
-§8.**
+**Decided from #197 (weak signals scoring instead of blocking): declined —
+see §8.**
 
 ## Part 3 — Decay
 
@@ -442,15 +442,15 @@ live traffic handling immediately); weight/tier tuning rides the existing
 policy PUT at `enforce`. The catalogue, parity test and contract twins are
 updated in the same change as each route (stage 4).
 
-## Part 8 — Per-application options, and the #197 open decision
+## Part 8 — Per-application options, and the #197 decision
 
 Per-application = per policy, like every other protection tuning. Defaults are
 chosen so that **nothing changes for any existing application** until an
 operator turns the feature on: `client_risk` is absent from existing policy
 specs, absence means off, and stage 2 ships Observe-only anyway.
 
-**The #197 open decision — may weak single-request signals contribute to the
-score instead of blocking outright?** (e.g. a below-threshold managed
+**The #197 decision — may weak single-request signals contribute to the score
+instead of blocking outright?** (e.g. a below-threshold managed
 signature allowed through, with its weight added to the client's score, so a
 careful attacker's first probe passes but the tenth does not). Options:
 
@@ -464,15 +464,19 @@ careful attacker's first probe passes but the tenth does not). Options:
 - C. Make B the global default. (Rejected outright: it changes what
   "protected" means for every deployment.)
 
-**OWNER-LEVEL DECISION — B is the swarm's recommendation, but the choice is
-the owner's**, not delegated: it trades a first-probe pass for reduced false
-positives on benign text, which is a protection-semantics call the delegation
-principles do not cover (principle 1 argues against any default weakening;
-principle 4 has no precedent). If the owner accepts B, it ships in a stage
-after Observe data exists (stage 3 or later), off by default, with the
-accuracy program (#145) consulted on which signals are "weak" — the
-compounding-FP risk means the accuracy lane's false-positive reductions
-should land first.
+**Decided by the owner (2027-01-01): declined — option A stands.** B was the
+swarm's recommendation, but the choice was the owner's, not delegated: it
+trades a first-probe pass for reduced false positives on benign text, a
+protection-semantics call the delegation principles do not cover (principle 1
+argues against any default weakening; principle 4 has no precedent). The
+owner declined it: with the option on, some requests that are blocked today
+would pass until a client has collected enough points, and on the shared-IP
+benign replay legitimate traffic reaches the long-block tier when
+fingerprinting is off, so the option would weaken detection on one side and
+could lock out real users on the other. Nobody has asked for it so far. This
+can change: a user who needs it can open a new issue with the case and its
+measurement. Per-request blocking stays the only behaviour and the option is
+not built.
 
 ## Part 9 — Privacy
 
@@ -594,9 +598,9 @@ and small, 4 follow precedent):
 
 **Left for the owner:**
 
-- The #197 open decision (§8): weak signals contributing to the score
-  instead of blocking — recommendation B (off-by-default per-application
-  option), owner's call.
+- The #197 decision (§8): weak signals contributing to the score
+  instead of blocking — declined by the owner on 2027-01-01; per-request
+  blocking stays the only behaviour and the option is not built.
 - Whether, after stage 5's measurements, `client_risk` should default to
   Observe for new policies (a default-posture change; principles 1 and 2
   permit deciding it, but the owner asked for this epic personally and its
