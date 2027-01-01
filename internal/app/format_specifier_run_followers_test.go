@@ -114,6 +114,18 @@ func TestFormatSpecifierRunFollowers(t *testing.T) {
 		{"hex pair run and upper binary conversion", "%2faa%B", true, true},
 		{"hex pair run and wide conversion", "%2faa%C", true, true},
 		{"hex pair run and wide decimal conversion", "%2faa%D", true, true},
+		{"escape run and hex letter a", "%20a%a", true, true},
+		{"escape run and hex letter c", "%20a%c", true, true},
+		{"escape run and hex letter d", "%20a%d", true, true},
+		{"escape run and hex letter e", "%20a%e", true, true},
+		{"escape run and hex letter f", "%20a%f", true, true},
+		{"escape run and upper hex letter A", "%20a%A", true, true},
+		{"escape run and upper hex letter E", "%20a%E", true, true},
+		{"escape run and upper hex letter F", "%20a%F", true, true},
+		{"word run and hex letter E", "%3aaa%E", true, true},
+		{"hex letter and read conversion", "%E%n", false, false},
+		{"hex letter and decimal conversion", "%a%d", false, false},
+		{"two hex letters", "%E%E", false, false},
 	}
 	for _, run := range runs {
 		for _, follower := range followers {

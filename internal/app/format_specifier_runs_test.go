@@ -476,7 +476,9 @@ func TestFormatSpecifierRunsNestedEncodedTextPasses(t *testing.T) {
 // stores percent-encoded, the shape issue #1358 reports: an encoded space
 // followed by an ordinary word (for example "a" before another encoded
 // space and the next word), one-letter words, a number and unit, an umlaut
-// sentence and an address carrying another address. None of them is a
+// sentence and an address carrying another address, a letter in quotation
+// marks, a letter before an ellipsis or an emoji, and a single Latin letter
+// inside Chinese, Japanese, Greek and Russian text. None of them is a
 // format string.
 var formatSpecifierRunEncodedOrdinaryText = []string{
 	"This is a simple note",
@@ -486,6 +488,14 @@ var formatSpecifierRunEncodedOrdinaryText = []string{
 	"20 a day",
 	"Grüße aus München",
 	"next=https://example.com/search?q=This is a simple note",
+	"The note is \"a…\" here",
+	"Wait a… then go",
+	"Note a😀 here",
+	"文字a文字",
+	"中文 a 中文",
+	"かなaかな",
+	"αaβ",
+	"яaю",
 }
 
 // formatSpecifierRunPercentEncode encodes a value with percent escapes and
@@ -521,6 +531,49 @@ func formatSpecifierRunEncodedRequests(t testing.TB, value string) []struct {
 		{"form", decodeRequest("POST", "/notes", "application/x-www-form-urlencoded", "note="+thrice, nil)},
 		{"path", decodeRequest("GET", "/files/"+thrice, "", "", nil)},
 		{"json cookie", decodeRequest("GET", "/notes", "", "", map[string]string{"Cookie": "meta=" + jsonCookie})},
+	}
+}
+
+// formatSpecifierRunLowercasePercentEncode encodes every byte with a
+// lowercase hexadecimal percent escape, as some clients and proxies do.
+func formatSpecifierRunLowercasePercentEncode(value string) string {
+	const lowerHex = "0123456789abcdef"
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(lowerHex[c>>4])
+		b.WriteByte(lowerHex[c&15])
+	}
+	return b.String()
+}
+
+// TestFormatSpecifierRunsLowercaseHexDigitsPass: ordinary encoded text whose
+// hexadecimal digits are lowercase keeps passing in a cookie value that
+// reaches the rule one decoding layer down, with an encoded space or another
+// escape before and after a one-letter word and with an ellipsis, an emoji,
+// an umlaut sentence or a non-Latin sentence around it.
+func TestFormatSpecifierRunsLowercaseHexDigitsPass(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{
+		"Wait a… then go",
+		"Note a😀 here",
+		"Grüße aus München",
+		"文字a文字",
+		"The note is \"a…\" here",
+	} {
+		twice := formatSpecifierRunLowercasePercentEncode(formatSpecifierRunLowercasePercentEncode(value))
+		request := decodeRequest("GET", "/notes", "", "", map[string]string{"Cookie": "note=" + twice})
+		result, _ := inspectAdvisory(t, a, runtime, options, request)
+		if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+			t.Errorf("%q, lowercase cookie: rule matched: %v", value, result.RuleIDs)
+		}
 	}
 }
 
