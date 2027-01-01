@@ -306,7 +306,7 @@ func TestUpdateCheckSchema49PolicyThatWouldChangeIsReported(t *testing.T) {
 			continue
 		}
 		for _, setting := range change.Settings {
-			if setting.Path == "community_mitigations.selection" && setting.Before == "(not set)" && setting.After == "recommended" {
+			if setting.Path == "community_mitigations.selection" && setting.Before == "(not set)" && setting.After == "all" {
 				found = true
 			}
 		}
@@ -452,11 +452,8 @@ func TestUpdateCheckFollowSyncRuleChangeIsReported(t *testing.T) {
 	if e := json.Unmarshal(raw, &spec); e != nil {
 		t.Fatal(e)
 	}
-	spec.Name = "Legacy full follower"
-	spec.Community = &policyCommunity{Enabled: true, Mode: "inherit", UpdateMode: "follow", Rules: rules}
-	if spec.Community.Selection != "" {
-		t.Fatal("fixture unexpectedly carries a stored selection")
-	}
+	spec.Name = "Recommended follower"
+	spec.Community = &policyCommunity{Enabled: true, Mode: "inherit", UpdateMode: "follow", Selection: "recommended", Rules: rules}
 	policyRaw, e := json.Marshal(spec)
 	if e != nil {
 		t.Fatal(e)
@@ -511,5 +508,31 @@ func TestUpdateCheckEmptyDatabaseReportsNewInstallation(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "new database") {
 		t.Fatalf("new database not named:\n%s", rendered)
+	}
+}
+
+func TestUpdateCheckSchema49StartupFailureLeavesDatabaseUnchanged(t *testing.T) {
+	cfg := emptyTestDB(t)
+	conn := updateCheckTestConn(t, cfg)
+	updateCheckApplySchema49(t, conn)
+	valid := updateCheckSchema49BaselineSpec()
+	valid.Name = "Seed follower"
+	valid.Community = &policyCommunity{Enabled: false, Mode: "inherit", UpdateMode: "", Rules: []policyRule{}}
+	broken := updateCheckSchema49BaselineSpec()
+	broken.Name = "Broken community policy"
+	broken.Community = &policyCommunity{Enabled: true, Mode: "inherit", UpdateMode: "", Rules: []policyRule{{RuleID: 12345}}}
+	updateCheckSchema49Seed(t, conn, updateCheckSchema49BaselineSpec(), valid, broken)
+	before := updateCheckDatabaseFingerprint(t, conn)
+	report, e := CheckUpdate(context.Background(), cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	after := updateCheckDatabaseFingerprint(t, conn)
+	if before != after {
+		t.Fatalf("the database changed during a failed start-up trial:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	rendered := RenderUpdateCheck(report)
+	if report.Result != UpdateCheckDoNotUpdate || !strings.Contains(rendered, "start-up database steps failed") {
+		t.Fatalf("start-up failure not reported:\n%s", rendered)
 	}
 }
