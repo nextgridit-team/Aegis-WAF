@@ -80,20 +80,24 @@ type liveSummaryTrendPoint struct {
 }
 
 // liveSummaryIncidentRow is the last-minute blocked breakdown of one
-// (kind reason, source, application, country, address) combination.
+// (kind reason, source, identity reliability, application, country, address)
+// combination.
 type liveSummaryIncidentRow struct {
 	reason        string
 	lan           bool
+	unreliable    bool
 	siteID        int64
 	country, peer string
 	count         int64
 }
 
 // liveSummaryIncidentSpan is one incident kind's window span and last-minute
-// count.
+// count, split by identity reliability so an unreliable local country refusal
+// keeps its own advice.
 type liveSummaryIncidentSpan struct {
 	reason           string
 	lan              bool
+	unreliable       bool
 	perMinute, total int64
 	first, last      time.Time
 }
@@ -352,9 +356,10 @@ func (a *App) liveSummaryIncidentRows(ctx context.Context, filter liveTrafficFil
 	where, args := filter.where("l", []any{minuteFrom, at})
 	rows, e := a.db.Query(ctx, `SELECT (`+liveKindReasonSQL("l")+`) AS reason,
 		(`+liveLANRowSQL("l.peer", "l.location_source", "l.source_network")+`) AS lan,
+		coalesce(l.network_access->>'identity_unreliable','false') = 'true',
 		l.site_id, l.country, l.peer, count(*)
 		FROM access_logs l WHERE l.at >= $1 AND l.at <= $2 AND `+where+` AND l.blocked
-		GROUP BY 1, 2, 3, 4, 5`, args...)
+		GROUP BY 1, 2, 3, 4, 5, 6`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -362,7 +367,7 @@ func (a *App) liveSummaryIncidentRows(ctx context.Context, filter liveTrafficFil
 	out := []liveSummaryIncidentRow{}
 	for rows.Next() {
 		var row liveSummaryIncidentRow
-		if e = rows.Scan(&row.reason, &row.lan, &row.siteID, &row.country, &row.peer, &row.count); e != nil {
+		if e = rows.Scan(&row.reason, &row.lan, &row.unreliable, &row.siteID, &row.country, &row.peer, &row.count); e != nil {
 			return nil, e
 		}
 		out = append(out, row)
@@ -374,9 +379,10 @@ func (a *App) liveSummaryIncidentSpans(ctx context.Context, filter liveTrafficFi
 	where, args := filter.where("l", []any{from, at, minuteFrom})
 	rows, e := a.db.Query(ctx, `SELECT (`+liveKindReasonSQL("l")+`) AS reason,
 		(`+liveLANRowSQL("l.peer", "l.location_source", "l.source_network")+`) AS lan,
+		coalesce(l.network_access->>'identity_unreliable','false') = 'true',
 		count(*) FILTER (WHERE l.at >= $3), count(*), min(l.at), max(l.at)
 		FROM access_logs l WHERE l.at >= $1 AND l.at <= $2 AND `+where+` AND l.blocked
-		GROUP BY 1, 2`, args...)
+		GROUP BY 1, 2, 3`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -384,7 +390,7 @@ func (a *App) liveSummaryIncidentSpans(ctx context.Context, filter liveTrafficFi
 	out := []liveSummaryIncidentSpan{}
 	for rows.Next() {
 		var row liveSummaryIncidentSpan
-		if e = rows.Scan(&row.reason, &row.lan, &row.perMinute, &row.total, &row.first, &row.last); e != nil {
+		if e = rows.Scan(&row.reason, &row.lan, &row.unreliable, &row.perMinute, &row.total, &row.first, &row.last); e != nil {
 			return nil, e
 		}
 		out = append(out, row)

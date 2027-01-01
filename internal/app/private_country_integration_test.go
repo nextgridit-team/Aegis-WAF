@@ -305,3 +305,107 @@ func TestPrivateCountryUntrustedHeaderNeverOffersIntegration(t *testing.T) {
 		t.Fatalf("an untrusted header raised the private-address offer: %+v", summary.PrivateRefusals)
 	}
 }
+
+// privateCountryNoticeFor returns the summary notice for one network.
+func privateCountryNoticeFor(summary liveSummary, network string) (liveSummaryPrivateRefusal, bool) {
+	if summary.PrivateRefusals == nil {
+		return liveSummaryPrivateRefusal{}, false
+	}
+	for _, notice := range summary.PrivateRefusals.Items {
+		if notice.Network == network {
+			return notice, true
+		}
+	}
+	return liveSummaryPrivateRefusal{}, false
+}
+
+// TestPrivateCountryUnreliableIdentityNoticeStaysIntegration proves the
+// unreliable-identity case end to end: a trusted private proxy without a
+// usable forwarding header resolves to its own private address with an
+// unreliable identity, the request is refused, the notice names the forwarding
+// chain cause and offers no allow-network action, applying the allow entry
+// changes nothing and does not hide the ongoing refusal, and the recorded
+// request explanation names the same cause.
+func TestPrivateCountryUnreliableIdentityNoticeStaysIntegration(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	seedGeoFixture(t, a)
+	policyID := mustID(t, api.call("POST", "/api/policies", privateCountryPolicyInput("Country only", site, 10, "geo"), 200))
+	settings := defaultProtection()
+	settings.TrustedProxies = []string{"10.0.0.0/24"}
+	api.call("PUT", "/api/protection-settings/"+itoa(site), settings, 200)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	for _, remote := range []string{"10.0.0.1:4000", "10.0.0.2:4000"} {
+		code, event := privateCountryRequest(t, a, remote, nil)
+		if code != http.StatusForbidden {
+			t.Fatalf("%s: status %d, want the country rule to refuse it", remote, code)
+		}
+		if !event.network.IdentityUnreliable {
+			t.Fatalf("%s: recorded decision does not mark an unreliable identity: %+v", remote, event.network)
+		}
+		storePrivateCountryEvent(t, a, event)
+	}
+	summary := privateCountrySummary(t, api)
+	notice, ok := privateCountryNoticeFor(summary, "10.0.0.1/32")
+	if !ok {
+		t.Fatalf("no notice for the unreliable network: %+v", summary.PrivateRefusals)
+	}
+	if notice.Reason != privateCountryRefusalReason || notice.Remedy.Code != privateCountryRemedyCode || notice.Remedy.Text != privateCountryUnreliableRemedyText {
+		t.Fatalf("unreliable notice = %+v", notice)
+	}
+	if notice.Remedy.Addable || notice.Remedy.Operation != "" || len(notice.Remedy.Policies) != 0 {
+		t.Fatalf("unreliable notice offered the allow action: %+v", notice.Remedy)
+	}
+	foundIncident := false
+	for _, incident := range summary.Incidents.Items {
+		if incident.Kind != liveBlockKindCountry || !incident.LAN {
+			continue
+		}
+		foundIncident = true
+		if incident.Advice.Code != privateCountryRemedyCode || incident.Advice.Reason != privateCountryRefusalReason || incident.Advice.Text != privateCountryUnreliableRemedyText || incident.Advice.Operation != "" {
+			t.Fatalf("unreliable incident advice = %+v", incident.Advice)
+		}
+	}
+	if !foundIncident {
+		t.Fatalf("no LAN country incident: %+v", summary.Incidents.Items)
+	}
+	var logID int64
+	if e := a.db.QueryRow(context.Background(), "SELECT max(id) FROM access_logs WHERE site_id=$1", site).Scan(&logID); e != nil {
+		t.Fatal(e)
+	}
+	explanation := explainRequestFor(t, a, map[string]any{"id": logID})
+	if explanation.Decision != "block" || explanation.Layer != "network_access" {
+		t.Fatalf("unreliable explanation = %q %q", explanation.Decision, explanation.Layer)
+	}
+	namedReason := false
+	for _, reason := range explanation.Reasons {
+		namedReason = namedReason || reason == privateCountryRefusalReason
+	}
+	if !namedReason || explanation.Remedy == nil || explanation.Remedy.Code != privateCountryRemedyCode || explanation.Remedy.Text != privateCountryUnreliableRemedyText {
+		t.Fatalf("unreliable explanation reasons = %v remedy = %+v", explanation.Reasons, explanation.Remedy)
+	}
+	// Applying the allow entry changes nothing and does not hide the notice.
+	revision := privateCountryPolicyRevision(t, api, policyID)
+	api.call("POST", "/api/policies/allow-private-network", map[string]any{
+		"site_id": site, "network": "10.0.0.1/32",
+		"policies": []map[string]any{{"id": policyID, "revision": revision}},
+	}, 200)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if code, event := privateCountryRequest(t, a, "10.0.0.1:4000", nil); code != http.StatusForbidden {
+		t.Fatalf("an unreliable identity became allowed by the allow entry: %d", code)
+	} else if !event.network.IdentityUnreliable {
+		t.Fatalf("allowed attempt lost the unreliable identity: %+v", event.network)
+	} else {
+		storePrivateCountryEvent(t, a, event)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	after := privateCountrySummary(t, api)
+	still, ok := privateCountryNoticeFor(after, "10.0.0.1/32")
+	if !ok || still.Remedy.Addable || still.Remedy.Operation != "" || still.Remedy.Text != privateCountryUnreliableRemedyText {
+		t.Fatalf("the notice for the ongoing unreliable refusal was dropped or offered again: %+v", after.PrivateRefusals)
+	}
+}

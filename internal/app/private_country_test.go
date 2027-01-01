@@ -218,3 +218,51 @@ func TestLocalAddressSQLPredicateCoversEveryLocalNetwork(t *testing.T) {
 		}
 	}
 }
+
+// TestPrivateCountryUnreliableIdentityNamesForwardingChain proves a country
+// refusal decided on an unreliable client identity carries the shared reason
+// but names the unusable forwarding chain instead of offering an allow entry
+// that cannot take effect.
+func TestPrivateCountryUnreliableIdentityNamesForwardingChain(t *testing.T) {
+	snap := privateCountryPolicy(t, "192.168.10.0/24")
+	ip := netip.MustParseAddr("192.168.10.25")
+	// A reliable identity is covered by the allow entry and is not refused.
+	if plan := privateRefusalPlanFor(snap, 1, ip, true); plan.refused {
+		t.Fatalf("reliable address covered by the allow entry is still refused: %+v", plan)
+	}
+	// The same address on an unreliable identity skips allow entries and stays
+	// refused, without an offer.
+	plan := privateRefusalPlanFor(snap, 1, ip, false)
+	if !plan.refused || plan.reliable {
+		t.Fatalf("unreliable plan = %+v", plan)
+	}
+	remedy := privateRefusalNoticeRemedy(&privateRefusalEntry{samePolicies: true}, plan)
+	if remedy.Code != privateCountryRemedyCode || remedy.Text != privateCountryUnreliableRemedyText {
+		t.Fatalf("unreliable notice remedy = %+v", remedy)
+	}
+	if remedy.Addable || remedy.Operation != "" || len(remedy.Policies) != 0 || remedy.AllowScope != "" {
+		t.Fatalf("unreliable notice offered an action: %+v", remedy)
+	}
+	decision := snap.policyBindings[1][0].Protection.network.evaluate(ip, false, func() string { return "" })
+	if decision.Decision != "geo_block" || !decision.IdentityUnreliable {
+		t.Fatalf("unreliable decision = %+v", decision)
+	}
+	ev := requestEvaluation{
+		snapshot: snap, route: &route{site: Site{ID: 1, Name: "Docs"}}, host: "docs.example.com",
+		method: "GET", path: "/", pathKnown: true, clientIP: ip, identityUnreliable: true,
+	}
+	explanation, e := evaluateRequestDecision(context.Background(), ev)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if explanation.Decision != "block" || explanation.Layer != "network_access" {
+		t.Fatalf("unreliable explanation = %q %q", explanation.Decision, explanation.Layer)
+	}
+	if explanation.Remedy == nil || explanation.Remedy.Code != privateCountryRemedyCode || explanation.Remedy.Text != privateCountryUnreliableRemedyText {
+		t.Fatalf("unreliable explanation remedy = %+v", explanation.Remedy)
+	}
+	advice := liveIncidentAdvice(liveIncidentAdviceInput{kind: liveBlockKindCountry, lan: true, unreliable: true})
+	if advice.Code != privateCountryRemedyCode || advice.Reason != privateCountryRefusalReason || advice.Text != privateCountryUnreliableRemedyText || advice.Operation != "" {
+		t.Fatalf("unreliable LAN advice = %+v", advice)
+	}
+}

@@ -21,6 +21,8 @@ const NOW = new Date().toISOString();
 const OLD = new Date(Date.now() - 30000).toISOString();
 const REMEDY_TEXT =
   "Private addresses have no country, so a policy that refuses unknown locations blocks them. Add the network to the policy's allow entries, or allow unknown locations.";
+const UNRELIABLE_REMEDY_TEXT =
+  "The client address came from an unusable forwarding chain, so the decision used the proxy's own address and allow entries cannot apply. Fix the forwarding header or the trusted proxy configuration, or allow unknown locations.";
 
 const counts = (requests, allowed, blocked, observed) => ({
   requests,
@@ -145,6 +147,19 @@ function summary(minutes) {
           revision: 4,
           name: "Trusted policy",
         }),
+        {
+          network: "10.0.0.1/32",
+          site_id: 1,
+          site_name: "Docs",
+          count: 5,
+          first_seen: OLD,
+          last_seen: NOW,
+          reason: "private_address_country_block",
+          remedy: {
+            code: "allow_local_network",
+            text: UNRELIABLE_REMEDY_TEXT,
+          },
+        },
       ],
     };
   }
@@ -234,10 +249,19 @@ function summary(minutes) {
     await page.getByRole("heading", { name: "Aegis live", exact: true }).waitFor();
     const notices = page.locator("#live-notices");
     await notices.locator(".live-notice").first().waitFor();
-    assert.equal(await notices.locator(".live-notice").count(), 2);
+    assert.equal(await notices.locator(".live-notice").count(), 3);
     const first = await notices.locator(".live-notice").first().textContent();
     assert.match(first, /3 requests from 192\.168\.10\.0\/24 \(Office LAN\) to Docs refused by a country rule/);
     assert.match(first, /Add 192\.168\.10\.0\/24 to allow entries/);
+    // A refusal decided on an unreliable identity names the forwarding chain
+    // and offers no allow-network button.
+    const unreliable = await notices.locator(".live-notice").nth(2).textContent();
+    assert.match(unreliable, /5 requests from 10\.0\.0\.1\/32 to Docs refused by a country rule/);
+    assert.match(unreliable, /allow entries cannot apply/);
+    assert.equal(
+      await notices.locator('button[data-allow-network="2"]').count(),
+      0,
+    );
     await page.screenshot({ path: path.join(out, "notice.png"), fullPage: true });
 
     // The all-protections allow scope is named in the confirmation first.

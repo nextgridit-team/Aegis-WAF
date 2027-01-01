@@ -36,7 +36,7 @@ func (b *decisionBuilder) applyNetwork() bool {
 	if b.policy == nil {
 		return false
 	}
-	network := b.policy.network.evaluate(b.ev.clientIP, true, func() string {
+	network := b.policy.network.evaluate(b.ev.clientIP, !b.ev.identityUnreliable, func() string {
 		return countryFor(b.ev.snapshot.geo, b.ev.clientIP)
 	})
 	if network.Decision == "" {

@@ -60,10 +60,11 @@ type liveSummaryRemedyPolicy struct {
 }
 
 // liveSummaryPrivateRefusalRow is one recorded address's refusal count on one
-// application.
+// application, split by whether the decision used a reliable client identity.
 type liveSummaryPrivateRefusalRow struct {
 	siteID      int64
 	peer        string
+	unreliable  bool
 	count       int64
 	first, last time.Time
 }
@@ -87,13 +88,13 @@ func localAddressSQLPredicate(peer string) string {
 // the peer, so it cannot appear here.
 func (a *App) liveSummaryPrivateRefusalRows(ctx context.Context, filter liveTrafficFilter, from, at time.Time) ([]liveSummaryPrivateRefusalRow, error) {
 	where, args := filter.where("l", []any{from, at})
-	rows, e := a.db.Query(ctx, `SELECT l.site_id, l.peer, count(*), min(l.at), max(l.at)
+	rows, e := a.db.Query(ctx, `SELECT l.site_id, l.peer, coalesce(l.network_access->>'identity_unreliable','false') = 'true', count(*), min(l.at), max(l.at)
 		FROM access_logs l
 		WHERE l.at >= $1 AND l.at <= $2 AND `+where+` AND l.blocked
 		  AND coalesce(l.network_access->>'blocked','false') = 'true'
 		  AND coalesce(l.network_access->>'decision','') = 'geo_block'
 		  AND `+localAddressSQLPredicate("l.peer")+`
-		GROUP BY 1, 2`, args...)
+		GROUP BY 1, 2, 3`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -101,7 +102,7 @@ func (a *App) liveSummaryPrivateRefusalRows(ctx context.Context, filter liveTraf
 	out := []liveSummaryPrivateRefusalRow{}
 	for rows.Next() {
 		var row liveSummaryPrivateRefusalRow
-		if e = rows.Scan(&row.siteID, &row.peer, &row.count, &row.first, &row.last); e != nil {
+		if e = rows.Scan(&row.siteID, &row.peer, &row.unreliable, &row.count, &row.first, &row.last); e != nil {
 			return nil, e
 		}
 		out = append(out, row)
@@ -135,27 +136,31 @@ func localRefusalNetwork(ip netip.Addr, objects addressNames) (network, name str
 // policies whose allow entries decide it and what an allow entry does there.
 type privateRefusalPlan struct {
 	refused      bool
+	reliable     bool
 	contributors []liveSummaryRemedyPolicy
 	allowScope   string
 }
 
 // privateRefusalPlanFor resolves the plan for one refused local address from
-// the active snapshot. A policy whose entries already cover the address, or
+// the active snapshot, evaluating with the same identity reliability the
+// decision recorded. A policy whose entries already cover the address, or
 // whose country rule is now off, reports refused=false so a stale notice is
-// dropped instead of offered again.
-func privateRefusalPlanFor(snapshot *snapshot, siteID int64, ip netip.Addr) privateRefusalPlan {
+// dropped instead of offered again. An unreliable identity never matches an
+// allow entry, so an allow list that covers the address cannot clear its
+// notice.
+func privateRefusalPlanFor(snapshot *snapshot, siteID int64, ip netip.Addr, reliable bool) privateRefusalPlan {
 	if snapshot == nil || siteID <= 0 {
 		return privateRefusalPlan{}
 	}
-	binding := selectPolicy(snapshot.policyBindings[siteID], ip, true)
+	binding := selectPolicy(snapshot.policyBindings[siteID], ip, reliable)
 	if binding == nil || binding.Protection == nil || binding.Protection.network == nil {
 		return privateRefusalPlan{}
 	}
-	result := binding.Protection.network.evaluate(ip, true, func() string { return countryFor(snapshot.geo, ip) })
+	result := binding.Protection.network.evaluate(ip, reliable, func() string { return countryFor(snapshot.geo, ip) })
 	if result.Decision != "geo_block" {
 		return privateRefusalPlan{}
 	}
-	plan := privateRefusalPlan{refused: true, allowScope: binding.Protection.network.Settings.AllowScope}
+	plan := privateRefusalPlan{refused: true, reliable: reliable, allowScope: binding.Protection.network.Settings.AllowScope}
 	for _, contributor := range binding.Contributors {
 		plan.contributors = append(plan.contributors, liveSummaryRemedyPolicy{ID: contributor.ID, Revision: contributor.Revision, Name: contributor.Name})
 	}
@@ -167,9 +172,16 @@ func privateRefusalPlanFor(snapshot *snapshot, siteID int64, ip netip.Addr) priv
 
 // privateRefusalNoticeRemedy builds the remedy of one notice from its plan,
 // dropping the offer when two refused addresses of the same network resolve to
-// different policies: one click cannot change both.
+// different policies: one click cannot change both. A refusal decided on an
+// unreliable identity keeps the shared reason and names the forwarding chain
+// cause, but offers no allow-network action because allow entries cannot apply
+// to that identity.
 func privateRefusalNoticeRemedy(entry *privateRefusalEntry, plan privateRefusalPlan) liveSummaryRemedy {
 	remedy := liveSummaryRemedy{Code: privateCountryRemedyCode, Text: privateCountryRemedyText}
+	if !plan.reliable {
+		remedy.Text = privateCountryUnreliableRemedyText
+		return remedy
+	}
 	if !entry.samePolicies || len(plan.contributors) == 0 {
 		return remedy
 	}
@@ -180,10 +192,13 @@ func privateRefusalNoticeRemedy(entry *privateRefusalEntry, plan privateRefusalP
 	return remedy
 }
 
-// privateRefusalKey names one notice: one network on one application.
+// privateRefusalKey names one notice: one network on one application for one
+// identity reliability, so a reliable refusal keeps its offer beside an
+// unreliable refusal of the same network.
 type privateRefusalKey struct {
-	siteID  int64
-	network string
+	siteID     int64
+	network    string
+	unreliable bool
 }
 
 // privateRefusalEntry carries one notice while its addresses are collected.
@@ -229,11 +244,11 @@ func privateRefusalAdd(entries map[privateRefusalKey]*privateRefusalEntry, data 
 	if !ok {
 		return
 	}
-	plan := privateRefusalPlanFor(snapshot, row.siteID, ip)
+	plan := privateRefusalPlanFor(snapshot, row.siteID, ip, !row.unreliable)
 	if !plan.refused {
 		return
 	}
-	key := privateRefusalKey{siteID: row.siteID, network: network}
+	key := privateRefusalKey{siteID: row.siteID, network: network, unreliable: row.unreliable}
 	entry := entries[key]
 	if entry == nil {
 		entry = &privateRefusalEntry{notice: &liveSummaryPrivateRefusal{

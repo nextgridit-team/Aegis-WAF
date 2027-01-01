@@ -10,8 +10,13 @@ const (
 	privateCountryRefusalReason = "private_address_country_block"
 	privateCountryRemedyCode    = "allow_local_network"
 	privateCountryRemedyText    = "Private addresses have no country, so a policy that refuses unknown locations blocks them. Add the network to the policy's allow entries, or allow unknown locations."
-	privateCountryAllowRoute    = "POST /api/policies/allow-private-network"
-	privateCountryAuditAction   = "policy.private_network_allowed"
+	// privateCountryUnreliableRemedyText names the actual cause when the
+	// decision ran on an unreliable identity: allow entries apply only to a
+	// reliably resolved client address, so the allow-network action cannot fix
+	// such a refusal.
+	privateCountryUnreliableRemedyText = "The client address came from an unusable forwarding chain, so the decision used the proxy's own address and allow entries cannot apply. Fix the forwarding header or the trusted proxy configuration, or allow unknown locations."
+	privateCountryAllowRoute           = "POST /api/policies/allow-private-network"
+	privateCountryAuditAction          = "policy.private_network_allowed"
 	// liveBlockKindCountry is the live-summary block kind code of a country
 	// rule refusal (live_traffic_reason.go maps network:geo_block to it).
 	liveBlockKindCountry = "country"
@@ -25,10 +30,18 @@ type explainRemedy struct {
 	Text string `json:"text"`
 }
 
-// privateCountryRemedy returns the shared remedy object. A fresh value is
-// returned every call so callers never share one pointer.
+// privateCountryRemedy returns the shared remedy object for a reliably
+// resolved client address. A fresh value is returned every call so callers
+// never share one pointer.
 func privateCountryRemedy() *explainRemedy {
 	return &explainRemedy{Code: privateCountryRemedyCode, Text: privateCountryRemedyText}
+}
+
+// privateCountryUnreliableRemedy names the same reason and remedy code for a
+// refusal decided on an unreliable client identity, with text naming the
+// forwarding chain that allow entries cannot apply to.
+func privateCountryUnreliableRemedy() *explainRemedy {
+	return &explainRemedy{Code: privateCountryRemedyCode, Text: privateCountryUnreliableRemedyText}
 }
 
 // privateCountryRefusal reports whether a network decision refused ip because
@@ -43,13 +56,20 @@ func privateCountryRefusal(ip netip.Addr, decision, country string) bool {
 }
 
 // applyPrivateCountryRemedy names the reason and the remedy on an explanation
-// whose network layer refused a local address as an unknown location.
+// whose network layer refused a local address as an unknown location. A
+// refusal decided on an unreliable identity still carries the reason, but its
+// remedy names the unusable forwarding chain rather than a change that cannot
+// take effect.
 func (b *decisionBuilder) applyPrivateCountryRemedy(network networkAccessResult) bool {
 	if !privateCountryRefusal(b.ev.clientIP, network.Decision, network.Country) {
 		return false
 	}
 	b.addReason(privateCountryRefusalReason)
-	b.exp.Remedy = privateCountryRemedy()
+	if network.IdentityUnreliable {
+		b.exp.Remedy = privateCountryUnreliableRemedy()
+	} else {
+		b.exp.Remedy = privateCountryRemedy()
+	}
 	return true
 }
 
@@ -57,13 +77,25 @@ func (b *decisionBuilder) applyPrivateCountryRemedy(network networkAccessResult)
 type liveIncidentAdviceInput struct {
 	kind string
 	lan  bool
+	// unreliable marks a local country refusal decided on an unreliable
+	// client identity, where the allow-network action cannot take effect.
+	unreliable bool
 }
 
 // liveIncidentAdvice picks the advice for one live-summary incident: a local
 // device refused by a country rule gets the shared private-address remedy, so
 // the dashboard and agents read the same reason and fix as the explanation.
+// An unreliable identity keeps the reason and names the cause without offering
+// the allow-network action.
 func liveIncidentAdvice(in liveIncidentAdviceInput) liveSummaryAdvice {
 	if in.lan && in.kind == liveBlockKindCountry {
+		if in.unreliable {
+			return liveSummaryAdvice{
+				Code:   privateCountryRemedyCode,
+				Reason: privateCountryRefusalReason,
+				Text:   privateCountryUnreliableRemedyText,
+			}
+		}
 		return liveSummaryAdvice{
 			Code:      privateCountryRemedyCode,
 			Reason:    privateCountryRefusalReason,

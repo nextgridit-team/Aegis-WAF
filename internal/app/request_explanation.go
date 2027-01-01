@@ -116,8 +116,11 @@ type requestEvaluation struct {
 	path      string
 	pathKnown bool
 	clientIP  netip.Addr
-	identity  *applicationIdentity
-	request   *http.Request
+	// identityUnreliable marks a recorded decision that ran on an unreliable
+	// client identity (a missing, malformed or oversized forwarding chain).
+	identityUnreliable bool
+	identity           *applicationIdentity
+	request            *http.Request
 	// botRequest carries the request view the bot heuristics can read: the
 	// full synthetic request, or a synthetic request rebuilt from retained
 	// evidence when its required headers were captured.
@@ -361,7 +364,7 @@ func resolveDecisionPolicy(ev requestEvaluation) (*protectionPolicy, *compiledPo
 	site := ev.route.site.ID
 	policy := ev.snapshot.protection[site]
 	rules := ev.snapshot.rules[site]
-	selected := selectPolicy(ev.snapshot.policyBindings[site], ev.clientIP, true)
+	selected := selectPolicy(ev.snapshot.policyBindings[site], ev.clientIP, !ev.identityUnreliable)
 	if selected != nil {
 		policy = selected.Protection
 		rules = selected.Rules
