@@ -20,7 +20,7 @@ import (
 func fingerprintTLSServer(t *testing.T, a *App) (*httptest.Server, string) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(a.Public))
-	raw, e := net.Listen("tcp", "127.0.0.1:0")
+	raw, e := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -98,7 +98,10 @@ func TestClientFingerprintIdentity(t *testing.T) {
 			client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: host}}, Timeout: 60 * time.Second}
 			clients[host] = client
 		}
-		r, _ := http.NewRequest("GET", base+"/", nil)
+		r, e := http.NewRequestWithContext(context.Background(), "GET", base+"/", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
 		r.Host = host
 		r.Header.Set("X-Forwarded-For", forwardedFor)
 		res, e := client.Do(r)
@@ -161,7 +164,7 @@ func TestClientFingerprintIdentity(t *testing.T) {
 
 	// Plain HTTP carries no TLS handshake, so the opted-in site records no
 	// fingerprint even though the setting is on.
-	plain := httptest.NewRequest("GET", "http://fp.example.com/plain", nil)
+	plain := httptest.NewRequestWithContext(context.Background(), "GET", "http://fp.example.com/plain", nil)
 	plain.Host = "fp.example.com"
 	plainRecorder := httptest.NewRecorder()
 	a.Public(plainRecorder, plain)
@@ -244,7 +247,10 @@ func TestClientFingerprintSharedStateFailClosed(t *testing.T) {
 	server, base := fingerprintTLSServer(t, a)
 	t.Cleanup(server.Close)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "fp.example.com"}}, Timeout: 20 * time.Second}
-	r, _ := http.NewRequest("GET", base+"/", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", base+"/", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	r.Host = "fp.example.com"
 	res, e := client.Do(r)
 	if e != nil {

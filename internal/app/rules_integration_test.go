@@ -59,7 +59,7 @@ func TestRulesIntegration(t *testing.T) {
 	refresh()
 	request := func(replica *App, host, target string, want int) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://"+host+target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+target, nil)
 		w := httptest.NewRecorder()
 		replica.Public(w, r)
 		if w.Code != want {

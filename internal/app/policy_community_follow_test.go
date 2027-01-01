@@ -151,7 +151,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		target.revision = 1
 	}
 	probe := func(replica *App, host, path string, headers map[string]string) int {
-		r := httptest.NewRequest("GET", "http://"+host+".test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+".test"+path, nil)
 		r.Header.Set("User-Agent", "browser")
 		for key, value := range headers {
 			r.Header.Set(key, value)

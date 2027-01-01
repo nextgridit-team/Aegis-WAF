@@ -22,7 +22,7 @@ func TestComponentCIDRExemptions(t *testing.T) {
 		t.Fatal(e)
 	}
 	a := &App{}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.Header.Set("User-Agent", "ordinary-browser")
 	now := time.Now()
 	for _, address := range []string{"192.168.1.5", "203.0.113.9", "2001:db8:1::42", "::ffff:192.168.1.5"} {
@@ -72,7 +72,7 @@ func TestClientIdentityHeaderSelection(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.RemoteAddr = "10.0.0.1:1234"
 	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
 	r.Header.Set("X-Forwarded-Proto", "https")
@@ -141,7 +141,7 @@ func TestUnresolvedProxyIdentityCannotClaimExemption(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.RemoteAddr = "10.0.0.1:1234"
 	ip, reliable := p.resolveClientIP(r)
 	if reliable || ip.String() != "10.0.0.1" {

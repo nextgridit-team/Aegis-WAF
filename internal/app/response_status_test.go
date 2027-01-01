@@ -41,7 +41,7 @@ func TestResponseProvenance(t *testing.T) {
 		path, ua, source string
 		status           int
 	}{{"/", "curl/8", "upstream", 200}, {"/403", "curl/8", "upstream", 403}, {"/502", "curl/8", "upstream", 502}, {"/", "sqlmap/1", "waf", 403}} {
-		r := httptest.NewRequest("GET", "http://source.test"+test.path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://source.test"+test.path, nil)
 		r.Header.Set("User-Agent", test.ua)
 		w := httptest.NewRecorder()
 		a.Public(w, r)
@@ -51,7 +51,7 @@ func TestResponseProvenance(t *testing.T) {
 		}
 	}
 	rt.site.RedirectHTTPS = true
-	r := httptest.NewRequest("GET", "http://source.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://source.test/", nil)
 	r.Header.Set("User-Agent", "curl/8")
 	w := httptest.NewRecorder()
 	a.Public(w, r)

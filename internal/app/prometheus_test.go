@@ -58,7 +58,7 @@ func TestPrometheusCountersAndBounds(t *testing.T) {
 	}
 	p.observeInspection("request", time.Millisecond)
 	w := httptest.NewRecorder()
-	p.handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	p.handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/metrics", nil))
 	if w.Code != 200 || strings.Contains(w.Body.String(), "198.51.100.99") || !strings.Contains(w.Body.String(), "aegis_inspection_duration_seconds_bucket") {
 		t.Fatal("invalid or unsafe exposition", w.Code)
 	}
@@ -95,7 +95,10 @@ func TestPrometheusManagementAuthorization(t *testing.T) {
 	client := server.Client()
 	get := func(key string, want int) string {
 		t.Helper()
-		r, _ := http.NewRequest("GET", server.URL+"/metrics", nil)
+		r, e := http.NewRequestWithContext(context.Background(), "GET", server.URL+"/metrics", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
 		if key != "" {
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
@@ -124,7 +127,7 @@ func TestPrometheusManagementAuthorization(t *testing.T) {
 	get("invalid", 401)
 	client.Jar = api.client.Jar
 	get("", 200)
-	r := httptest.NewRequest("GET", "/metrics", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "/metrics", nil)
 	r.RemoteAddr = "198.51.100.1:1234"
 	r.Header.Set("Authorization", "Bearer "+key.Secret)
 	w := httptest.NewRecorder()
@@ -135,7 +138,7 @@ func TestPrometheusManagementAuthorization(t *testing.T) {
 	api.call("DELETE", fmt.Sprintf("/api/agent-keys/%d", key.ID), nil, 200)
 	get(key.Secret, 401)
 	// /metrics belongs to management; a protected host forwards that path.
-	request := httptest.NewRequest("GET", "http://bot.test/metrics", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://bot.test/metrics", nil)
 	request.Header.Set("User-Agent", "browser")
 	a.access = make(chan accessEvent, 1)
 	a.access <- accessEvent{}

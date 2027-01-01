@@ -30,7 +30,7 @@ func TestRuleFeedValidation(t *testing.T) {
 	if !feedPublicIP(netip.MustParseAddr("1.1.1.1")) {
 		t.Fatal("public IP rejected")
 	}
-	req := httptest.NewRequest("GET", "https://localhost/rules", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "https://localhost/rules", nil)
 	resp, e := feedTransport().RoundTrip(req)
 	if resp != nil {
 		defer resp.Body.Close()

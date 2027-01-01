@@ -73,7 +73,7 @@ func TestFloodCapacityAlert(t *testing.T) {
 	rule := mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Flood map exhausted", Enabled: true, Kind: "flood_capacity_exceeded", SiteID: site, Threshold: 1, WindowMinutes: 5, CooldownMinutes: 10, ChannelIDs: []int64{channel}}, 200))
 	request := func(ip string) accessEvent {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://sprayed.test/probe", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://sprayed.test/probe", nil)
 		r.RemoteAddr = ip + ":1234"
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()

@@ -25,7 +25,7 @@ const investigationExportRowCap = 10000
 func (c *testAPI) raw(method, path string, body any) *http.Response {
 	c.t.Helper()
 	b, _ := json.Marshal(body)
-	r, e := http.NewRequest(method, c.base+path, bytes.NewReader(b))
+	r, e := http.NewRequestWithContext(context.Background(), method, c.base+path, bytes.NewReader(b))
 	if e != nil {
 		c.t.Fatal(e)
 	}

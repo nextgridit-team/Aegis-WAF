@@ -34,7 +34,7 @@ func TestBotSuspicionAndDefaults(t *testing.T) {
 	}
 	a := &App{}
 	ip := netip.MustParseAddr("198.51.100.2")
-	ordinary := httptest.NewRequest("GET", "https://bot.test/", nil)
+	ordinary := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test/", nil)
 	ordinary.Header.Set("User-Agent", "Mozilla/5.0 Chrome/144")
 	ordinary.Header.Set("Accept", "text/html")
 	ordinary.Header.Set("Accept-Language", "en")
@@ -96,7 +96,7 @@ func captchaFixture(t *testing.T) (*App, *App, testAPI, int64, *atomic.Int64) {
 }
 func botProbe(t *testing.T, a *App, method, path, ua, form string, cookies ...*http.Cookie) (*httptest.ResponseRecorder, accessEvent) {
 	t.Helper()
-	r := httptest.NewRequest(method, "https://bot.test"+path, strings.NewReader(form))
+	r := httptest.NewRequestWithContext(context.Background(), method, "https://bot.test"+path, strings.NewReader(form))
 	r.TLS = &tls.ConnectionState{ServerName: "bot.test"}
 	r.RemoteAddr = "198.51.100.5:3000"
 	r.Header.Set("User-Agent", ua)
@@ -210,7 +210,7 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Settings changes invalidate old clearance, so issue/solve a new proof directly in the test.
-	r := httptest.NewRequest("GET", "https://bot.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test/", nil)
 	r.Header.Set("User-Agent", "HeadlessChrome/144")
 	policy := a.active.Load().protection[site]
 	br := a.botContext(policy, site, 0, 0, r, netip.MustParseAddr("198.51.100.5"), true)
@@ -296,7 +296,7 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 	pending := cookieNamed(t, w, botPendingCookie)
 	claims, answer := captchaAnswer(t, a, pending)
 	form := url.Values{"csrf": {a.botMAC("csrf", claims.ID+":"+claims.Binding)}, "answer": {answer}}.Encode()
-	r := httptest.NewRequest("POST", "https://bot.test"+botChallengePrefix+"/verify", strings.NewReader(form))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "https://bot.test"+botChallengePrefix+"/verify", strings.NewReader(form))
 	r.TLS = &tls.ConnectionState{ServerName: "bot.test"}
 	r.RemoteAddr = "198.51.100.5:3000"
 	r.Header.Set("User-Agent", "headlesschrome")
@@ -338,12 +338,12 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 	json.Unmarshal(raw, &proof)
 	proof.Expires = time.Now().Add(-time.Second).Unix()
 	clearance.Value, _ = a.encodeBotCookie(proof)
-	context := a.botContext(policy, site, 0, 0, r, netip.MustParseAddr("198.51.100.5"), true)
+	bot := a.botContext(policy, site, 0, 0, r, netip.MustParseAddr("198.51.100.5"), true)
 	if _, ok := a.readBotCookie(func() *http.Request {
-		q := httptest.NewRequest("GET", "https://bot.test/", nil)
+		q := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test/", nil)
 		q.AddCookie(clearance)
 		return q
-	}(), botClearanceCookie, "clearance", context); ok {
+	}(), botClearanceCookie, "clearance", bot); ok {
 		t.Fatal("expired clearance accepted")
 	}
 }

@@ -23,7 +23,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 		target, _ := url.Parse(up.URL)
 		route.proxy = newSiteProxy(target, route.site, HeaderSettings{}, nil)
 		for _, method := range []string{"GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE", "TRACE", "CONNECT"} {
-			req := httptest.NewRequest(method, "http://managed.test/api/items", nil)
+			req := httptest.NewRequestWithContext(context.Background(), method, "http://managed.test/api/items", nil)
 			req.Host = "managed.test"
 			req.Header.Set("User-Agent", "curl/8")
 			req.Header.Set("Accept", "application/json")
@@ -38,7 +38,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 			}
 			<-app.access
 		}
-		req := httptest.NewRequest("POST", "http://managed.test/api/items", strings.NewReader(`{"query":"1' UNION SELECT password FROM users --"}`))
+		req := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/api/items", strings.NewReader(`{"query":"1' UNION SELECT password FROM users --"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Host = "managed.test"
 		req.Header.Set("User-Agent", "curl/8")
@@ -58,7 +58,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 	}
 	restricted := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", AllowedMethods: []string{"GET", "POST"}})
 	restricted.active.Load().routes["managed.test"].site.TrafficProfile = "api"
-	req := httptest.NewRequest("PUT", "http://managed.test/api/items", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "PUT", "http://managed.test/api/items", nil)
 	req.Host = "managed.test"
 	req.Header.Set("User-Agent", "curl/8")
 	rec := httptest.NewRecorder()
@@ -69,7 +69,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 
 	// Configured methods are exact tokens; partial names must not exploit CRS @within.
 	for _, method := range []string{"GE", "ET", "PO"} {
-		request := httptest.NewRequest(method, "http://managed.test/api/items", nil)
+		request := httptest.NewRequestWithContext(context.Background(), method, "http://managed.test/api/items", nil)
 		request.Host = "managed.test"
 		request.Header.Set("User-Agent", "curl/8")
 		response := httptest.NewRecorder()
@@ -79,7 +79,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 		}
 	}
 	custom := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", AllowedMethods: []string{"GET", "PROPFIND"}})
-	request := httptest.NewRequest("PROPFIND", "http://managed.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "PROPFIND", "http://managed.test/", nil)
 	request.Host = "managed.test"
 	request.Header.Set("User-Agent", "curl/8")
 	response := httptest.NewRecorder()
@@ -91,7 +91,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 	// other checks stay active for allowed methods.
 	noMethodRule := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", AllowedMethods: []string{"GET"}, Exclusions: []int{911100}})
 	noMethodRule.active.Load().routes["managed.test"].site.TrafficProfile = "api"
-	request = httptest.NewRequest("PUT", "http://managed.test/", strings.NewReader(`{"name":"chair"}`))
+	request = httptest.NewRequestWithContext(context.Background(), "PUT", "http://managed.test/", strings.NewReader(`{"name":"chair"}`))
 	request.Host = "managed.test"
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "curl/8")
@@ -101,7 +101,7 @@ func TestEndpointMethodDefaultsAndExplicitPolicy(t *testing.T) {
 	if response.Code != 403 {
 		t.Fatal("method allowlist silently unenforced with the CRS method rule excluded", response.Code)
 	}
-	allowed := httptest.NewRequest("GET", "http://managed.test/", nil)
+	allowed := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 	allowed.Host = "managed.test"
 	allowed.Header.Set("User-Agent", "curl/8")
 	allowedResponse := httptest.NewRecorder()

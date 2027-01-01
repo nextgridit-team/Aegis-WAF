@@ -21,7 +21,11 @@ func TestHealthcheckClientRefusesRedirects(t *testing.T) {
 		http.Redirect(w, r, target.URL, http.StatusFound)
 	}))
 	defer redirector.Close()
-	res, e := healthcheckClient(false).Get(redirector.URL)
+	req, e := http.NewRequestWithContext(context.Background(), http.MethodGet, redirector.URL, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	res, e := healthcheckClient(false).Do(req)
 	if e != nil {
 		t.Fatal(e)
 	}

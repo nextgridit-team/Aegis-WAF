@@ -185,7 +185,9 @@ func TestFeedStaleReasonHoursAccurate(t *testing.T) {
 			t.Fatal(err)
 		}
 		var events []alertEvent
-		json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+		if e := json.Unmarshal(api.callContext(ctx, "GET", "/api/alerts", nil, 200), &events); e != nil {
+			t.Fatal(e)
+		}
 		for n := range events {
 			if events[n].RuleID == rule {
 				return events[n].Details

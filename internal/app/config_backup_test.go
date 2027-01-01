@@ -117,7 +117,7 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 		t.Fatal(e)
 	}
 	probe := func(replica *App, target string) (int, string) {
-		r := httptest.NewRequest("GET", "http://drill.example.com"+target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://drill.example.com"+target, nil)
 		w := httptest.NewRecorder()
 		replica.Public(w, r)
 		return w.Code, w.Body.String()
@@ -407,7 +407,10 @@ func TestConfigExportRequiresSession(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	r, _ := http.NewRequest("GET", server.URL+"/api/config-export", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", server.URL+"/api/config-export", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	res, e := http.DefaultClient.Do(r)
 	if e != nil {
 		t.Fatal(e)

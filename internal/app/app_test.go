@@ -101,7 +101,7 @@ func TestProxyTrustAndStreaming(t *testing.T) {
 	u, _ := url.Parse(up.URL)
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/path?secret=omit", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/path?secret=omit", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	r.Header.Set("X-Forwarded-For", "trusted-admin")
 	r.Header.Set("Forwarded", "for=spoof")
@@ -160,7 +160,7 @@ func TestOriginAndUnauthenticatedCSRF(t *testing.T) {
 	a := &App{}
 	handler := a.wrap(false, func(w http.ResponseWriter, r *http.Request, _ identity) error { return nil })
 	for _, origin := range []string{"https://evil.example", "null"} {
-		r := httptest.NewRequest("POST", "http://localhost/api/login", strings.NewReader("{}"))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://localhost/api/login", strings.NewReader("{}"))
 		r.Header.Set("Origin", origin)
 		r.Header.Set("X-Requested-With", "aegis-waf")
 		w := httptest.NewRecorder()
@@ -169,7 +169,7 @@ func TestOriginAndUnauthenticatedCSRF(t *testing.T) {
 			t.Fatalf("origin %q accepted", origin)
 		}
 	}
-	r := httptest.NewRequest("POST", "http://localhost/api/login", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://localhost/api/login", nil)
 	w := httptest.NewRecorder()
 	handler(w, r)
 	if w.Code != 403 {
@@ -186,7 +186,7 @@ func TestNewReplicaUnreadyWithoutDatabase(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); a.Background(ctx) }()
 	w := httptest.NewRecorder()
-	a.Management().ServeHTTP(w, httptest.NewRequest("GET", "/readyz", nil))
+	a.Management().ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	if w.Code != 503 {
 		t.Fatal("new disconnected replica ready")
 	}
@@ -219,7 +219,7 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 	a.active.Store(&snapshot{routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
 	front := httptest.NewServer(http.HandlerFunc(a.Public))
 	defer front.Close()
-	conn, e := net.DialTimeout("tcp", strings.TrimPrefix(front.URL, "http://"), 2*time.Second)
+	conn, e := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(context.Background(), "tcp", strings.TrimPrefix(front.URL, "http://"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -257,7 +257,7 @@ func TestProxyRejectsUntrustedUpstreamTLS(t *testing.T) {
 	u, _ := url.Parse(upstream.URL)
 	proxy := newProxy(u, true)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://app.example.com", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com", nil))
 	if w.Code != 502 {
 		t.Fatalf("untrusted upstream TLS accepted: %d", w.Code)
 	}

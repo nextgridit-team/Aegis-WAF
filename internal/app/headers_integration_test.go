@@ -47,7 +47,7 @@ func TestHeadersAndExemptionsIntegration(t *testing.T) {
 		}
 	}
 	request := func(replica *App, ip, ua, uri string, want int) accessEvent {
-		r := httptest.NewRequest("GET", "http://headers.test"+uri, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://headers.test"+uri, nil)
 		r.RemoteAddr = "10.0.0.1:1234"
 		r.Header.Set("X-Forwarded-For", ip)
 		r.Header.Set("User-Agent", ua)

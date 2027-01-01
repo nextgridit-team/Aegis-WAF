@@ -83,7 +83,7 @@ func TestSharedRateStateIntegration(t *testing.T) {
 		t.Fatal("plaintext rate-state password")
 	}
 	request := func(app *App, ua string) int {
-		r := httptest.NewRequest("GET", "http://bot.test/", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://bot.test/", nil)
 		r.RemoteAddr = "198.51.100.44:1234"
 		r.Header.Set("User-Agent", ua)
 		w := httptest.NewRecorder()
@@ -271,7 +271,7 @@ func TestSharedBotFrequencyAcrossReplicas(t *testing.T) {
 		t.Fatal(e)
 	}
 	ip := netip.MustParseAddr("198.51.100.4")
-	r := httptest.NewRequest("GET", "https://bot.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test/", nil)
 	r.Header.Set("User-Agent", "Mozilla/5.0")
 	r.Header.Set("Accept", "text/html")
 	r.Header.Set("Accept-Language", "en")

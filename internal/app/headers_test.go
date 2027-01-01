@@ -47,7 +47,7 @@ func TestResolvedForwardingAndHeaderRewrites(t *testing.T) {
 	for _, mode := range []string{"standard", "off"} {
 		settings.ForwardedHeaders = mode
 		p := newProxyWithHeaders(target, true, settings)
-		r := httptest.NewRequest("GET", "http://app.example.test/", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.test/", nil)
 		r.RemoteAddr = "10.0.0.1:1234"
 		for _, name := range identityHeaders {
 			r.Header.Set(name, "spoofed")

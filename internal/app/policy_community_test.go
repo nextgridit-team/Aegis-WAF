@@ -56,7 +56,7 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 				key, value string
 				want       int
 			}{{"Content-Encoding", "br", node}, {"Content-Type", "multipart/form-data; boundary=test", php}, {"Accept-Encoding", "br", 200}} {
-				r := httptest.NewRequest("GET", "http://bot.test/", nil)
+				r := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/", nil)
 				r.Header.Set("User-Agent", "browser")
 				r.Header.Set(test.key, test.value)
 				w := httptest.NewRecorder()
