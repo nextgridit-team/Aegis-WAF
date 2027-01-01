@@ -23,6 +23,13 @@ type ruleRecord struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 	Revision  int64      `json:"revision"`
 }
+
+// ruleActivationInput is one rule activation request: the action to store
+// and the lifetime it is activated for.
+type ruleActivationInput struct {
+	Action     string `json:"action"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
 type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
@@ -146,10 +153,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 	return nil
 }
 func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) error {
-	var body struct {
-		Action     string `json:"action"`
-		TTLSeconds int    `json:"ttl_seconds"`
-	}
+	var body ruleActivationInput
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
@@ -171,6 +175,9 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
 				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
 				return invalid("tighten-only keys must activate blocking rules for 60–3600 seconds")
+			}
+			if e := a.tightenRuleActivation(ctx, tx, i, record, body); e != nil {
+				return e
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
 				return e
@@ -305,12 +312,42 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 	respond(w, 200, map[string]bool{"rolled_back": true})
 	return nil
 }
+
+// tightenRuleActivation refuses a tighten-only key's activation that would
+// weaken a rule protecting traffic now (#224): a weaker action than the
+// stored one, whoever created the rule, and, for a rule another actor owns,
+// an earlier end than its current activation. Activating a rule that is not
+// in effect only adds protection and stays allowed.
+func (a *App) tightenRuleActivation(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	if !record.Enabled || record.ExpiresAt == nil || !time.Now().Before(*record.ExpiresAt) {
+		return nil
+	}
+	if record.Spec.Action == "block" && body.Action != "block" {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
+		return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+	}
+	owned, e := ruleOwnedByActor(ctx, tx, record.ID, i.Username)
+	if e != nil {
+		return e
+	}
+	if !owned && time.Now().Add(time.Duration(body.TTLSeconds)*time.Second).Before(*record.ExpiresAt) {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot replace another actor's rule with an earlier end")
+		return invalid("tighten-only keys cannot replace another actor's rule with an earlier end")
+	}
+	return nil
+}
 func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) error {
 	id, e := resourceID(r)
 	if e != nil {
 		return e
 	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
+		if _, e := readRule(r.Context(), tx, id, true); e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(r.Context(), tx, i, id); e != nil {
+			return e
+		}
 		tag, e := tx.Exec(r.Context(), "DELETE FROM rules WHERE id=$1", id)
 		if e != nil {
 			return e
