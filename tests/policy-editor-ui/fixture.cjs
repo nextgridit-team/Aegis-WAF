@@ -250,6 +250,76 @@ async function openFixture() {
       state.rollbacks.push(request.postDataJSON());
       json = {};
     }
+    if (p === "/api/action-report")
+      json = {
+        action: {
+          kind: "emergency_rule",
+          id: 1,
+          site_id: 1,
+          site_name: "Public app",
+          status: "active",
+          started_at: "2026-12-25T14:20:00Z",
+          ended_at: null,
+          reason: "Virtual patch while the CVE is unpatched",
+          rule_id: 44,
+          rule_name: "Virtual patch for CVE-2023-42793",
+          rule_action: "block",
+        },
+        refused: {
+          requests: 12,
+          addresses: 2,
+          first_at: "2026-12-25T14:21:00Z",
+          last_at: "2026-12-25T14:40:00Z",
+          paths: [{ path_class: "/api/{id}", requests: 12 }],
+          paths_truncated: false,
+          applications: [
+            { site_id: 1, name: "Public app", refused_requests: 12 },
+          ],
+        },
+        looks_like_normal_visitors: {
+          addresses: 1,
+          refused_requests: 2,
+          reasons: {
+            signed_in_session: 1,
+            passed_challenge: 0,
+            ordinary_use_before: 1,
+          },
+          samples: [
+            {
+              address: "203.0.113.50",
+              refused_requests: 2,
+              reasons: ["signed_in_session", "ordinary_use_before"],
+            },
+          ],
+          analysed_addresses: 2,
+          truncated: false,
+        },
+        came_back: {
+          while_active_addresses: 1,
+          after_end_addresses: 0,
+          samples: [
+            {
+              address: "203.0.113.50",
+              refused_requests: 2,
+              while_active: true,
+              after_end: false,
+            },
+          ],
+        },
+        logs_coverage: {
+          period_from: "2026-12-25T14:20:00Z",
+          period_to: "2026-12-25T15:20:00Z",
+          logs_from: "2026-12-25T00:00:00Z",
+          logs_to: "2026-12-25T15:04:00Z",
+          complete: true,
+          note: "Access logs cover the whole period.",
+        },
+        result: {
+          decision: "narrow",
+          summary:
+            "Refused 12 requests from 2 addresses. 1 of 2 analysed addresses look like normal visitors and account for 2 refused requests.",
+        },
+      };
     if (p === "/api/emergency-rules")
       json = [
         {
