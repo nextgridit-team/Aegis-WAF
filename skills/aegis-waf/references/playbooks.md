@@ -241,3 +241,27 @@ Read `/api/rule-feeds` and `/api/rule-catalog`; sync the source if needed. Inspe
 4. Simulate the exact `/api/application-access/{id}` PUT with anonymous, wrong-group and allowed-group cases. Test payload `identity:{subject,groups:[...]}` is synthetic and never grants a live session. Acceptance also depends on the application's WAF policy; historical traffic lacks identity claims and stays unknown.
 5. Apply the identical assignment with its receipt, read back the revision and verify an authorized real sign-in. A real denied-user check confirms the emitted claims and restriction. Do not claim provider setup complete on configuration readback alone. If the operator enables identity header forwarding, set the selected fields and optional header names, confirm the application is reachable only through Aegis, and test a real signed-in request for the expected headers.
 6. Revoke individual or application-wide sessions when membership must be rechecked; membership otherwise persists until session expiry. Disabling an assigned provider denies access; disabling application access makes that application public.
+
+## Policy save details
+
+A policy save returns the stored revision, applications, their protection status and `rollback_revision`, plus `warnings` when a saved scoped exception meets the same rule unexcluded in another client scope on the same application after that scope's policies compose; `GET /api/protection-settings` includes every application with `default: true` when no settings were saved, and `POST /api/protection-settings/batch` applies one partial settings overlay to a list of applications under one simulation receipt and one all-or-nothing save; a scoped exclusion may name a signature inventory `rule_categories` entry (for example `APPLICATION ATTACK SQLI`) for a path and parameter instead of listing up to 20 rule ids. When simulating a policy assignment over an application's own saved flood limits, read `flood_limit_effects` to see whether the compiled binding serving its clients — composed where policies stack, or a higher-priority overlapping scope — keeps, changes or stops those limits; `effective_policies` names the policies that supply them.
+
+## What needs a person
+
+- Account, bootstrap, login/session and new MCP-key creation is console-only, never through MCP.
+- Any live change beyond the operator's grant, playbook or key scopes: present the concrete change and ask the operator first.
+- Secrets for certificate uploads or new DNS credentials: supplied by the operator through the approved secret mechanism.
+- Geo database license acceptance (`accept_license:true`) and any action the operator reserves for review.
+- A change staged with `propose_change`: a person approves or rejects it in the console.
+
+## Alert defaults and setup offers
+
+A new installation starts with three cautious inbox-only rules: **Unusual blocked requests** (4 blocked requests in 5 minutes), **Certificate close to expiry** (following each certificate's renewal schedule) and **Failed certificate renewals**. Existing installations get dashboard offers for the blocked-requests rule when they have no rules and for the two certificate rules; an agent with Configuration scope can create them with `POST /api/alert-setup/default-rule` or `POST /api/alert-setup/certificate-rules`, and dismiss either offer with its `/dismiss` route. MCP stays stateless and never pushes alerts.
+
+## WebSocket protection
+
+A policy's `spec.websocket` block controls upgrades, allowed origins, message size, message rate and open sockets with `mode` `off`, `observe` or `block` (existing policies are `off`; new policies start in `observe`; policy Off pauses it and policy Observe caps Block to Observe).
+In Observe and Block, client text messages are checked with the policy's managed signatures and custom rules after a cheap first check, within a full-check work budget of 2 seconds of check work per second per socket, 4 seconds shared by one client's open sockets and a quarter of the replica's CPU cores per second (at least 1 second), with each check's measured time charged; matches appear in the request record without message content, Observe records what it would close, and Block closes the socket. Off does not inspect messages, and binary messages are limited by size and rate only.
+Scoped signature exceptions apply by handshake path and, for JSON messages, by `json.<field>` parameter name (or `websocket_message` for the message text).
+`simulate_rule_impact` test payloads accept `websocket_message` (a GET handshake with `host`, `path`, `client_ip`, `headers`, optional `scheme` `http` or `https`, and no `body` or `response`); the test runs the candidate WebSocket control (handshake allow and origin) and message check, not the handshake's other request layers (test those with a plain payload), and `protection_status` on `list_applications`/`GET /api/sites` reports each application's effective WebSocket `mode` and `messages_checked`.
+
