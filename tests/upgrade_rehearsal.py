@@ -606,8 +606,8 @@ def _policy_migration(entry: DiffEntry, context: DiffContext) -> str:
     if path.endswith("/revision") and entry.before_present and entry.after_present:
         return "schema65 following-policy migration records revision 2"
     if path.endswith("/spec/community_mitigations/selection"):
-        if not entry.before_present and entry.after == "recommended":
-            return "schema65 baseline switches to recommended update set"
+        if not entry.before_present and entry.after == "all":
+            return "schema65 following policy keeps all available rules"
     return ""
 
 
@@ -625,7 +625,7 @@ def _feed_migration(entry: DiffEntry) -> str:
 
 
 def _export_policy_selection(entry: DiffEntry, context: DiffContext) -> str:
-    """Reason when a baseline policy's exported selection becomes recommended."""
+    """Reason when a baseline policy's exported selection becomes all available."""
     path = entry.path
     prefix = "/api/config-export/policies/"
     if not path.startswith(prefix) or not path.endswith(
@@ -633,8 +633,8 @@ def _export_policy_selection(entry: DiffEntry, context: DiffContext) -> str:
         return ""
     parts = path.split("/")
     if len(parts) > 4 and parts[4] in context.baseline_policy_names:
-        if entry.after == "recommended":
-            return "schema65 baseline switches to recommended update set"
+        if entry.after == "all":
+            return "schema65 following policy keeps all available rules"
     return ""
 
 
@@ -1470,8 +1470,12 @@ class UpdateProtectionStep:
             "update protection: pinned policies keep their rule set",
             summary["pinned_unchanged"], "pinned policy rule count changed")
         self.harness.require(
-            "update protection: following policies use the recommended selection",
-            summary["follow_selection_recommended"], "follow policy selection not migrated")
+            "update protection: following policies keep all available",
+            summary["follow_selection_kept"], "following policy selection not kept")
+        self.harness.require(
+            "update protection: every community rule still refuses its own sample request",
+            summary["community_samples_kept"],
+            "one or more community rule samples lost their own refusal")
 
 
 _LOCK_TABLES = ("('access_logs','traffic_evidence','alerts','audit_events','policies',"

@@ -47,7 +47,7 @@ class SnapshotTests(unittest.TestCase):
             "/api/policies": [{"id": 1, "built_in": True, "revision": 2,
                                "created_by": "migration",
                                "spec": {"name": "Baseline", "mode": "block",
-                                        "community_mitigations": {"selection": "recommended"}}}],
+                                        "community_mitigations": {"selection": "all"}}}],
         }
         context = upgrade._diff_context(before)
         entries = [upgrade._classify_diff(item, context) for item in upgrade._snapshot_diff(
@@ -203,10 +203,15 @@ class UpdateProtectionStepTests(unittest.TestCase):
             policies[key] = {
                 "before": {"rule_count": 5 if key == "own" else 100, "selection": None},
                 "after": {"rule_count": 5 if key == "own" else 100,
-                          "selection": "recommended" if key in ("basic", "follow") else None},
+                          "selection": "all" if key in ("basic", "follow") else None},
                 "comparison": {"missing_names": [], "added_names": [],
                                "refused_before": 10, "refused_after": 9,
                                "lost_count": len(lost), "lost_refusals": lost,
+                               "community_samples": {
+                                   "total": 100,
+                                   "matched_before": 5 if key == "own" else 100,
+                                   "matched_after": 5 if key == "own" else 100,
+                                   "lost": []},
                                "ordinary": {"total": 1, "refused_before": 1,
                                             "refused_after": 0}},
             }
@@ -224,7 +229,7 @@ class UpdateProtectionStepTests(unittest.TestCase):
         self.assertEqual((options.feed_mode, options.profile, options.use_gotestwaf),
                          ("blocked", "small", False))
         self.assertTrue(all(ok for _, ok, _ in harness.calls))
-        self.assertEqual(len(harness.calls), 4)
+        self.assertEqual(len(harness.calls), 5)
         self.assertIn("update_protection", harness.records)
 
     def test_execute_fails_when_a_refused_attack_passes(self):
