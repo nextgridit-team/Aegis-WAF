@@ -188,6 +188,19 @@ Then continue with step 3 of the manual instructions.
 </details>
 
 <details>
+<summary><b>Install with Portainer</b></summary>
+
+In Portainer, open **Settings**, find **App Templates**, and add this list address:
+
+```text
+https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/portainer-template.json
+```
+
+Click **Save application settings**, open your environment's **App Templates**, choose **Aegis WAF**, enter a database password and deploy. Aegis creates its key and setup code in its `/config` volume. [Portainer guide](docs/portainer.md).
+
+</details>
+
+<details>
 <summary><b>Use a Raspberry Pi or a Mac</b></summary>
 
 The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker. This is experimental until we have measured it ([#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708)).
