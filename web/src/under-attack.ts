@@ -216,6 +216,16 @@ export function makeUnderAttack(c: Context) {
       `<p>Turn on Under attack for <strong>${esc(site.name)}</strong>?</p><div id="under-attack-preview" class="notice" role="status">Checking recent visitors…</div><p class="muted">Lower request limits apply for the chosen time. Saved policy and protection settings do not change; a stricter saved value stays. Rule matches keep their saved mode, so a watching application keeps watching.</p><form id="under-attack-form">${durationFields("under-attack")}<label class="field" for="under-attack-reason">Reason (optional)<textarea id="under-attack-reason" name="reason" rows="2" maxlength="500"></textarea></label><p class="muted" id="under-attack-limits"></p><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Turn on Under attack">Turn on Under attack</button></div></form>`,
     );
     customMinutesToggle("under-attack");
+    c.formHandler("under-attack-form", async (form) => {
+      const reason = String(form.get("reason") || "").trim();
+      await c.api(`/sites/${id}/under-attack`, "POST", {
+        duration_seconds: durationSeconds(form, "under-attack"),
+        reason,
+      });
+      await finish(
+        "Under attack is on. It ends by itself at the chosen time, or end it early from the application page.",
+      );
+    });
     let view: UnderAttackView | null = null;
     try {
       view = await c.api<UnderAttackView>(`/sites/${id}/under-attack`);
@@ -234,16 +244,6 @@ export function makeUnderAttack(c: Context) {
     } catch {
       if (preview) preview.textContent = "Recent visitor estimate unavailable.";
     }
-    c.formHandler("under-attack-form", async (form) => {
-      const reason = String(form.get("reason") || "").trim();
-      await c.api(`/sites/${id}/under-attack`, "POST", {
-        duration_seconds: durationSeconds(form, "under-attack"),
-        reason,
-      });
-      await finish(
-        "Under attack is on. It ends by itself at the chosen time, or end it early from the application page.",
-      );
-    });
   };
   const extend = async (id: number) => {
     const site = siteFor(id);
