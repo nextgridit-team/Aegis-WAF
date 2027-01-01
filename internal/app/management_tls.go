@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -58,20 +59,11 @@ func managementCertificateNames(hello *tls.ClientHelloInfo) []string {
 		names = append(names, name)
 	}
 	for _, name := range []string{"127.0.0.1", "::1", "localhost"} {
-		if !managementNameInList(names, name) {
+		if !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
 	return names
-}
-
-func managementNameInList(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
 }
 
 func newestStoredCertificateForName(certificates map[int64]*tls.Certificate, name string, now time.Time) *tls.Certificate {
