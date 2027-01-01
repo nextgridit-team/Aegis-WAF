@@ -95,6 +95,14 @@ def _percent(value: Any) -> str:
     return f"{value:+.2f}%"
 
 
+def _range_text(entry: dict, side: str) -> str:
+    """Format a median's sample range beside it when the entry records one."""
+    span = entry.get(f"{side}_range")
+    if isinstance(span, (list, tuple)) and len(span) == 2:
+        return f" ({span[0]}-{span[1]})"
+    return ""
+
+
 def _change_text(entry: Any) -> str:
     """Format one before-to-after change entry."""
     item = _mapping(entry)
@@ -103,7 +111,8 @@ def _change_text(entry: Any) -> str:
         return "missing"
     suffix = f" ({change:+.1f}%)" if isinstance(change, (int, float)) \
         and not isinstance(change, bool) else ""
-    return f"{_number(before)} -> {_number(after)}{suffix}"
+    return (f"{_number(before)}{_range_text(item, 'before')} -> "
+            f"{_number(after)}{_range_text(item, 'after')}{suffix}")
 
 
 def _baseline_value(reference: dict | None, key: str, entry: Any) -> str:
@@ -133,8 +142,10 @@ def _normal_lines(normal: dict) -> list[str]:
             record = _mapping(metrics.get(metric))
             lines.append(
                 f"| {_cell(item.get('phase'))} | {_cell(item.get('repeat'))} | "
-                f"{_cell(item.get('workload'))} | {metric} | {_number(record.get('base'))} | "
-                f"{_number(record.get('after'))} | {_percent(record.get('change_percent'))} | "
+                f"{_cell(item.get('workload'))} | {metric} | "
+                f"{_number(record.get('base'))}{_range_text(record, 'base')} | "
+                f"{_number(record.get('after'))}{_range_text(record, 'after')} | "
+                f"{_percent(record.get('change_percent'))} | "
                 f"{_number(record.get('allowed'))} |")
     return lines
 
@@ -224,8 +235,14 @@ def _baseline_lines(traffic: dict, baseline: dict) -> list[str]:
 def _speed_result(normal: dict, traffic: dict) -> dict:
     """Decide whether the speed families are acceptable."""
     reasons: list[str] = []
-    if normal.get("result") != "pass":
+    if normal.get("result") == "disturbed":
+        reasons.append("normal traffic: measurement disturbed"
+                       + (f" ({normal.get('reason')})" if normal.get("reason") else ""))
+    elif normal.get("result") != "pass":
         reasons.append(f"normal traffic: {len(_list(normal.get('regressions')))} clear slowdowns")
+    if traffic.get("result") == "disturbed":
+        reasons.append("traffic: measurement disturbed"
+                       + (f" ({traffic.get('reason')})" if traffic.get("reason") else ""))
     for side in ("before", "after"):
         grading = _mapping(_mapping(traffic.get("grading")).get(side))
         hard = _list(grading.get("hard_failures"))

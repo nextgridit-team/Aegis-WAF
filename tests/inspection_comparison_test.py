@@ -204,6 +204,24 @@ class PublicSectionsTest(unittest.TestCase):
         self.assertIn("After: 0 hard failures, 0 pass-mark failures", rendered)
         self.assertIn("Result: **PASS**", rendered)
 
+    def test_speed_result_names_a_disturbed_measurement(self):
+        normal = _normal_result()
+        normal["result"] = "disturbed"
+        normal["reason"] = "round 1 stayed disturbed after 3 attempts"
+        normal["rows"] = []
+        traffic = _traffic_result()
+        public = comparison.build_public_result(normal, traffic, _detection_result()[0], _baseline())
+        self.assertEqual(public["speed"]["result"], "fail")
+        self.assertIn("normal traffic: measurement disturbed", public["speed"]["reasons"][0])
+        rendered = comparison.render_sections(public)
+        self.assertIn("Result: **DISTURBED**", rendered)
+
+    def test_change_text_shows_median_ranges_when_present(self):
+        entry = {"before": 2000.0, "after": 1900.0, "change_pct": -5.0,
+                 "before_range": [1980.0, 2020.0], "after_range": [1880.0, 1920.0]}
+        self.assertIn("2000 (1980.0-2020.0) -> 1900 (1880.0-1920.0) (-5.0%)",
+                      comparison._change_text(entry))
+
     def test_sections_list_left_out_parts(self):
         normal = _normal_result()
         normal["left_out"] = [{"part": "dashboard_hashed_layout_check", "reason": "flat layout"}]

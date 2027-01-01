@@ -244,10 +244,10 @@ def collect_results(args: argparse.Namespace, out_dir: Path) -> Result:
     if not shared.status:
         return shared
     capabilities_path = str(shared.output)
-    normal = run_component(normal_speed_component(args, out_dir, capabilities_path), (0, 1))
+    normal = run_component(normal_speed_component(args, out_dir, capabilities_path), (0, 1, 3))
     if not normal.status:
         return normal
-    traffic = run_component(traffic_component(args, out_dir, capabilities_path), (0,))
+    traffic = run_component(traffic_component(args, out_dir, capabilities_path), (0, 1, 3))
     if not traffic.status:
         return traffic
     detection = run_component(detection_component(args, out_dir, capabilities_path), (0, 1))
