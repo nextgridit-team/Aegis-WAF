@@ -81,12 +81,15 @@ func investigationReplica(t *testing.T) (*App, *testAPI) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	t.Cleanup(server.Close)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client := &http.Client{Jar: jar, Timeout: 20 * time.Second}
 	c := &testAPI{t, client, server.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "correct horse battery gateway", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "correct horse battery gateway"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "correct horse battery gateway"}, 200), &login)
 	c.csrf = login["csrf"]
 	return a, c
 }
@@ -142,7 +145,10 @@ func TestAccessLogsEachFilter(t *testing.T) {
 		rows := decodeAccessRows(t, c.call("GET", "/api/access-logs?"+query, nil, 200))
 		got := map[string]bool{}
 		for _, row := range rows {
-			id, _ := row["request_id"].(string)
+			id, ok := row["request_id"].(string)
+			if !ok {
+				t.Fatalf("row has no request_id: %v", row)
+			}
 			got[id] = true
 		}
 		if len(rows) != len(want) {
@@ -202,7 +208,10 @@ func TestAccessLogsCursorStableAcrossInserts(t *testing.T) {
 			t.Fatalf("page size %d out of bounds", len(page.Rows))
 		}
 		for _, row := range page.Rows {
-			id, _ := row["request_id"].(string)
+			id, ok := row["request_id"].(string)
+			if !ok {
+				t.Fatalf("row has no request_id: %v", row)
+			}
 			if seen[id] {
 				t.Fatalf("duplicate row across pages: %s", id)
 			}
@@ -321,13 +330,19 @@ func TestAccessLogsExport(t *testing.T) {
 	res := c.raw("GET", "/api/access-logs/export?site_id="+itoa(site)+"&format=csv", nil)
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		body, _ := io.ReadAll(res.Body)
+		body, e := io.ReadAll(res.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
 		t.Fatalf("csv export status %d: %s", res.StatusCode, body)
 	}
 	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "text/csv") {
 		t.Fatalf("csv content type %q", ct)
 	}
-	csvBody, _ := io.ReadAll(res.Body)
+	csvBody, e := io.ReadAll(res.Body)
+	if e != nil {
+		t.Fatal(e)
+	}
 	lines := strings.Split(strings.TrimSpace(string(csvBody)), "\n")
 	if len(lines) != 3 {
 		t.Fatalf("csv export: got %d lines, want header + 2 rows: %q", len(lines), csvBody)
@@ -459,19 +474,22 @@ func TestInvestigationAgentScopes(t *testing.T) {
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)
 	client := srv.Client()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client.Jar = jar
 	c := &testAPI{t, client, srv.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "investigation scope long password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "investigation scope long password"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "investigation scope long password"}, 200), &login)
 	c.csrf = login["csrf"]
 	obj := mustID(t, c.call("POST", "/api/address-objects", map[string]string{"name": "Investigation peer", "value": "127.0.0.1"}, 200))
 	mkkey := func(name string, scopes []string) string {
 		var key struct {
 			Secret string `json:"api_key"`
 		}
-		json.Unmarshal(c.call("POST", "/api/agent-keys", map[string]any{"name": name, "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": scopes}, 201), &key)
+		mustDecode(t, c.call("POST", "/api/agent-keys", map[string]any{"name": name, "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": scopes}, 201), &key)
 		if key.Secret == "" {
 			t.Fatalf("missing one-time key for %s", name)
 		}
@@ -505,9 +523,12 @@ func TestInvestigationAgentScopes(t *testing.T) {
 	if e != nil || result.IsError {
 		t.Fatalf("evidence key filtered listing failed: %v %+v", e, result)
 	}
-	text, _ := result.Content[0].(*mcp.TextContent)
-	if text == nil || !strings.Contains(text.Text, "scope-1") || strings.Contains(text.Text, "scope-2") {
-		t.Fatalf("evidence key filtered listing wrong rows: %+v", text)
+	if len(result.Content) == 0 {
+		t.Fatal("evidence key filtered listing returned no content")
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok || !strings.Contains(text.Text, "scope-1") || strings.Contains(text.Text, "scope-2") {
+		t.Fatalf("evidence key filtered listing wrong rows: %+v", result.Content)
 	}
 	// The read-only key cannot enumerate traffic metadata at all.
 	read := connect(readKey)
@@ -547,7 +568,10 @@ func TestAccessLogsExportNeutralizesCSVFormulas(t *testing.T) {
 	res := c.raw("GET", "/api/access-logs/export?site_id="+itoa(site)+"&format=csv", nil)
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		body, _ := io.ReadAll(res.Body)
+		body, readErr := io.ReadAll(res.Body)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
 		t.Fatalf("csv export status %d: %s", res.StatusCode, body)
 	}
 	records, e := csv.NewReader(res.Body).ReadAll()
@@ -575,7 +599,10 @@ func TestAccessLogsRejectsFormatParam(t *testing.T) {
 	_, c := investigationReplica(t)
 	res := c.raw("GET", "/api/access-logs?format=csv", nil)
 	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
+	body, e := io.ReadAll(res.Body)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if res.StatusCode != 400 || !strings.Contains(string(body), "format") {
 		t.Fatalf("format on listing route: status %d body %s, want 400 naming format", res.StatusCode, body)
 	}

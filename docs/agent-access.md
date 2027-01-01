@@ -57,13 +57,27 @@ It edits only its own rules, activates blocks for 60–3600 seconds, places temp
 Stored private keys/tokens, administrator/bootstrap/session operations, new accounts (including ACME registration), and new MCP-key creation remain unavailable.
 Uploading certificates or supplying new DNS credentials is permitted by the certificate scope; normal APIs never read stored secrets back.
 
-`list_management_operations` discovers every permitted management route; `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry.
+`list_management_operations` lists the management routes visible to the key's scopes with the key's `boundary` (applications, tighten_only and caps) and each route's restriction tags (`restriction_index` over `restriction_help`); visibility is not executability, because application scope, target resolution, request payloads, tighten-only limits, ownership and simulation receipts can still refuse a call. `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry.
 Reading the unfiltered contract returns the entire reference and its operation index and is not part of the recommended start.
 `management_read` accepts `{method,path,input}` with `method` set to `GET` only, refuses every other method and carries the MCP read-only hint for every key; `management_operation` accepts `{method,path,input,simulation_id?}` for changes and keeps accepting `GET` for existing clients.
 Both dispatch only to an explicitly registered management route and share its scopes, application boundary, handlers and audit.
 This covers every other current management operation, including history, rollback, application creation/deletion, signature inventory, feed sync/import and settings.
 Paths are relative `/api/...` paths, with optional query filters; arbitrary URLs, SQL, shell execution and recursion into MCP are unavailable.
 API route additions require explicit catalog review before exposure.
+
+### Scoped application, policy and evidence discovery
+
+A key with `application_scope` discovers its applications with `list_applications`, its policies with `list_policies` (summary rows carry `applications`) and its rules with `list_rules`; the management collection GETs `GET /api/sites`, `GET /api/policies` and `GET /api/rules` are workspace-wide and refused to a scoped key.
+`get_policy` reads a policy only when every assigned application is inside `application_scope`.
+A policy shared with an application outside the scope appears in `list_policies` when one of its assignments is in scope, but `get_policy`, policy saves and named edits refuse it; a save or edit also refuses any new assignment outside the scope, and a `tighten_only` key cannot remove an assigned application.
+The discovery response marks these cases with `application_target` and the other application restriction tags; it never checks a resource id, so an out-of-scope id is not disclosed.
+
+For per-application evidence, name an application inside the scope.
+A single-application key may omit `site_id` on `list_access_logs` and the API contract tools, and `get_dashboard` and `list_evidence` fill it automatically.
+A multi-application key must pass `site_id` to `list_access_logs`, `get_posture`, the API contract tools and other per-application reads; `get_dashboard` and `list_evidence` refuse it with guidance toward per-application routes.
+`get_attack_summary` and `get_changes` narrow to the key's applications when `site_id` is omitted and check a named one.
+`get_request_details` and `explain_request` refuse a request outside the scope.
+Management reads that accept a `site_id` filter require an in-scope value for a scoped key (for example `GET /api/access-logs?site_id=N`), while filtered reads such as `GET /api/protection-settings?site_id=N` refuse a `site_id` outside it.
 
 The list tools return summaries by default and their complete forms on request:
 
