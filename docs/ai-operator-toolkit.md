@@ -498,9 +498,10 @@ Updated 2026-12-31:
 5. **Expiring scoped exclusions:** shipped. `managed_signatures.scoped_exclusions`
    entries accept `expires_at` (at most 30 days out) and the engine stops honouring
    an expired entry (`internal/app/signature_exceptions.go`).
-6. **Simulation blast radius:** partly shipped. `simulate_rule_impact` reports
-   per-application request counts (`applications`), and distinct affected-client
-   counts are missing; #1347 tracks them.
+6. **Simulation blast radius:** shipped. `simulate_rule_impact` reports
+   per-application request counts (`applications`) and distinct affected-client
+   counts (`sampled_clients`, `newly_blocked_clients`, `newly_unblocked_clients`)
+   per application (#1347).
 7. **`agent.escalated` audit event:** superseded by the proposal flow (#616,
    PR #675): a `propose` key stages a simulated change with `propose_change`, a
    person approves or rejects it in the console, and the audit records
