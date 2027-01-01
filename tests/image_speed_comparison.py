@@ -2,10 +2,12 @@
 """Compare the container speed reports of two Aegis images.
 
 ``tests/compare-speed-images.py`` runs ``tests/container-smoke.py`` with
-``AEGIS_BENCHMARK_REPORT`` once per image and hands the reports here. The pure
+``AEGIS_BENCHMARK_REPORT`` in alternating rounds with at least three
+measurements per image, and hands each side's report series here. The pure
 functions in this module validate the phase structure, compare every phase,
-repeat and workload's throughput and latency percentiles and decide whether the
-after image is clearly slower:
+repeat and workload's median throughput and median latency percentiles across
+the reports of each side with their minimum-to-maximum ranges, and decide
+whether the after image is clearly slower:
 
 - ``requests_per_second`` must not fall below the base value by more than the
   allowed slowdown;
@@ -16,9 +18,16 @@ after image is clearly slower:
 from __future__ import annotations
 
 import math
+import sys
+from pathlib import Path
 from typing import Any, NamedTuple
 
-DEPENDENCIES: list[str] = []
+TESTS = Path(__file__).resolve().parent
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+import speed_rounds
+
+DEPENDENCIES: list[str] = ["speed_rounds"]
 
 THROUGHPUT_METRIC = "requests_per_second"
 LATENCY_METRICS: tuple[str, ...] = ("mean_ms", "p50_ms", "p95_ms", "p99_ms")
@@ -294,18 +303,7 @@ def _round_markdown_lines(entries: list[dict[str, Any]]) -> list[str]:
         "| Pair | Attempt | Order | Accepted | Control | Host load |",
         "| ---: | ---: | --- | --- | ---: | --- |",
     ]
-    for entry in entries:
-        order = "/".join(str(side) for side in entry.get("order") or [])
-        loads = entry.get("load") or {}
-        parts = []
-        for side in ("before", "after"):
-            item = loads.get(side) or {}
-            if item.get("available"):
-                parts.append(f"{side} {item.get('load_1m_median')}/{item.get('load_1m_max')} "
-                             f"({item.get('cpu_busy_percent')}% busy)")
-        accepted = "yes" if entry.get("accepted", True) else "no"
-        lines.append(f"| {entry.get('pair')} | {entry.get('attempt')} | {order} | {accepted} | "
-                     f"{entry.get('control')} | {'; '.join(parts) or 'unavailable'} |")
+    lines.extend(speed_rounds.round_markdown_rows(entries))
     return lines
 
 

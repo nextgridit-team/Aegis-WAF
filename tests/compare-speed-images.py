@@ -6,8 +6,10 @@ images in alternating rounds (before, after, after, before, at least three
 pairs) on the same host, repeats a round when the direct-upstream control
 moves by more than 10 percent, and compares the medians of every phase, repeat
 and workload's throughput and latency percentiles with
-``tests/image_speed_comparison.py``. Every round records the host load by
-other processes; each median is shown with its range. Both images must
+``tests/image_speed_comparison.py``. Every round records the host load while
+each measurement ran (host-wide figures include this benchmark's own
+processes; the control value flags other load); each median is shown with its
+range. Both images must
 already exist locally (build or pull them first).
 ``AEGIS_BENCHMARK_PHASE_ORDER``, ``AEGIS_BENCHMARK_REPEATS`` and
 ``AEGIS_COMPARE_PROXIES`` pass through to the fixture unchanged. The exit

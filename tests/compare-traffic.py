@@ -11,9 +11,12 @@ passes. Each median is shown with its range. A fixed computation in each
 measurement is the control; when it moves more than 10 percent between the
 two halves of a round or from earlier rounds, the round is repeated up to
 three attempts, and a round that stays disturbed ends as ``disturbed`` rather
-than pass or fail. Host load by other processes is recorded for every round
-and shown in the report. Use ``--long`` for the full release matrix; the
-default is the short mode.
+than pass or fail. Host load while each measurement ran is recorded for every
+round and shown in the report (the host-wide figures include this benchmark's
+own processes; the control value flags other load). Use ``--long`` for the
+full release matrix; the default is the short mode, and its comparison rounds
+pass ``--short-windows comparison`` so the shortened attack windows apply only
+to this comparison, not to the nightly short benchmark.
 
 Exit status: 0 pass, 1 failure, 2 usage or setup error, 3 disturbed.
 """
@@ -125,7 +128,7 @@ def run_benchmark(image: str, out_dir: Path, run: BenchmarkRun) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, str(HARNESS), "--no-build", "--image", image, "--out", str(out_dir)]
     if not run.long_mode:
-        command.append("--short")
+        command += ["--short", "--short-windows", "comparison"]
         for workload in run.short_workloads or []:
             command += ["--short-workload", workload]
     if run.baseline:
@@ -420,8 +423,9 @@ def _round_lines(comparison: dict) -> list[str]:
         return []
     lines = [
         "", "## Measurement rounds", "",
-        "Control and host load by other processes while each measurement ran "
-        "(load: 1-minute average median/max and CPU busy percent).", "",
+        "Control and host load while each measurement ran "
+        "(host-wide figures include this benchmark's own processes; "
+        "load: 1-minute average median/max and CPU busy percent).", "",
         "| Pair | Attempt | Order | Accepted | Control | Host load |",
         "| ---: | ---: | --- | --- | ---: | --- |",
     ]

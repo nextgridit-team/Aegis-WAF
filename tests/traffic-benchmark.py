@@ -17,6 +17,9 @@ fixture upstream and one Aegis replica on random localhost ports):
 Modes:
   --short   small request counts and short attack windows for CI
   default   long counts and timeout windows for releases
+  --short-windows standard|comparison  standard keeps the nightly measurement basis;
+            comparison shortens the short-mode windows so a three-pair comparison
+            fits five minutes (compare-traffic.py passes comparison)
 
 Only the Compose project's loopback ports, its own network and documentation
 hostnames/IP ranges are used. Removes only what it starts. A weakness found is
@@ -57,16 +60,46 @@ INSPECTION_TIMEOUT = 30.0
 SHORT_INSPECTION_WORKLOAD = "json_fields"
 SHORT_INSPECTION_REQUESTS = 1
 LONG_REQUESTS = 4
-SHORT_BASELINE_S = 0.5
+SHORT_BASELINE_S = 1.5
 LONG_BASELINE_S = 10.0
-SHORT_SETTLE_S = 0.03
+SHORT_SETTLE_S = 0.2
 LONG_SETTLE_S = 4.0
 SHORT_RECOVERY_TIMEOUT_S = 5.0
 LONG_RECOVERY_TIMEOUT_S = 30.0
-SHORT_ATTACK_S = 0.3
+SHORT_ATTACK_S = 1.0
 LONG_ATTACK_S = 12.0
-SHORT_PRE_S = 0.03
+SHORT_PRE_S = 0.2
 LONG_PRE_S = 5.0
+COMPARISON_SHORT_BASELINE_S = 0.5
+COMPARISON_SHORT_SETTLE_S = 0.03
+COMPARISON_SHORT_ATTACK_S = 0.3
+COMPARISON_SHORT_PRE_S = 0.03
+
+
+@dataclass(frozen=True)
+class ShortWindows:
+    """Short-mode timing windows for the standard run or a paced comparison."""
+
+    baseline_s: float
+    settle_s: float
+    attack_s: float
+    pre_s: float
+
+
+SHORT_WINDOWS = {
+    "standard": ShortWindows(SHORT_BASELINE_S, SHORT_SETTLE_S,
+                             SHORT_ATTACK_S, SHORT_PRE_S),
+    "comparison": ShortWindows(COMPARISON_SHORT_BASELINE_S, COMPARISON_SHORT_SETTLE_S,
+                               COMPARISON_SHORT_ATTACK_S, COMPARISON_SHORT_PRE_S),
+}
+
+
+def short_windows(profile: str) -> ShortWindows:
+    """Return the short-mode timing windows for the selected profile."""
+    if profile not in SHORT_WINDOWS:
+        raise ValueError(f"unknown short window profile {profile!r}; choose from "
+                         + ", ".join(SHORT_WINDOWS))
+    return SHORT_WINDOWS[profile]
 
 
 class FullHelpArgumentParser(argparse.ArgumentParser):
@@ -89,6 +122,10 @@ def build_parser() -> FullHelpArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--short", action="store_true",
                         help="small counts and short attack windows, suitable for CI")
+    parser.add_argument("--short-windows", choices=tuple(SHORT_WINDOWS), default="standard",
+                        help="short-mode timing windows: standard keeps the nightly measurement "
+                             "basis; comparison shortens them so a three-pair comparison fits five "
+                             "minutes (requires --short; default: standard)")
     parser.add_argument("--image", default=DEFAULT_IMAGE,
                         help="Aegis image tag to build or reuse")
     parser.add_argument("--no-build", action="store_true",
@@ -377,6 +414,7 @@ class PhaseContext:
     api: lib.BenchmarkAPI
     site_id: int
     short: bool
+    attack_seconds: float
     reused: dict
     stop: threading.Event
     results: dict
@@ -424,7 +462,7 @@ def _run_reuse_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
 
 def _run_timed_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run the malformed stream for the timed phase window."""
-    seconds = SHORT_ATTACK_S if ctx.short else LONG_ATTACK_S
+    seconds = ctx.attack_seconds
     timed = _timed_stop(ctx.stop, seconds)
     thread = _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
         ctx.app.http_port, rx.SITE_HOST, timed, ctx.short))
@@ -434,7 +472,7 @@ def _run_timed_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
 
 def _run_expensive_phase(ctx: PhaseContext, spec: attacks.PhaseSpec) -> None:
     """Run the #400 expensive-rule cases repeatedly for the window."""
-    seconds = SHORT_ATTACK_S if ctx.short else LONG_ATTACK_S
+    seconds = ctx.attack_seconds
     cases = [ctx.reused[case_id] for case_id in spec.reuse]
     thread = _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
         cases, ctx.stop, seconds))
@@ -490,19 +528,19 @@ def _short_malformed(ctx: PhaseContext) -> None:
     """Run the malformed stream briefly for short mode."""
     _capture(ctx, "malformed", lambda: attacks.run_malformed(
         ctx.app.http_port, rx.SITE_HOST,
-        _timed_stop(threading.Event(), SHORT_ATTACK_S), True))
+        _timed_stop(threading.Event(), ctx.attack_seconds), True))
 
 
 def _short_slow_headers(ctx: PhaseContext) -> None:
     """Run the abbreviated slow-header stream for short mode."""
     _capture(ctx, "slow_headers", lambda: attacks.run_short_slow_headers(
-        ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))
+        ctx.app.http_port, rx.SITE_HOST, ctx.attack_seconds))
 
 
 def _short_slow_body(ctx: PhaseContext) -> None:
     """Run the abbreviated slow-body stream for short mode."""
     _capture(ctx, "slow_body", lambda: attacks.run_short_slow_body(
-        ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))
+        ctx.app.http_port, rx.SITE_HOST, ctx.attack_seconds))
 
 
 def _short_expensive(ctx: PhaseContext) -> None:
@@ -510,17 +548,17 @@ def _short_expensive(ctx: PhaseContext) -> None:
     cases = [ctx.reused[case_id] for case_id in
              ("detection.regex_backtracking", "detection.decode_chain")]
     _capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
-        cases, _timed_stop(threading.Event(), SHORT_ATTACK_S), None))
+        cases, _timed_stop(threading.Event(), ctx.attack_seconds), None))
 
 
 def _short_many_connections(ctx: PhaseContext) -> None:
     """Run idle keep-alive sockets and connection churn briefly for short mode."""
     idle = _start_capture(ctx, "idle", lambda: attacks.run_short_idle_connections(
-        ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))
+        ctx.app.http_port, rx.SITE_HOST, ctx.attack_seconds))
     stop = threading.Event()
     churn = _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
-        ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))
-    _join_capture(ctx, "idle", idle, SHORT_ATTACK_S + 10)
+        ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, ctx.attack_seconds), True))
+    _join_capture(ctx, "idle", idle, ctx.attack_seconds + 10)
     stop.set()
     _join_capture(ctx, "churn", churn, 10)
 
@@ -530,21 +568,21 @@ def _short_mixed(ctx: PhaseContext) -> None:
     stop = threading.Event()
     slow = [
         ("slow_headers", _start_capture(ctx, "slow_headers", lambda: attacks.run_short_slow_headers(
-            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))),
+            ctx.app.http_port, rx.SITE_HOST, ctx.attack_seconds))),
         ("slow_body", _start_capture(ctx, "slow_body", lambda: attacks.run_short_slow_body(
-            ctx.app.http_port, rx.SITE_HOST, SHORT_ATTACK_S))),
+            ctx.app.http_port, rx.SITE_HOST, ctx.attack_seconds))),
     ]
     loops = [
         ("malformed", _start_capture(ctx, "malformed", lambda: attacks.run_malformed(
-            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))),
+            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, ctx.attack_seconds), True))),
         ("churn", _start_capture(ctx, "churn", lambda: attacks.run_connection_churn(
-            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, SHORT_ATTACK_S), True))),
+            ctx.app.http_port, rx.SITE_HOST, _timed_stop(stop, ctx.attack_seconds), True))),
         ("expensive", _start_capture(ctx, "expensive", lambda: attacks.run_cases_repeatedly(
             [ctx.reused["detection.regex_backtracking"],
              ctx.reused["detection.decode_chain"]], stop, None))),
     ]
     for label, thread in slow:
-        _join_capture(ctx, label, thread, SHORT_ATTACK_S + 10)
+        _join_capture(ctx, label, thread, ctx.attack_seconds + 10)
     stop.set()
     for label, thread in loops:
         _join_capture(ctx, label, thread, 10)
@@ -670,6 +708,7 @@ class HostileRun:
     pre_seconds: float
     settle_seconds: float
     recovery_timeout: float
+    attack_seconds: float
 
 
 @dataclass
@@ -704,8 +743,8 @@ def _run_hostile_phase(run: HostileRun, spec: attacks.PhaseSpec) -> dict:
     before_metrics = run.api.metrics("app")
     canary_before = run.stack.canary_count()
     attack_start = time.monotonic()
-    ctx = PhaseContext(run.stack, run.app, run.api, run.site_id, run.short, run.reused,
-                       threading.Event(), {}, [])
+    ctx = PhaseContext(run.stack, run.app, run.api, run.site_id, run.short,
+                       run.attack_seconds, run.reused, threading.Event(), {}, [])
     observed = _run_attack_phase(ctx, spec)
     attack_end = time.monotonic()
     after_metrics = run.api.metrics("app")
@@ -737,6 +776,7 @@ def run_hostile_benchmark(stack: lib.BenchmarkStack, api: lib.BenchmarkAPI,
                           site_id: int, args) -> dict:
     """Run benchmark 3: normal visitors beside hostile traffic."""
     short = bool(args.short)
+    windows = short_windows(getattr(args, "short_windows", "standard"))
     app = rx.AppTarget(stack, "app", lib.HOSTILE_HOST)
     rx.eventually(lambda: _probe_status(app, lib.HOSTILE_HOST, rx.CANARY_PATH,
                                         {"Accept": "*/*"}, 403), seconds=120)
@@ -755,15 +795,16 @@ def run_hostile_benchmark(stack: lib.BenchmarkStack, api: lib.BenchmarkAPI,
         time.sleep(0.3 if short else 1.5)
         stream.set_phase("before")
         canary.set_phase("before")
-        time.sleep(SHORT_BASELINE_S if short else LONG_BASELINE_S)
+        time.sleep(windows.baseline_s if short else LONG_BASELINE_S)
         baseline = stream.summary("before")
         run = HostileRun(
             stack, app, api, site_id, short,
             attacks.reused_cases(stack, app, api, site_id, short),
             stream, canary, sampler, baseline, lib.normal_ceiling_ms(baseline),
-            SHORT_PRE_S if short else LONG_PRE_S,
-            SHORT_SETTLE_S if short else LONG_SETTLE_S,
-            SHORT_RECOVERY_TIMEOUT_S if short else LONG_RECOVERY_TIMEOUT_S)
+            windows.pre_s if short else LONG_PRE_S,
+            windows.settle_s if short else LONG_SETTLE_S,
+            SHORT_RECOVERY_TIMEOUT_S if short else LONG_RECOVERY_TIMEOUT_S,
+            windows.attack_s if short else LONG_ATTACK_S)
         for spec in attacks.PHASE_SPECS:
             phases.append(_run_hostile_phase(run, spec))
     finally:
@@ -1056,11 +1097,23 @@ def _prepare_meta(args, baseline_path: Path | None) -> dict:
     revision = rx.run_command(["git", "-C", str(ROOT), "rev-parse", "HEAD"], timeout=30).strip()
     return {
         "mode": "short" if args.short else "long", "benchmark": args.benchmark,
+        "short_windows": getattr(args, "short_windows", "standard"),
         "image": args.image, "image_id": image_id, "source_revision": revision,
         "host": _host_info(), "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "baseline": baseline_path.name if baseline_path else "none",
-        "command": "python3 tests/traffic-benchmark.py" + (" --short" if args.short else ""),
+        "command": _command_line(args),
     }
+
+
+def _command_line(args) -> str:
+    """Return the displayed command line for the report metadata."""
+    command = "python3 tests/traffic-benchmark.py"
+    if args.short:
+        command += " --short"
+    profile = getattr(args, "short_windows", "standard")
+    if profile != "standard":
+        command += f" --short-windows {profile}"
+    return command
 
 
 def _selected_hosts(args) -> list[str]:
@@ -1176,6 +1229,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--image must name an Aegis image tag")
     if args.short_workload and not args.short:
         parser.error("--short-workload requires --short")
+    if args.short_windows != "standard" and not args.short:
+        parser.error("--short-windows requires --short")
     try:
         _resolve_short_workloads(args.short_workload)
     except ValueError as error:

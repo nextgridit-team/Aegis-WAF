@@ -15,9 +15,11 @@ from earlier rounds, the round is repeated, up to three attempts. A round
 that stays disturbed ends the comparison as ``disturbed`` rather than pass or
 fail.
 
-The module also samples the host load while a measurement runs so every
-report shows what else used the computer, and it computes medians with their
-minimum-to-maximum range so a reader sees what is noise.
+The module also samples the host load (host-wide totals that include this
+benchmark's own containers and load generator) while each measurement runs, so
+every report shows the host load during that measurement; the control value is
+what flags other load. It computes medians with their minimum-to-maximum range
+so a reader sees what is noise.
 """
 from __future__ import annotations
 
@@ -468,23 +470,6 @@ class ControlSampler(threading.Thread):
         if not self._rates:
             self.sample()
         return summarize_control(self._rates)
-
-
-def format_median_with_range(entry: dict[str, Any], side: str) -> str:
-    """Format one side's median with its min-to-max range beside it."""
-    value = entry.get(side)
-    if value is None:
-        return "missing"
-    low_key, high_key = f"{side}_range"
-    span = entry.get(low_key)
-    if isinstance(span, (list, tuple)) and len(span) == 2:
-        span = [span[0], span[1]]
-    else:
-        low_value, high_value = entry.get(f"{side}_min"), entry.get(f"{side}_max")
-        span = [low_value, high_value] if low_value is not None and high_value is not None else None
-    if span is None:
-        return str(value)
-    return f"{value} ({span[0]}-{span[1]})"
 
 
 def round_markdown_rows(entries: list[dict[str, Any]]) -> list[str]:

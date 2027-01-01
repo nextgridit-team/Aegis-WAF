@@ -561,7 +561,8 @@ class GradingAndReportTests(unittest.TestCase):
         self.assertEqual(len(graded["mark_failures"]), 7)
 
     def test_attack_component_failures_are_recorded(self) -> None:
-        ctx = main.PhaseContext(None, None, None, 0, True, {}, threading.Event(), {}, [])
+        ctx = main.PhaseContext(None, None, None, 0, True, main.SHORT_ATTACK_S,
+                                {}, threading.Event(), {}, [])
 
         def boom() -> dict:
             raise RuntimeError("broken")
@@ -626,6 +627,25 @@ class GradingAndReportTests(unittest.TestCase):
         self.assertTrue(uses)
         for action in uses:
             self.assertRegex(action.split()[0], r"^[^@\s]+@[0-9a-f]{40}$")
+
+    def test_short_windows_keep_nightly_basis_and_scope_comparison_windows(self) -> None:
+        self.assertEqual(main.short_windows("standard"), main.ShortWindows(1.5, 0.2, 1.0, 0.2))
+        self.assertEqual(main.short_windows("comparison"), main.ShortWindows(0.5, 0.03, 0.3, 0.03))
+        with self.assertRaises(ValueError):
+            main.short_windows("fast")
+        parser = main.build_parser()
+        self.assertEqual(parser.parse_args(["--short"]).short_windows, "standard")
+        self.assertEqual(parser.parse_args(["--short", "--short-windows", "comparison"]).short_windows,
+                         "comparison")
+        self.assertEqual(main._command_line(parser.parse_args(["--short", "--short-windows", "comparison"])),
+                         "python3 tests/traffic-benchmark.py --short --short-windows comparison")
+        self.assertEqual(main._command_line(parser.parse_args(["--short"])),
+                         "python3 tests/traffic-benchmark.py --short")
+        with contextlib.redirect_stderr(io.StringIO()) as error:
+            with self.assertRaises(SystemExit) as raised:
+                main.main(["--short-windows", "comparison", "--image", "aegis:test"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--short-windows requires --short", error.getvalue())
 
     def test_cli_helpers(self) -> None:
         args = types.SimpleNamespace(benchmark="both", short=True)
@@ -721,6 +741,28 @@ class CompareTrafficTests(unittest.TestCase):
                          "/tmp/aegis-traffic-compare")
         with self.assertRaises(SystemExit):
             parser.parse_args([])
+
+    def test_run_benchmark_passes_comparison_windows_only_in_short_mode(self):
+        commands = []
+
+        def fake_run(command, **kwargs):
+            commands.append(command)
+            out = Path(command[command.index("--out") + 1])
+            (out / "traffic-benchmark-report.json").write_text("{\"meta\": {}}", encoding="utf-8")
+            return types.SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with mock.patch.object(compare_traffic.subprocess, "run", side_effect=fake_run):
+                compare_traffic.run_benchmark("aegis:old", out / "short",
+                                              compare_traffic.BenchmarkRun(False, "", "", None))
+                compare_traffic.run_benchmark("aegis:old", out / "long",
+                                              compare_traffic.BenchmarkRun(True, "", "", None))
+        short_command, long_command = commands
+        self.assertIn("--short", short_command)
+        self.assertEqual(short_command[short_command.index("--short-windows") + 1], "comparison")
+        self.assertNotIn("--short-windows", long_command)
+        self.assertNotIn("--short", long_command)
 
     def test_series_compares_medians_and_shows_ranges(self):
         before = [self._report("before", rate, 20.0, 1.0) for rate in (10.0, 11.0, 12.0)]
