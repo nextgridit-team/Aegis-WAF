@@ -119,6 +119,20 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	if unknownPathExplanation.SuggestedException != nil {
 		t.Fatalf("pathless recorded suggestion was not withheld: %s", unknownPathData)
 	}
+	// A recorded path class holding a dot-dot segment resolves to the root
+	// path, which would scope the suggestion to every path: it is withheld.
+	var dotDotPathLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,path_class,managed_signatures) VALUES(now(),$1,'GET',403,1,'198.51.100.10','recorded.test',true,'/x/../{id}','{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}') RETURNING id`, site).Scan(&dotDotPathLog); e != nil {
+		t.Fatal(e)
+	}
+	dotDotPathData := api.call("POST", "/api/request-explanations", map[string]any{"id": dotDotPathLog}, 200)
+	var dotDotPathExplanation requestExplanation
+	if e := json.Unmarshal(dotDotPathData, &dotDotPathExplanation); e != nil {
+		t.Fatal(e)
+	}
+	if dotDotPathExplanation.SuggestedException != nil {
+		t.Fatalf("dot-dot recorded suggestion was not withheld: %s", dotDotPathData)
+	}
 	// A row blocked by another layer while managed signatures ran in observe
 	// mode stores its matches but must carry no exception suggestion.
 	var observeLog int64

@@ -90,14 +90,13 @@ func classifySegment(segment string) string {
 // pathClassSegmentLiteral reports whether one stored path-class segment was
 // kept as written, so it is still a literal part of the request path.
 // normalizePathClass rewrites the segments it buckets ({id}, {uuid}, {hash}),
-// replaces invalid UTF-8 with the replacement rune, and truncates a segment
-// over pathClassSegmentMax bytes. A truncated segment keeps at least
-// pathClassSegmentMax-utf8.UTFMax+1 bytes, so a segment longer than
-// pathClassSegmentMax-utf8.UTFMax may have been cut and no longer says what
-// the request path holds there.
+// replaces invalid UTF-8 with the replacement rune, truncates a segment over
+// pathClassSegmentMax bytes and can cut the whole class at pathClassMaxBytes
+// inside a segment or a placeholder. A segment holding a brace, a replacement
+// rune or more than pathClassSegmentMax-utf8.UTFMax bytes may no longer say
+// what the request path holds there.
 func pathClassSegmentLiteral(segment string) bool {
-	switch segment {
-	case "{id}", "{uuid}", "{hash}":
+	if strings.ContainsAny(segment, "{}") {
 		return false
 	}
 	if strings.ContainsRune(segment, utf8.RuneError) {
@@ -106,30 +105,98 @@ func pathClassSegmentLiteral(segment string) bool {
 	return len(segment) <= pathClassSegmentMax-utf8.UTFMax
 }
 
+// pathClassNameable reports whether a stored class can name a path at all:
+// the overflow bucket holds no path, a class at pathClassMaxBytes may have
+// been cut there and lost its tail, and a class not starting with "/" was
+// never produced by normalizePathClass.
+func pathClassNameable(class string) bool {
+	return class != pathClassOverflow && len(class) < pathClassMaxBytes && strings.HasPrefix(class, "/")
+}
+
 // pathClassLiteralPrefix returns the longest leading part of a stored
-// path_class that is still a literal prefix of the request path it was
-// classified from. A recorded request keeps its path class and not the path
+// path_class that is still a narrow prefix of the request path it was
+// classified from, in the spelling a scoped exclusion matches with
+// (matchPath). A recorded request keeps its path class and not the path
 // itself, so this is the only path a suggestion carrying it can safely name:
-// a bucket placeholder, a possibly truncated segment and a sanitized segment
-// all stand for bytes the class no longer holds, and everything from the
-// first such segment on is dropped. The empty result means the class names no
-// literal leading segment, so the request path is unknown.
+// a bucket placeholder, a possibly truncated, sanitized or brace-holding
+// segment and everything from the first such segment on stand for bytes the
+// class no longer holds, so the prefix ends there.
+//
+// The kept segments are resolved the way matchPath resolves them: empty
+// segments and "." drop out and ".." pops the segment before it. The result
+// is withheld (empty) when it resolves to no segment at all, or when resolving
+// the rest of the class pops a kept segment. A prefix that resolves to "/"
+// would name every path on the application, and one the recorded request no
+// longer starts with would not allow that request.
 func pathClassLiteralPrefix(class string) string {
-	if class == pathClassOverflow || !strings.HasPrefix(class, "/") {
+	if !pathClassNameable(class) {
 		return ""
 	}
-	segments := strings.Split(class, "/")
-	prefix := ""
-	for n := 1; n < len(segments); n++ {
-		if !pathClassSegmentLiteral(segments[n]) {
-			if prefix == "" {
-				return ""
-			}
-			return prefix + "/"
-		}
-		prefix += "/" + segments[n]
+	if class == "/" {
+		return "/"
+	}
+	segments := strings.Split(class, "/")[1:]
+	lead, cut := pathClassLeadingSegments(segments)
+	if len(lead) == 0 || !pathClassLeadSurvives(lead, segments[cut:]) {
+		return ""
+	}
+	prefix := "/" + strings.Join(lead, "/")
+	if cut < len(segments) || pathClassHasTrailingSlash(class) {
+		prefix += "/"
 	}
 	return prefix
+}
+
+// pathClassLeadingSegments resolves the leading literal segments of a class
+// and returns them with the index of the first segment that may no longer be
+// literal.
+func pathClassLeadingSegments(segments []string) ([]string, int) {
+	lead := make([]string, 0, len(segments))
+	for n, segment := range segments {
+		if !pathClassSegmentLiteral(segment) {
+			return lead, n
+		}
+		lead = pathClassResolveSegment(lead, segment)
+	}
+	return lead, len(segments)
+}
+
+// pathClassResolveSegment applies matchPath's segment rule to one stored
+// path-class segment: an empty segment or "." is dropped, ".." pops the
+// previous segment (at the root it stays there) and any other segment is
+// appended.
+func pathClassResolveSegment(stack []string, segment string) []string {
+	switch segment {
+	case "", ".":
+		return stack
+	case "..":
+		if len(stack) > 0 {
+			return stack[:len(stack)-1]
+		}
+		return stack
+	}
+	return append(stack, segment)
+}
+
+// pathClassLeadSurvives reports whether the resolved kept segments still lead
+// the request's effective path once the rest of the class is resolved: a ".."
+// behind the cut pops a kept segment, so the effective path no longer starts
+// with the kept prefix.
+func pathClassLeadSurvives(lead, rest []string) bool {
+	stack := append([]string{}, lead...)
+	for _, segment := range rest {
+		stack = pathClassResolveSegment(stack, segment)
+		if len(stack) < len(lead) {
+			return false
+		}
+	}
+	return true
+}
+
+// pathClassHasTrailingSlash mirrors matchPath's trailing-slash rule: a path
+// ending in "/", "/." or "/.." keeps its trailing slash.
+func pathClassHasTrailingSlash(class string) bool {
+	return strings.HasSuffix(class, "/") || strings.HasSuffix(class, "/.") || strings.HasSuffix(class, "/..")
 }
 
 func isDigits(s string) bool {

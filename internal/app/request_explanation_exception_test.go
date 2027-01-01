@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestExplainRequestSuggestsNarrowScopedException proves a managed-signature
@@ -71,8 +72,9 @@ func TestExplainRecordedSuggestionRequiresManagedBlockMode(t *testing.T) {
 
 // TestExplainRecordedSuggestionCarriesRowPath proves a recorded suggestion
 // takes the retained path when present and otherwise the literal leading
-// segments of the stored path class, and is withheld when neither names a
-// path, so its path_prefix never covers the whole application by accident.
+// segments of the stored path class, resolved the way a scoped exclusion
+// matches them, and is withheld when neither names a narrow path, so its
+// path_prefix never covers the whole application by accident.
 func TestExplainRecordedSuggestionCarriesRowPath(t *testing.T) {
 	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
 	if got := recordedSuggestion(blockRaw, "/search", "/other"); got == nil || got.PathPrefix != "/search" {
@@ -86,6 +88,82 @@ func TestExplainRecordedSuggestionCarriesRowPath(t *testing.T) {
 	}
 	if got := recordedSuggestion(blockRaw, "", pathClassOverflow); got != nil {
 		t.Fatalf("suggestion with overflow path class = %+v", got)
+	}
+	if got := recordedSuggestion(blockRaw, "", "/x/../y/{id}"); got == nil || got.PathPrefix != "/y/" {
+		t.Fatalf("dot-dot path class suggestion = %+v", got)
+	}
+	for _, class := range []string{"/x/../{id}", "/x/..", "/a/b/../../{id}", ""} {
+		if got := recordedSuggestion(blockRaw, "", class); got != nil {
+			t.Fatalf("class %q suggested %+v, want withheld", class, got)
+		}
+	}
+	if got := recordedSuggestion(blockRaw, "/x/..", ""); got != nil {
+		t.Fatalf("retained path resolving to the root suggested %+v, want withheld", got)
+	}
+	if got := recordedSuggestion(blockRaw, "/", ""); got == nil || got.PathPrefix != "/" {
+		t.Fatalf("retained root path suggestion = %+v", got)
+	}
+}
+
+// TestExplainRecordedSuggestionNeverWidensPastRequestPath applies the
+// suggestion a recorded row carries unchanged as a scoped exclusion and reads
+// its effective scope through the matcher exceptions use: it allows the
+// recorded request's own path and waives nothing on an unrelated path, and a
+// recorded path that resolves to "/" carries no suggestion at all.
+func TestExplainRecordedSuggestionNeverWidensPastRequestPath(t *testing.T) {
+	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
+	cases := []struct {
+		name, retainedPath, class, requestPath, wantPrefix string
+	}{
+		{"static class", "", "/search", "/search", "/search"},
+		{"bucket class", "", "/api/items/{id}", "/api/items/42", "/api/items/"},
+		{"dot-dot class withheld", "", "/x/../{id}", "/x/../42", ""},
+		{"dot-dot class ending the path withheld", "", "/x/..", "/x/..", ""},
+		{"dot-dot class narrowing to a literal", "", "/x/../y/{id}", "/x/../y/9", "/y/"},
+		{"retained path kept", "/search", "", "/search", "/search"},
+		{"retained path resolving to the root withheld", "/x/..", "", "/x/..", ""},
+		{"retained root path kept", "/", "", "/", "/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := recordedSuggestion(blockRaw, tc.retainedPath, tc.class)
+			if tc.wantPrefix == "" {
+				if got != nil {
+					t.Fatalf("suggestion = %+v, want withheld", got)
+				}
+				return
+			}
+			if got == nil || got.PathPrefix != tc.wantPrefix {
+				t.Fatalf("suggestion = %+v, want path prefix %q", got, tc.wantPrefix)
+			}
+			saved := signatureException{RuleIDs: got.RuleIDs, PathPrefix: got.PathPrefix, Parameters: got.Parameters}
+			if !exceptionInScope(saved, matchPath(tc.requestPath), exceptionRequest{}, time.Now()) {
+				t.Fatalf("saved suggestion %+v does not allow the recorded request %q", saved, tc.requestPath)
+			}
+			effective := matchPath(saved.PathPrefix)
+			if effective != "/" && strings.HasPrefix(matchPath("/unrelated/admin"), effective) {
+				t.Fatalf("saved suggestion %+v waives an unrelated path (effective %q)", saved, effective)
+			}
+		})
+	}
+}
+
+// TestAssembleSuggestionWithholdsPathNamingEveryPath proves a suggestion is
+// never emitted without a path or with one whose effective scope is the whole
+// application, while the root request and a path that still narrows keep
+// their path prefix.
+func TestAssembleSuggestionWithholdsPathNamingEveryPath(t *testing.T) {
+	withheld := []string{"", "/x/..", "/..", "//", "/a/b/../..", "relative/path", "/" + strings.Repeat("a", 1024)}
+	for _, path := range withheld {
+		if got := assembleSuggestion([]int{942100}, []string{"q"}, path); got != nil {
+			t.Fatalf("assembleSuggestion(%q) = %+v, want withheld", path, got)
+		}
+	}
+	if got := assembleSuggestion([]int{942100}, []string{"q"}, "/"); got == nil || got.PathPrefix != "/" || len(got.Parameters) != 1 {
+		t.Fatalf("root suggestion = %+v", got)
+	}
+	if got := assembleSuggestion([]int{942100}, []string{"q"}, "/x/../search"); got == nil || got.PathPrefix != "/x/../search" {
+		t.Fatalf("narrowing dot path suggestion = %+v", got)
 	}
 }
 

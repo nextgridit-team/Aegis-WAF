@@ -77,10 +77,11 @@ func recordedManagedSuggestion(managedRaw []byte, knownPath string) *suggestedEx
 // recordedSuggestion returns the scoped-exclusion suggestion a blocked
 // recorded row carries. The retained request path is used when the row has
 // it; otherwise the row's recorded path class supplies the leading literal
-// segments of the request path. Without either, the request path is unknown
-// and the suggestion is withheld: a suggestion naming only parameters would
-// apply to every path on the application, which is not the narrow exclusion
-// it promises.
+// segments of the request path, resolved the way a scoped exclusion matches
+// them. When neither names a path the suggestion is withheld, and
+// assembleSuggestion also withholds a path that resolves to every path on the
+// application: a suggestion naming only parameters, or a wider prefix than
+// the recorded request, is not the narrow exclusion it promises.
 func recordedSuggestion(managedRaw []byte, retainedPath, pathClass string) *suggestedException {
 	prefix := retainedPath
 	if prefix == "" {
@@ -123,24 +124,32 @@ func suggestionFromRecorded(managed managedSignatureResult, path string) *sugges
 }
 
 // assembleSuggestion bounds and shapes a suggestion so it is a valid scoped
-// exclusion: 1-20 detection rule ids, at most 16 argument parameters, at most
-// a 1024-byte /-prefixed path, and at least one scope predicate.
+// exclusion: 1-20 detection rule ids, at most 16 argument parameters and a
+// path_prefix that stays narrower than the whole application. The prefix is
+// matched after matchPath, so a path that is unknown, too long to name or
+// resolves to "/" while the request is not the root path would waive the named
+// rules on every path: the suggestion is withheld rather than offered with
+// parameters alone or with a prefix that covers the whole application.
 func assembleSuggestion(ruleIDs []int, parameters []string, path string) *suggestedException {
 	ids := uniqueSuggestionInts(ruleIDs)
-	if len(ids) == 0 || len(ids) > 20 {
+	if len(ids) == 0 || len(ids) > 20 || !suggestionPathScopes(path) {
 		return nil
 	}
-	out := &suggestedException{RuleIDs: ids}
+	out := &suggestedException{RuleIDs: ids, PathPrefix: path}
 	if params := uniqueSorted(parameters); len(params) > 0 && len(params) <= 16 {
 		out.Parameters = params
 	}
-	if len(path) <= 1024 && strings.HasPrefix(path, "/") {
-		out.PathPrefix = path
-	}
-	if out.PathPrefix == "" && len(out.Parameters) == 0 {
-		return nil
-	}
 	return out
+}
+
+// suggestionPathScopes reports whether path can scope a suggestion: a
+// /-prefixed path of at most 1024 bytes whose matchPath image stays narrower
+// than the whole application. Only the root request itself may name "/".
+func suggestionPathScopes(path string) bool {
+	if len(path) > 1024 || !strings.HasPrefix(path, "/") {
+		return false
+	}
+	return matchPath(path) != "/" || path == "/"
 }
 
 // argumentMatchKey returns the argument name of an ARGS match location, the
