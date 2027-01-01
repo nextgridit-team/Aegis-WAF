@@ -107,6 +107,7 @@ class Dataset:
     sites: dict[str, int] = dataclasses.field(default_factory=dict)
     rules: dict[str, int] = dataclasses.field(default_factory=dict)
     policies: list[int] = dataclasses.field(default_factory=list)
+    deleted_policy: int = 0
     set_id: str = ""
     idp: int = 0
     channel: int = 0
@@ -323,6 +324,10 @@ class ManagementClient:
     def put(self, path: str, body: object) -> Any:
         """Replace one management resource."""
         return self._call("PUT", path, body, (200, 201))
+
+    def delete(self, path: str, body: object) -> Any:
+        """Delete one management resource."""
+        return self._call("DELETE", path, body, (200,))
 
     def login(self, username: str, value: str) -> dict[str, Any]:
         """Sign in without a second factor and keep the session CSRF token."""
@@ -606,8 +611,8 @@ def _policy_migration(entry: DiffEntry, context: DiffContext) -> str:
     if path.endswith("/revision") and entry.before_present and entry.after_present:
         return "schema65 following-policy migration records revision 2"
     if path.endswith("/spec/community_mitigations/selection"):
-        if not entry.before_present and entry.after == "recommended":
-            return "schema65 baseline switches to recommended update set"
+        if not entry.before_present and entry.after == "all":
+            return "schema65 following policy keeps all available rules"
     return ""
 
 
@@ -625,7 +630,7 @@ def _feed_migration(entry: DiffEntry) -> str:
 
 
 def _export_policy_selection(entry: DiffEntry, context: DiffContext) -> str:
-    """Reason when a baseline policy's exported selection becomes recommended."""
+    """Reason when a baseline policy's exported selection becomes all available."""
     path = entry.path
     prefix = "/api/config-export/policies/"
     if not path.startswith(prefix) or not path.endswith(
@@ -633,8 +638,8 @@ def _export_policy_selection(entry: DiffEntry, context: DiffContext) -> str:
         return ""
     parts = path.split("/")
     if len(parts) > 4 and parts[4] in context.baseline_policy_names:
-        if entry.after == "recommended":
-            return "schema65 baseline switches to recommended update set"
+        if entry.after == "all":
+            return "schema65 following policy keeps all available rules"
     return ""
 
 
@@ -746,7 +751,7 @@ class UpgradeDataStep:
         client.post("/api/setup", {"username": OWNER_USER, "password": self.owner_value,
                                    "secret": bootstrap_value})
         client.login(OWNER_USER, self.owner_value)
-        self._fill(client)
+        client = self._fill(client, project, previous)
         web = self._web_port(project, previous)
         self._wait_effective(web, client)
         self._generate_traffic(project, previous, web, client)
@@ -758,6 +763,7 @@ class UpgradeDataStep:
         client_after = ManagementClient(mgmt_after)
         client_after.login(OWNER_USER, self.owner_value)
         after = self._capture_after(project, candidate, web_after, client_after, before)
+        self._check_deleted_migrated_policy(project, candidate)
         diffs = [_classify_diff(item, before.context) for item in _snapshot_diff(
             _normalized_snapshot(before.snapshot), _normalized_snapshot(after.snapshot))]
         changes, failures = _compare_requests(before.requests, after.requests)
@@ -841,7 +847,7 @@ class UpgradeDataStep:
         _, web = self._ports(project, overlay)
         return web
 
-    def _fill(self, client: ManagementClient) -> None:
+    def _fill(self, client: ManagementClient, project: str, overlay: Path) -> ManagementClient:
         """Fill the v1.0 installation through its own management API."""
         self._fill_certificates(client)
         self._fill_addresses(client)
@@ -854,6 +860,67 @@ class UpgradeDataStep:
         self._fill_integrations(client)
         self._fill_alerts(client)
         self._fill_searches(client)
+        return self._fill_deleted_migrated_policy(project, overlay, client)
+
+    def _fill_deleted_migrated_policy(self, project: str, overlay: Path,
+                                      client: ManagementClient) -> ManagementClient:
+        """Leave a migration audit row for a policy the operator deleted.
+
+        A v1.0 installation that upgraded from an earlier 1.0 build has
+        policy.feed_follow_migrated rows naming policies its startup migration
+        adopted. An operator can delete such a policy afterwards; the audit row
+        stays, so the candidate starts with a row naming a missing policy.
+        """
+        created = int(client.post("/api/policies", {
+            "spec": {"name": "Upgrade deleted migrated policy", "description": "Deleted after migration",
+                     "mode": "observe", "flood_enabled": False, "bot_enabled": False,
+                     "block_empty_user_agent": False, "requests_per_second": 20, "burst": 60,
+                     "site_requests_per_second": 1000, "site_burst": 2000,
+                     "community_mitigations": {"enabled": True, "mode": "inherit",
+                                               "update_mode": "pinned", "rule_ids": [3]},
+                     "groups": []},
+            "applications": []})["id"])
+        self.dataset.deleted_policy = created
+        self._psql(project, overlay,
+                   "UPDATE policies SET spec = spec #- '{community_mitigations,update_mode}' "
+                   f"WHERE id = {created}")
+        self.harness.compose(project, overlay, "up", "-d", "--no-build", "--no-deps",
+                             "--force-recreate", "app")
+        mgmt, _ = self._ports(project, overlay)
+        for _ in range(300):
+            if _ready_status(mgmt) == 200:
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("the earlier image did not restart after the legacy policy was stored")
+        client = ManagementClient(mgmt)
+        client.login(OWNER_USER, self.owner_value)
+        migrated = int(self._psql(
+            project, overlay,
+            "SELECT count(*) FROM audit_events WHERE action = 'policy.feed_follow_migrated' "
+            f"AND resource = '{created}'"))
+        if migrated != 1:
+            raise RuntimeError(f"the earlier image did not audit the legacy policy: rows={migrated}")
+        revision = int(client.get(f"/api/policies/{created}")["revision"])
+        client.delete(f"/api/policies/{created}", {"revision": revision})
+        return client
+
+    def _check_deleted_migrated_policy(self, project: str, overlay: Path) -> None:
+        """Require the candidate to start with the deleted policy's audit row and no marker."""
+        ident = int(self.dataset.deleted_policy)
+        if ident <= 0:
+            raise RuntimeError("the upgrade rehearsal created no deleted migrated policy")
+        present = self._psql(project, overlay, f"SELECT count(*) FROM policies WHERE id = {ident}")
+        markers = self._psql(project, overlay,
+                             f"SELECT count(*) FROM policy_notice_decisions WHERE policy_id = {ident}")
+        audits = self._psql(
+            project, overlay,
+            "SELECT count(*) FROM audit_events WHERE action = 'policy.feed_follow_migrated' "
+            f"AND resource = '{ident}'")
+        self._require(
+            "upgrade data: a deleted migrated policy does not stop the upgrade",
+            present == "0" and markers == "0" and int(audits) >= 1,
+            f"deleted policy={ident} rows={present} markers={markers} audit_rows={audits}")
 
     def _fill_certificates(self, client: ManagementClient) -> None:
         directory = self.harness.temp / "upgrade-certs"
@@ -1105,6 +1172,7 @@ class UpgradeDataStep:
             "sites": len(self.dataset.sites),
             "rules": len(self.dataset.rules),
             "policies": len(self.dataset.policies),
+            "deleted_policies": 1 if self.dataset.deleted_policy else 0,
             "identity_providers": 1 if self.dataset.idp else 0,
             "notification_channels": 1 if self.dataset.channel else 0,
             "alert_rules": 1 if self.dataset.alert_rule else 0,
@@ -1471,8 +1539,12 @@ class UpdateProtectionStep:
             "update protection: pinned policies keep their rule set",
             summary["pinned_unchanged"], pinned_failure)
         self.harness.require(
-            "update protection: following policies use the recommended selection",
-            summary["follow_selection_recommended"], "follow policy selection not migrated")
+            "update protection: following policies keep all available",
+            summary["follow_selection_kept"], "following policy selection not kept")
+        self.harness.require(
+            "update protection: every community rule still refuses its own sample request",
+            summary["community_samples_kept"],
+            "one or more community rule samples lost their own refusal")
 
 
 _LOCK_TABLES = ("('access_logs','traffic_evidence','alerts','audit_events','policies',"
