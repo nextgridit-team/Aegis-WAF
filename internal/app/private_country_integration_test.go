@@ -174,17 +174,36 @@ func TestPrivateCountryRefusalNoticeAndAllowIntegration(t *testing.T) {
 		storePrivateCountryEvent(t, a, event)
 	}
 	// The stale revision is refused and the notice for the allowed device is
-	// dropped from the summary.
+	// dropped from the summary once the shared one-second cache expires.
 	api.call("POST", "/api/policies/allow-private-network", map[string]any{
 		"site_id": site, "network": "192.168.10.25/32",
 		"policies": []map[string]any{{"id": policyID, "revision": revision}},
 	}, 409)
-	after := privateCountrySummary(t, api)
-	for _, notice := range after.PrivateRefusals.Items {
-		if notice.Network == "192.168.10.25/32" {
-			t.Fatalf("the allowed network is still offered: %+v", notice)
+	deadline := time.Now().Add(4 * time.Second)
+	var after liveSummary
+	for {
+		after = privateCountrySummary(t, api)
+		if !privateNetworkOffered(after, "192.168.10.25/32") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if privateNetworkOffered(after, "192.168.10.25/32") {
+		t.Fatalf("the allowed network is still offered: %+v", after.PrivateRefusals)
+	}
+}
+
+// privateNetworkOffered reports whether a summary still offers the network.
+func privateNetworkOffered(summary liveSummary, network string) bool {
+	if summary.PrivateRefusals == nil {
+		return false
+	}
+	for _, notice := range summary.PrivateRefusals.Items {
+		if notice.Network == network {
+			return true
 		}
 	}
+	return false
 }
 
 // TestPrivateCountryStackedPoliciesAllowAllIntegration proves the offer names
