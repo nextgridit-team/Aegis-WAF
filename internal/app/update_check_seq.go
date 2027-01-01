@@ -92,12 +92,12 @@ func finishUpdateCheckTrial(ctx context.Context, a *App, tx pgx.Tx, before map[s
 }
 
 func collectUpdateCheckSequenceRestores(ctx context.Context, tx pgx.Tx, before map[string]sequenceState) ([]sequenceRestore, error) {
-	inserted, e := readUpdateCheckInsertedSequences(ctx, tx)
+	names, e := updateCheckAdvancedSequenceCandidates(ctx, tx)
 	if e != nil {
 		return nil, e
 	}
 	out := []sequenceRestore{}
-	for _, name := range inserted {
+	for _, name := range names {
 		beforeState, ok := before[name]
 		if !ok {
 			continue
@@ -111,8 +111,63 @@ func collectUpdateCheckSequenceRestores(ctx context.Context, tx pgx.Tx, before m
 		}
 		out = append(out, sequenceRestore{Name: name, Before: beforeState, Trial: trialState})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// updateCheckAdvancedSequenceCandidates lists sequences the trial may have
+// advanced: those of tables it inserted into (transaction statistics), plus
+// the sequences of the tables the start-up seeds write. The second set still
+// finds an advanced sequence when a failed start-up step rolled its
+// subtransaction back and discarded its row counters.
+func updateCheckAdvancedSequenceCandidates(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	names := map[string]bool{}
+	inserted, e := readUpdateCheckInsertedSequences(ctx, tx)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range inserted {
+		names[name] = true
+	}
+	startup, e := readUpdateCheckStartupSequences(ctx, tx)
+	if e != nil {
+		return nil, e
+	}
+	for _, name := range startup {
+		names[name] = true
+	}
+	out := make([]string, 0, len(names))
+	for name := range names {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func readUpdateCheckStartupSequences(ctx context.Context, q updateCheckQuerier) ([]string, error) {
+	rows, e := q.Query(ctx, `SELECT DISTINCT ns.nspname, seq.relname
+FROM pg_class seq JOIN pg_namespace ns ON ns.oid=seq.relnamespace
+WHERE seq.relkind='S' AND (
+  EXISTS (SELECT 1 FROM pg_depend d JOIN pg_class t ON t.oid=d.refobjid JOIN pg_namespace tn ON tn.oid=t.relnamespace
+    WHERE d.classid='pg_class'::regclass AND d.objid=seq.oid AND d.refclassid='pg_class'::regclass AND d.deptype IN ('a','i')
+      AND tn.nspname=current_schema() AND t.relname=ANY($1::text[]))
+  OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_attrdef ad ON ad.oid=d.objid JOIN pg_class t ON t.oid=ad.adrelid JOIN pg_namespace tn ON tn.oid=t.relnamespace
+    WHERE d.classid='pg_attrdef'::regclass AND d.refclassid='pg_class'::regclass AND d.refobjid=seq.oid
+      AND tn.nspname=current_schema() AND t.relname=ANY($1::text[]))
+)
+ORDER BY 1,2`, []string{"policies", "audit_events", "rule_catalog", "rule_feeds", "alert_rules", "rules"})
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var namespace, name string
+		if e = rows.Scan(&namespace, &name); e != nil {
+			return nil, e
+		}
+		names = append(names, qualifiedSequence(namespace, name))
+	}
+	return names, rows.Err()
 }
 
 func readUpdateCheckInsertedSequences(ctx context.Context, q updateCheckQuerier) ([]string, error) {
