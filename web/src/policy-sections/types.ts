@@ -189,11 +189,12 @@ export type CommunityOfferRule = {
   name: string;
 };
 export type CommunitySelectionOffer = {
-  current: string;
-  recommended: string;
+  current?: string;
+  recommended?: string;
   recommended_count: number;
-  rules_that_would_go: CommunityOfferRule[];
-  preview: { available: boolean; query: string };
+  rules_that_would_go_count: number;
+  rules_that_would_go?: CommunityOfferRule[];
+  preview?: { available: boolean; query: string };
 };
 export type Policy = {
   built_in?: boolean;

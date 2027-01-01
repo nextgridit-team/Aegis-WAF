@@ -281,7 +281,8 @@ The release descriptor carries a publisher-curated default:
   as an explicit choice that stays capped at 100.
 - An update never takes rules away from an existing policy: following policies
   without a stored choice keep `all`, and `recommended` is offered on policy
-  reads with the rules that would go and the recorded-traffic preview.
+  reads with the count of rules that would go, the rule list when the
+  policy is opened, and the recorded-traffic preview.
 - The publisher gate applies the 100 ceiling to `len(recommended)`.
 - The catalogue can then exceed 100 for browsing and pinning without breaking any
   following policy.

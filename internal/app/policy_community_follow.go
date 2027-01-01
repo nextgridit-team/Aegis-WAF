@@ -649,6 +649,9 @@ func upgradeFollowSelection(ctx context.Context, tx pgx.Tx) error {
 		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_selection_migrated"); e != nil {
 			return e
 		}
+		if e = recordCommunitySelectionMoved(ctx, tx, p.id, "migration"); e != nil {
+			return e
+		}
 	}
 	if len(policies) > 0 {
 		_, e = tx.Exec(ctx, "UPDATE rule_feeds SET next_sync=now() WHERE id=(SELECT feed_id FROM built_in_rule_feeds WHERE key='aegis-community')")
@@ -742,6 +745,9 @@ func upgradeCommunityFollowing(ctx context.Context, tx pgx.Tx) error {
 			queued = true
 		}
 		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_follow_migrated"); e != nil {
+			return e
+		}
+		if e = recordCommunitySelectionMoved(ctx, tx, p.id, "migration"); e != nil {
 			return e
 		}
 	}

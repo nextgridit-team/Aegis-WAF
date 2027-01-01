@@ -69,16 +69,22 @@ const assert = require("node:assert/strict"),
       applications: [{ site_id: 1, source_cidrs: [], priority: 10000 }],
       ...extra,
     });
-    const offer = {
+    const offerRules = [
+      { rule_id: 21, entry_id: "rule-beta", name: "Rule Beta" },
+      { rule_id: 22, entry_id: "rule-gamma", name: "Rule Gamma" },
+    ];
+    const summaryOffer = {
+      recommended_count: 1,
+      rules_that_would_go_count: 2,
+    };
+    const fullOffer = {
       current: "all",
       recommended: "recommended",
-      recommended_count: 1,
-      rules_that_would_go: [
-        { rule_id: 21, entry_id: "rule-beta", name: "Rule Beta" },
-        { rule_id: 22, entry_id: "rule-gamma", name: "Rule Gamma" },
-      ],
+      ...summaryOffer,
+      rules_that_would_go: offerRules,
       preview: { available: true, query: "community_selection=recommended" },
     };
+    const offer = summaryOffer;
     let policies = [
       policy(
         1,
@@ -120,7 +126,8 @@ const assert = require("node:assert/strict"),
     ];
     const puts = [],
       keeps = [],
-      previews = [];
+      previews = [],
+      fullReads = [];
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -157,6 +164,10 @@ const assert = require("node:assert/strict"),
       }
       if (p === "/api/policies" && request.method() === "GET")
         json = policies;
+      if (p === "/api/policies/2" && request.method() === "GET") {
+        fullReads.push(p);
+        json = { ...policies.find((item) => item.id === 2), community_selection_offer: fullOffer };
+      }
       if (p === "/api/policies/2/rule-set-update") {
         assert.equal(url.searchParams.get("community_selection"), "recommended");
         previews.push(url.search);
@@ -227,12 +238,19 @@ const assert = require("node:assert/strict"),
     ]);
     const offerText = await offerBox(2).innerText();
     assert.match(offerText, /Recommended \(1\) removes 2 rules from this policy/);
-    await offerBox(2).locator("details summary").click();
-    assert.match(await offerBox(2).innerText(), /Rule Beta, Rule Gamma/);
     assert.deepEqual(await offerBox(2).locator("button").allInnerTexts(), [
+      "Show rules that would go",
       "Preview effect",
       "Use Recommended",
     ]);
+    await offerBox(2)
+      .getByRole("button", { name: "Show rules that would go", exact: true })
+      .click();
+    await page
+      .locator('[data-community-offer-rules="2"]')
+      .getByText("Rule Beta, Rule Gamma")
+      .waitFor();
+    assert.equal(fullReads.length, 1, "opening the offer rules reads get_policy");
     await page.screenshot({ path: path.join(artifacts, "light-1440.png") });
 
     // The changed page fits at 1440 and 390 px in both themes.

@@ -33,11 +33,11 @@ All-selection alone is a UI bulk selection of the current catalogue.
 MCP policy writes still require exact-candidate simulation.
 The shipped baseline enables and follows the recommended official set; the one-time selection upgrade gives following policies without a stored selection `all` and is audited as `policy.feed_selection_migrated`.
 A policy an earlier update moved to `recommended` carries `community_selection_notice: true` on policy reads until an operator chooses; nothing changes its stored selection again on its own.
+The moved marker is stored durably in `policy_notice_decisions` (notice `community_selection_moved`) from the migration audit rows while they exist, so audit log cleanup never hides the notice; a new installation never carries the marker or the notice.
 `POST /api/policies/{id}/community-selection-notice/keep-recommended` with body `{revision}` remembers the choice as `keep_off` under notice `community_selection_migrated` without changing the stored policy or its revision, and audits `policy.community_selection_kept`.
 Saving the policy with `selection: "all"` through `PUT /api/policies/{id}` records `restore_defaults` under the same notice in the same transaction; a normal save that keeps `recommended` records `keep_off`.
-A following policy still on `all` carries `community_selection_offer`: `{current, recommended, recommended_count, rules_that_would_go:[{rule_id, entry_id, name}], preview:{available, query}}`.
-`rules_that_would_go` is the list of rules the policy has that `recommended` would remove; `preview.query` is the query to fetch the recorded-traffic effect from `GET /api/policies/{id}/rule-set-update` (`community_selection=recommended`).
-The offer and notice appear in the policy reads, including MCP `list_policies` and `get_policy`; switching is the ordinary policy update, with no separate write route.
+A following policy still on `all` carries `community_selection_offer`: `{recommended_count, rules_that_would_go_count}` on every collection read (`GET /api/policies` in both forms, MCP `list_policies`), and `{current, recommended, recommended_count, rules_that_would_go_count, rules_that_would_go:[{rule_id, entry_id, name}], preview:{available, query}}` on `GET /api/policies/{id}` and MCP `get_policy`.
+`rules_that_would_go_count` is the number of rules the policy has that `recommended` would remove and `recommended_count` is the size of the Recommended set; the rule list, mode names and preview query stay out of the list reads.
 A one-time upgrade migrates complete official selections (including the frozen 95-rule legacy set); custom subsets and scoped groups remain pinned.
 Automatic changes have policy revisions/history, configuration-version invalidation and audit events.
 Package or execution-capacity failures abort the whole update and expose a feed error.

@@ -33,6 +33,7 @@ import type {
   ApplicationPresetView,
   CapacityCheck,
   CapacityReport,
+  CommunityOfferRule,
   ExceptionDraft,
   Policy,
   PolicyFormContext,
@@ -392,9 +393,14 @@ export function makePoliciesPage(c: C) {
           );
         }
         const offer = p.community_selection_offer;
-        if (offer && offer.rules_that_would_go.length) {
+        const gone = offer
+          ? (offer.rules_that_would_go_count ??
+            offer.rules_that_would_go?.length ??
+            0)
+          : 0;
+        if (offer && gone > 0) {
           parts.push(
-            `<div class="notice community-selection-offer" role="status" data-community-selection-offer="${p.id}"><div><strong>${esc(p.spec.name)} · Recommended community set offered</strong><p>Recommended (${offer.recommended_count}) removes ${offer.rules_that_would_go.length} rules from this policy.</p><details class="advanced"><summary>Rules that would go</summary><p>${esc(offer.rules_that_would_go.map((rule) => rule.name).join(", "))}</p></details><div class="row-actions"><button type="button" class="secondary compact" data-action="community-offer-preview" data-id="${p.id}">Preview effect</button><button type="button" class="secondary compact" data-action="community-offer-use-recommended" data-id="${p.id}">Use Recommended</button></div></div></div>`,
+            `<div class="notice community-selection-offer" role="status" data-community-selection-offer="${p.id}"><div><strong>${esc(p.spec.name)} · Recommended community set offered</strong><p>Recommended (${offer.recommended_count}) removes ${gone} rules from this policy.</p><div class="muted" data-community-offer-rules="${p.id}" hidden></div><div class="row-actions"><button type="button" class="secondary compact" data-action="community-offer-rules" data-id="${p.id}">Show rules that would go</button><button type="button" class="secondary compact" data-action="community-offer-preview" data-id="${p.id}">Preview effect</button><button type="button" class="secondary compact" data-action="community-offer-use-recommended" data-id="${p.id}">Use Recommended</button></div></div></div>`,
           );
         }
         return parts.join("");
@@ -829,12 +835,28 @@ export function makePoliciesPage(c: C) {
         c.notice(`Policy switched to ${preview.available.version}.`);
       });
   }
+  async function loadCommunityOfferRules(id: number): Promise<CommunityOfferRule[]> {
+    const p = policies.find((item) => item.id === id);
+    if (!p) return [];
+    let rules = p.community_selection_offer?.rules_that_would_go;
+    if (!rules) {
+      const full = await api<Policy>(`/policies/${id}`);
+      rules = full.community_selection_offer?.rules_that_would_go ?? [];
+      if (p.community_selection_offer && full.community_selection_offer)
+        p.community_selection_offer = full.community_selection_offer;
+    }
+    return rules;
+  }
   async function previewCommunityOffer(id: number) {
     const p = policies.find((item) => item.id === id);
     const offer = p?.community_selection_offer;
     if (!p || !offer) return;
+    const rules = await loadCommunityOfferRules(id);
+    const current = p.community_selection_offer ?? offer;
+    const gone = current.rules_that_would_go_count ?? rules.length;
+    const query = current.preview?.query ?? "community_selection=recommended";
     const preview = await api<RuleSetPreview>(
-      `/policies/${id}/rule-set-update?${offer.preview.query}`,
+      `/policies/${id}/rule-set-update?${query}`,
     );
     const traffic = preview.recorded_traffic;
     const coveredApps = traffic
@@ -850,7 +872,7 @@ export function makePoliciesPage(c: C) {
       : "";
     c.openEditor(
       `Recommended community set · ${p.spec.name}`,
-      `<p class="form-intro">Recommended (${offer.recommended_count}) removes ${offer.rules_that_would_go.length} rules from this policy.</p><details class="advanced"><summary>Rules that would go</summary><p>${esc(offer.rules_that_would_go.map((rule) => rule.name).join(", "))}</p></details><div class="info-panel"><h3>Recorded traffic</h3><p>${esc(trafficText)}</p>${warnings}</div><form id="community-offer-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Close</button><button type="submit" class="primary" data-label="Use Recommended">Use Recommended</button></div></form>`,
+      `<p class="form-intro">Recommended (${offer.recommended_count}) removes ${gone} rules from this policy.</p><details class="advanced"><summary>Rules that would go</summary><p>${esc(rules.map((rule) => rule.name).join(", "))}</p></details><div class="info-panel"><h3>Recorded traffic</h3><p>${esc(trafficText)}</p>${warnings}</div><form id="community-offer-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Close</button><button type="submit" class="primary" data-label="Use Recommended">Use Recommended</button></div></form>`,
     );
     c.formHandler("community-offer-form", async () => {
       const spec = structuredClone(p.spec);
@@ -1024,6 +1046,18 @@ export function makePoliciesPage(c: C) {
         });
         await c.refresh();
         c.notice("Policy now uses the Recommended community set.");
+        return true;
+      }
+      case "community-offer-rules": {
+        const rules = await loadCommunityOfferRules(id);
+        const list = document.querySelector<HTMLElement>(
+          `[data-community-offer-rules="${id}"]`,
+        );
+        if (list) {
+          list.hidden = false;
+          list.textContent = rules.map((rule) => rule.name).join(", ");
+        }
+        button.hidden = true;
         return true;
       }
       case "community-offer-preview":

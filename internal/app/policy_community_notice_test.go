@@ -52,7 +52,23 @@ func createCommunityFollowPolicy(t *testing.T, api testAPI, name, selection stri
 
 func auditCommunitySelectionMoved(t *testing.T, a *App, id int64) {
 	t.Helper()
-	if _, e := a.db.Exec(context.Background(), "INSERT INTO audit_events(actor,action,resource) VALUES('feed-worker','policy.feed_selection_migrated',$1)", strconv.FormatInt(id, 10)); e != nil {
+	ctx := context.Background()
+	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('feed-worker','policy.feed_selection_migrated',$1)", strconv.FormatInt(id, 10)); e != nil {
+		t.Fatal(e)
+	}
+	// The fixed build records the durable marker at startup while the audit
+	// rows exist; run the same backfill here.
+	tx, e := a.db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = backfillCommunitySelectionMoved(ctx, tx); e != nil {
+		if rollback := tx.Rollback(ctx); rollback != nil {
+			t.Fatal(rollback)
+		}
+		t.Fatal(e)
+	}
+	if e = tx.Commit(ctx); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -190,6 +206,78 @@ func TestCommunitySelectionNotice(t *testing.T) {
 	owner.call("POST", path, map[string]any{"revision": 1}, 200)
 }
 
+// TestCommunitySelectionNoticeSurvivesAuditCleanup pins the durable marker:
+// after the audit rows the earlier migration wrote are removed, the notice and
+// the keep-recommended choice still work.
+func TestCommunitySelectionNoticeSurvivesAuditCleanup(t *testing.T) {
+	_, a, _, owner := clientRiskNoticeFixture(t)
+	moved := createCommunityFollowPolicy(t, owner, "Moved before cleanup", "recommended")
+	auditCommunitySelectionMoved(t, a, moved)
+	if row := readCommunityNoticePolicy(t, owner, moved); !row.CommunitySelectionNotice {
+		t.Fatal("moved policy must show the notice before audit cleanup")
+	}
+	ctx := context.Background()
+	if _, e := a.db.Exec(ctx, "DELETE FROM audit_events WHERE resource=$1 AND action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated')", strconv.FormatInt(moved, 10)); e != nil {
+		t.Fatal(e)
+	}
+	if row := readCommunityNoticePolicy(t, owner, moved); !row.CommunitySelectionNotice {
+		t.Fatal("notice disappeared when the migration audit rows were removed")
+	}
+	var summary []struct {
+		ID     int64 `json:"id"`
+		Notice bool  `json:"community_selection_notice"`
+	}
+	if e := json.Unmarshal(owner.call("GET", "/api/policies?summary=true", nil, 200), &summary); e != nil {
+		t.Fatal(e)
+	}
+	for _, item := range summary {
+		if item.ID == moved && !item.Notice {
+			t.Fatal("summary read lost the notice after audit cleanup")
+		}
+	}
+	owner.call("POST", fmt.Sprintf("/api/policies/%d/community-selection-notice/keep-recommended", moved), map[string]any{"revision": 1}, 200)
+	if row := readCommunityNoticePolicy(t, owner, moved); row.CommunitySelectionNotice {
+		t.Fatal("keep-recommended after audit cleanup did not hide the notice")
+	}
+}
+
+// TestCommunitySelectionNoticeAbsentOnNewInstallation pins that a new
+// installation starts with the Recommended baseline and never shows the
+// moved-policy notice or the Recommended offer.
+func TestCommunitySelectionNoticeAbsentOnNewInstallation(t *testing.T) {
+	_, a, _, owner := clientRiskNoticeFixture(t)
+	var rows []struct {
+		ID                       int64                 `json:"id"`
+		BuiltInKey               *string               `json:"built_in_key"`
+		Spec                     policySpec            `json:"spec"`
+		CommunitySelectionNotice bool                  `json:"community_selection_notice"`
+		Offer                    *policyCommunityOffer `json:"community_selection_offer"`
+	}
+	if e := json.Unmarshal(owner.call("GET", "/api/policies", nil, 200), &rows); e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, row := range rows {
+		if row.BuiltInKey == nil || *row.BuiltInKey != baselinePolicyKey {
+			continue
+		}
+		found = true
+		if row.Spec.Community == nil || row.Spec.Community.Selection != "recommended" {
+			t.Fatalf("new installation baseline selection = %+v, want recommended", row.Spec.Community)
+		}
+		if row.CommunitySelectionNotice || row.Offer != nil {
+			t.Fatalf("new installation baseline shows a migration notice or offer: notice=%v offer=%v", row.CommunitySelectionNotice, row.Offer)
+		}
+	}
+	if !found {
+		t.Fatal("new installation baseline policy missing")
+	}
+	var markers int
+	if e := a.db.QueryRow(context.Background(), "SELECT count(*) FROM policy_notice_decisions WHERE notice=$1", policyNoticeCommunitySelectionMoved).Scan(&markers); e != nil || markers != 0 {
+		t.Fatalf("new installation moved markers = %d, err=%v", markers, e)
+	}
+}
+
 // TestCommunitySelectionOffer covers the Recommended offer on a following
 // policy that still carries All available, on every read surface, and the
 // existing recorded-traffic preview for the offered change.
@@ -203,19 +291,14 @@ func TestCommunitySelectionOffer(t *testing.T) {
 	if row.Offer == nil {
 		t.Fatal("a following policy on All available must carry the Recommended offer")
 	}
-	if row.Offer.Current != "all" || row.Offer.Recommended != "recommended" || row.Offer.RecommendedCount != len(recommended) {
-		t.Fatalf("offer header = %+v, want all -> recommended (%d)", row.Offer, len(recommended))
+	if row.Offer.RecommendedCount != len(recommended) {
+		t.Fatalf("offer header = %+v, want recommended %d", row.Offer, len(recommended))
 	}
-	if len(row.Offer.RulesThatWouldGo) != len(all)-len(recommended) {
-		t.Fatalf("offer lists %d rules that would go, want %d", len(row.Offer.RulesThatWouldGo), len(all)-len(recommended))
+	if len(row.Offer.RulesThatWouldGo) != 0 || row.Offer.RulesThatWouldGoCount != len(all)-len(recommended) {
+		t.Fatalf("collection read offer: list=%d count=%d, want count only %d", len(row.Offer.RulesThatWouldGo), row.Offer.RulesThatWouldGoCount, len(all)-len(recommended))
 	}
-	for _, rule := range row.Offer.RulesThatWouldGo {
-		if rule.RuleID == 0 || rule.EntryID == "" || rule.Name == "" {
-			t.Fatalf("offer rule entry incomplete: %+v", rule)
-		}
-	}
-	if !row.Offer.Preview.Available || row.Offer.Preview.Query != "community_selection=recommended" {
-		t.Fatalf("offer preview marker = %+v", row.Offer.Preview)
+	if row.Offer.Current != "" || row.Offer.Recommended != "" || row.Offer.Preview != nil {
+		t.Fatalf("collection read offer carries more than the counts: %+v", row.Offer)
 	}
 	if other := readCommunityNoticePolicy(t, owner, chosen); other.Offer != nil {
 		t.Fatalf("a Recommended policy must not carry the offer: %+v", other.Offer)
@@ -230,17 +313,33 @@ func TestCommunitySelectionOffer(t *testing.T) {
 	found := false
 	for _, item := range summary {
 		if item.ID == allPolicy {
-			found = item.Offer != nil && len(item.Offer.RulesThatWouldGo) == len(all)-len(recommended)
+			found = item.Offer != nil && len(item.Offer.RulesThatWouldGo) == 0 &&
+				item.Offer.RulesThatWouldGoCount == len(all)-len(recommended) &&
+				item.Offer.RecommendedCount == len(recommended)
 		}
 	}
 	if !found {
-		t.Fatal("summary read lost the Recommended offer")
+		t.Fatal("summary read lost the compact Recommended offer count")
+	}
+	if body := string(owner.call("GET", "/api/policies?summary=true", nil, 200)); strings.Contains(body, `"entry_id"`) || strings.Contains(body, `"preview"`) {
+		t.Fatal("summary read carries more than the offer counts")
 	}
 	var single struct {
 		Offer *policyCommunityOffer `json:"community_selection_offer"`
 	}
 	if e := json.Unmarshal(owner.call("GET", fmt.Sprintf("/api/policies/%d", allPolicy), nil, 200), &single); e != nil || single.Offer == nil {
 		t.Fatalf("get_policy offer=%v err=%v", single.Offer, e)
+	}
+	if len(single.Offer.RulesThatWouldGo) != len(all)-len(recommended) || single.Offer.RulesThatWouldGoCount != len(all)-len(recommended) {
+		t.Fatalf("get_policy offer: list=%d count=%d, want %d", len(single.Offer.RulesThatWouldGo), single.Offer.RulesThatWouldGoCount, len(all)-len(recommended))
+	}
+	if single.Offer.Current != "all" || single.Offer.Recommended != "recommended" || single.Offer.Preview == nil || !single.Offer.Preview.Available || single.Offer.Preview.Query != "community_selection=recommended" {
+		t.Fatalf("get_policy offer header/preview = %+v", single.Offer)
+	}
+	for _, rule := range single.Offer.RulesThatWouldGo {
+		if rule.RuleID == 0 || rule.EntryID == "" || rule.Name == "" {
+			t.Fatalf("get_policy offer rule entry incomplete: %+v", rule)
+		}
 	}
 
 	// The offered selection change is previewed on the existing endpoint.

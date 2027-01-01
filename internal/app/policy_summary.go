@@ -106,7 +106,7 @@ func policySummaryQuery(where string) string {
 		communitySelectionNoticeExpr() + " AS community_selection_notice," +
 		"coalesce(p.spec->'community_mitigations'->>'update_mode','') AS community_update_mode," +
 		"coalesce(p.spec->'community_mitigations'->>'selection','') AS community_selection," +
-		communityOfficialRulesExpr() + " AS community_official_rules," +
+		communityOfficialGoneCountExpr() + " AS community_gone_count," +
 		policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id"
 }
 
@@ -127,9 +127,10 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 	out := []policySummaryView{}
 	for rows.Next() {
 		var view policySummaryView
-		var applications, curationRaw, rollbackRaw, watchSettingsRaw, watchLatestRaw, communityOfficialRaw []byte
+		var applications, curationRaw, rollbackRaw, watchSettingsRaw, watchLatestRaw []byte
 		var setID, setName, setVersion, communityUpdateMode, communitySelection string
-		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.CreatedBy, &view.UpdatedBy, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &view.CommunitySelectionNotice, &communityUpdateMode, &communitySelection, &communityOfficialRaw, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
+		var communityGoneCount int
+		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.CreatedBy, &view.UpdatedBy, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &view.CommunitySelectionNotice, &communityUpdateMode, &communitySelection, &communityGoneCount, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
 			return e
 		}
 		view.Applications = json.RawMessage(applications)
@@ -142,9 +143,7 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 		if view.RuleSetWatch == nil && view.RuleSetUpdate != nil && view.RuleSetUpdate.SwitchAvailable {
 			view.RuleSetWatch = defaultPolicyRuleSetWatchView()
 		}
-		if view.CommunitySelectionOffer, e = communityOfferFromJSON(communityUpdateMode, communitySelection, communityOfficialRaw, selection); e != nil {
-			return e
-		}
+		view.CommunitySelectionOffer = communitySummaryOffer(communityUpdateMode, communitySelection, communityGoneCount, selection)
 		out = append(out, view)
 	}
 	if e = rows.Err(); e != nil {
@@ -207,7 +206,7 @@ func (a *App) augmentPolicyCommunityObject(data []byte, feedID int64, sel releas
 	if e := json.Unmarshal(data, &item); e != nil {
 		return nil, e
 	}
-	if e := augmentPolicyCommunityFields(item, feedID, sel); e != nil {
+	if e := augmentPolicyCommunityFieldsFull(item, feedID, sel); e != nil {
 		return nil, e
 	}
 	return json.Marshal(item)

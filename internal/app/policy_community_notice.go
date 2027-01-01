@@ -14,15 +14,17 @@ import (
 // without a stored selection to the Recommended set. Those policies keep the
 // stored selection (nothing is changed again automatically) and carry a notice
 // offering All available with one click through the normal policy save path.
-// The audit row the earlier migration wrote is the marker; the operator's
-// choice is remembered in policy_notice_decisions under this notice key.
+// A durable marker row in policy_notice_decisions records the moved policy
+// while the migration audit row still exists, so the notice survives audit log
+// cleanup; the operator's choice is remembered under the notice key.
 const policyNoticeCommunitySelectionMigrated = "community_selection_migrated"
+const policyNoticeCommunitySelectionMoved = "community_selection_moved"
 
 // communitySelectionNoticeExpr is the SQL boolean for the notice: true while a
 // following policy was moved to Recommended by the one-time migration and no
 // operator choice has been recorded for this notice.
 func communitySelectionNoticeExpr() string {
-	return "coalesce(p.spec->'community_mitigations'->>'update_mode'='follow' AND p.spec->'community_mitigations'->>'selection'='recommended' AND EXISTS(SELECT 1 FROM audit_events a WHERE a.resource=p.id::text AND a.action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated')) AND NOT EXISTS(SELECT 1 FROM policy_notice_decisions d WHERE d.policy_id=p.id AND d.notice='" + policyNoticeCommunitySelectionMigrated + "'),false)"
+	return "coalesce(p.spec->'community_mitigations'->>'update_mode'='follow' AND p.spec->'community_mitigations'->>'selection'='recommended' AND EXISTS(SELECT 1 FROM policy_notice_decisions m WHERE m.policy_id=p.id AND m.notice='" + policyNoticeCommunitySelectionMoved + "') AND NOT EXISTS(SELECT 1 FROM policy_notice_decisions d WHERE d.policy_id=p.id AND d.notice='" + policyNoticeCommunitySelectionMigrated + "'),false)"
 }
 
 // policyCommunityOfferRule is one rule a switch to Recommended would remove.
@@ -40,18 +42,20 @@ type policyCommunityOfferPreview struct {
 }
 
 // policyCommunityOffer is the policy-read offer made to a following policy
-// that still carries All available: the rules that would go and how to fetch
-// the recorded-traffic effect preview.
+// that still carries All available. Collection reads carry only the two counts
+// (recommended_count and rules_that_would_go_count); single-policy reads add
+// the list of rules that would go, the mode names and the preview query.
 type policyCommunityOffer struct {
-	Current          string                      `json:"current"`
-	Recommended      string                      `json:"recommended"`
-	RecommendedCount int                         `json:"recommended_count"`
-	RulesThatWouldGo []policyCommunityOfferRule  `json:"rules_that_would_go"`
-	Preview          policyCommunityOfferPreview `json:"preview"`
+	Current               string                       `json:"current,omitempty"`
+	Recommended           string                       `json:"recommended,omitempty"`
+	RecommendedCount      int                          `json:"recommended_count"`
+	RulesThatWouldGoCount int                          `json:"rules_that_would_go_count"`
+	RulesThatWouldGo      []policyCommunityOfferRule   `json:"rules_that_would_go,omitempty"`
+	Preview               *policyCommunityOfferPreview `json:"preview,omitempty"`
 }
 
-// communitySelectionOffer builds the offer from one policy's community
-// selection, its official rules and the feed's curated Recommended list.
+// communitySelectionOffer builds the complete offer from one policy's
+// community selection, its official rules and the feed's curated list.
 func communitySelectionOffer(updateMode, selection string, official []policyCommunityOfferRule, sel releaseSelection) *policyCommunityOffer {
 	if updateMode != "follow" {
 		return nil
@@ -77,8 +81,20 @@ func communitySelectionOffer(updateMode, selection string, official []policyComm
 	}
 	return &policyCommunityOffer{
 		Current: "all", Recommended: "recommended", RecommendedCount: len(sel.Recommended),
-		RulesThatWouldGo: gone,
-		Preview:          policyCommunityOfferPreview{Available: true, Query: "community_selection=recommended"},
+		RulesThatWouldGoCount: len(gone), RulesThatWouldGo: gone,
+		Preview: &policyCommunityOfferPreview{Available: true, Query: "community_selection=recommended"},
+	}
+}
+
+// communitySummaryOffer builds the compact summary-list offer: only the
+// number of rules that would go and the number recommended.
+func communitySummaryOffer(updateMode, selection string, goneCount int, sel releaseSelection) *policyCommunityOffer {
+	if updateMode != "follow" || (selection != "" && selection != "all") || goneCount <= 0 || len(sel.Recommended) == 0 {
+		return nil
+	}
+	return &policyCommunityOffer{
+		RecommendedCount:      len(sel.Recommended),
+		RulesThatWouldGoCount: goneCount,
 	}
 }
 
@@ -97,23 +113,14 @@ func communitySelectionOfferFromSpec(spec policySpec, feedID int64, sel releaseS
 	return communitySelectionOffer(spec.Community.UpdateMode, spec.Community.Selection, official, sel)
 }
 
-// communityOfficialRulesExpr projects one policy's official community rules
-// (rule id, entry id and name) for the summary offer.
-func communityOfficialRulesExpr() string {
+// communityOfficialGoneCountExpr counts the official community rules a policy
+// carries that are not in the feed's curated Recommended list, without
+// projecting the rule list itself into the summary row.
+func communityOfficialGoneCountExpr() string {
 	rules := "CASE WHEN jsonb_typeof(p.spec->'community_mitigations'->'rules')='array' THEN p.spec->'community_mitigations'->'rules' ELSE '[]'::jsonb END"
-	return "coalesce((SELECT jsonb_agg(jsonb_build_object('rule_id',(r->>'rule_id')::bigint,'entry_id',r->'feed'->>'entry_id','name',r->'spec'->>'name') ORDER BY (r->>'rule_id')::bigint) FROM jsonb_array_elements(" + rules + ") r WHERE coalesce(r->'feed'->>'feed_id','')=(SELECT coalesce(feed_id::text,'') FROM built_in_rule_feeds WHERE key='aegis-community')),'[]'::jsonb)"
-}
-
-// communityOfferFromJSON decodes one summary row's projected official rules
-// and builds its offer.
-func communityOfferFromJSON(updateMode, selection string, raw []byte, sel releaseSelection) (*policyCommunityOffer, error) {
-	rules := []policyCommunityOfferRule{}
-	if len(raw) > 0 {
-		if e := json.Unmarshal(raw, &rules); e != nil {
-			return nil, e
-		}
-	}
-	return communitySelectionOffer(updateMode, selection, rules, sel), nil
+	feedID := "(SELECT feed_id::text FROM built_in_rule_feeds WHERE key='aegis-community')"
+	recommended := "coalesce((SELECT f.selection->'recommended' FROM rule_feeds f JOIN built_in_rule_feeds b ON b.feed_id=f.id WHERE b.key='aegis-community'),'[]'::jsonb)"
+	return "coalesce((SELECT count(*)::int FROM jsonb_array_elements(" + rules + ") r WHERE coalesce(r->'feed'->>'feed_id','')=coalesce(" + feedID + ",'') AND coalesce(r->'feed'->>'entry_id','') NOT IN (SELECT jsonb_array_elements_text(" + recommended + "))),0)"
 }
 
 // officialFeedSelectionState reads the official feed's curated selection once
@@ -132,14 +139,17 @@ func (a *App) officialFeedSelectionState(ctx context.Context) (int64, releaseSel
 	return feedID, sel, e
 }
 
-// augmentPolicyCommunityFields adds the Recommended offer to one complete
-// policy read object.
-func augmentPolicyCommunityFields(item map[string]json.RawMessage, feedID int64, sel releaseSelection) error {
+// communityOfferForItem builds the complete Recommended offer from one policy
+// read object.
+func communityOfferForItem(item map[string]json.RawMessage, feedID int64, sel releaseSelection) (*policyCommunityOffer, error) {
 	var spec policySpec
 	if e := json.Unmarshal(item["spec"], &spec); e != nil {
-		return e
+		return nil, e
 	}
-	offer := communitySelectionOfferFromSpec(spec, feedID, sel)
+	return communitySelectionOfferFromSpec(spec, feedID, sel), nil
+}
+
+func setPolicyCommunityOffer(item map[string]json.RawMessage, offer *policyCommunityOffer) error {
 	if offer == nil {
 		return nil
 	}
@@ -151,12 +161,51 @@ func augmentPolicyCommunityFields(item map[string]json.RawMessage, feedID int64,
 	return nil
 }
 
+// augmentPolicyCommunityFields adds the compact Recommended offer (the two
+// counts only) to one policy read in a collection.
+func augmentPolicyCommunityFields(item map[string]json.RawMessage, feedID int64, sel releaseSelection) error {
+	offer, e := communityOfferForItem(item, feedID, sel)
+	if e != nil || offer == nil {
+		return e
+	}
+	offer.Current = ""
+	offer.Recommended = ""
+	offer.Preview = nil
+	offer.RulesThatWouldGo = nil
+	return setPolicyCommunityOffer(item, offer)
+}
+
+// augmentPolicyCommunityFieldsFull adds the Recommended offer with its rule
+// list to one single-policy read.
+func augmentPolicyCommunityFieldsFull(item map[string]json.RawMessage, feedID int64, sel releaseSelection) error {
+	offer, e := communityOfferForItem(item, feedID, sel)
+	if e != nil {
+		return e
+	}
+	return setPolicyCommunityOffer(item, offer)
+}
+
 // communitySelectionMigrated reports whether the one-time selection migration
-// audited this policy.
+// recorded this policy durably.
 func communitySelectionMigrated(ctx context.Context, tx pgx.Tx, policyID int64) (bool, error) {
 	var migrated bool
-	e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE resource=$1 AND action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated'))", strconv.FormatInt(policyID, 10)).Scan(&migrated)
+	e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policy_notice_decisions WHERE policy_id=$1 AND notice=$2)", policyID, policyNoticeCommunitySelectionMoved).Scan(&migrated)
 	return migrated, e
+}
+
+// recordCommunitySelectionMoved stores the durable moved-policy marker and
+// copies every policy named by the migration audit rows into it, so the notice
+// does not depend on audit retention.
+func recordCommunitySelectionMoved(ctx context.Context, tx pgx.Tx, policyID int64, actor string) error {
+	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) VALUES($1,$2,'keep_off',$3) ON CONFLICT(policy_id,notice) DO NOTHING", policyID, policyNoticeCommunitySelectionMoved, actor)
+	return e
+}
+
+// backfillCommunitySelectionMoved records the moved marker for every policy an
+// earlier build's one-time migration named in the audit trail.
+func backfillCommunitySelectionMoved(ctx context.Context, tx pgx.Tx) error {
+	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) SELECT DISTINCT a.resource::bigint,$1,'keep_off','migration' FROM audit_events a WHERE a.action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated') AND a.resource ~ '^[0-9]+$' ON CONFLICT(policy_id,notice) DO NOTHING", policyNoticeCommunitySelectionMoved)
+	return e
 }
 
 // recordCommunitySelectionSave remembers the operator's choice when a normal
