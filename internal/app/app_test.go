@@ -231,6 +231,7 @@ func TestProxyProtocolUpgrade(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer response.Body.Close()
 	if response.StatusCode != 101 {
 		t.Fatal(response.StatusCode)
 	}

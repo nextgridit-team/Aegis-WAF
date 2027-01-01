@@ -364,7 +364,7 @@ func TestAgentProposalChangedResultNeedsConfirmation(t *testing.T) {
 	}
 }
 
-func proposalPolicyShape(setID string, site, revision int64) map[string]any {
+func proposalPolicyShape(setID string, site int64) map[string]any {
 	return map[string]any{
 		"spec": map[string]any{
 			"name": "Proposal target policy", "mode": "observe",
@@ -378,7 +378,7 @@ func proposalPolicyShape(setID string, site, revision int64) map[string]any {
 			},
 		},
 		"applications": []any{map[string]any{"site_id": site, "source_cidrs": []string{}, "priority": 0}},
-		"revision":     revision,
+		"revision":     0,
 	}
 }
 
@@ -412,7 +412,7 @@ func TestAgentProposalOldRevisionRefused(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	proposalSavePolicy(t, f.owner, view)
 	view = proposalPolicyView(t, f.owner, policyID)
@@ -539,7 +539,7 @@ func TestAgentProposalPolicyRefreshNamedInDiff(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	payloads := []any{
 		map[string]any{"host": "proposal.test", "path": "/", "expected": "allow"},

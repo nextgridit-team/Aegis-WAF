@@ -56,7 +56,7 @@ func TestEndpointRateLimitEnforced(t *testing.T) {
 	a := &App{}
 	now := time.Now()
 	ip := netip.MustParseAddr("203.0.113.4")
-	signals, blocked, _ := a.protectResolved(policy, 1, endpointRequest("/login"), ip, now, true)
+	_, blocked, _ := a.protectResolved(policy, 1, endpointRequest("/login"), ip, now, true)
 	if blocked {
 		t.Fatal("first request within burst was refused")
 	}

@@ -258,7 +258,14 @@ func TestDNSHTTPClientRefusesRedirects(t *testing.T) {
 		http.Redirect(w, r, target.URL+"/api", http.StatusFound)
 	}))
 	defer redirector.Close()
-	_, e := dnsHTTPClient(2*time.Second, nil).Get(redirector.URL)
+	req, e := http.NewRequestWithContext(context.Background(), "GET", redirector.URL, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resp, e := dnsHTTPClient(2*time.Second, nil).Do(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if e == nil {
 		t.Fatal("dns api redirect was followed")
 	}

@@ -110,6 +110,7 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 	if e != nil || upgrade.StatusCode != 101 {
 		t.Fatal("upgrade failed", e)
 	}
+	defer upgrade.Body.Close()
 	echo := func(message string) {
 		t.Helper()
 		io.WriteString(conn, message)

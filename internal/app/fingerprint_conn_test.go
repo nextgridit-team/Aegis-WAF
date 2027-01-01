@@ -29,9 +29,9 @@ func fpTestHandshake(body []byte) []byte {
 	return append(out, body...)
 }
 
-// fpTestPipe hands one end of an in-memory connection to the caller and wraps
-// the other end in a fingerprintConn, mirroring the production listener.
-func fpTestPipe(t *testing.T, write func(client net.Conn)) (*fingerprintConn, net.Conn) {
+// fpTestPipe wraps one end of an in-memory connection in a fingerprintConn,
+// mirroring the production listener, and hands the other end to write.
+func fpTestPipe(t *testing.T, write func(client net.Conn)) *fingerprintConn {
 	t.Helper()
 	client, server := net.Pipe()
 	wrapped := &fingerprintConn{Conn: server}
@@ -41,12 +41,12 @@ func fpTestPipe(t *testing.T, write func(client net.Conn)) (*fingerprintConn, ne
 		// Keep the write side open briefly so reads are not raced by close.
 		time.Sleep(200 * time.Millisecond)
 	}()
-	return wrapped, client
+	return wrapped
 }
 
 func TestFingerprintConnSingleRecord(t *testing.T) {
 	raw := fpTestRecord(fpTestHandshake(ja4TestRustVectorHello()))
-	wrapped, _ := fpTestPipe(t, func(client net.Conn) {
+	wrapped := fpTestPipe(t, func(client net.Conn) {
 		if _, e := client.Write(raw); e != nil {
 			t.Error(e)
 		}
@@ -68,7 +68,7 @@ func TestFingerprintConnFragmentedAcrossRecords(t *testing.T) {
 	split := len(message) / 3
 	first := fpTestRecord(message[:split])
 	second := fpTestRecord(message[split:])
-	wrapped, _ := fpTestPipe(t, func(client net.Conn) {
+	wrapped := fpTestPipe(t, func(client net.Conn) {
 		if _, e := client.Write(first); e != nil {
 			t.Error(e)
 		}
@@ -90,7 +90,7 @@ func TestFingerprintConnFragmentedAcrossRecords(t *testing.T) {
 
 func TestFingerprintConnPlainGarbageReplaysUntouched(t *testing.T) {
 	garbage := []byte("GET / HTTP/1.1\r\nHost: fp.example.com\r\n\r\n")
-	wrapped, _ := fpTestPipe(t, func(client net.Conn) {
+	wrapped := fpTestPipe(t, func(client net.Conn) {
 		if _, e := client.Write(garbage); e != nil {
 			t.Error(e)
 		}
@@ -112,7 +112,7 @@ func TestFingerprintConnPlainGarbageReplaysUntouched(t *testing.T) {
 // error surfaces after they drain, exactly as a bare socket would.
 func TestFingerprintConnTruncatedRecordHeaderReplaysAndErrors(t *testing.T) {
 	header := []byte{0x16, 3, 1, 0x0f, 0xff}
-	wrapped, _ := fpTestPipe(t, func(client net.Conn) {
+	wrapped := fpTestPipe(t, func(client net.Conn) {
 		if _, e := client.Write(header); e != nil {
 			t.Error(e)
 		}
@@ -135,7 +135,7 @@ func TestFingerprintConnOversizedHelloGivesUp(t *testing.T) {
 	message := fpTestHandshake(make([]byte, 70000))
 	first := message[:60000]
 	second := message[60000:]
-	wrapped, _ := fpTestPipe(t, func(client net.Conn) {
+	wrapped := fpTestPipe(t, func(client net.Conn) {
 		if _, e := client.Write(fpTestRecord(first)); e != nil {
 			t.Error(e)
 		}

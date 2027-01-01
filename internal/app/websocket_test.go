@@ -76,6 +76,8 @@ func TestWebsocketParserFramesAndFragments(t *testing.T) {
 			dataBytes += int(event.bytes)
 		case wsEventClientClose:
 			closes++
+		case wsEventMessage:
+			// Complete message events carry no extra framing counters here.
 		case wsEventProtocolError, wsEventTooLarge:
 			t.Fatalf("unexpected parser event %v", event.kind)
 		}

@@ -31,7 +31,10 @@ func TestRuleFeedValidation(t *testing.T) {
 		t.Fatal("public IP rejected")
 	}
 	req := httptest.NewRequest("GET", "https://localhost/rules", nil)
-	_, e := feedTransport().RoundTrip(req)
+	resp, e := feedTransport().RoundTrip(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if e == nil {
 		t.Fatal("dialer accepted private DNS result")
 	}

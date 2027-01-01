@@ -61,9 +61,9 @@ func TestPolicyRejectsUnknownScopedExclusionKeys(t *testing.T) {
 	// The index is per exclusion, not a count of bad keys in the document.
 	body = api.call("POST", "/api/policies", spec([]any{
 		map[string]any{"rule_ids": []int{942100}, "path_prefix": "/search"},
-		map[string]any{"rule_ids": []int{941100}, "paramaters": []string{"q"}},
+		map[string]any{"rule_ids": []int{941100}, "unknown_key": []string{"q"}},
 	}), 400)
-	if !strings.Contains(string(body), "paramaters") || !strings.Contains(string(body), "exception 2") {
+	if !strings.Contains(string(body), "unknown_key") || !strings.Contains(string(body), "exception 2") {
 		t.Fatalf("rejection does not name the second exception's key and index: %s", body)
 	}
 }

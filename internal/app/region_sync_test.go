@@ -117,7 +117,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 	c.call("PUT", "/api/geolocation/local", map[string]string{"public_ip": "216.160.83.56"}, 200)
 	c.call("POST", "/api/address-objects", map[string]any{"name": "Local client", "value": "10.0.0.0/8", "is_local": true}, 200)
 	for _, replica := range []*App{a, b} {
-		assertLocalReplica(t, replica, "10.2.3.4", true)
+		assertLocalReplica(t, replica)
 		local := accessEvent{localGeo: replica.active.Load().localGeo, regions: replica.regions.Load(), geo: replica.active.Load().geo, clientIP: netip.MustParseAddr("10.2.3.4"), peer: "10.2.3.4", at: time.Now(), method: "GET", status: 403, blocked: true, network: networkAccessResult{GeoChecked: true, Blocked: true, Decision: "geo_unknown"}}
 		local.enrich() // Logger enrichment followed by the store must remain idempotent.
 		if e = replica.storeAccessBatch(ctx, []accessEvent{local}); e != nil {

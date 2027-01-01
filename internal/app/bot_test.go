@@ -265,7 +265,6 @@ func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
 	w, _ = botProbe(t, a, "GET", "/", "headlesschrome", "")
 	pending = cookieNamed(t, w, botPendingCookie)
 	claims, answer = captchaAnswer(t, a, pending)
-	csrf = a.botMAC("csrf", claims.ID+":"+claims.Binding)
 	// Only one simultaneous replica can redeem the solution.
 	var successes atomic.Int64
 	var wg sync.WaitGroup
