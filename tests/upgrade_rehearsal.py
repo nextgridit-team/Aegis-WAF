@@ -1452,8 +1452,6 @@ class UpdateProtectionStep:
             previous_image=self.previous, candidate_image=self.candidate, out_dir=out_dir,
             feed_mode="blocked", profile="small", use_gotestwaf=False))
         summary = update_protection.protection_summary(result)
-        for policy in summary["policies"].values():
-            policy.pop("lost_attacks_detail", None)
         report = {"options": {"previous": self.previous, "candidate": self.candidate,
                               "profile": "small", "feed_mode": "blocked"},
                   "summary": summary}
@@ -1464,11 +1462,14 @@ class UpdateProtectionStep:
             summary["complete"], "request names differ between sides")
         self.harness.require(
             "update protection: refused attacks stay refused",
-            not summary["lost_attacks"],
-            f"{len(summary['lost_attacks'])} refused attacks pass after the update")
+            not summary["lost_attack_names"],
+            f"{len(summary['lost_attack_names'])} refused attacks pass after the update")
+        pinned_failure = ("pinned policy rule count changed"
+                          if not summary["pinned_count_unchanged"]
+                          else "pinned policy rule set changed")
         self.harness.require(
             "update protection: pinned policies keep their rule set",
-            summary["pinned_unchanged"], "pinned policy rule count changed")
+            summary["pinned_unchanged"], pinned_failure)
         self.harness.require(
             "update protection: following policies use the recommended selection",
             summary["follow_selection_recommended"], "follow policy selection not migrated")
