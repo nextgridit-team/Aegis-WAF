@@ -46,7 +46,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	c.call("POST", "/api/saved-searches", map[string]any{"name": "blocked REQUESTS", "filters": map[string]any{}}, 409)
 	// Listing shows the saved set with its filters.
 	var listed []savedSearchView
-	json.Unmarshal(c.call("GET", "/api/saved-searches", nil, 200), &listed)
+	mustDecode(t, c.call("GET", "/api/saved-searches", nil, 200), &listed)
 	if len(listed) != 1 || listed[0].ID != saved.ID || listed[0].Filters["blocked"] != "true" {
 		t.Fatalf("list response wrong: %+v", listed)
 	}
@@ -83,7 +83,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 	c.call("GET", fmt.Sprintf("/api/saved-searches/%d/apply?limit=5", saved.ID), nil, 400)
 	// Rename, then the list shows the new name.
 	c.call("PUT", fmt.Sprintf("/api/saved-searches/%d", saved.ID), map[string]string{"name": "Blocked on saved"}, 200)
-	json.Unmarshal(c.call("GET", "/api/saved-searches", nil, 200), &listed)
+	mustDecode(t, c.call("GET", "/api/saved-searches", nil, 200), &listed)
 	if len(listed) != 1 || listed[0].Name != "Blocked on saved" {
 		t.Fatalf("rename not visible in list: %+v", listed)
 	}
@@ -190,13 +190,16 @@ func TestSavedSearchCountAndOwnership(t *testing.T) {
 	}
 	// A second administrator owns a separate, empty space.
 	c.call("POST", "/api/administrators", map[string]string{"username": "investigator2", "password": "second investigator long password", "role": "operator"}, 201)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c2 := &testAPI{t, &http.Client{Jar: jar, Timeout: 20 * time.Second}, c.base, ""}
 	var login map[string]string
-	json.Unmarshal(c2.call("POST", "/api/login", map[string]string{"username": "investigator2", "password": "second investigator long password"}, 200), &login)
+	mustDecode(t, c2.call("POST", "/api/login", map[string]string{"username": "investigator2", "password": "second investigator long password"}, 200), &login)
 	c2.csrf = login["csrf"]
 	var listed []savedSearchView
-	json.Unmarshal(c2.call("GET", "/api/saved-searches", nil, 200), &listed)
+	mustDecode(t, c2.call("GET", "/api/saved-searches", nil, 200), &listed)
 	if len(listed) != 0 {
 		t.Fatalf("second administrator must start with an empty list: %+v", listed)
 	}
@@ -205,7 +208,7 @@ func TestSavedSearchCountAndOwnership(t *testing.T) {
 	c.call("GET", fmt.Sprintf("/api/saved-searches/%d/apply", theirs), nil, 404)
 	c.call("PUT", fmt.Sprintf("/api/saved-searches/%d", theirs), map[string]string{"name": "Stolen"}, 404)
 	c.call("DELETE", fmt.Sprintf("/api/saved-searches/%d", theirs), nil, 404)
-	json.Unmarshal(c.call("GET", "/api/saved-searches", nil, 200), &listed)
+	mustDecode(t, c.call("GET", "/api/saved-searches", nil, 200), &listed)
 	if len(listed) != 50 {
 		t.Fatalf("cross-owner search became visible: %+v", listed)
 	}
@@ -217,10 +220,13 @@ func TestSavedSearchReadOnlyRole(t *testing.T) {
 	t.Parallel()
 	_, c := investigationReplica(t)
 	c.call("POST", "/api/administrators", map[string]string{"username": "watcher", "password": "read only watcher long password", "role": "read_only"}, 201)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	ro := &testAPI{t, &http.Client{Jar: jar, Timeout: 20 * time.Second}, c.base, ""}
 	var login map[string]string
-	json.Unmarshal(ro.call("POST", "/api/login", map[string]string{"username": "watcher", "password": "read only watcher long password"}, 200), &login)
+	mustDecode(t, ro.call("POST", "/api/login", map[string]string{"username": "watcher", "password": "read only watcher long password"}, 200), &login)
 	ro.csrf = login["csrf"]
 	id := mustID(t, c.call("POST", "/api/saved-searches", map[string]any{"name": "Owner only", "filters": map[string]any{"blocked": true}}, 201))
 	ro.call("GET", "/api/saved-searches", nil, 200)
@@ -240,19 +246,22 @@ func TestSavedSearchAgentScopes(t *testing.T) {
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)
 	client := srv.Client()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client.Jar = jar
 	c := &testAPI{t, client, srv.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "saved search scope long password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "saved search scope long password"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "saved search scope long password"}, 200), &login)
 	c.csrf = login["csrf"]
 	obj := mustID(t, c.call("POST", "/api/address-objects", map[string]string{"name": "Saved search peer", "value": "127.0.0.1"}, 200))
 	mkkey := func(name string, scopes []string) string {
 		var key struct {
 			Secret string `json:"api_key"`
 		}
-		json.Unmarshal(c.call("POST", "/api/agent-keys", map[string]any{"name": name, "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": scopes}, 201), &key)
+		mustDecode(t, c.call("POST", "/api/agent-keys", map[string]any{"name": name, "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": scopes}, 201), &key)
 		if key.Secret == "" {
 			t.Fatalf("missing one-time key for %s", name)
 		}
@@ -279,8 +288,8 @@ func TestSavedSearchAgentScopes(t *testing.T) {
 		if e != nil {
 			t.Fatalf("%s failed: %v", name, e)
 		}
-		text, _ := result.Content[0].(*mcp.TextContent)
-		if text == nil {
+		text, ok := result.Content[0].(*mcp.TextContent)
+		if !ok || text == nil {
 			t.Fatalf("%s returned no text", name)
 		}
 		return text.Text, result.IsError
