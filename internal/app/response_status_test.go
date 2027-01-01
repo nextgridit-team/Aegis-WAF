@@ -25,13 +25,22 @@ func TestResponseProvenance(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	target, _ := url.Parse(upstream.URL)
+	target, e := url.Parse(upstream.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	dead.Close()
-	badTarget, _ := url.Parse(dead.URL)
+	badTarget, e := url.Parse(dead.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	settings := defaultProtection()
 	settings.BotMode = "block"
-	p, _ := compileProtection(settings)
+	p, e := compileProtection(settings)
+	if e != nil {
+		t.Fatal(e)
+	}
 	site := Site{ID: 1, Hostnames: []string{"source.test"}, Headers: &HeaderSettings{}}
 	rt := &route{site: site, proxy: newProxy(target, false)}
 	a := &App{access: make(chan accessEvent, 16)}
@@ -88,11 +97,16 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 	ctx := context.Background()
 	srv := httptest.NewServer(a.Management())
 	defer srv.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, srv.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "response dashboard test password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "response dashboard test password"}, 200), &login)
+	if e := json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "response dashboard test password"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	c.csrf = login["csrf"]
 	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "First proxy", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:18081", "enabled": true}, 200))
 	other := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Second proxy", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:18082", "enabled": true}, 200))
@@ -113,7 +127,9 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 			Objects []string `json:"client_objects"`
 		}
 	}
-	json.Unmarshal(c.call("GET", fmt.Sprintf("/api/live-traffic?site_id=%d", site), nil, 200), &live)
+	if e := json.Unmarshal(c.call("GET", fmt.Sprintf("/api/live-traffic?site_id=%d", site), nil, 200), &live); e != nil {
+		t.Fatal(e)
+	}
 	if len(live.Events) != 3 {
 		t.Fatal("live filter missing records")
 	}
@@ -138,7 +154,9 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 			Objects []string `json:"client_objects"`
 		}
 	}
-	json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report)
+	if e := json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report); e != nil {
+		t.Fatal(e)
+	}
 	if len(report.Rows) != 5 || len(report.Recent) != 5 {
 		t.Fatalf("missing status/source/host groups %+v", report)
 	}
@@ -150,7 +168,9 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 	var filtered struct {
 		Rows []row `json:"response_statuses"`
 	}
-	json.Unmarshal(c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d", site), nil, 200), &filtered)
+	if e := json.Unmarshal(c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d", site), nil, 200), &filtered); e != nil {
+		t.Fatal(e)
+	}
 	if len(filtered.Rows) != 3 {
 		t.Fatalf("site filter %+v", filtered)
 	}
@@ -166,7 +186,9 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 			Objects []string `json:"client_objects"`
 		} `json:"rows"`
 	}
-	json.Unmarshal(c.call("GET", "/api/access-logs", nil, 200), &logs)
+	if e := json.Unmarshal(c.call("GET", "/api/access-logs", nil, 200), &logs); e != nil {
+		t.Fatal(e)
+	}
 	if len(logs.Rows) == 0 || logs.Rows[0].Objects[0] != "Renamed monitor" {
 		t.Fatal("object rename not reflected")
 	}
@@ -175,12 +197,16 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 			Objects []string `json:"client_objects"`
 		}
 	}
-	json.Unmarshal(c.call("GET", fmt.Sprintf("/api/access-logs/%d", report.Recent[0].ID), nil, 200), &detail)
+	if e := json.Unmarshal(c.call("GET", fmt.Sprintf("/api/access-logs/%d", report.Recent[0].ID), nil, 200), &detail); e != nil {
+		t.Fatal(e)
+	}
 	if len(detail.Event.Objects) != 1 || detail.Event.Objects[0] != "Renamed monitor" {
 		t.Fatal("details missing current object name")
 	}
 	c.call("DELETE", fmt.Sprintf("/api/sites/%d", other), nil, 200)
-	json.Unmarshal(c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d", other), nil, 200), &filtered)
+	if e := json.Unmarshal(c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d", other), nil, 200), &filtered); e != nil {
+		t.Fatal(e)
+	}
 	if len(filtered.Rows) != 2 || filtered.Rows[0].Name != nil {
 		t.Fatal("deleted proxy history lost or invented name")
 	}

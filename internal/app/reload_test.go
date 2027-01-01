@@ -29,23 +29,34 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 				return
 			}
 			defer conn.Close()
-			buffer.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-			buffer.Flush()
-			io.Copy(conn, conn)
+			if _, e = buffer.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); e != nil {
+				t.Errorf("write upgrade response: %v", e)
+				return
+			}
+			if e = buffer.Flush(); e != nil {
+				t.Errorf("flush upgrade response: %v", e)
+				return
+			}
+			if _, e = io.Copy(conn, conn); e != nil {
+				t.Errorf("copy upgraded connection: %v", e)
+			}
 			return
 		}
 		if r.URL.Path == "/stream" {
 			w.Header().Set("Content-Type", "text/event-stream")
-			io.WriteString(w, "before\n")
-			http.NewResponseController(w).Flush()
+			writeTestString(t, w, "before\n")
+			if e := http.NewResponseController(w).Flush(); e != nil {
+				t.Errorf("flush stream response: %v", e)
+				return
+			}
 			select {
 			case <-proceed:
-				io.WriteString(w, "after\n")
+				writeTestString(t, w, "after\n")
 			case <-r.Context().Done():
 			}
 			return
 		}
-		io.WriteString(w, "healthy")
+		writeTestString(t, w, "healthy")
 	}))
 	defer upstream.Close()
 	now := time.Now()
@@ -86,7 +97,11 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		defer response.Body.Close()
+		t.Cleanup(func() {
+			if cerr := response.Body.Close(); cerr != nil {
+				t.Errorf("close stream body: %v", cerr)
+			}
+		})
 		wantProtocol := 1
 		if h2 {
 			wantProtocol = 2
@@ -100,14 +115,21 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 		}
 		streams = append(streams, liveStream{response, tr})
 	}
-	target, _ := url.Parse(public.URL)
+	target, e := url.Parse(public.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	conn, e := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 3 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"}}).DialContext(context.Background(), "tcp", target.Host)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	io.WriteString(conn, "GET /socket HTTP/1.1\r\nHost: bot.test\r\nX-Real-IP: 198.51.100.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	if e = conn.SetDeadline(time.Now().Add(10 * time.Second)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = io.WriteString(conn, "GET /socket HTTP/1.1\r\nHost: bot.test\r\nX-Real-IP: 198.51.100.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); e != nil {
+		t.Fatal(e)
+	}
 	reader := bufio.NewReader(conn)
 	upgrade, e := http.ReadResponse(reader, nil)
 	if e != nil || upgrade.StatusCode != 101 {
@@ -116,7 +138,9 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 	defer upgrade.Body.Close()
 	echo := func(message string) {
 		t.Helper()
-		io.WriteString(conn, message)
+		if _, e := io.WriteString(conn, message); e != nil {
+			t.Fatalf("send upgraded message: %v", e)
+		}
 		data := make([]byte, len(message))
 		if _, e := io.ReadFull(reader, data); e != nil || string(data) != message {
 			t.Fatal("upgraded connection interrupted", e)
@@ -167,14 +191,18 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 	if serial := fresh.ConnectionState().PeerCertificates[0].SerialNumber.Int64(); serial != 222 {
 		t.Fatal("new TLS handshake used old certificate", serial)
 	}
-	fresh.Close()
+	if e = fresh.Close(); e != nil {
+		t.Fatalf("close fresh TLS connection: %v", e)
+	}
 	// A corrupt candidate must leave the entire last working snapshot active.
 	active := a.active.Load()
 	_, e = a.db.Exec(context.Background(), "UPDATE proxy_headers SET settings='{\"forwarded_headers\":\"invalid\"}'::jsonb WHERE site_id=$1", site)
 	if e != nil {
 		t.Fatal(e)
 	}
-	a.db.Exec(context.Background(), "UPDATE config_version SET version=version+1 WHERE id")
+	if _, e = a.db.Exec(context.Background(), "UPDATE config_version SET version=version+1 WHERE id"); e != nil {
+		t.Fatal(e)
+	}
 	if e = a.refresh(context.Background()); e == nil || a.active.Load() != active {
 		t.Fatal("failed candidate replaced active snapshot", e)
 	}
