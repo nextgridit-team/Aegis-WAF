@@ -83,7 +83,7 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 > [!NOTE]
 > This page describes the newest build, `latest`, which has features that are not in the newest finished release yet. For the newest finished release, read [the newest release](https://github.com/nextgridit-team/Aegis-WAF/releases/latest).
 
-You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
+You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), a Proxmox VE host, or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/inst
 
 It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version; a release without automatic HTTPS installs with the dashboard on this computer only. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
-It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
+It uses Docker whenever Docker is available, except on a Proxmox VE host, where it puts Aegis in its own new container instead of installing Docker on the host. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
 
 The Docker dashboard opens from another computer on the same network, over HTTPS. It is never published on a public address; a computer with only a public address keeps it on localhost and shows how to reach it with a secure tunnel.
 
@@ -198,6 +198,13 @@ The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with 
 <summary><b>Use Unraid instead</b></summary>
 
 On Unraid, install PostgreSQL 18 first and then Aegis from **Community Apps**. Click **WebUI** to open the dashboard over HTTPS. [Unraid template and guide](docs/unraid.md). The guide is marked beta because nobody has followed it on a real Unraid server yet.
+
+</details>
+
+<details>
+<summary><b>Use Proxmox VE instead</b></summary>
+
+On a Proxmox VE host the same line asks once and creates a new unprivileged container for Aegis, installs Docker inside it and runs the installer there. Nothing is installed on the host itself and its settings do not change. [Proxmox VE guide](docs/proxmox.md). The guide says "not yet tested on a real host" until someone has run it on a real Proxmox VE host.
 
 </details>
 
