@@ -108,9 +108,12 @@ func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) e
 		return e
 	}
 	if record.prior.hasPrior && clientRiskZeroWeights(record.prior.spec) && !clientRiskZeroWeights(record.spec) {
-		if e := recordPolicyNoticeDecision(ctx, tx, id, "restore_defaults", actor); e != nil {
+		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeClientRiskZeroWeights, "restore_defaults", actor); e != nil {
 			return e
 		}
+	}
+	if e := recordCommunitySelectionSave(ctx, tx, record); e != nil {
+		return e
 	}
 	if e := validateAddressConsumers(ctx, tx); e != nil {
 		return e
