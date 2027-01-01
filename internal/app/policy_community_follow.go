@@ -361,29 +361,41 @@ func boundedFeedState(s *policySpec, feed officialFeedState, deselected map[int6
 	if len(feed.Rules) <= budget {
 		return feed
 	}
-	existing := existingOfficialCommunityRules(s, feed, deselected)
+	feed.Rules = pickBoundedFeedRules(feed.Rules, existingOfficialCommunityRules(s, feed, deselected), deselected, budget)
+	return feed
+}
+
+// pickBoundedFeedRules keeps the feed's order and marks up to budget rules,
+// taking the existing ones first and filling the remaining room in order.
+func pickBoundedFeedRules(rules []policyRule, existing, deselected map[int64]bool, budget int) []policyRule {
+	ordered := make([]policyRule, 0, len(rules))
+	for _, rule := range rules {
+		if !deselected[rule.RuleID] {
+			ordered = append(ordered, rule)
+		}
+	}
 	picked := map[int64]bool{}
-	count := 0
-	for _, rule := range feed.Rules {
-		if count < budget && existing[rule.RuleID] && !deselected[rule.RuleID] {
+	for _, rule := range ordered {
+		if len(picked) >= budget {
+			break
+		}
+		if existing[rule.RuleID] {
 			picked[rule.RuleID] = true
-			count++
 		}
 	}
-	for _, rule := range feed.Rules {
-		if count < budget && !picked[rule.RuleID] && !deselected[rule.RuleID] {
-			picked[rule.RuleID] = true
-			count++
+	for _, rule := range ordered {
+		if len(picked) >= budget {
+			break
 		}
+		picked[rule.RuleID] = true
 	}
-	chosen := make([]policyRule, 0, count)
-	for _, rule := range feed.Rules {
+	chosen := make([]policyRule, 0, len(picked))
+	for _, rule := range ordered {
 		if picked[rule.RuleID] {
 			chosen = append(chosen, rule)
 		}
 	}
-	feed.Rules = chosen
-	return feed
+	return chosen
 }
 
 // applyGroupFeed re-selects feed-derived rules inside a legacy group in place.

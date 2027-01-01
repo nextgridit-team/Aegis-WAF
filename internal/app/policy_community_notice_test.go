@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type communityCatalogueRow struct {
@@ -78,20 +81,17 @@ func readCommunityNoticePolicy(t *testing.T, api testAPI, id int64) communityNot
 	return communityNoticeView{}
 }
 
-func noticeDecision(t *testing.T, a *App, id int64) (string, int) {
+func noticeDecision(t *testing.T, a *App, id int64) string {
 	t.Helper()
-	var rows int
-	if e := a.db.QueryRow(context.Background(), "SELECT count(*) FROM policy_notice_decisions WHERE policy_id=$1 AND notice=$2", id, policyNoticeCommunitySelectionMigrated).Scan(&rows); e != nil {
-		t.Fatal(e)
-	}
-	if rows == 0 {
-		return "", 0
-	}
 	var choice string
-	if e := a.db.QueryRow(context.Background(), "SELECT choice FROM policy_notice_decisions WHERE policy_id=$1 AND notice=$2", id, policyNoticeCommunitySelectionMigrated).Scan(&choice); e != nil {
+	e := a.db.QueryRow(context.Background(), "SELECT choice FROM policy_notice_decisions WHERE policy_id=$1 AND notice=$2", id, policyNoticeCommunitySelectionMigrated).Scan(&choice)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return ""
+	}
+	if e != nil {
 		t.Fatal(e)
 	}
-	return choice, rows
+	return choice
 }
 
 // TestCommunitySelectionNotice covers a policy the earlier build moved to
@@ -158,7 +158,7 @@ func TestCommunitySelectionNotice(t *testing.T) {
 	if after.CommunitySelectionNotice || after.Spec.Community.Selection != "all" || len(after.Spec.Community.Rules) == 0 {
 		t.Fatalf("All available save: notice=%v selection=%q rules=%d", after.CommunitySelectionNotice, after.Spec.Community.Selection, len(after.Spec.Community.Rules))
 	}
-	if choice, _ := noticeDecision(t, a, moved); choice != "restore_defaults" {
+	if choice := noticeDecision(t, a, moved); choice != "restore_defaults" {
 		t.Fatalf("one-click choice = %q, want restore_defaults", choice)
 	}
 
@@ -180,7 +180,7 @@ func TestCommunitySelectionNotice(t *testing.T) {
 	if got := readCommunityNoticePolicy(t, owner, dismissed); got.CommunitySelectionNotice || got.Revision != 1 || got.Spec.Community.Selection != "recommended" {
 		t.Fatalf("keep-recommended must hide the notice and keep the spec: %+v", got)
 	}
-	if choice, _ := noticeDecision(t, a, dismissed); choice != "keep_off" {
+	if choice := noticeDecision(t, a, dismissed); choice != "keep_off" {
 		t.Fatalf("dismiss choice = %q, want keep_off", choice)
 	}
 	if n := adminAuditCount(t, a, "policy.community_selection_kept"); n != 1 {
@@ -271,7 +271,10 @@ func TestCommunitySelectionOffer(t *testing.T) {
 		if item.ID != allPolicy {
 			continue
 		}
-		community := item.Spec["community_mitigations"].(map[string]any)
+		community, ok := item.Spec["community_mitigations"].(map[string]any)
+		if !ok {
+			t.Fatalf("policy %d carries no community_mitigations object", allPolicy)
+		}
 		community["selection"] = "recommended"
 		owner.call("PUT", fmt.Sprintf("/api/policies/%d", allPolicy), map[string]any{"revision": item.Revision, "spec": item.Spec, "applications": item.Applications}, 200)
 	}
@@ -302,10 +305,7 @@ func TestCommunityFollowRuleBudget(t *testing.T) {
 	}
 	feed := officialFeedState{FeedID: 7, Rules: feedRules(105)}
 	t.Run("existing rules come first", func(t *testing.T) {
-		kept := []policyRule{}
-		for _, rule := range feedRules(105)[5:105] {
-			kept = append(kept, rule)
-		}
+		kept := append([]policyRule{}, feedRules(105)[5:105]...)
 		spec := &policySpec{Community: &policyCommunity{UpdateMode: "follow", Selection: "all", Enabled: true, Rules: kept}}
 		applyCommunityFeed(spec, feed)
 		got := idsOf(spec.Community.Rules)

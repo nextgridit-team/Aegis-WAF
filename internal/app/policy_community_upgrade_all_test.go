@@ -70,7 +70,10 @@ func bundledSelection(t *testing.T) *releaseSelection {
 	if e != nil {
 		t.Fatal(e)
 	}
-	base, _ := url.Parse(communityFeedURL)
+	base, e := url.Parse(communityFeedURL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	desc, e := parseRuleManifest(raw, base)
 	if e != nil {
 		t.Fatal(e)

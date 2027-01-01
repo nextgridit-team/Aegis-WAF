@@ -108,7 +108,7 @@ func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) e
 		return e
 	}
 	if record.prior.hasPrior && clientRiskZeroWeights(record.prior.spec) && !clientRiskZeroWeights(record.spec) {
-		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeClientRiskZeroWeights, "restore_defaults", actor); e != nil {
+		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeChoice{Notice: policyNoticeClientRiskZeroWeights, Choice: "restore_defaults", Actor: actor}); e != nil {
 			return e
 		}
 	}

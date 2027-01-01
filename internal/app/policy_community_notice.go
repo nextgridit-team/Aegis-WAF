@@ -179,7 +179,7 @@ func recordCommunitySelectionSave(ctx context.Context, tx pgx.Tx, record policyS
 	if record.spec.Community.Selection == "all" {
 		choice = "restore_defaults"
 	}
-	return recordPolicyNoticeDecision(ctx, tx, record.id, policyNoticeCommunitySelectionMigrated, choice, record.actor)
+	return recordPolicyNoticeDecision(ctx, tx, record.id, policyNoticeChoice{Notice: policyNoticeCommunitySelectionMigrated, Choice: choice, Actor: record.actor})
 }
 
 // keepCommunitySelectionRecommended remembers that the operator saw the
@@ -198,38 +198,52 @@ func (a *App) keepCommunitySelectionRecommended(w http.ResponseWriter, r *http.R
 	}
 	ctx := r.Context()
 	e = a.change(ctx, func(tx pgx.Tx) error {
-		var revision int64
-		var raw []byte
-		if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&revision, &raw); errors.Is(e, pgx.ErrNoRows) {
-			return apiError{404, "policy not found"}
-		} else if e != nil {
-			return e
-		}
-		if revision != body.Revision {
-			return apiError{409, "policy changed; reload before saving"}
-		}
-		var spec policySpec
-		if e := json.Unmarshal(raw, &spec); e != nil {
-			return e
-		}
-		if spec.Community == nil || spec.Community.UpdateMode != "follow" || spec.Community.Selection != "recommended" {
-			return apiError{409, "community mitigations are not following the Recommended set"}
-		}
-		migrated, e := communitySelectionMigrated(ctx, tx, id)
-		if e != nil {
-			return e
-		}
-		if !migrated {
-			return apiError{409, "this policy's Recommended selection was not moved by an update"}
-		}
-		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeCommunitySelectionMigrated, "keep_off", i.Username); e != nil {
-			return e
-		}
-		return audit(ctx, tx, i.Username, "policy.community_selection_kept", strconv.FormatInt(id, 10))
+		return recordCommunitySelectionKept(ctx, tx, id, body.Revision, i.Username)
 	})
 	if e != nil {
 		return e
 	}
 	respond(w, 200, map[string]bool{"kept_recommended": true})
 	return nil
+}
+
+// recommendedFollowSelection reports whether a policy follows the official
+// feed with the Recommended selection.
+func recommendedFollowSelection(spec policySpec) bool {
+	return spec.Community != nil && spec.Community.UpdateMode == "follow" && spec.Community.Selection == "recommended"
+}
+
+// recordCommunitySelectionKept stores the operator's keep-recommended choice
+// for one policy the one-time migration moved, without changing its spec.
+func recordCommunitySelectionKept(ctx context.Context, tx pgx.Tx, id, revision int64, actor string) error {
+	var stored int64
+	var raw []byte
+	e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&stored, &raw)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return apiError{404, "policy not found"}
+	}
+	if e != nil {
+		return e
+	}
+	if stored != revision {
+		return apiError{409, "policy changed; reload before saving"}
+	}
+	var spec policySpec
+	if e = json.Unmarshal(raw, &spec); e != nil {
+		return e
+	}
+	if !recommendedFollowSelection(spec) {
+		return apiError{409, "community mitigations are not following the Recommended set"}
+	}
+	migrated, e := communitySelectionMigrated(ctx, tx, id)
+	if e != nil {
+		return e
+	}
+	if !migrated {
+		return apiError{409, "this policy's Recommended selection was not moved by an update"}
+	}
+	if e = recordPolicyNoticeDecision(ctx, tx, id, policyNoticeChoice{Notice: policyNoticeCommunitySelectionMigrated, Choice: "keep_off", Actor: actor}); e != nil {
+		return e
+	}
+	return audit(ctx, tx, actor, "policy.community_selection_kept", strconv.FormatInt(id, 10))
 }

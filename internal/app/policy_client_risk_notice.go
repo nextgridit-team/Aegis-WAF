@@ -40,10 +40,17 @@ func clientRiskZeroWeights(spec policySpec) bool {
 	return spec.ClientRisk.Weights.TrapPath == 0 && spec.ClientRisk.Weights.CanaryTrip == 0
 }
 
+// policyNoticeChoice names one notice decision and who made it.
+type policyNoticeChoice struct {
+	Notice string
+	Choice string
+	Actor  string
+}
+
 // recordPolicyNoticeDecision stores the operator's choice for one policy
 // notice, replacing an earlier choice for the same notice.
-func recordPolicyNoticeDecision(ctx context.Context, tx pgx.Tx, policyID int64, notice, choice, actor string) error {
-	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) VALUES($1,$2,$3,$4) ON CONFLICT(policy_id,notice) DO UPDATE SET choice=EXCLUDED.choice,decided_at=now(),decided_by=EXCLUDED.decided_by", policyID, notice, choice, actor)
+func recordPolicyNoticeDecision(ctx context.Context, tx pgx.Tx, policyID int64, d policyNoticeChoice) error {
+	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) VALUES($1,$2,$3,$4) ON CONFLICT(policy_id,notice) DO UPDATE SET choice=EXCLUDED.choice,decided_at=now(),decided_by=EXCLUDED.decided_by", policyID, d.Notice, d.Choice, d.Actor)
 	return e
 }
 
@@ -80,7 +87,7 @@ func (a *App) keepClientRiskZeroWeightsOff(w http.ResponseWriter, r *http.Reques
 		if !clientRiskZeroWeights(spec) {
 			return apiError{409, "trap-path and canary-trip weights are not both zero on this policy"}
 		}
-		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeClientRiskZeroWeights, "keep_off", i.Username); e != nil {
+		if e := recordPolicyNoticeDecision(ctx, tx, id, policyNoticeChoice{Notice: policyNoticeClientRiskZeroWeights, Choice: "keep_off", Actor: i.Username}); e != nil {
 			return e
 		}
 		return audit(ctx, tx, i.Username, "policy.client_risk_zero_kept", strconv.FormatInt(id, 10))
