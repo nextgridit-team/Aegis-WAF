@@ -5,18 +5,21 @@ The comparison starts the previous published image with an empty database,
 creates four policy shapes on one application each (the built-in basic
 protection, a policy that follows the community rules, one with every
 community rule chosen, and one with its own selection), sends the recorded
-requests and the generated requests to every policy, records each decision,
-updates the same installation to the candidate image, and sends the same
-requests again.  The report lists every request refused before that passes
-after the update, with the rule it is missing, and counts refused ordinary
-requests before and after.
+requests, the generated requests and one stored sample request for every
+active official community rule to every policy, records each decision, updates
+the same installation to the candidate image, and sends the same requests
+again.  The report lists every request refused before that passes after the
+update, with the rule it is missing, counts refused ordinary requests before
+and after, and counts how many community rule samples matched their own rule
+before and after so a rule that lost its own refusal is named.
 
 The upgrade itself is the documented one: ``docker compose up -d --no-deps
 --wait app`` after pointing the deployment at the candidate image.  The feed
 mode selects what the application sees at its official feed URL:
 
 * ``blocked`` names the official host at the loopback address, so the feed
-  sync fails and the stored policies show the update with no narrowing;
+  sync fails and the stored policies show the update behaviour without a feed
+  sync;
 * ``local`` serves a prepared release directory from a local HTTPS fixture
   whose certificate the application trusts, with the official host resolving
   to the fixture inside the isolated Compose network;
@@ -29,8 +32,8 @@ Examples:
       --feed-mode local --feed-dir DIR --feed-cert PEM --feed-ca PEM --feed-key PEM \
       --out /tmp/update-protection
   python3 tests/update_protection.py --profile small --skip-gotestwaf ...
-Exit status: 0 every comparison ran, 1 comparison is incomplete or failed,
-2 usage or setup error.
+Exit status: 0 every comparison ran and every check passed, 1 the comparison
+is incomplete or a check failed, 2 usage or setup error.
 """
 from __future__ import annotations
 
@@ -83,6 +86,7 @@ POLICY_TITLES = {
 FEED_HOST_IP = "203.0.113.53"
 FEED_SUBNET = "203.0.113.0/24"
 BLOCK_STATUS_CODES = "403,413,400"
+TRACKED_TECHNOLOGIES = ["php", "nodejs"]
 UPSTREAM_SCRIPT = ROOT / "tests" / "efficacy" / "upstream-echo.cjs"
 RECORDER_PACKAGE = "./tests/efficacy/gotestwaf-recorder"
 GOTESTWAF_IMAGE = efficacy_lib.GOTESTWAF_IMAGE
@@ -229,11 +233,36 @@ def heldout_blocks(capabilities: dict, profile: str) -> tuple[list[Block], list[
     return blocks, left_out
 
 
+def community_rule_entries() -> list[Entry]:
+    """Build one stored sample request for every active official community rule."""
+    entries: list[Entry] = []
+    for path in sorted((ROOT / "rules" / "community").glob("*.json")):
+        try:
+            rule = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(rule, dict) or "id" not in rule or "tests" not in rule:
+            continue
+        if rule.get("deprecated_by"):
+            continue
+        test = next((item for item in rule.get("tests") or [] if item.get("expected_match")), None)
+        if not isinstance(test, dict) or not test.get("path"):
+            continue
+        headers = dict(test.get("headers") or {})
+        headers.setdefault("User-Agent", "Aegis-update-community/1.0")
+        body = str(test.get("body") or "")
+        entries.append(Entry(
+            f"community-rule/{rule['id']}", "community-rule", "attack",
+            str(test.get("method") or "GET"), str(test["path"]), headers_tuple(headers),
+            body.encode("utf-8") if body else None, str(rule["id"])))
+    return entries
+
+
 def build_plan(capabilities: dict, profile: str,
                seed: int = DEFAULT_SEED) -> tuple[list[Block], list[dict]]:
-    """Return the recorded and generated request plan for one profile."""
+    """Return the recorded, generated and community-sample plan for one profile."""
     heldout, left_out = heldout_blocks(capabilities, profile)
-    entries = legit_entries() + generated_entries(seed, profile)
+    entries = legit_entries() + generated_entries(seed, profile) + community_rule_entries()
     blocks = [Block([], entries)] + heldout
     return blocks, left_out
 
@@ -259,7 +288,15 @@ def _write_community(community: dict) -> dict:
     """Translate the stored community block into its management write shape."""
     return {"enabled": community.get("enabled"), "mode": community.get("mode"),
             "update_mode": community.get("update_mode"),
+            "technologies": list(community.get("technologies") or []),
             "rule_ids": _rule_ids(community.get("rules") or [])}
+
+
+def _with_technologies(spec: dict) -> dict:
+    """Set the technology labels that make technology-scoped rules enforce."""
+    community = spec.setdefault("community_mitigations", {"enabled": True, "mode": "inherit"})
+    community["technologies"] = list(TRACKED_TECHNOLOGIES)
+    return spec
 
 
 def policy_write_spec(spec: dict) -> dict:
@@ -676,7 +713,7 @@ def setup_install(stack: Stack) -> tuple[Client, dict[str, dict[str, int]], dict
     stack.password = password
     sites = create_sites(client)
     baseline = _find_baseline(client)
-    write_spec = policy_write_spec(baseline["spec"])
+    write_spec = _with_technologies(policy_write_spec(baseline["spec"]))
     client.put(f"/api/policies/{baseline['id']}", {
         "spec": write_spec, "revision": baseline["revision"],
         "applications": _applications(sites["basic"])})
@@ -1074,13 +1111,43 @@ def _ordinary_summary(outcomes: list[dict[str, object]]) -> dict[str, int]:
             "refused_after": sum(int(bool(outcome["is"])) for outcome in ordinary)}
 
 
+def _trigger_keys(labels: dict[str, str], entry: str) -> list[str]:
+    """Return the matched-rule triggers that name one community entry."""
+    return [key for key, value in labels.items() if value == entry]
+
+
+def _community_sample_summary(old: dict[str, dict], new: dict[str, dict],
+                              labels_before: dict[str, str],
+                              labels_after: dict[str, str]) -> dict[str, object]:
+    """Count community rule samples whose own rule matched before and after."""
+    names = sorted(name for name in set(old) & set(new) if name.startswith("community-rule/"))
+    matched_before = 0
+    matched_after = 0
+    lost: list[dict[str, object]] = []
+    for name in names:
+        entry = name.split("/", 1)[1]
+        before_rules = set(old[name].get("matched_rules") or [])
+        after_rules = set(new[name].get("matched_rules") or [])
+        was = any(key in before_rules for key in _trigger_keys(labels_before, entry))
+        is_refused = any(key in after_rules for key in _trigger_keys(labels_after, entry))
+        matched_before += int(was)
+        matched_after += int(is_refused)
+        if was and not is_refused:
+            lost.append({"name": name, "entry": entry})
+    return {"total": len(names), "matched_before": matched_before,
+            "matched_after": matched_after, "lost": lost}
+
+
 def compare_requests(before: dict[str, Any], after: dict[str, Any],
-                     labels_before: dict[str, str]) -> dict[str, Any]:
+                     labels_before: dict[str, str],
+                     labels_after: dict[str, str] | None = None) -> dict[str, Any]:
     """Compare one policy's decisions before and after the update."""
     old = before.get("requests") or {}
     new = after.get("requests") or {}
     outcomes = _row_outcomes(old, new, labels_before)
     lost = [outcome["lost"] for outcome in outcomes if outcome["lost"]]
+    samples = _community_sample_summary(old, new, labels_before,
+                                        labels_after if labels_after is not None else labels_before)
     return {
         "total": len(outcomes),
         "missing_names": sorted(set(old) - set(new)),
@@ -1090,6 +1157,7 @@ def compare_requests(before: dict[str, Any], after: dict[str, Any],
         "lost_refusals": lost, "lost_count": len(lost),
         "gained_refusals": sum(int(bool(outcome["gained"])) for outcome in outcomes),
         "ordinary": _ordinary_summary(outcomes),
+        "community_samples": samples,
     }
 
 
@@ -1115,21 +1183,25 @@ def render_markdown(result: dict[str, Any]) -> str:
             f"{item.get('part')} ({item.get('reason')})" for item in result["left_out"]))
     lines += ["", "| Policy | Rules before -> after | Selection before -> after | "
               "Refused before | Refused after | Lost (attack / benign / ordinary) | "
-              "Ordinary refused before -> after | Ordinary requests |",
-              "| --- | ---: | --- | ---: | ---: | --- | --- | ---: |"]
+              "Ordinary refused before -> after | Ordinary requests | "
+              "Community samples refused before -> after |",
+              "| --- | ---: | --- | ---: | ---: | --- | --- | ---: | ---: |"]
     for key in POLICY_KEYS:
         policy = result["policies"][key]
         cmp_ = policy["comparison"]
         counts = lost_by_kind(cmp_["lost_refusals"])
         selection = f"{policy['before'].get('selection') or 'none'} -> " \
                     f"{policy['after'].get('selection') or 'none'}"
+        samples = cmp_.get("community_samples") or {"total": 0, "matched_before": 0,
+                                                    "matched_after": 0}
         lines.append(
             f"| {POLICY_TITLES[key]} | {policy['before']['rule_count']} -> "
             f"{policy['after']['rule_count']} | {selection} | {cmp_['refused_before']} | "
             f"{cmp_['refused_after']} | {cmp_['lost_count']} ({counts['attack']} / "
             f"{counts['benign']} / {counts['ordinary']}) | "
             f"{cmp_['ordinary']['refused_before']} -> {cmp_['ordinary']['refused_after']} | "
-            f"{cmp_['ordinary']['total']} |")
+            f"{cmp_['ordinary']['total']} | "
+            f"{samples['matched_before']} -> {samples['matched_after']} of {samples['total']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -1150,7 +1222,8 @@ EPILOG = (
     "--feed-mode local --feed-dir DIR --feed-cert PEM --feed-key PEM --out /tmp/update-protection\n"
     "  %(prog)s --previous-image ghcr.io/x/previous --candidate-image ghcr.io/x/candidate "
     "--profile small --skip-gotestwaf --out /tmp/update-protection\n"
-    "Exit status: 0 comparison complete, 1 request names differ, 2 usage or setup error."
+    "Exit status: 0 comparison complete and every check passed, 1 request names differ or a "
+    "check failed, 2 usage or setup error."
 )
 
 
@@ -1191,7 +1264,8 @@ def _build_policies(before_state: dict[str, dict[str, object]],
     policies: dict[str, Any] = {}
     for key in POLICY_KEYS:
         comparison = compare_requests(before_snapshots[key], after_snapshots[key],
-                                      before_state[key].get("labels") or {})
+                                      before_state[key].get("labels") or {},
+                                      after_state[key].get("labels") or {})
         policies[key] = {"before": before_state[key], "after": after_state[key],
                          "comparison": comparison}
     return policies
@@ -1301,6 +1375,8 @@ def _policy_summary(key: str, policy: dict[str, Any]) -> dict[str, object]:
     after = policy["after"]
     attacks = [item for item in comparison["lost_refusals"] if item.get("kind") == "attack"]
     pinned = key in ("all", "own")
+    samples = comparison.get("community_samples") or {
+        "total": 0, "matched_before": 0, "matched_after": 0, "lost": []}
     entry = {
         "rules_before": before["rule_count"],
         "rules_after": after["rule_count"],
@@ -1313,6 +1389,9 @@ def _policy_summary(key: str, policy: dict[str, Any]) -> dict[str, object]:
         "ordinary_refused_before": comparison["ordinary"]["refused_before"],
         "ordinary_refused_after": comparison["ordinary"]["refused_after"],
         "ordinary_total": comparison["ordinary"]["total"],
+        "community_samples_matched_before": samples["matched_before"],
+        "community_samples_matched_after": samples["matched_after"],
+        "community_samples_total": samples["total"],
     }
     return {
         "entry": entry,
@@ -1320,32 +1399,47 @@ def _policy_summary(key: str, policy: dict[str, Any]) -> dict[str, object]:
         "attack_names": [str(item.get("name") or "") for item in attacks],
         "pinned_count_changed": pinned and before["rule_count"] != after["rule_count"],
         "pinned_set_changed": pinned and _pinned_identity(before) != _pinned_identity(after),
-        "follow_ok": key not in ("basic", "follow") or after.get("selection") == "recommended",
+        "follow_ok": key not in ("basic", "follow") or after.get("selection") == "all",
+        "samples_checked": key in ("basic", "follow", "all"),
+        "samples_complete": samples["total"] > 0
+        and samples["matched_before"] == samples["total"]
+        and samples["matched_after"] == samples["total"],
+        "samples_report": {"total": samples["total"],
+                           "matched_before": samples["matched_before"],
+                           "matched_after": samples["matched_after"],
+                           "lost_count": len(samples.get("lost") or [])},
     }
 
 
 def protection_summary(result: dict[str, Any]) -> dict[str, object]:
     """Return the check assertions and per-policy numbers for one result."""
     policies: dict[str, object] = {}
+    samples_report: dict[str, object] = {}
     complete = True
     lost_attack_names: list[str] = []
     pinned_count_ok = True
     pinned_set_ok = True
     follow_ok = True
+    samples_kept = True
     for key in POLICY_KEYS:
         summary = _policy_summary(key, result["policies"][key])
         policies[key] = summary["entry"]
+        samples_report[key] = summary["samples_report"]
         complete = complete and bool(summary["complete"])
         lost_attack_names.extend(summary["attack_names"])
         pinned_count_ok = pinned_count_ok and not summary["pinned_count_changed"]
         pinned_set_ok = pinned_set_ok and not summary["pinned_set_changed"]
         follow_ok = follow_ok and bool(summary["follow_ok"])
+        if summary["samples_checked"]:
+            samples_kept = samples_kept and bool(summary["samples_complete"])
     return {
         "complete": complete,
         "lost_attack_names": sorted(set(lost_attack_names)),
         "pinned_count_unchanged": pinned_count_ok,
         "pinned_unchanged": pinned_count_ok and pinned_set_ok,
-        "follow_selection_recommended": follow_ok,
+        "follow_selection_kept": follow_ok,
+        "community_samples_kept": samples_kept,
+        "community_samples": samples_report,
         "policies": policies,
     }
 
@@ -1389,7 +1483,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(render_markdown(result), flush=True)
     summary = protection_summary(result)
-    return 0 if summary["complete"] else 1
+    passed = (summary["complete"] and summary["pinned_unchanged"]
+              and summary["follow_selection_kept"] and summary["community_samples_kept"])
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

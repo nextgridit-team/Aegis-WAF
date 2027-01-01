@@ -34,6 +34,10 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(any(entry.family for entry in entries.values()
                             if entry.set_name == "generated"))
         self.assertTrue(any(entry.set_name == "heldout" for entry in entries.values()))
+        samples = [entry for entry in entries.values() if entry.set_name == "community-rule"]
+        self.assertEqual(len(samples), 100)
+        self.assertTrue(all(entry.kind == "attack" and entry.family and entry.path.startswith("/")
+                            and entry.profile == "web" for entry in samples))
         self.assertEqual(len(entries), len(blocks[0].entries)
                          + sum(len(block.entries) for block in blocks[1:]))
 
@@ -52,13 +56,17 @@ class PolicySpecTests(unittest.TestCase):
                         "rules": [{"rule_id": 101}]}],
             "community_mitigations": {"enabled": True, "mode": "inherit",
                                       "update_mode": "follow", "selection": "recommended",
+                                      "technologies": ["php", "nodejs"],
                                       "rules": [{"rule_id": 5001}, {"rule_id": 5002}]},
         }
         writable = update.policy_write_spec(view)
         self.assertNotIn("selection", writable)
         self.assertEqual(writable["groups"][0]["rule_ids"], [101])
         self.assertEqual(writable["community_mitigations"]["rule_ids"], [5001, 5002])
+        self.assertEqual(writable["community_mitigations"]["technologies"], ["php", "nodejs"])
         self.assertNotIn("rules", writable["community_mitigations"])
+        tracked = update._with_technologies({"name": "Tracked"})
+        self.assertEqual(tracked["community_mitigations"]["technologies"], ["php", "nodejs"])
 
     def test_rule_labels_map_custom_trigger_to_entry_id(self):
         policy = {"spec": {"community_mitigations": {"rules": [
@@ -94,6 +102,24 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(comparison["gained_refusals"], 1)
         self.assertEqual(comparison["missing_names"], [])
         self.assertEqual(comparison["added_names"], ["unexpected/extra"])
+        self.assertEqual(comparison["community_samples"],
+                         {"total": 0, "matched_before": 0, "matched_after": 0, "lost": []})
+
+    def test_community_sample_loss_is_named_even_when_another_rule_blocks(self):
+        labels = {"custom:7001": "kev-sample", "custom:7002": "kev-other"}
+        before = {"requests": {
+            "community-rule/kev-sample": _record("blocked", ["custom:7001"]),
+            "community-rule/kev-other": _record("blocked", ["custom:7002"]),
+        }}
+        after = {"requests": {
+            "community-rule/kev-sample": _record("blocked", ["crs:1"]),
+            "community-rule/kev-other": _record("blocked", ["custom:7002"]),
+        }}
+        comparison = update.compare_requests(before, after, labels, {"custom:7002": "kev-other"})
+        self.assertEqual(comparison["lost_count"], 0)
+        self.assertEqual(comparison["community_samples"], {
+            "total": 2, "matched_before": 2, "matched_after": 1,
+            "lost": [{"name": "community-rule/kev-sample", "entry": "kev-sample"}]})
 
     def test_lost_by_kind_and_markdown_table(self):
         lost = [{"kind": "attack"}, {"kind": "benign"}, {"kind": "benign"},
@@ -109,6 +135,8 @@ class ComparisonTests(unittest.TestCase):
                           "selection": "recommended" if key in ("basic", "follow") else None},
                 "comparison": {"refused_before": 10, "refused_after": 9, "lost_count": 1,
                                "lost_refusals": [{"kind": "attack"}],
+                               "community_samples": {"total": 100, "matched_before": 100,
+                                                     "matched_after": 100, "lost": []},
                                "ordinary": {"total": 1247, "refused_before": 3,
                                             "refused_after": 2}},
             } for key in update.POLICY_KEYS},
@@ -117,16 +145,20 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn("| Basic protection | 100 -> 42 |", report)
         self.assertIn("1 (1 / 0 / 0)", report)
         self.assertIn("3 -> 2", report)
+        self.assertIn("| 100 -> 100 of 100 |", report)
+        self.assertIn("Community samples refused before -> after", report)
 
 
 class SummaryTests(unittest.TestCase):
-    def _result(self) -> dict[str, object]:
+    def _result(self, samples_after: int = 100) -> dict[str, object]:
         policies = {}
         for key in update.POLICY_KEYS:
-            selection_after = "recommended" if key in ("basic", "follow") else None
+            selection_after = "all" if key in ("basic", "follow") else None
             count_before = 5 if key == "own" else 100
-            count_after = 42 if key in ("basic", "follow") else count_before
+            count_after = count_before
             update_mode = "follow" if key in ("basic", "follow") else "pinned"
+            matched_before = 5 if key == "own" else 100
+            matched_after = 5 if key == "own" else samples_after
             policies[key] = {
                 "before": {"rule_count": count_before, "selection": None,
                            "update_mode": update_mode,
@@ -138,6 +170,8 @@ class SummaryTests(unittest.TestCase):
                     "missing_names": [], "added_names": [],
                     "refused_before": 10, "refused_after": 9, "lost_count": 1,
                     "lost_refusals": [{"kind": "benign"}],
+                    "community_samples": {"total": 100, "matched_before": matched_before,
+                                          "matched_after": matched_after, "lost": []},
                     "ordinary": {"total": 1247, "refused_before": 3, "refused_after": 2},
                 },
             }
@@ -153,21 +187,30 @@ class SummaryTests(unittest.TestCase):
         summary = update.protection_summary(result)
         self.assertTrue(summary["complete"])
         self.assertTrue(summary["pinned_unchanged"])
-        self.assertTrue(summary["follow_selection_recommended"])
+        self.assertTrue(summary["follow_selection_kept"])
+        self.assertTrue(summary["community_samples_kept"])
+        self.assertEqual(summary["community_samples"]["follow"]["matched_before"], 100)
         self.assertEqual(summary["lost_attack_names"], ["heldout/a/b"])
         self.assertEqual(summary["policies"]["basic"]["lost_attacks"], 1)
         rendered = json.dumps(summary)
         self.assertNotIn("crs:private-rule", rendered)
         self.assertNotIn("private-rule-name", rendered)
 
+    def test_summary_flags_a_lost_community_sample_refusal(self):
+        summary = update.protection_summary(self._result(samples_after=42))
+        self.assertFalse(summary["community_samples_kept"])
+        self.assertEqual(summary["community_samples"]["follow"]["matched_after"], 42)
+
     def test_summary_flags_lost_attack_and_changed_pinned_rules(self):
         result = self._result()
         result["policies"]["basic"]["comparison"]["lost_refusals"] = [
             {"kind": "attack", "name": "heldout/a/b"}]
         result["policies"]["all"]["after"]["rule_count"] = 42
+        result["policies"]["follow"]["after"]["selection"] = "recommended"
         summary = update.protection_summary(result)
         self.assertFalse(summary["pinned_count_unchanged"])
         self.assertFalse(summary["pinned_unchanged"])
+        self.assertFalse(summary["follow_selection_kept"])
         self.assertEqual(summary["lost_attack_names"], ["heldout/a/b"])
 
     def test_summary_flags_pinned_rule_set_change_with_same_count(self):
