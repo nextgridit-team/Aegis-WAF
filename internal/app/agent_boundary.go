@@ -542,7 +542,7 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSingleSite(ctx, p, tool, payload)
 	case "list_access_logs", "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints":
 		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
-	case "get_attack_summary", "get_changes":
+	case "get_attack_summary", "get_attacker_view", "get_changes":
 		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_posture":
 		return a.agentCheckPostureSite(ctx, p, tool, payload)

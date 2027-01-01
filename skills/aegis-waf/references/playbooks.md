@@ -96,6 +96,15 @@ For CIDR controls create one IP/subnet per object, group objects and reference t
 
 To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}` after a single simulation receipt; `site_ids` names up to 100 applications and `all_applications` covers every application the key may manage, creating one block row and id per application with the shared expiry, reason and audit. Review the per-application `applications` list in the simulation result; `cancel_temporary_block` stops one block id early. The assigned policy stays unchanged, and each created block counts against a tighten-only key's active-block cap.
 
+## See requests from many addresses that belong together
+
+Use this flow when an attack or probe seems to come from many changing addresses. The view only shows; it creates no block, rule or temporary block.
+
+1. Call `get_attacker_view` (Evidence) for the application's `site_id` and a window (`minutes` 1, 5, 15, 30 or 60, default 30), optionally with `result`, `kind`, `rule_id`, `country` or `client_ip`. Read `got_through` first for each group: these are requests the application answered, not refused. Then read `blocked`, `observed`, `addresses`, `applications`, `first_seen`, `last_seen`, `tried` and the group's `signs`, `confidence` and `why`. A group always shares the connection fingerprint or the matched rules plus one more independent sign; a shared browser signal, path or timing alone never forms a group, and browser strings are not stored.
+2. Check `complete` and `incomplete_reasons`. On `row_limit`, `address_limit` or `time_limit`, narrow the window or filters or ask the operator to raise log retention before treating the group list as the whole picture. Do not retry the same wide read in a loop.
+3. Treat a group as a lead from metadata. Open one address with `list_access_logs` (Evidence) using `client_ip` and `result=allowed` beside the blocked rows, and one request with `get_request_details` (Evidence), to separate the group's ordinary traffic from its attack attempts; explain a recorded request with `explain_request` (Evidence) when needed.
+4. To influence protection, choose the response from the account's addresses and shared traffic (see **Respond to a live attack**). A group named in the view is not by itself authorization to block a CIDR, and blocking many addresses is a larger blast radius: stop and ask a person when the response exceeds the operator's grant or could cover shared or proxy addresses.
+
 ## Respond to a live attack
 
 Use this flow when an attack is running against an application now. It joins finding the source, choosing the smallest response that stops it, testing ordinary traffic, applying, confirming and undoing. The operator's authorization, change-rate budget and blast-radius limits still apply; stop at "When to stop and ask a person" when a step needs them.

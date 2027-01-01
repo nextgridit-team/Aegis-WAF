@@ -477,6 +477,44 @@ function summaryFrom(params) {
   return result;
 }
 
+// The attacker view fixture: one linked group, or an empty list in calm
+// scenarios, with hostile text in the markup scenario.
+function attackerFrom(params) {
+  const minutes = Number(params.get("minutes") || 30);
+  if (scenario === "markup") {
+    return {
+      minutes, at: NOW, from: OLD, complete: false, incomplete_reasons: ["row_limit"],
+      groups_omitted: 1, addresses_considered: 2,
+      groups: [{
+        addresses: ["198.51.100.5", '"><img src=x onerror=window.__xss=1>'], addresses_omitted: 0, address_count: 2,
+        applications: [{ site_id: 1, name: '=1+1 <script>alert("x")</script>' }],
+        first_seen: OLD, last_seen: NOW, got_through: 6, blocked: 9, observed: 1, requests: 16,
+        tried: { rules: [{ rule_id: 942100, count: 9 }], paths: [{ path_class: "<b onclick=window.__xss=1>", count: 9 }], methods: ["POST"] },
+        signs: ["rules", "paths"], confidence: "medium", confidence_text: "Medium confidence",
+        why: "Medium confidence: shares the same matched rules and the same path order.",
+      }],
+    };
+  }
+  if (scenario === "quiet" || scenario === "apps-0") {
+    return { minutes, at: NOW, from: OLD, complete: true, incomplete_reasons: [], groups: [], groups_omitted: 0, addresses_considered: 0 };
+  }
+  return {
+    minutes, at: NOW, from: OLD, complete: true, incomplete_reasons: [], groups_omitted: 0, addresses_considered: 50,
+    groups: [{
+      addresses: ["198.51.100.5", "198.51.100.6", "198.51.100.7"], addresses_omitted: 47, address_count: 50,
+      applications: [{ site_id: 1, name: "Cloud" }],
+      first_seen: OLD, last_seen: NOW, got_through: 12, blocked: 140, observed: 3, requests: 155,
+      tried: {
+        rules: [{ rule_id: 942100, count: 140 }, { rule_id: 949110, count: 140 }],
+        paths: [{ path_class: "/login", count: 100 }, { path_class: "/account", count: 50 }],
+        methods: ["POST", "GET"],
+      },
+      signs: ["rules", "paths", "timing"], confidence: "high", confidence_text: "High confidence",
+      why: "High confidence: shares the same matched rules, the same path order and a similar request timing.",
+    }],
+  };
+}
+
 // Last-minute answer of the quiet scenario: calm figures below the window's
 // busiest half minute, every application working normally.
 function quietMinuteSummary(base) {
@@ -718,6 +756,7 @@ function feedFrom(params) {
     else if (p === "/api/address-groups") json = [];
     else if (p === "/api/geolocation/local") json = { public_ip: "", country: "", region: "" };
     else if (p === "/api/live-traffic/summary") json = summaryFrom(params);
+    else if (p === "/api/attackers") json = attackerFrom(params);
     else if (p === "/api/live-traffic") {
       counter++;
       json = feedFrom(params);
@@ -880,6 +919,18 @@ function feedFrom(params) {
     assert.ok((await page.locator("#live-bars rect").count()) > 0);
     assert.ok((await page.locator("#live-tops .live-t").count()) > 0);
     assert.ok((await page.locator("#live-tbody tr").count()) > 0);
+    // Addresses that belong together: got through first, addresses, applications, tried and why.
+    await page.locator("#live-attackers .live-agroup").first().waitFor();
+    const attackerPanel = await page.locator("#live-attackers").textContent();
+    assert.match(attackerPanel, /12\s*got through/, "the group shows what got through first");
+    assert.match(attackerPanel, /50 addresses/);
+    assert.match(attackerPanel, /High confidence/);
+    assert.match(attackerPanel, /Cloud/);
+    assert.match(attackerPanel, /\/login \(100\)/);
+    assert.match(attackerPanel, /942100 \(140\)/);
+    assert.match(attackerPanel, /198\.51\.100\.5/);
+    assert.equal(await page.locator("#live-attackers .live-agroup").count(), 1);
+    await waitForRequest((url) => url.includes("/api/attackers?minutes=30"), "the Live page reads the attacker view");
     // Idle applications fold away and open again.
     await page.locator("#live-idle summary").click();
     await page.locator("#live-idle .live-idle-btn", { hasText: "Notes" }).waitFor();
@@ -1587,10 +1638,13 @@ function feedFrom(params) {
       }
       if (name === "markup") {
         assert.equal(await page.locator(".live-page img, .live-page script").count(), 0);
-        assert.equal(await page.locator("#live-tops b, #live-map-summary b, #live-apps img").count(), 0);
+        assert.equal(await page.locator("#live-tops b, #live-map-summary b, #live-attackers b, #live-apps img").count(), 0);
         assert.equal(await page.evaluate(() => window.__xss), false);
         assert.match(await page.locator("#live-vh").textContent(), /<script>/);
         assert.match(await page.locator("#live-tops").textContent(), /<b onclick=/);
+        assert.match(await page.locator("#live-attackers").textContent(), /<img src=x/);
+        assert.match(await page.locator("#live-attackers").textContent(), /incomplete \(row_limit\)/);
+        assert.equal(await page.locator("#live-attackers .live-agaddrs code").count(), 2);
         await page.getByRole("button", { name: "Analyst", exact: true }).click();
         await page.getByRole("button", { name: "Copy these rows as CSV", exact: true }).click();
         const csv = (await page.evaluate(() => window.__copied.at(-1))) || "";
