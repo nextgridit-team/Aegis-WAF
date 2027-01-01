@@ -5,3 +5,9 @@ bin
 coverage.out
 
 tests/node_modules
+internal/app/assets/app.js
+internal/app/assets/help.css
+internal/app/assets/help.html
+internal/app/assets/index.html
+internal/app/assets/style.css
+web/src/help-topics.json

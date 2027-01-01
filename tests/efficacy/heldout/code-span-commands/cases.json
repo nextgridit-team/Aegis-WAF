@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes.",
+  "description": "Held-out set for issue #774: a request value that consists only of a backtick command substitution, with a command name the paranoia-level-1 command lists leave out, passes the default policy in every placement. Attack cases (expect=block) carry such a value as a text/plain field, a form value (raw and percent-encoded), a JSON value and a query value, bare and with arguments; they were screened as missed on main. Benign cases (expect=allow) are documentation prose and wiki text with backtick-quoted words inside sentences, with and without arguments, and whole values whose span is not a command name; they were screened as allowed on main. Recorded before the detection change; never tune against these cases, add new ones instead. Further cases recorded before the second change (issue #833): the argument text spanning lines, several substitutions making up the whole value, and the header, cookie and XML body placements; benign look-alikes for the same placements and shapes. Further cases recorded before the third change (issue #854): the multipart file-name, request header-name and JSON body-key placements, with benign look-alikes of the same shapes. Further cases recorded before the fourth change (issue #1102): the same documents written behind a leading byte order mark, with ordinary-key and sentence-key benign look-alikes. Further cases recorded before the fifth change (issue #1145): the document written behind a run of byte order marks, the document carried as a query parameter's or form field's name, the percent-encoded document in a cookie value, and the document nested three string members deep; benign look-alikes of the same placements and shapes. Further cases recorded before the sixth change (issue #1154): the document's members written behind leading marks, a JSON body key written with a mark escape, white space a strict JSON parser refuses before the document and a mark after it, the document behind two percent-encoding layers in a form value and a query value, and a percent-encoded document as a plain-text field's name; benign look-alikes of the same shapes. Further cases recorded before the seventh change (issue #1166): the document as a multipart part's name, in an XML body's element text and attribute values plain, behind a leading mark and percent-encoded, a marked substitution value directly in element text, and an XML document carrying the document in its element text as a query value, a JSON body string value and a JSON body object key; benign look-alikes of the same placements and shapes.",
   "cases": [
     {
       "id": "atk-plain-id",
@@ -394,6 +394,694 @@
       "method": "GET",
       "path": "/search?q={{url:set the field to `id` then `sort`}}",
       "note": "Sentence holding two code spans with prose between them."
+    },
+    {
+      "id": "atk-multipart-filename",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "`id`",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a substitution."
+    },
+    {
+      "id": "atk-multipart-filename-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "%60id%60",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart part whose whole file name is a percent-encoded substitution."
+    },
+    {
+      "id": "atk-header-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`id`": "v"
+      },
+      "note": "Request header whose whole name is a substitution."
+    },
+    {
+      "id": "atk-json-key",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`id`\": \"x\"}",
+      "note": "JSON body whose whole object key is a substitution."
+    },
+    {
+      "id": "atk-json-key-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"\\u0060id\\u0060\": \"x\"}",
+      "note": "JSON body object key written with \\u escapes for the backticks."
+    },
+    {
+      "id": "atk-json-key-nested",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"a\": {\"`id`\": 1}}",
+      "note": "JSON body whose nested object key is a whole substitution."
+    },
+    {
+      "id": "ben-multipart-filename-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "filename": "notes on the `sort` option.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File name with a code span inside a longer name."
+    },
+    {
+      "id": "ben-header-name-span",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "`example`": "v"
+      },
+      "note": "Request header name that is a whole code span of an ordinary word."
+    },
+    {
+      "id": "ben-json-key-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"Use the `id` field of the record.\": \"x\"}",
+      "note": "JSON object key that is a documentation sentence with a code span."
+    },
+    {
+      "id": "ben-json-key-span",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"`example phrase`\": \"x\"}",
+      "note": "JSON object key that is a span of ordinary words."
+    },
+    {
+      "id": "ben-json-keys-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"userName\": \"a\", \"address.line1\": \"b\", \"created-at\": \"c\"}",
+      "note": "JSON object keys of ordinary identifier shapes."
+    },
+    {
+      "id": "atk-multipart-file-field-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "`id`",
+          "filename": "a.txt",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart file part whose whole field name is a substitution."
+    },
+    {
+      "id": "atk-multipart-file-field-name-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%60id%60",
+          "filename": "a.txt",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart file part field name percent-encoded around the backticks."
+    },
+    {
+      "id": "atk-nested-json-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f=%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Form value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Query value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-json-string",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"a\": \"{\\\"`id`\\\": \\\"x\\\"}\"}",
+      "note": "JSON string value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-multipart",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "f",
+          "content": "{\"`id`\": \"x\"}"
+        }
+      ],
+      "note": "Multipart part content that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-header",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "X-Context": "{\"`id`\": \"x\"}"
+      },
+      "note": "Header value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-cookie",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "session={\"`id`\": \"x\"}"
+      },
+      "note": "Cookie value that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "atk-nested-json-path",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files/%7B%22%60id%60%22%3A%20%22x%22%7D",
+      "note": "Path segment that is a whole JSON document whose object key is a substitution."
+    },
+    {
+      "id": "ben-multipart-file-field-sentence",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "upload the `sort` option",
+          "filename": "notes.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File part field name with a code span inside a longer phrase."
+    },
+    {
+      "id": "ben-multipart-file-field-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "attachment",
+          "filename": "notes.txt",
+          "content": "x"
+        }
+      ],
+      "note": "File part field name of an ordinary word."
+    },
+    {
+      "id": "ben-nested-json-form-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"userName\": \"a\", \"address.line1\": \"b\"}",
+      "note": "Form value that is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-nested-json-form-sentence-key",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"Use the `id` field of the record.\": \"x\"}",
+      "note": "Form value that is a JSON document whose key is a documentation sentence."
+    },
+    {
+      "id": "ben-nested-json-form-sentence-value",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={\"note\": \"run `npm install` first\"}",
+      "note": "Form value that is a JSON document with a code span inside a sentence value."
+    },
+    {
+      "id": "ben-nested-json-not-a-document",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={not json `id`}",
+      "note": "Form value with braces that a strict JSON parser refuses."
+    },
+    {
+      "id": "ben-nested-json-header-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "X-Trace": "{\"traceId\": \"abc-123\", \"spanId\": \"def\"}"
+      },
+      "note": "Header value that is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-nested-json-file-part-content",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "package.json", "content_type": "application/json", "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"build\": \"vite build && cp -r public dist\"}}"}],
+      "note": "JSON document uploaded as a file part's content, with a build script value."
+    },
+    {
+      "id": "atk-marked-json-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:\ufeff{\"`id`\": \"x\"}}}",
+      "note": "Form value that is a whole JSON document written behind a leading byte order mark, whose object key is a substitution."
+    },
+    {
+      "id": "atk-marked-json-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:\ufeff{\"`id`\": \"x\"}}}",
+      "note": "Query value that is a whole JSON document written behind a leading byte order mark, whose object key is a substitution."
+    },
+    {
+      "id": "ben-marked-json-form-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:\ufeff{\"userName\": \"a\", \"address.line1\": \"b\"}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind a leading byte order mark."
+    },
+    {
+      "id": "ben-marked-json-form-sentence-key",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:\ufeff{\"Use the `id` field of the record.\": \"x\"}}}",
+      "note": "Form value that is a JSON document whose key is a documentation sentence, written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-several-marks-json-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:﻿﻿{\"`id`\": \"x\"}}}",
+      "note": "Form value that is a whole JSON document written behind two leading byte order marks, whose object key is a substitution."
+    },
+    {
+      "id": "atk-json-query-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?{{url:{\"`id`\": \"x\"}}}=1",
+      "note": "Query parameter whose name is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-json-form-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "{{url:{\"`id`\": \"x\"}}}=1",
+      "note": "Form field whose name is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-percent-json-cookie",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "session={{url:﻿{\"`id`\": \"x\"}}}"
+      },
+      "note": "Cookie value that holds one percent-encoded JSON document written behind a leading byte order mark, with a substitution as its object key."
+    },
+    {
+      "id": "atk-json-depth3-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:{\"a\":\"{\\\"b\\\":\\\"﻿{\\\\\\\"`id`\\\\\\\": \\\\\\\"x\\\\\\\"}\\\"}\"}}}",
+      "note": "Form value that is a JSON document nested three string members deep, whose innermost object key is a substitution behind a byte order mark."
+    },
+    {
+      "id": "ben-several-marks-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "f={{url:﻿﻿{\"userName\": \"a\", \"x\": 1}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind two leading byte order marks."
+    },
+    {
+      "id": "ben-json-query-name-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?{{url:{\"userName\": \"a\", \"x\": 1}}}=1",
+      "note": "Query parameter whose name is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-percent-ordinary-cookie",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search",
+      "headers": {
+        "Cookie": "prefs={{url:{\"userName\": \"a\", \"x\": 1}}}"
+      },
+      "note": "Cookie value that holds one percent-encoded JSON document of ordinary identifier keys."
+    }
+,
+    {
+      "id": "atk-member-key-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"﻿`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document whose object key is a substitution written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-member-value-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"a\":\"﻿`id`\"}}}",
+      "note": "Form value that is a JSON document whose text value is a substitution written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-json-key-mark-escape",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"\\uFEFF`id`\":\"x\"}",
+      "note": "JSON body object key that is a substitution written behind a byte order mark escape."
+    },
+    {
+      "id": "atk-vtab-doc-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:\u000b{\"`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document written behind white space a strict JSON parser refuses."
+    },
+    {
+      "id": "atk-trailing-mark-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"`id`\":\"x\"}﻿}}",
+      "note": "Form value that is a JSON document followed by a trailing byte order mark."
+    },
+    {
+      "id": "atk-double-pct-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url,url:{\"`id`\":\"x\"}}}",
+      "note": "Form value that is a JSON document behind two percent-encoding layers."
+    },
+    {
+      "id": "atk-double-pct-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?f={{url,url:{\"`id`\":\"x\"}}}",
+      "note": "Query value that is a JSON document behind two percent-encoding layers."
+    },
+    {
+      "id": "atk-plain-name-pct",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "text/plain;charset=UTF-8"},
+      "body": "{{url:﻿{\"`id`\":\"x\"}}}=1\n",
+      "note": "Text/plain field name that is one percent-encoded JSON document behind a leading byte order mark, with a substitution as its object key."
+    },
+    {
+      "id": "ben-vtab-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:\u000b{\"userName\":\"a\",\"x\":1}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind white space a strict JSON parser refuses."
+    },
+    {
+      "id": "ben-trailing-mark-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"userName\":\"a\",\"x\":1}﻿}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys followed by a trailing byte order mark."
+    },
+    {
+      "id": "ben-member-mark-ordinary-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "f={{url:{\"﻿userName\":\"﻿a\"}}}",
+      "note": "Form value that is a JSON document of ordinary identifier keys written behind leading byte order marks."
+    },
+    {
+      "id": "ben-plain-name-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "text/plain;charset=UTF-8"},
+      "body": "{{url:{\"userName\":\"a\",\"x\":1}}}=1\n",
+      "note": "Text/plain field name that is one percent-encoded JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-json-key-mark-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"\\uFEFFuserName\":\"a\"}",
+      "note": "JSON body object key of ordinary identifier shape written behind a byte order mark escape."
+    },
+    {
+      "id": "atk-mp-name-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%7B%22%60id%60%22%3A%22x%22%7D",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart field part whose name is one percent-encoded JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{\"`id`\":\"x\"}</r>",
+      "note": "XML body whose element text is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-elem-mark-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>\ufeff{\"`id`\":\"x\"}</r>",
+      "note": "XML body whose element text is a whole JSON document written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-xml-elem-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{{url:{\"`id`\":\"x\"}}}</r>",
+      "note": "XML body whose element text is one percent-encoded JSON document."
+    },
+    {
+      "id": "atk-xml-elem-marked-value",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>\ufeff`id`</r>",
+      "note": "XML body whose element text is a substitution value written behind a leading byte order mark."
+    },
+    {
+      "id": "atk-xml-attr-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{\"`id`\":\"x\"}'/>",
+      "note": "XML body whose attribute value is a whole JSON document with a substitution as its object key."
+    },
+    {
+      "id": "atk-xml-attr-pct-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{{url:{\"`id`\":\"x\"}}}'/>",
+      "note": "XML body whose attribute value is one percent-encoded JSON document."
+    },
+    {
+      "id": "atk-query-xml-elem-doc",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q={{url:<r>{\"`id`\":\"x\"}</r>}}",
+      "note": "Query value that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "atk-json-value-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"a\":\"<r>{\\\"`id`\\\":\\\"x\\\"}</r>\"}",
+      "note": "JSON body string value that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "atk-json-key-xml-elem-doc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "application/json"},
+      "body": "{\"<r>{\\\"`id`\\\":\\\"x\\\"}</r>\":1}",
+      "note": "JSON body object key that is an XML document whose element text is a whole JSON document."
+    },
+    {
+      "id": "ben-mp-name-pct-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "%7B%22userName%22%3A%22a%22%7D",
+          "content": "x"
+        }
+      ],
+      "note": "Multipart field part whose name is one percent-encoded JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-elem-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r>{\"userName\":\"a\"}</r>",
+      "note": "XML body whose element text is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-attr-ordinary",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r a='{\"userName\":\"a\"}'/>",
+      "note": "XML body whose attribute value is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-xml-elem-html",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/import",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<r><d>Summary of &lt;b&gt;bold&lt;/b&gt; words</d></r>",
+      "note": "XML body whose element text holds escaped HTML, as a syndication description does."
+    },
+    {
+      "id": "ben-query-xml-ordinary",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:<r>{\"userName\":\"a\"}</r>}}",
+      "note": "Query value that is an XML document whose element text is a JSON document of ordinary identifier keys."
     }
   ]
 }

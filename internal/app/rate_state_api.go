@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -22,17 +23,17 @@ func (a *App) candidateRateState(current storedRateState, input rateStateInput) 
 		return current, e
 	}
 	if len(input.Password) > 4096 {
-		return current, invalid("rate-state password too long")
+		return current, refused("rate-state password too long", refusalProblem{Code: codeTooLarge, Field: "password", Received: len(input.Password), Limit: maxLimit(4096, "bytes"), Hint: "use a password of at most 4096 bytes"})
 	}
 	if input.ClearPassword && input.Password != "" {
-		return current, invalid("provide a password or clear it")
+		return current, refused("provide a password or clear it", refusalProblem{Code: codeInvalidValue, Field: "password", Hint: "send a password or set clear_password, not both"})
 	}
 	if input.Revision != current.Revision {
-		return current, apiError{409, "rate state changed; reload before saving"}
+		return current, refusedAt(409, "rate state changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("rate state is at revision %d; reload it and retry with that revision", current.Revision)})
 	}
 	changed := settings.Address != current.Settings.Address || settings.Username != current.Settings.Username || settings.TLS != current.Settings.TLS
 	if changed && len(current.Cipher) > 0 && input.Password == "" && !input.ClearPassword {
-		return current, invalid("supply or explicitly clear credentials when changing the backend address, username or TLS")
+		return current, refused("supply or explicitly clear credentials when changing the backend address, username or TLS", refusalProblem{Code: codeMissingField, Field: "password", Hint: "supply the password again or set clear_password when changing the backend address, username or TLS"})
 	}
 	current.Settings = settings
 	if input.ClearPassword {
@@ -63,13 +64,17 @@ func rateStateAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/rate-state", a.wrap(true, a.saveRateState))
 	m.HandleFunc("POST /api/rate-state/test", a.wrap(true, a.testRateState))
 }
+
+func init() { registerRoutes(rateStateAPI) }
+
 func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identity) error {
 	var input rateStateInput
 	if e := decode(w, r, &input); e != nil {
 		return e
 	}
-	e := a.change(r.Context(), func(tx pgx.Tx) error {
-		stored, e := readRateState(r.Context(), tx)
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
+		stored, e := readRateState(ctx, tx)
 		if e != nil {
 			return e
 		}
@@ -77,11 +82,14 @@ func (a *App) saveRateState(w http.ResponseWriter, r *http.Request, actor identi
 		if e != nil {
 			return e
 		}
-		raw, _ := json.Marshal(candidate.Settings)
-		if _, e = tx.Exec(r.Context(), "UPDATE rate_state SET settings=$1,password_cipher=$2,key_id=$3,revision=revision+1 WHERE id", raw, candidate.Cipher, candidate.KeyID); e != nil {
+		raw, e := json.Marshal(candidate.Settings)
+		if e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, actor.Username, "rate_state.updated", candidate.Settings.Backend)
+		if _, e = tx.Exec(ctx, "UPDATE rate_state SET settings=$1,password_cipher=$2,key_id=$3,revision=revision+1 WHERE id", raw, candidate.Cipher, candidate.KeyID); e != nil {
+			return e
+		}
+		return audit(ctx, tx, actor.Username, "rate_state.updated", candidate.Settings.Backend)
 	})
 	if e != nil {
 		return e

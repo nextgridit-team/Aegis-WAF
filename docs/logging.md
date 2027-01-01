@@ -4,7 +4,7 @@ Aegis sends completed public requests, committed administrative audits, MCP tool
 
 Database retention does not configure Docker, the host journal or a SIEM. Configure a collector and its own retention if you need longer history. No external destination is enabled automatically.
 
-Retained rows are navigable, not just stored. **Activity** filters the access log by application, decision, status, client IP or CIDR, request ID, host, rule, policy, path class and a from/to time window, with cursor-based paging that stays stable while new traffic arrives; the administrative audit trail filters by actor, action and time window (`GET /api/access-logs`, `GET /api/audit`). A filtered window exports to CSV or JSON through `GET /api/access-logs/export`, bounded at 10,000 rows — a larger window is rejected with the row count, never silently truncated, and exports carry only listing metadata (no request bodies, headers or captured samples). Retention still bounds what any of these can return: a six-hour traffic window does not provide a 24-hour investigation history.
+Retained rows are navigable, not just stored. In **Audit & requests**, the **Requests** view filters the access log by application, decision, status, client IP or CIDR, request ID, host, rule, policy, path class and a from/to time window, with cursor-based paging that stays stable while new traffic arrives; the **Audit trail** view, at `#activity/audit`, filters the administrative audit trail by actor, action, resource text, rule ID, policy ID and time window (`GET /api/access-logs`, `GET /api/audit`). A filtered window exports to CSV or JSON through `GET /api/access-logs/export`, bounded at 10,000 rows — a larger window is rejected with the row count, never silently truncated, and exports carry only listing metadata (no request bodies, headers or captured samples). Retention still bounds what any of these can return: a six-hour traffic window does not provide a 24-hour investigation history.
 
 ## Event types
 
@@ -25,31 +25,33 @@ The request path applies the policy and forwards, blocks or redirects before att
 Request records use [security-events.schema.json](security-events.schema.json), including ordinary `http_access` records. Audits use [audit-events.schema.json](audit-events.schema.json).
 
 ```json
-{"schema_version":1,"timestamp":"2026-10-27T12:00:00Z","event":"waf_block","action":"blocked","request_id":"example-request-id","host":"app.example.com","site_id":3,"site_name":"Customer portal","client_ip":"198.51.100.24","policy_id":2,"policy_revision":4,"method":"GET","status":403,"response_source":"waf","duration_ms":1,"rule_triggered":["crs:942100"],"matched_payload":null,"matched_payload_source":"disabled","payload_truncated":false,"rule_ids":[],"signature_ids":[942100],"signals":[]}
+{"schema_version":1,"timestamp":"2026-10-27T12:00:00Z","event":"waf_block","action":"blocked","request_id":"example-request-id","host":"app.example.com","site_id":3,"site_name":"Customer portal","client_ip":"198.51.100.24","policy_id":2,"policy_revision":4,"method":"GET","path_class":"/login","status":403,"response_source":"waf","duration_ms":1,"rule_triggered":["crs:942100"],"matched_payload":null,"matched_payload_source":"disabled","payload_truncated":false,"rule_ids":[],"signature_ids":[942100],"signals":[]}
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | Contract version, currently `1`. |
+| `schema_version` | Contract version, currently `1`. Optional fields added later (`path_class`, `user_agent`) stay within version 1; consumers must ignore unknown fields. |
 | `timestamp` | Original event time in UTC; stdout `time` is emission time. Historical exports can have much older timestamps. |
 | `request_id` | Stable request correlation/deduplication ID. Also shown in request details. Legacy imported records use `access:<database ID>`. Assigned at request start and returned to the visitor as the `X-Request-ID` response header on every public response — denials and gateway errors included — so the row can be located from what the visitor quotes. |
 | `event` / `action` | `http_access` / `allowed`, `waf_block` / `blocked`, `waf_observe` / `observed`, or `waf_allow` / `allowed`. Allowed means the gateway permitted forwarding, not that the upstream succeeded. |
 | `client_ip` | Resolved identity after configured trusted-proxy checks; an early row with no configured application for its host (unknown hostname, configuration unavailable) has only the socket peer. |
 | `client_fingerprint` | Present only for applications with client TLS fingerprinting enabled: a site-scoped keyed HMAC of the connection's JA4 fingerprint, never the raw value. Application-auth rows (OIDC/LDAP login and callback events) never carry it — they are pre-routing events without a protection context. |
 | `host`, `site_id`, `site_name` | Requested hostname and application context, when available. Historical records may lack names. |
+| `path_class` | Present on every request record; empty only when no request path was parsed (for example a framing refusal). The normalized path class strips the query string and fragment and replaces numeric, UUID and long hex segments with `{id}`, `{uuid}` and `{hash}`. It is on by default; static path segments are recorded as written and can still contain personal data, so treat path classes as potentially identifying metadata. |
+| `user_agent` | Present only on live events when the deployment sets `SECURITY_EVENT_USER_AGENT=true`, and absent from historical database backfill. Bounded to 512 bytes, repaired to valid UTF-8 and with Unicode control characters escaped as visible text. Off by default because a browser string is identifying metadata. |
 | `policy_id`, `policy_revision`, `policy_name` | Selected policy context. |
 | `country`, `region_code`, `region_name` | Available enrichment; empty when unknown. |
 | `rule_triggered` | Deduplicated identifiers such as `custom:<id>`, `crs:<id>`, `signal:<name>`, `network:<decision>` and `inspection:<state>`. Matches are context, not a claim that every match independently caused the action. |
 | `matched_payload` | Nullable opt-in redacted request context, limited to 2 KiB; not a guaranteed exact matched-byte string. |
 | `matched_payload_source` / `payload_truncated` | `disabled`, `unavailable` or `redacted_request_context`, and whether the text was shortened. Treat it as text, not necessarily complete embedded JSON. |
-| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation` and, on a fail-closed anomaly, `api_contract_anomaly`. |
+| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation`, `api_contract_anomaly` on a fail-closed anomaly, and `api_contract_blocked` when enforcement refuses the request. |
 | `api_contract_violations` | Present when an imported API contract recorded mismatches: endpoint, field, rule and optional fixed detail. Request values are not included. |
 | `response_source`, `status`, `duration_ms` | Response origin, HTTP status and duration. A terminated stream can retain the status already sent. |
 | `listener` | The public listener (`http` or `https`) when the row was written by the request framing guard before `net/http` parsed the request; empty on rows written inside a routed application. |
 
 Audit records have `schema_version:1`, `event_id:"audit:<database ID>"`, `audit_id`, `timestamp`, `actor`, `action` and `resource`. Use deployment identity plus `event_id`/`request_id` for deduplication across replicas; IDs alone do not identify independent installations.
 
-Metadata is always emitted. No raw URL path/query, request body, authorization header, cookie or private key is added to request stdout records by default. For optional payload context, enable **Traffic → Capture settings → Include retained redacted samples in security events**, plus evidence capture and field allowlists. Sampling, redaction and size caps still apply. The deprecated `security_events_disabled` API field no longer suppresses metadata; existing `true` values continue to suppress sample export until an administrator changes capture settings. Historical database backfill exports metadata only, never old content samples. See [privacy controls](security-tuning.md#structured-events-and-privacy).
+Metadata is always emitted. No raw URL path/query, request body, authorization header, cookie or private key is added to request stdout records. `path_class` is on by default: it is the normalized path only, without the query string or fragment and with numeric, UUID and long hex segments replaced, but static path segments can still hold personal data. `user_agent` is off by default; set `SECURITY_EVENT_USER_AGENT=true` to add a bounded, control-character-escaped browser string to live events only (historical database backfill cannot include it). Query strings, bodies, cookies and authorization values are never added. For optional payload context, enable **Traffic → Capture settings → Include retained redacted samples in security events**, plus evidence capture and field allowlists. Sampling, redaction and size caps still apply. The deprecated `security_events_disabled` API field no longer suppresses metadata; existing `true` values continue to suppress sample export until an administrator changes capture settings. Historical database backfill exports metadata only, never old content samples. See [privacy controls](security-tuning.md#structured-events-and-privacy).
 
 For a local view:
 
@@ -62,6 +64,25 @@ docker compose logs --no-color --no-log-prefix app | jq -Rc 'fromjson? | select(
 ```
 
 Point Filebeat, Fluent Bit, an OpenTelemetry collector or your SIEM agent at the container stream. Decode the application JSON after any Docker envelope your collector supplies. In Loki, apply `| json` then `| event="waf_block"` to the application stream. PostgreSQL container diagnostics remain a separate container stream in PostgreSQL's own format.
+
+Example SIEM triggers built from the request fields (apply your own time window in the collector; the Docker stream below is bounded by driver rotation):
+
+```sh
+# 1. Many distinct clients blocked on one path class, e.g. login guessing.
+docker compose logs --no-color --no-log-prefix app \
+  | jq -Rr 'fromjson? | select(.event == "waf_block" and .path_class == "/wp-login.php") | .client_ip' \
+  | sort | uniq -c | awk '$1 >= 10'
+
+# 2. One browser string across many client addresses (requires SECURITY_EVENT_USER_AGENT=true).
+docker compose logs --no-color --no-log-prefix app \
+  | jq -Rr 'fromjson? | select(.user_agent != null and .user_agent != "") | [.user_agent, .client_ip] | @tsv' \
+  | sort -u | cut -f1 | uniq -c | awk '$1 >= 5'
+
+# 3. One client blocked across many path classes, e.g. a scanner.
+docker compose logs --no-color --no-log-prefix app \
+  | jq -Rr 'fromjson? | select(.event == "waf_block" or .event == "waf_observe") | [.client_ip, .path_class] | @tsv' \
+  | sort -u | cut -f1 | uniq -c | awk '$1 >= 10'
+```
 
 ## Retention and upgrades
 

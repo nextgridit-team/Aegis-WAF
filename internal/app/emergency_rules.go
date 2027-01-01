@@ -85,24 +85,24 @@ func emergencyRuleWarningLead(ttl int) int {
 
 func normalizeEmergencyRuleInput(in emergencyRuleInput) (emergencyRuleInput, error) {
 	if in.SiteID < 1 {
-		return in, errors.New("site_id is required")
+		return in, refused("site_id is required", refusalProblem{Code: codeMissingField, Field: "site_id", Received: in.SiteID, Hint: "set site_id to the application the rule protects"})
 	}
 	if in.RuleID < 1 {
-		return in, errors.New("rule_id is required")
+		return in, refused("rule_id is required", refusalProblem{Code: codeMissingField, Field: "rule_id", Received: in.RuleID, Hint: "set rule_id to an existing rule for that application"})
 	}
 	if e := validateEmergencyRuleTTL(in.TTLSeconds); e != nil {
 		return in, e
 	}
 	in.Reason = strings.TrimSpace(in.Reason)
 	if in.Reason == "" || len(in.Reason) > maxEmergencyRuleReason || containsNUL(in.Reason) || !utf8.ValidString(in.Reason) {
-		return in, fmt.Errorf("provide a reason of 1–%d readable bytes", maxEmergencyRuleReason)
+		return in, refused(fmt.Sprintf("provide a reason of 1–%d readable bytes", maxEmergencyRuleReason), refusalProblem{Code: codeInvalidValue, Field: "reason", Limit: maxLimit(maxEmergencyRuleReason, "bytes"), Hint: fmt.Sprintf("give a readable reason of 1–%d bytes", maxEmergencyRuleReason)})
 	}
 	return in, nil
 }
 
 func validateEmergencyRuleTTL(ttl int) error {
 	if ttl < minEmergencyRuleSeconds || ttl > maxEmergencyRuleSeconds {
-		return fmt.Errorf("ttl_seconds must be between %d and %d", minEmergencyRuleSeconds, maxEmergencyRuleSeconds)
+		return refused(fmt.Sprintf("ttl_seconds must be between %d and %d", minEmergencyRuleSeconds, maxEmergencyRuleSeconds), refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: ttl, Limit: rangeLimit(minEmergencyRuleSeconds, maxEmergencyRuleSeconds), Hint: fmt.Sprintf("use ttl_seconds between %d and %d", minEmergencyRuleSeconds, maxEmergencyRuleSeconds)})
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func (a *App) emergencyRuleAgentTTLPolicy(ctx context.Context, i identity, ttl i
 	}
 	message := fmt.Sprintf("this key may place blocks of at most %d seconds", i.AgentCaps.MaxExclusionSeconds)
 	a.auditTightenRefusal(ctx, i.Username, message)
-	return invalid(message)
+	return refused(message, refusalProblem{Code: codeCapExceeded, Field: "ttl_seconds", Received: ttl, Limit: maxLimit(i.AgentCaps.MaxExclusionSeconds, "seconds"), Hint: fmt.Sprintf("use ttl_seconds at most %d", i.AgentCaps.MaxExclusionSeconds)})
 }
 
 // emergencyRuleAgentActiveCaps counts a tighten-only key's new emergency entry
@@ -161,7 +161,7 @@ func (a *App) emergencyRuleAgentActiveCaps(ctx context.Context, tx pgx.Tx, i ide
 	if ownBlocks+ownRules+ownEmergency >= i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Limit: maxLimit(i.AgentCaps.MaxActiveBlocks, "active blocking rules"), Hint: "cancel one of this key's active blocking entries before adding another"})
 	}
 	return nil
 }
@@ -180,7 +180,7 @@ func (a *App) createEmergencyRule(w http.ResponseWriter, r *http.Request, i iden
 	}
 	normalized, e := normalizeEmergencyRuleInput(in)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	var id int64
 	var expires time.Time
@@ -221,7 +221,7 @@ func (a *App) validateEmergencyRuleAttachment(ctx context.Context, tx pgx.Tx, i 
 		return e
 	}
 	if record.Spec.Scope.SiteID != in.SiteID {
-		return invalid("rule belongs to another application")
+		return refused("rule belongs to another application", refusalProblem{Code: codeInvalidValue, Field: "rule_id", Received: in.RuleID, Hint: "choose a rule whose scope.site_id is this application"})
 	}
 	if e := a.emergencyRuleAgentTTLPolicy(ctx, i, in.TTLSeconds); e != nil {
 		return e
@@ -242,14 +242,14 @@ func (a *App) checkEmergencyRuleCapacity(ctx context.Context, tx pgx.Tx, in emer
 		return e
 	}
 	if duplicate {
-		return apiError{409, "this rule is already an active emergency rule for this application"}
+		return refusedAt(409, "this rule is already an active emergency rule for this application", refusalProblem{Code: codeConflict, Field: "rule_id", Received: in.RuleID, Hint: "extend or cancel the existing emergency rule instead"})
 	}
 	var active int
 	if e := tx.QueryRow(ctx, "SELECT count(*) FROM emergency_rules WHERE site_id=$1 AND cancelled_at IS NULL AND (permanent OR expires_at>now())", in.SiteID).Scan(&active); e != nil {
 		return e
 	}
 	if active >= maxActiveEmergencyRules {
-		return apiError{409, fmt.Sprintf("emergency rule limit reached for this application (%d active)", maxActiveEmergencyRules)}
+		return refusedAt(409, fmt.Sprintf("emergency rule limit reached for this application (%d active)", maxActiveEmergencyRules), refusalProblem{Code: codeTooMany, Field: "site_id", Received: in.SiteID, Limit: maxLimit(maxActiveEmergencyRules, "active emergency rules"), Hint: "cancel an active emergency rule on this application before adding another"})
 	}
 	return nil
 }
@@ -307,7 +307,7 @@ func (a *App) extendEmergencyRule(w http.ResponseWriter, r *http.Request, i iden
 		return e
 	}
 	if e := validateEmergencyRuleTTL(body.TTLSeconds); e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	id, e := resourceID(r)
 	if e != nil {
@@ -334,19 +334,18 @@ func (a *App) extendEmergencyRuleTx(ctx context.Context, tx pgx.Tx, i identity, 
 		return expires, e
 	}
 	if i.TightenOnly {
-		if createdBy != i.Username {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only extend their own emergency rules")
-			return expires, invalid("tighten-only keys may only extend their own emergency rules")
+		if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only extend their own emergency rules", Hint: "extend an emergency rule this key created"}); e != nil {
+			return expires, e
 		}
 		if e := a.emergencyRuleAgentTTLPolicy(ctx, i, ttl); e != nil {
 			return expires, e
 		}
 	}
 	if permanent {
-		return expires, apiError{409, "emergency rule is permanent"}
+		return expires, refusedAt(409, "emergency rule is permanent", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "a permanent emergency rule has no expiry to extend"})
 	}
 	if !emergencyRuleActive(cancelledAt, permanent, current, time.Now()) {
-		return expires, apiError{409, "emergency rule is not active"}
+		return expires, refusedAt(409, "emergency rule is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active timed emergency rule can be extended"})
 	}
 	lead := emergencyRuleWarningLead(ttl)
 	if e := tx.QueryRow(ctx, "UPDATE emergency_rules SET expires_at=expires_at+$2::integer*interval '1 second',warning_at=expires_at+($2::integer-$3::integer)*interval '1 second',warned_at=NULL,extended_at=now(),extended_by=$4 WHERE id=$1 RETURNING expires_at", id, ttl, lead, i.Username).Scan(&expires); e != nil {
@@ -363,7 +362,7 @@ func (a *App) lockEmergencyRule(ctx context.Context, tx pgx.Tx, id int64) (int64
 	var permanent bool
 	e := tx.QueryRow(ctx, "SELECT site_id,rule_id,created_by,cancelled_at,permanent,expires_at FROM emergency_rules WHERE id=$1 FOR UPDATE", id).Scan(&site, &rule, &createdBy, &cancelledAt, &permanent, &expires)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return 0, 0, "", nil, false, nil, apiError{404, "emergency rule not found"}
+		return 0, 0, "", nil, false, nil, refusedAt(404, "emergency rule not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list emergency rules to find a current rule id"})
 	}
 	return site, rule, createdBy, cancelledAt, permanent, expires, e
 }
@@ -392,14 +391,13 @@ func (a *App) makePermanentEmergencyRule(w http.ResponseWriter, r *http.Request,
 			return e
 		}
 		if i.TightenOnly {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot make an emergency rule permanent")
-			return invalid("tighten-only keys cannot make an emergency rule permanent")
+			return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot make an emergency rule permanent", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "keep the emergency rule on a bounded lifetime"})
 		}
 		if permanent {
-			return apiError{409, "emergency rule is already permanent"}
+			return refusedAt(409, "emergency rule is already permanent", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "the emergency rule is already permanent"})
 		}
 		if !emergencyRuleActive(cancelledAt, permanent, expires, time.Now()) {
-			return apiError{409, "emergency rule is not active"}
+			return refusedAt(409, "emergency rule is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active emergency rule can be made permanent"})
 		}
 		if _, e = tx.Exec(ctx, "UPDATE emergency_rules SET expires_at=NULL,permanent=true,warning_at=NULL,warned_at=NULL,made_permanent_at=now(),made_permanent_by=$2 WHERE id=$1", id, i.Username); e != nil {
 			return e
@@ -434,12 +432,11 @@ func (a *App) cancelEmergencyRule(w http.ResponseWriter, r *http.Request, i iden
 		if e != nil {
 			return e
 		}
-		if i.TightenOnly && createdBy != i.Username {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only cancel their own emergency rules")
-			return invalid("tighten-only keys may only cancel their own emergency rules")
+		if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only cancel their own emergency rules", Hint: "cancel an emergency rule this key created"}); e != nil {
+			return e
 		}
 		if !emergencyRuleActive(cancelledAt, permanent, expires, time.Now()) {
-			return apiError{409, "emergency rule is not active"}
+			return refusedAt(409, "emergency rule is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active emergency rule can be cancelled"})
 		}
 		if _, e = tx.Exec(ctx, "UPDATE emergency_rules SET cancelled_at=now(),cancelled_by=$2 WHERE id=$1", id, i.Username); e != nil {
 			return e
@@ -669,8 +666,8 @@ func evaluateEmergencyRules(entries []compiledEmergencyRule, get func(string, st
 		if outcome == "not_matched" {
 			continue
 		}
-		results = append(results, RuleResult{RuleID: entry.RuleID, Action: entry.Rule.Spec.Action, Result: outcome, Group: "emergency"})
-		blocked = blocked || (outcome == "matched" && entry.Rule.Spec.Action == "block")
+		results = append(results, RuleResult{RuleID: entry.RuleID, Action: entry.Rule.Action, Result: outcome, Group: "emergency"})
+		blocked = blocked || (outcome == "matched" && entry.Rule.Action == "block")
 	}
 	return results, blocked
 }
@@ -749,7 +746,7 @@ func emergencyRuleSimulation(entries []compiledEmergencyRule, get func(string, s
 			continue
 		}
 		ids = append(ids, entry.RuleID)
-		if entry.Rule.Spec.Action == "block" || deceptionAction(entry.Rule.Spec.Action) {
+		if entry.Rule.Action == "block" || deceptionAction(entry.Rule.Action) {
 			return ids, true, unknown
 		}
 	}
@@ -763,6 +760,8 @@ func emergencyRuleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/emergency-rules/{id}/make-permanent", a.wrap(true, a.makePermanentEmergencyRule))
 	m.HandleFunc("POST /api/emergency-rules/{id}/cancel", a.wrap(true, a.cancelEmergencyRule))
 }
+
+func init() { registerRoutes(emergencyRuleAPI) }
 
 // cachedEmergencyRuleJSON returns the sealed snapshot cache form of one entry.
 func cachedEmergencyRuleJSON(entry compiledEmergencyRule) cachedEmergencyRule {
@@ -786,3 +785,5 @@ func restoreEmergencyRule(c cachedEmergencyRule) (compiledEmergencyRule, error) 
 	}
 	return entry, nil
 }
+
+func init() { registerSnapshotSection(90, "emergency rules", appSnapshotSection(loadEmergencyRules)) }

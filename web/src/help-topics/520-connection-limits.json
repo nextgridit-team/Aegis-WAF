@@ -1,0 +1,15 @@
+{
+  "id": "connection-limits",
+  "title": "Connection and stream limits",
+  "summary": "Concurrent means requests running at the same time, including open streams. These limits cap simultaneous requests and how long they can run or wait without progress.",
+  "detail": "Budgets belong to the application, selected policy and replica, even when request-rate counters use Redis. Block enforces, Observe records exceedances, Off disables them, and full WAF bypass skips them. A client cap uses the resolved IP and can include multiple users behind one public IP. Existing connections retain their admission settings across reloads. Limits before headers can return 429 or 504; a stream already delivering data can be cut off with its original status. WebSocket frame activity is not used for the idle timer.",
+  "guide": "body-inspection.md",
+  "labels": [
+    "Connection and stream limits",
+    "Enable connection and stream limits",
+    "Concurrent requests per application",
+    "Concurrent requests per client",
+    "Maximum request duration (seconds)",
+    "Upstream idle timeout (seconds)"
+  ]
+}

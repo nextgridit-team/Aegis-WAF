@@ -1,3 +1,4 @@
+import { modeBadge } from "./status";
 type Section = {
   id: string;
   title: string;
@@ -56,7 +57,7 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   const footer = document.createElement("div");
   footer.className = "form-actions";
   footer.innerHTML =
-    '<button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Save policy">Save policy</button>';
+    '<button type="button" class="secondary" data-action="cancel">Cancel</button><span class="policy-save-impact" data-save-applications></span><button type="submit" class="primary" data-label="Save policy">Save policy</button>';
   form.replaceChildren(summary, workspace, footer);
   footer.classList.add("policy-save-bar");
   const draft = document.createElement("small");
@@ -70,12 +71,8 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   const update = () => {
     const current = mode();
     summary.dataset.mode = current;
-    summary.querySelector<HTMLElement>("[data-preview-mode]")!.textContent =
-      current === "off"
-        ? "Off · policy protection paused"
-        : current === "observe"
-          ? "Observe · evaluate and allow"
-          : "Block · honor configured actions";
+    summary.querySelector<HTMLElement>("[data-preview-mode]")!.innerHTML =
+      `${modeBadge(current)}<span>${current === "off" ? "policy protection paused" : current === "observe" ? "evaluate and allow" : "honor configured actions"}</span>`;
     const signature = (
       form.elements.namedItem("signature_mode") as HTMLSelectElement
     ).value;
@@ -85,10 +82,17 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
       current === "off"
         ? "Settings below are kept for later."
         : `Signatures: ${signature}${current === "observe" && signature === "block" ? " (capped to Observe)" : ""} · flood ${check("flood_enabled") ? "on" : "off"} · anti-bot ${check("bot_enabled") ? "on" : "off"}`;
-    const count = form.querySelectorAll("[data-policy-assignment]").length;
+    const count = new Set(
+      Array.from(
+        form.querySelectorAll<HTMLSelectElement>("[data-assignment-site]"),
+      ).map((select) => select.value),
+    ).size;
+    const applications = `${count} application${count === 1 ? "" : "s"}`;
     summary.querySelector<HTMLElement>(
       "[data-preview-applications]",
-    )!.textContent = `${count} application${count === 1 ? "" : "s"} assigned`;
+    )!.textContent = `${applications} assigned`;
+    footer.querySelector<HTMLElement>("[data-save-applications]")!.textContent =
+      count === 0 ? "Affects 0 applications" : `Shared by ${applications}`;
   };
   form.addEventListener("input", update);
   form.addEventListener("change", update);
@@ -96,55 +100,59 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   observer.observe(form.querySelector("#policy-assignments")!, {
     childList: true,
   });
-  const dialog = form.closest("dialog")!;
+  const dialog = form.closest("dialog");
   const scrollLife = new AbortController();
   let frame = 0;
-  dialog.addEventListener(
-    "scroll",
-    () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (!form.isConnected) {
-          scrollLife.abort();
-          return;
+  const onScroll = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!form.isConnected) {
+        scrollLife.abort();
+        return;
+      }
+      let current = sections[0].id;
+      const top = dialog ? dialog.getBoundingClientRect().top : 0;
+      const atBottom = dialog
+        ? dialog.scrollTop + dialog.clientHeight >= dialog.scrollHeight - 4
+        : window.scrollY + window.innerHeight >=
+          document.documentElement.scrollHeight - 4;
+      if (atBottom) current = sections[sections.length - 1].id;
+      else
+        for (const section of sections) {
+          if (
+            body
+              .querySelector<HTMLElement>(`#policy-section-${section.id}`)!
+              .getBoundingClientRect().top <=
+            top + 160
+          )
+            current = section.id;
         }
-        let current = sections[0].id;
-        const atBottom =
-          dialog.scrollTop + dialog.clientHeight >= dialog.scrollHeight - 4;
-        if (atBottom) current = sections[sections.length - 1].id;
-        else
-          for (const section of sections) {
-            if (
-              body
-                .querySelector<HTMLElement>(`#policy-section-${section.id}`)!
-                .getBoundingClientRect().top <=
-              dialog.getBoundingClientRect().top + 160
-            )
-              current = section.id;
-          }
-        nav
-          .querySelectorAll<HTMLButtonElement>("button")
-          .forEach((button) =>
-            button.setAttribute(
-              "aria-current",
-              String(button.dataset.policyJump === current),
-            ),
-          );
-      });
-    },
-    { passive: true, signal: scrollLife.signal },
-  );
-  dialog.addEventListener(
-    "close",
-    () => {
-      scrollLife.abort();
-      if (frame) cancelAnimationFrame(frame);
-    },
-    { once: true },
-  );
-
-  dialog.addEventListener("close", () => observer.disconnect(), { once: true });
+      nav.querySelectorAll<HTMLButtonElement>("button").forEach((button) =>
+        button.setAttribute(
+          "aria-current",
+          String(button.dataset.policyJump === current),
+        ),
+      );
+    });
+  };
+  if (dialog) dialog.addEventListener("scroll", onScroll, { passive: true, signal: scrollLife.signal });
+  else window.addEventListener("scroll", onScroll, { passive: true, signal: scrollLife.signal });
+  const stop = () => {
+    observer.disconnect();
+    scrollLife.abort();
+    if (frame) cancelAnimationFrame(frame);
+  };
+  if (dialog) dialog.addEventListener("close", stop, { once: true });
+  else {
+    const removal = new MutationObserver(() => {
+      if (!form.isConnected) {
+        removal.disconnect();
+        stop();
+      }
+    });
+    removal.observe(document.body, { childList: true, subtree: true });
+  }
   // Reveal collapsed settings before the browser focuses an invalid control.
   form.addEventListener(
     "invalid",

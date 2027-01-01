@@ -103,10 +103,18 @@ func cachedDeceptionActionSettings(d *compiledDeceptionActions) *deceptionAction
 }
 
 // divertKey identifies one client's sticky diversion: the site and policy
-// the divert fired under, and the client address.
+// the divert fired under, and the client's per-client limit identity.
 type divertKey struct {
 	site, policy int64
 	client       netip.Addr
+}
+
+// divertIdentity adapts a divert key to the per-client limit identity: the
+// client address counts per its /64, so the window follows the client's next
+// address there. The divert signal and logs keep the exact address.
+func divertIdentity(key divertKey) divertKey {
+	key.client = clientLimitAddr(key.client)
+	return key
 }
 
 // deceptionRuntime carries the deception state the gateway keeps between
@@ -123,6 +131,7 @@ type deceptionRuntime struct {
 // diverted reports whether the client's diversion under this site and policy
 // is still active, dropping expired entries as it goes.
 func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
+	key = divertIdentity(key)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {
@@ -144,6 +153,7 @@ func (d *deceptionRuntime) diverted(key divertKey, now time.Time) bool {
 // skips remembering (the divert still answers this request), keeping the
 // table bounded no matter how many clients trip a divert rule.
 func (d *deceptionRuntime) markDiverted(key divertKey, window time.Duration, now time.Time) {
+	key = divertIdentity(key)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.diverts == nil {
@@ -168,6 +178,9 @@ func (d *deceptionRuntime) markDiverted(key divertKey, window time.Duration, now
 // returns a nil release and the caller degrades to a plain block, so a
 // tarpit can never become a self-inflicted denial of service.
 func (d *deceptionRuntime) tarpitBegin(client netip.Addr, maxConcurrent, maxPerClient int) func() {
+	// The per-client cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its share by changing address within its /64.
+	client = clientLimitAddr(client)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.tarpits >= maxConcurrent {
@@ -255,4 +268,8 @@ func deceptionReady(actions *compiledDeceptionActions, action string) bool {
 // execute a deception action.
 func (b *compiledPolicyBinding) deceptionReadyFor(action string) bool {
 	return deceptionReady(b.DeceptionActions, action)
+}
+
+func init() {
+	registerSnapshotSection(120, "deception actions", snapshotWiringSection(wireDeceptionActions))
 }

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "documentation screenshot tool run by make doc-screenshots"} */
 /* Documentation screenshot command.
  *
  * Serves the built dashboard bundle (internal/app/assets) against a synthetic
@@ -39,6 +40,7 @@ const SIZES = {
   "rule-catalogue.png": [1440, 1000, false],
   "policies.png": [1440, 1000, true],
   "agent-access.png": [1440, 1000, false],
+  "application-access.png": [1440, 1000, false],
   "system.png": [1440, 900, false],
   "bot-challenge.png": [1440, 1000, false],
   "alerts.png": [1440, 1000, false],
@@ -59,11 +61,19 @@ const SIZES = {
   "protection-status/dashboard-all-states-1440-light.png": [1440, 1050, true],
   "protection-status/dashboard-all-states-820-light.png": [820, 1000, true],
   "protection-status/dashboard-all-states-390-light.png": [390, 844, true],
+  "first-start/setup-1440-light.png": [1440, 900, false],
+  "first-start/setup-1440-dark.png": [1440, 900, false],
+  "first-start/setup-390-light.png": [390, 844, true],
+  "first-start/setup-390-dark.png": [390, 844, true],
+  "first-start/dashboard-1440-light.png": [1440, 900, true],
+  "first-start/dashboard-1440-dark.png": [1440, 900, true],
+  "first-start/dashboard-390-light.png": [390, 844, true],
+  "first-start/dashboard-390-dark.png": [390, 844, true],
 };
 
 const NOW = "2026-12-25T15:00:00Z";
 const COMMUNITY_URL =
-  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
+  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json";
 
 // One timed rule in its warning window and one permanent entry; site ids match the applications below.
 const emergencyRules = [
@@ -128,6 +138,40 @@ const temporaryBlocks = [
     status: "cancelled",
     remaining_seconds: 0,
   },
+];
+
+// One provider guards one application; the other applications stay public. Site ids match the applications below.
+const identityProviders = [
+  {
+    id: 7,
+    revision: 2,
+    has_secret: true,
+    settings: {
+      name: "Company sign-in",
+      type: "oidc",
+      enabled: true,
+      oidc: { issuer: "https://id.example.com/", client_id: "aegis", scopes: ["openid", "profile", "email"], groups_claim: "groups" },
+    },
+    applications: [{ id: 1, name: "Customer portal" }],
+  },
+];
+const accessSettings = (s) => ({
+  site_id: s.id,
+  name: s.name,
+  hostnames: s.hostnames,
+  revision: s.id === 1 ? 3 : 0,
+  settings: {
+    enabled: s.id === 1,
+    provider_id: s.id === 1 ? 7 : 0,
+    public_origin: "https://" + s.hostnames[0],
+    allowed_groups: s.id === 1 ? ["staff", "support"] : [],
+    allow_any_authenticated: false,
+    session_minutes: 480,
+  },
+});
+const accessSessions = [
+  { id: "a", site_id: 1, provider_id: 7, identity: { subject: "u-1", username: "alex@example.com", groups: ["staff"] }, created_at: "2026-12-25T14:10:00Z", expires_at: "2026-12-25T22:10:00Z" },
+  { id: "b", site_id: 1, provider_id: 7, identity: { subject: "u-2", username: "sam@example.com", groups: ["support"] }, created_at: "2026-12-25T13:35:00Z", expires_at: "2026-12-25T21:35:00Z" },
 ];
 
 const managed = {
@@ -1055,6 +1099,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
   const base = `http://127.0.0.1:${server.address().port}`;
   const errors = [];
   const unknown = new Set();
+  let firstStart = false;
+  let emptySites = false;
   let browser;
   try {
     browser = await chromium.launch({
@@ -1071,7 +1117,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       const url = new URL(route.request().url());
       const p = "/api" + url.pathname.slice(4);
       let json;
-      if (p === "/api/setup") json = { setup_required: false };
+      if (p === "/api/setup") json = { setup_required: firstStart };
       else if (p === "/api/login/sso") json = { enabled: false };
       else if (p === "/api/me") json = { username: "operator", csrf: "fixture-docs", role: "owner" };
       else if (p === "/api/status") json = { database_available: true, configuration_version: 51, management_plaintext_non_loopback: false };
@@ -1081,15 +1127,21 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       ];
       else if (p === "/api/address-groups") json = [{ id: 1, name: "Trusted internal", object_ids: [1, 2] }];
       else if (p === "/api/sites") {
-        const rows = sites.map((s) => ({
-          ...s,
-          policies: policies.flatMap((policy) =>
-            policy.applications
-              .filter((a) => a.site_id === s.id)
-              .map((a) => ({ id: policy.id, name: policy.spec.name, mode: policy.spec.mode, revision: policy.revision, source_cidrs: a.source_cidrs, priority: a.priority })),
-          ),
-        }));
-        json = url.searchParams.get("include_totals") ? { applications: rows, protection_totals: protectionTotals() } : rows;
+        if (emptySites) {
+          json = url.searchParams.get("include_totals")
+            ? { applications: [], protection_totals: { protected: 0, watching: 0, partial: 0, unprotected: 0, off: 0 } }
+            : [];
+        } else {
+          const rows = sites.map((s) => ({
+            ...s,
+            policies: policies.flatMap((policy) =>
+              policy.applications
+                .filter((a) => a.site_id === s.id)
+                .map((a) => ({ id: policy.id, name: policy.spec.name, mode: policy.spec.mode, revision: policy.revision, source_cidrs: a.source_cidrs, priority: a.priority })),
+            ),
+          }));
+          json = url.searchParams.get("include_totals") ? { applications: rows, protection_totals: protectionTotals() } : rows;
+        }
       }
       else if (p === "/api/certificates") json = certificates;
       else if (p === "/api/acme/accounts") json = [{ id: 1, email: "ops@example.com", directory: "https://acme-v02.api.letsencrypt.org/directory", tos_accepted_at: "2026-11-01T10:00:00Z" }];
@@ -1102,7 +1154,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (/^\/api\/policies\/\d+\/history$/.test(p)) json = policies.slice(0, 2).map((x, i) => ({ revision: x.revision - i, at: NOW, actor: "operator", spec: x.spec }));
       else if (p === "/api/emergency-rules") json = emergencyRules;
       else if (p === "/api/temporary-blocks") json = temporaryBlocks;
-      else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 }, limit: 8, remaining: 7 };
+      else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 } };
       else if (p === "/api/policy-capacity/check") json = { memory_budget: 4294967296, estimated_bytes: 58000000, candidate_bytes: 58000000, distinct: 1, distinct_after: 1, would_create_new: false, nearest_policy_id: 1, nearest_policy: "Baseline protection (Observe)", differing_fields: [], blocked: false };
       else if (p === "/api/rule-catalog") json = ruleCatalog;
       else if (p === "/api/signature-sets") json = [{ id: "crs-fixture", name: "OWASP CRS", version: "4.30.0", rule_count: 627, digest: "a".repeat(64) }];
@@ -1120,16 +1172,29 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/traffic-settings") json = [];
       else if (p === "/api/traffic-events") json = [];
       else if (p === "/api/agent-access") json = { enabled: true, mcp_url: "https://waf.example.com:9090/mcp" };
+      else if (p === "/api/identity-providers") json = identityProviders;
+      else if (p === "/api/identity-providers/presets") json = identityProviders.map((x) => x.settings);
+      else if (p === "/api/application-access") json = sites.map(accessSettings);
+      else if (p === "/api/application-sessions") json = accessSessions;
       else if (p === "/api/agent-keys") json = [{ id: 3, name: "night-watch", prefix: "ae_live_9f2c", scopes: ["read", "evidence"], allowed_addresses: { object_ids: [1], group_ids: [] }, expires_at: "2027-06-01T00:00:00Z", revoked_at: null }];
       else if (p === "/api/ai/provider") json = { base_url: "https://api.example.com/v1", has_api_key: false };
       else if (p === "/api/rate-state") json = { settings: { backend: "memory", address: "redis:6379", username: "", tls: false, timeout_ms: 120 }, revision: 6, loaded_revision: 6, has_password: false, backend_failures: 0 };
       else if (p === "/api/log-settings") json = { retention_hours: 24, audit_retention_hours: 720, revision: 4, last_cleanup_at: NOW, last_export_at: NOW, cleanup_error: "", export_error: "", access_deleted: 4120, audit_deleted: 36, evidence_deleted: 18, pending_access_export: false, pending_audit_export: false, unexported_access_logs: 0, unexported_audit_events: 0, log_storage_bytes: 629145600, dropped_stdout_logs: 0, dropped_database_logs: 0 };
-      else if (p === "/api/protection-settings") json = sites.map((s) => ({ site_id: s.id, settings: local }));
+      else if (p === "/api/protection-settings") json = sites.map((s, i) => ({ site_id: s.id, name: s.name, settings: local, default: i === sites.length - 1 }));
       else if (p === "/api/endpoint-costs") json = { site_id: 1, hours: 1, endpoints: [] };
       else if (p === "/api/dashboard") {
         const sid = Number(url.searchParams.get("site_id")) || 0;
         json = { ...dashboardReport, site_id: sid, protection_totals: protectionTotals(), application_statuses: sites.map((s) => ({ site_id: s.id, name: s.name, protection_status: s.protection_status })) };
-        if (sid) json.recent = accessRows.filter((r) => r.site_id === sid);
+        if (emptySites) {
+          json = {
+            minutes: 15, site_id: 0, at: NOW, connections: 0, inflight: 0, reporting_replicas: 1,
+            geo_updated_at: null, dropped_logs: 0,
+            totals: { requests: 0, blocked: 0, flagged: 0, exempt: 0, errors: 0, rps: 0, clients: 0, mean_duration_ms: 0 },
+            series: [], countries: [], statuses: [], response_statuses: [], signals: [], recent: [], systems: [],
+            protection_totals: { protected: 0, watching: 0, partial: 0, unprotected: 0, off: 0 },
+            application_statuses: [],
+          };
+        } else if (sid) json.recent = accessRows.filter((r) => r.site_id === sid);
       }
       else if (p === "/api/access-logs") json = { rows: accessRows, next_cursor: "" };
       else if (/^\/api\/access-logs\/\d+$/.test(p)) json = detail;
@@ -1137,6 +1202,12 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/saved-searches") json = [];
       else if (p === "/api/notification-channels") json = [{ id: 1, name: "On-call webhook", provider: "automation", enabled: true, revision: 1, has_config: true }];
       else if (p === "/api/alert-rules") json = [{ id: 1, revision: 2, name: "Blocked volume on portal", enabled: true, kind: "blocked_volume", site_id: 1, threshold: 50, window_minutes: 15, cooldown_minutes: 60, channel_ids: [1] }];
+      else if (p === "/api/alert-setup") json = {
+        default_rule_offer: false,
+        default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] },
+        certificate_rules_offer: false,
+        certificate_rules: [],
+      };
       else if (p === "/api/alerts") json = alertsFixture;
       else if (p === "/api/alert-deliveries") json = [{ id: 1, alert_id: 2, channel_id: 1, status: "sent", attempts: 1, error: "", next_attempt: "" }];
       else if (p === "/api/live-traffic/summary") json = liveSummaryFixture(Number(url.searchParams.get("minutes") || 30));
@@ -1184,6 +1255,33 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       }
     };
 
+    // First start: the setup screen and the empty dashboard's next step, both
+    // themes at desktop and phone widths.
+    firstStart = true;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/");
+    await page.getByRole("heading", { name: "Set up your gateway", exact: true }).waitFor({ timeout: 8000 });
+    await shot("first-start/setup-1440-light.png");
+    await shot("first-start/setup-1440-dark.png", "dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("first-start/setup-390-light.png");
+    await shot("first-start/setup-390-dark.png", "dark");
+    firstStart = false;
+    emptySites = true;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/#dashboard");
+    await page.reload();
+    await page.getByRole("heading", { name: "Add your first application", exact: true }).waitFor({ timeout: 8000 });
+    await page.waitForTimeout(300);
+    await shot("first-start/dashboard-1440-light.png");
+    await shot("first-start/dashboard-1440-dark.png", "dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("first-start/dashboard-390-light.png");
+    await shot("first-start/dashboard-390-dark.png", "dark");
+    emptySites = false;
+    await page.goto(base + "/#dashboard");
+    await page.reload();
+
     // Dashboard overview and protection totals.
     await go("dashboard", "#dashboard-data .dashboard-protection");
     await shot("overview.png");
@@ -1202,7 +1300,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("protection-status/applications-all-states-820-light.png");
     await shot("protection-status/applications-all-states-390-light.png");
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await go("applications/1", "#application-traffic");
+    await go("applications/1/traffic", "#application-traffic");
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor({ timeout: 8000 });
     await shot("application-detail.png");
     await shot("application-dark.png", "dark");
@@ -1212,6 +1310,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await shot("certificates-current.png");
     await go("signature-sets", "#view table");
     await shot("signature-sets.png");
+    await page.locator('tr:has([data-action="view-signature-set"]) [data-row-menu]').first().click();
     await page.locator('[data-action="view-signature-set"]').first().click();
     await page.locator("#editor[open] [data-signature-search]").waitFor({ timeout: 8000 });
     await page.locator("#editor[open] tbody tr").first().waitFor({ timeout: 8000 });
@@ -1224,7 +1323,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await closeDialog();
 
     // Community rule catalogue review.
-    await go("rule-feeds", '[data-action="review-feed"]');
+    await go("rule-feeds", "#view table");
+    await page.locator('tr:has([data-action="review-feed"]) [data-row-menu]').first().click();
     await page.locator('[data-action="review-feed"]').first().click();
     await page.locator("#editor[open] .feed-candidate").first().waitFor({ timeout: 8000 });
     await shot("rule-catalogue.png");
@@ -1247,6 +1347,8 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     // Agent access, system, alerts and custom rules.
     await go("ai", "#view h1");
     await shot("agent-access.png");
+    await go("application-access", "#view table");
+    await shot("application-access.png");
     await go("system", "#view h1");
     await shot("system.png");
     await go("alerts", "#view table");
@@ -1254,12 +1356,13 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await go("rules", "#view table");
     await shot("rules.png");
 
-    // Request details dialog from a blocked row.
+    // Request details page from a blocked row.
     await go("dashboard", "#dashboard-data .dashboard-protection");
     await page.locator('[data-action="request-details"]').first().click();
     await page.locator(".request-detail").waitFor({ timeout: 8000 });
     await shot("request-details.png");
-    await closeDialog();
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash.startsWith("#dashboard"));
 
     // Self-hosted verification page.
     await page.setViewportSize({ width: 1440, height: 1000 });

@@ -6,9 +6,9 @@
 
 The accuracy and speed pictures in the [README](../README.md#how-well-it-works) show the numbers in this section.
 
-### Accuracy, 2026-12-28
+### Accuracy, 2026-12-30
 
-Measured on main at commit `f91dabb` with the bundled baseline policy (CRS paranoia level 1, Block mode) and `python3 tests/efficacy.py`.
+Measured on main at commit `93deb99e` with the bundled baseline policy (CRS paranoia level 1, Block mode) and `python3 tests/efficacy.py`. The counts are unchanged from the previous run on 2026-12-28 at `f91dabb`.
 
 | Measure | Goal | Result |
 | --- | --- | --- |
@@ -20,17 +20,111 @@ Measured on main at commit `f91dabb` with the bundled baseline policy (CRS paran
 - The legitimate corpus is synthetic. It grew from 747 to 1,247 requests since the run below, so part of the change from 5.4% comes from the new requests.
 - These same tests guide the work on detection, so real attacks can do better against Aegis than the numbers suggest. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces what is still missed or stopped by mistake.
 
-### Speed, 2026-10-25
+### Speed, 2026-12-30
 
 | Workload                    | Requests/sec | Mean latency | p99 latency |
 | --------------------------- | -----------: | -----------: | ----------: |
-| Direct upstream             |       15,450 |     1.025 ms |    3.955 ms |
-| Aegis, no rules             |       13,029 |     1.218 ms |    4.401 ms |
-| Aegis, bundled CRS baseline |       10,808 |     1.471 ms |    3.793 ms |
+| Direct upstream             |       19,206.9 |     0.826 ms |    2.783 ms |
+| Aegis, no rules             |        9,086.7 |     1.755 ms |    3.285 ms |
+| Aegis, bundled CRS baseline |        9,042.7 |     1.762 ms |    3.359 ms |
 
-**Lab reference, 2026-10-25 (dated snapshot, not current performance):** one verification run on an AMD Ryzen 9 7950X3D, Linux/amd64, Go 1.26.10. Each phase used 64,000 small HTTP/1.1 keep-alive GETs and 16 client threads. These measurements predate all-request stdout export, the Coraza v3.9.0 inspection update (2026-12-25) and client-risk scoring. PostgreSQL access logging and gateway instrumentation were on; evidence capture, response inspection and bot/flood controls were off. CRS used Block mode, PL1 and threshold 5, without exclusions. The CRS mean was approximately 0.45 ms above the direct path; its total mean was 1.47 ms. [Raw report](benchmarks/platform-hardening-20261025.json).
+**Lab reference, 2026-12-30:** one verification run on a 32-CPU x86-64 Linux host with Go 1.27.5. Each phase used 64,000 small HTTP/1.1 keep-alive GETs and 16 client threads. The client, gateway, upstream and PostgreSQL shared the host; the run held the fleet's exclusive measurement lock, so no fleet gate or heavy test ran beside it, though other light work may have shared the host. PostgreSQL access logging was on; evidence capture, response inspection and bot/flood controls were off. CRS used Block mode, PL1 and threshold 5, without exclusions. The CRS mean was 0.94 ms above the direct path; its total mean was 1.76 ms. The image was built from commit `93deb99e` (image id `sha256:09ca9f650ee6`). [Raw report](benchmarks/2026-12-30/forwarding-crs.json). Compared with the 2026-10-25 snapshot below, the direct upstream is faster (19,207 vs 15,450 requests/s) while the gateway is slower (CRS mean 1.76 vs 1.47 ms; 9,043 vs 10,808 requests/s), so the measured CRS overhead rose from about 0.45 ms to 0.94 ms; the earlier report remains linked as history.
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [How these runs work](#platform-hardening-verification-2026-10-25) · [Comparison with other proxies](proxy-comparison.md).
+
+## Normal request speed test (2026-12-31)
+
+The earlier speed-test numbers above used one tiny `GET /healthy` from a Python client. Normal requests cost more to inspect, so the speed test now measures four request shapes: the tiny GET, a page GET with desktop browser headers and three query values, a login form post, and an order JSON post of about 0.3 KB with browser headers. The shapes live in `internal/loadtest` and are used by both the Go benchmark and the container fixture.
+
+`go test ./internal/app -run '^$' -bench '^BenchmarkNormalRequests$' -benchmem -count=5` measures the bundled rule set in Observe through `inspectManaged` alone, with no network or logging. Each workload warms up once and closes its request body so all 64 inspection reservations are released; the benchmark reports one-core requests per second (`req/s`), bytes allocated per request (`B/op`) and allocations per request (`allocs/op`). The medians of five runs of that benchmark at commit `007bb05b` on a shared AMD Ryzen 9 7950X3D host were:
+
+| Workload | One-core req/s | Allocated per request | Allocations per request |
+| --- | ---: | ---: | ---: |
+| Tiny GET | 3,617 | 103 KiB (105,681 B) | 1,800 |
+| Page GET | 1,911 | 223 KiB (228,180 B) | 3,008 |
+| Login form | 1,338 | 283 KiB (290,231 B) | 3,436 |
+| JSON order | 518 | 633 KiB (648,153 B) | 4,574 |
+
+The container speed test uses the same four shapes through a Go load generator (`tests/loadgen`) that is faster than Aegis, and attaches the direct-upstream result for each shape next to every gateway result as the client limit. Build an image and run:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-normal-speed.json python3 tests/container-smoke.py <image>
+```
+
+Each phase records `requests_per_second`, `p50_ms`, `p95_ms`, `p99_ms` and `client_limit_requests_per_second` for all four shapes; the fixture writes the JSON report and then prints the table. The CRS baseline phase uses the application without a contract; the contract Observe and Enforce phases use a second application with the contract imported, so the three phases can run in any order: `AEGIS_BENCHMARK_PHASE_ORDER` takes a comma list of `gateway_crs_baseline`, `gateway_contract_observe` and `gateway_contract_enforce`, and `AEGIS_BENCHMARK_REPEATS` repeats the sequence (`AEGIS_BENCHMARK_REPEATS=3` interleaves them). The fixture stops and removes only its own Compose stack.
+
+One container run at commit `007bb05b` on the same host, 16,000 requests per shape at concurrency 16, measured the CRS baseline and the direct-upstream client limit as follows; PostgreSQL access logging was active:
+
+| Workload | Client limit req/s | CRS baseline req/s | p50 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny GET | 37,254 | 7,778 | 2.02 | 3.58 |
+| Page GET | 40,446 | 6,456 | 2.20 | 5.40 |
+| Login form | 39,017 | 5,504 | 2.59 | 6.22 |
+| JSON order | 39,437 | 3,113 | 4.49 | 9.23 |
+
+The client limit is 4.8 to 12.7 times the gateway rate, so these gateway figures are not limited by the load generator.
+
+`python3 tests/compare-speed.py --base origin/main --out /tmp/speed` extracts the merge base and changed tree, copies the head benchmark definitions into the base tree, runs the benchmark in alternating base/head and head/base rounds on the same runner, and fails on a clear slowdown: allocation bytes and counts may grow by at most 5% and wall-clock time by at most 50%. The `Normal request speed comparison` workflow runs it for pull requests and merge-queue entries; `--allocation-growth-percent` and `--time-growth-percent` change the margins for a one-off run.
+
+`python3 tests/compare-speed-images.py --base-image aegis-waf:v1.0.1 --after-image aegis-waf:candidate --out /tmp/speed-images` compares two already-built images instead of two git commits. It probes both images' management capabilities (`tests/image_capabilities.py`) and gives both the same supported input. It runs `tests/container-smoke.py` with `AEGIS_BENCHMARK_REPORT` for both images in alternating rounds (before, after, after, before; at least three pairs) on the same host, compares the medians of every phase, repeat and workload and shows each median with its minimum-to-maximum range. The direct-upstream throughput in each measurement is the control: when it moves by more than 10% between the two halves of a round or from earlier rounds, the round is repeated up to three attempts, and a round that stays disturbed ends as `disturbed` (exit status 3) rather than pass or fail. Host load while each measurement ran is recorded for every round and shown in the report (host-wide figures include the benchmark's own processes; the control value flags other load). It fails when a phase, repeat or workload's median throughput falls or median latency rises by more than 50% (`--slowdown-percent` changes the margin); `AEGIS_BENCHMARK_PHASE_ORDER`, `AEGIS_BENCHMARK_REPEATS` and `AEGIS_COMPARE_PROXIES` pass through to both fixture runs. A phase or check an image does not support — the content-hashed dashboard layout check on an older release, or the API contract enforcement switch and its Observe/Enforce phases — is left out on both runs and listed in `image-speed-comparison.json` and `.md` as left out, never counted as passed. The standalone `tests/container-smoke.py` accepts `--capabilities FILE` (or `AEGIS_IMAGE_CAPABILITIES`) and probes its own image when omitted.
+
+## Inspection-heavy and hostile traffic, 2026-12-30
+
+Measured on the first full-matrix baseline capture (4 measured requests per cell and the short hostile phases) on one isolated Compose project (shared host; AMD Ryzen 9 7950X3D 16-Core Processor, 32 CPUs, Linux-7.4.0-3-cachyos-x86_64-with-glibc2.44) from a branch work tree based on commit `dba61e72` (image id `sha256:ba7ecc116bd232bde51a50a9d403c68ad372e5183f06c927c503947faa206ff4`). The one-minute CI short mode now samples one `json_fields` request per configuration; the full release mode (`--long`) runs this inspection matrix. Pass marks in `tests/traffic_benchmark_baseline.json` come from this run and stay the comparison-host marks; the nightly workflow reads its own marks file for the 4-processor GitHub-hosted runner class, and both baseline files record where their marks came from while the report names the effective marks, the processor count and the marks origin. The fixed hard conditions are the same everywhere: visitor correctness, no replica crash or restart, and no Block-mode request passing without inspection. [Raw report](benchmarks/2026-12-30/traffic-benchmark-baseline.json).
+
+### Inspection-heavy legitimate requests
+
+Bodies are under the 1 MiB inspection limit and above 900 KiB, with response inspection on. Requests per second per CPU core divides completed requests by Aegis process CPU seconds; allocated bytes per request comes from `go_memstats_alloc_bytes_total` across the measured requests.
+
+| Variant | Workload | Body bytes | CPU cores used | Req/s per core | p50 ms | p99 ms | Allocated B/req |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| bundled | json_fields | 956801 | 1.012 | 0.2 | 4783.085 | 5322.999 | 106992890.0 |
+| bundled | form_fields | 953599 | 1.009 | 0.2 | 5005.585 | 5395.153 | 113139696.0 |
+| bundled | multipart | 943320 | 1.004 | 0.2 | 4771.508 | 6255.602 | 76487946.0 |
+| bundled | xml | 924053 | 0.987 | 0.1 | 18529.804 | 18893.259 | 154057556.0 |
+| bundled | graphql | 944972 | 0.997 | 0.1 | 6243.686 | 8669.955 | 77162508.0 |
+| bundled | base64 | 924601 | 1.004 | 0.2 | 5482.855 | 6688.495 | 123649388.0 |
+| custom | json_fields | 956801 | 1.007 | 0.2 | 4635.323 | 4707.742 | 105700400.0 |
+| custom | form_fields | 953599 | 1.007 | 0.2 | 4874.857 | 4892.065 | 112422572.0 |
+| custom | multipart | 943320 | 1.005 | 0.2 | 4617.2 | 4745.47 | 76140680.0 |
+| custom | xml | 924053 | 0.998 | 0.1 | 13195.332 | 17056.552 | 153347490.0 |
+| custom | graphql | 944972 | 0.988 | 0.1 | 9440.529 | 9840.948 | 79052078.0 |
+| custom | base64 | 924601 | 1.004 | 0.1 | 5430.965 | 10283.032 | 123597966.0 |
+| community | json_fields | 956801 | 1.009 | 0.2 | 6139.656 | 7088.118 | 123566154.0 |
+| community | form_fields | 953599 | 0.996 | 0.1 | 9657.529 | 10923.196 | 127023080.0 |
+| community | multipart | 943320 | 0.993 | 0.1 | 10590.522 | 10919.313 | 84618704.0 |
+| community | xml | 924053 | 0.991 | 0.1 | 14572.826 | 18626.237 | 165231380.0 |
+| community | graphql | 944972 | 1.007 | 0.2 | 6479.015 | 6595.836 | 89704520.0 |
+| community | base64 | 924601 | 0.998 | 0.1 | 8333.3 | 14358.794 | 146680370.0 |
+| contract | json_fields | 956801 | 0.979 | 0.1 | 9425.186 | 9582.771 | 109686384.0 |
+| contract | form_fields | 953599 | 0.989 | 0.1 | 6074.372 | 10381.728 | 116001488.0 |
+| contract | multipart | 943320 | 1.003 | 0.2 | 4753.065 | 4942.578 | 76261570.0 |
+| contract | xml | 924053 | 1.005 | 0.1 | 10187.379 | 11025.883 | 152925370.0 |
+| contract | graphql | 944972 | 1.004 | 0.2 | 5053.11 | 5715.56 | 82114496.0 |
+| contract | base64 | 924601 | 1.007 | 0.2 | 5256.015 | 6980.13 | 126466410.0 |
+| all | json_fields | 956801 | 1.009 | 0.2 | 6466.85 | 6769.224 | 126814844.0 |
+| all | form_fields | 953599 | 0.997 | 0.1 | 9660.853 | 10235.493 | 131265756.0 |
+| all | multipart | 943320 | 1.003 | 0.1 | 6502.235 | 7159.745 | 85487780.0 |
+| all | xml | 924053 | 1.004 | 0.1 | 11949.596 | 12202.328 | 164802148.0 |
+| all | graphql | 944972 | 1.007 | 0.2 | 6429.462 | 6776.351 | 92036022.0 |
+| all | base64 | 924601 | 1.009 | 0.1 | 7330.982 | 8014.835 | 150072792.0 |
+
+Variants: `bundled` is the bundled CRS ruleset with response inspection on; `custom` adds one policy's maximum of 100 non-matching custom rules; `community` adds the shipped community mitigations and detection pack; `contract` adds an OpenAPI document declaring the benchmark paths; `all` combines them (custom rules fill the remaining policy budget beside the community rules). `api_contracts` reports the imported endpoints per variant, and every row records `response_inspection: block`.
+
+### Hostile traffic beside normal visitors
+
+The four normal visitor shapes from #1240 stream from their own documentation addresses the whole time. Each phase has its own before window, attack window and after window; recovery is when five consecutive correct answers arrive under the baseline latency ceiling. `Uninspected` counts Block-mode requests that reached the upstream fixture with the CRS canary marker or response-inspection canary.
+
+| Phase | Correct before/during/after | Before p50/p99 ms | During p50/p99 ms | After p50/p99 ms | Recovery s | Aegis CPU ms/req | CPU ms/KB | Peak RSS MB | Reservations peak | Uninspected |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| many_connections | 1.0 / 1.0 / 1.0 | 2.969 / 7.872 | 3.932 / 14.958 | 6.826 / 18.557 | 0.485 | 2.131 | 17.7004 | 239.9 | 4 | no |
+| malformed_requests | 1.0 / 1.0 / 1.0 | 6.733 / 19.569 | 6.011 / 22.266 | 6.924 / 18.277 | 0.576 | 1.1858 | 17.685 | 205.8 | 3 | no |
+| slow_headers | 1.0 / 1.0 / 1.0 | 6.998 / 17.188 | 5.735 / 15.507 | 4.546 / 14.039 | 0.387 | 164.3333 | 911.2491 | 220.3 | 2 | no |
+| slow_body | 1.0 / 1.0 / 1.0 | 4.421 / 12.211 | 3.95 / 12.106 | 3.719 / 11.143 | 0.25 | 752.5 | 1601.9958 | 207.5 | 9 | no |
+| expensive_rules | 1.0 / 1.0 / 1.0 | 3.559 / 10.27 | 3.135 / 11.959 | 2.955 / 10.004 | 0.235 | 36.1333 | 9.1952 | 217.2 | 6 | no |
+| mixed | 1.0 / 1.0 / 1.0 | 2.682 / 9.369 | 2.903 / 12.033 | 2.469 / 9.026 | 0.24 | 3.4469 | 9.2336 | 259.8 | 17 | no |
+
+Fixed marks on every phase: the Aegis replica does not crash, restart or get OOM-killed, no request in Block mode passes without inspection, the attack components record requests without errors, normal visitors are measured during the attack and the metric sampler stays up. The baseline's pass marks also bound per-core request rate, latency multiples, allocated bytes per request, normal-visitor correct share, recovery time, attacker CPU cost and peak RSS. Compare two images on the same computer with `python3 tests/compare-traffic.py --before TAG --after TAG` (add `--long` for the full matrix, and `--short-workload NAME` to choose any of the six short-mode request kinds); it probes both images' capabilities and records every part left out for an older release in the comparison report, never counting a left-out part as passed. It runs both images in alternating rounds (before, after, after, before; at least three pairs), uses a fixed computation in each measurement as the control, repeats a round when the control moves by more than 10% between its halves or from earlier rounds (up to three attempts, then `disturbed` with exit status 3 instead of pass or fail), records host load while each measurement ran (host-wide figures include the benchmark's own processes; the control value flags other load) for every round, and shows each median with its minimum-to-maximum range.
 
 ### Earlier accuracy run, 2026-12-25
 
@@ -44,7 +138,25 @@ All components shared a Docker host. These short tests are a reference for this 
 
 GoTestWAF counts test cases, not individual requests: a case counts as blocked only when every encoder and placeholder variant of its payload is blocked. The legitimate corpus is 747 synthetic requests across 69 categories; 40 were blocked in total, including the policy's deliberate method, body-size and argument limits. The 3% false-positive target misses at 5.4% and was moved to v1.1 by owner decision; v1.0 is judged on attacks blocked and publishes both false-positive numbers. With declarations covering the corpus's code, shell, SQL and markdown posting fields, 38 of 747 legitimate requests (5.1%) were blocked on commit `428f67b` (2026-12-25, same baseline policy and 747-request corpus; [#503](https://github.com/nextgridit-team/Aegis-WAF/pull/503)). On the held-out encoded-prose set, 9 of 9 attacks were blocked and 0 of 10 benign look-alikes were blocked. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces each remaining miss to a root cause and ships detection content through the community rule feed — read these numbers as a dated snapshot of active work, not a guarantee. Reproduce with `python3 tests/efficacy.py` from the repository root.
 
-## Current forwarding and CRS baseline — 2026-10-25
+## Forwarding and CRS baseline — 2026-12-30
+
+| Workload | Requests/sec | Mean ms | p50 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Direct upstream | 19,206.9 | 0.826 | 0.687 | 2.783 |
+| Aegis · no rules | 9,086.7 | 1.755 | 1.681 | 3.285 |
+| Aegis · 10 custom rules | 9,054.9 | 1.762 | 1.689 | 3.274 |
+| Aegis · 100 custom rules | 9,042.1 | 1.766 | 1.691 | 3.282 |
+| Aegis · bundled CRS baseline | 9,042.7 | 1.762 | 1.683 | 3.359 |
+| Aegis · CRS baseline + contract validation (Observe) | 8,979.6 | 1.773 | 1.699 | 3.288 |
+| Aegis · CRS baseline + contract enforcement (Block) | 9,023.1 | 1.766 | 1.695 | 3.275 |
+
+32-CPU x86-64 Linux host, Go 1.27.5; one sequential run of 64,000 successful small HTTP/1.1 keep-alive GETs per phase with 16 client threads. The client, gateway, upstream and PostgreSQL shared the host; the run held the fleet's exclusive measurement lock, so no fleet gate or heavy test ran beside it, though other light work may have shared the host. PostgreSQL access logging was active; evidence capture and bot/flood controls were off. The CRS row used the bundled PL1 baseline in Block mode, anomaly threshold 5, with no signature exclusions. Every measured response succeeded; dropped access logs, evidence samples, stdout logs and worker panics were zero, and the fixture verified a real XSS canary was blocked by CRS and its JSON stdout block event validated before measuring benign traffic. Image `aegis-waf:efficacy` was built from commit `93deb99e` (image id `sha256:09ca9f650ee6`). Raw report: [forwarding-crs.json](benchmarks/2026-12-30/forwarding-crs.json). Reproduce after building an image:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-result.json python3 tests/container-smoke.py <image>
+```
+
+## Earlier forwarding and CRS baseline — 2026-10-25
 
 | Workload | Requests/sec | Mean ms | p50 ms | p99 ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -67,6 +179,35 @@ AEGIS_BENCHMARK_REPORT=/tmp/aegis-result.json python3 tests/container-smoke.py <
 ```
 
 The disposable fixture also verifies non-root/read-only deployment, real stdout security schema, database loss/recovery, optional sealed snapshots, native management TLS and graceful shutdown. It stops/removes only its own test stack. Do not run competing benchmarks on the host while measuring.
+
+### API contract validation, 2026-12-30
+
+The contract check itself is small: `BenchmarkContractValidation` (a POST with a JSON body) measures about 0.005 ms, and observed endpoint-traffic counts are folded off the request path inside the access-log batch transaction (one upsert and one prune per batch). Run it with:
+
+```sh
+go test ./internal/app -run '^$' -bench '^BenchmarkContractValidation$' -benchmem -count=3
+```
+
+An interleaved container run checked whether assigning a contract adds a proxy-level cost. Three applications on the same gateway served the fixture's `/healthy` request: one without a contract, one with the contract in Observe and one with both enforcement classes set to `block`. All three carried the bundled CRS baseline, and PostgreSQL access logging was active. The six phases ran in mirrored order so host drift cancels, 12,000 successful HTTP/1.1 keep-alive requests per phase at concurrency 16, at commit `2f8a8aed` with image `aegis-waf:contract-1243` (`sha256:a7aa56033eadba1ab98e616cc5238397c576c263095a269fb21dc752e8162278`) on the Ryzen 9 7950X3D host (32 available CPUs):
+
+| Phase (in run order) | p50 ms | p99 ms | Requests/s |
+| --- | ---: | ---: | ---: |
+| Bundled CRS baseline, no contract | 1.727 | 3.734 | 8,697.6 |
+| Contract validation (Observe) | 1.700 | 3.517 | 8,885.1 |
+| Contract enforcement (Block) | 1.697 | 3.474 | 8,897.3 |
+| Contract enforcement (Block) | 1.713 | 3.712 | 8,776.6 |
+| Contract validation (Observe) | 1.695 | 3.697 | 8,833.5 |
+| Bundled CRS baseline, no contract | 1.698 | 3.562 | 8,910.3 |
+
+The three conditions overlap (p50 1.70–1.73 ms, 8.7k–8.9k requests/s); no phase shows a contract penalty. The earlier 2026-12-29 table that reported 1.9–2.8 ms more with a contract is withdrawn: its contract phases always ran after the CRS baseline while other CI jobs shared the host, so rising host load over the fixed order produced the apparent slowdown. Every measured response was 200 with the fixed upstream body and the enforcement canary answered 403; the fixture stops and removes only its own Compose stack.
+
+Reproduce with the interleaved harness after building an image:
+
+```sh
+AEGIS_BENCHMARK_REPORT=/tmp/aegis-contract.json python3 tests/api-contract-benchmark.py <image>
+```
+
+It creates an isolated Compose project with one gateway, PostgreSQL and a test upstream, configures the three applications and their contracts, checks the CRS and enforcement canaries, and writes the six phases in mirrored order to the report. Do not run competing benchmarks on the host while measuring.
 
 ## Earlier forwarding and engine measurements
 
@@ -143,6 +284,16 @@ The request-path canary stage only runs when the selected policy binding carries
 
 The cost scales with candidate count (one hash and one set lookup each) and is bounded by the 256-candidate, 512-byte, 256 KiB-body caps; the per-candidate cost is the same whether or not a canary trips.
 
+## Rule set watch shadow cost (2026-12-27)
+
+Watching a newer rule set beside the active one runs one additional managed-signature inspection per watched request on a clone of the inspected request, and compiles the candidate set's engine on first use (a second resident engine per replica when its configuration does not already exist). Run with `go test ./internal/app -run '^$' -bench '^BenchmarkRuleSetWatchShadow$' -benchmem -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.26, bundled CRS source, GET request with a small query).
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Candidate inspection, request clone and comparison record | 0.90–1.00 ms | 152 KiB | 2,565 |
+
+The three runs measured 899,010–1,004,473 ns/op, 151,455–156,582 B/op and 2,564–2,566 allocs/op. Engine memory per resident second engine is about 25 MiB, from the earlier live deployment measurement above; the replica's `MANAGED_ENGINE_MEMORY` budget and least-recently-used eviction cover the candidate engine, and a watch whose candidate configuration matches an existing engine reuses it. The dashboard states these values next to the setting, and the setting is off by default.
+
 ## Efficacy: attack bypass and false-positive rates (2026-12-20)
 
 `python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports; the Compose project, containers, networks and volumes are removed on exit — including on failure — while the built image tag persists between runs for faster iteration), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. With `--variations`, the harness also replays generated value variations (recorded held-out attack values in query, form, JSON and Base64 forms, and commands with prefixes, separators and options) and records complete inspection and harmless control values; `tests/compare-protection.py` builds two versions and compares their reports case by case for a Coraza or CRS update ([protection updates](protection-updates.md)). GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. A held-out response that is neither a block status nor a 2xx/3xx allow (a 5xx under load, for example) counts as unresolved, is named per set, and fails the run — it is never counted as a miss or a false-negative-free allow (#330). Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).
@@ -182,3 +333,26 @@ The plain-text field view decodes valid `%XX` escapes in one pass and keeps any 
 | Field view, 64 KiB | 2.15–6.17 ms | 281 KiB | 998 |
 
 Allocations scale with the body length (2.1× the bytes and 2× the allocations for twice the input); the decoder visits each byte once, and the field count is capped by the argument limit (a body with more `=` characters than the limit is refused before splitting). The earlier run on the same host measured 0.32–0.41 ms and 0.83–1.41 ms for the two sizes.
+
+## Address bulk import
+
+`POST /api/address-objects/import` validates, deduplicates and creates up to 1,024 address objects and their numbered groups in one transaction (#1178). The per-call cap matches the 1,024-object inventory, so one call can fill a complete inventory and needs at most 8 groups of 128 members.
+
+`BenchmarkAddressImportParseAndPlan` measures the parse, single-object validation, deduplication and object-name planning of 1,024 IPv6 entries (the request-sized work before database writes). Run with `go test ./internal/app -run '^$' -bench '^BenchmarkAddressImportParseAndPlan$' -benchmem -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.27.5). Three runs measured 0.59–0.68 ms/op, about 302 KiB and 1,066 allocations per call.
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Parse and plan 1,024 entries | 0.59–0.68 ms | 302 KiB | 1,066 |
+
+A full apply of 1,024 new entries through the HTTP handler against a throwaway PostgreSQL 18 instance (the 1,024-object, 8-group request `TestAddressObjectsImportMaximumList` covers) measured 98 ms from request to commit on the same host, including the inserts, consumer validation, audit row and configuration version bump; the response carried 92,903 bytes. The largest documented call therefore stays around a tenth of a second end to end; a dry run does no writes and an invalid line refuses before any insert.
+
+## Hidden link injection page latency (2026-12-30)
+
+Hidden link injection (#247) rewrites eligible HTML responses after response inspection. `BenchmarkHiddenLinkPageLatency` measures one complete gateway round trip for a 3,507-byte `text/html` page, with the option off and on. Run with `go test ./internal/app -run '^$' -bench '^BenchmarkHiddenLinkPageLatency$' -benchmem -benchtime=2s -count=5` at commit `f076d5903c875850e5b4de1ededa4a0166d05371` (Linux/amd64, AMD Ryzen 9 7950X3D). Five runs measured:
+
+| Workload | Median cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Option off (page unchanged) | 62,121 ns/op | 33,932–33,958 B/op | 201 |
+| Option on (link injected) | 71,502 ns/op | 49,446–49,536 B/op | 255 |
+
+The before-and-after difference on that page is a median 9.4 µs/op (about 15% of the round trip in this fixture) and about 54 allocations, covering the bounded body read, the HTML scan and the rebuilt response body for the 3,507-byte page. The measurement uses a local `httptest` upstream and the task's request-path fixture, not a production deployment.

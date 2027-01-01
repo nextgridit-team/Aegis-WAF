@@ -180,6 +180,30 @@ def heldout_sets():
     return sets
 
 
+def heldout_plan(sets, capabilities):
+    """Split held-out sets into runnable ones and those left out for both builds.
+
+    A set whose declarations name a content type or field the image does not
+    support is left out instead of being sent and counted as passed. Both
+    comparison builds receive the same capability document, so they run the
+    same sets.
+    """
+    import image_capabilities
+    runnable = []
+    left_out = []
+    for name, held in sets.items():
+        problem = ""
+        for declaration in held.get("declarations") or []:
+            problem = image_capabilities.declaration_left_out_reason(declaration, capabilities)
+            if problem:
+                break
+        if problem:
+            left_out.append({"part": f"heldout/{name}", "reason": problem})
+        else:
+            runnable.append(name)
+    return runnable, left_out
+
+
 BOT_SCENARIOS = ROOT / "tests/efficacy/bots"
 # The scenario client roles: a request sequence travels from the harness host
 # through the published port, or from a helper container on the compose
@@ -188,13 +212,28 @@ BOT_SCENARIO_CLIENTS = ("host", "helper")
 # The scenarios' hosts: the default web site and the API-profile site.
 BOT_SCENARIO_HOSTS = (SITE_HOST, API_SITE_HOST)
 BOT_SCENARIO_EXPECT_KEYS = {"statuses", "signals", "reasons", "forbid_signals"}
+BOT_SCENARIO_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+
+
+def bot_scenario_request_list(path, data, key, required):
+    """Validate one scenario's request list (`requests` or `warmup`) and return it."""
+    items = data.get(key)
+    if items is None and not required:
+        return []
+    assert isinstance(items, list) and (items or not required), f"{path}: {key} must be a list of requests"
+    for req in items:
+        assert req["method"] in BOT_SCENARIO_METHODS, f"{path}: bad method in {key}"
+        assert req["path"].startswith("/"), f"{path}: path in {key} must start with /"
+    return items
 
 
 def bot_scenarios():
     """The multi-request bot scenarios (#366): one JSON file per scenario in
     tests/efficacy/bots/. Each scenario is a sequence of requests with an
     optional per-request delay, the policy applied for the sequence and the
-    access-row outcome the sequence must produce; a scenario whose fp_check
+    access-row outcome the sequence must produce; an optional warmup list
+    runs from the harness host first to establish site state (such as a
+    static asset fetch) before the sequence starts; a scenario whose fp_check
     is legit-corpus is replayed against the legitimate corpus with its policy
     on and must produce no bot signal and no new block."""
     scenarios = []
@@ -206,11 +245,8 @@ def bot_scenarios():
         seen.add(sid)
         assert data.get("client", "host") in BOT_SCENARIO_CLIENTS, f"{path}: unknown client role"
         assert data.get("host", SITE_HOST) in BOT_SCENARIO_HOSTS, f"{path}: unknown host"
-        requests = data["requests"]
-        assert isinstance(requests, list) and requests, f"{path}: requests must be a non-empty list"
-        for req in requests:
-            assert req["method"] in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"), f"{path}: bad method"
-            assert req["path"].startswith("/"), f"{path}: path must start with /"
+        requests = bot_scenario_request_list(path, data, "requests", True)
+        warmup = bot_scenario_request_list(path, data, "warmup", False)
         expect = data.get("expect") or {}
         assert set(expect) <= BOT_SCENARIO_EXPECT_KEYS, f"{path}: unknown expect keys {sorted(set(expect) - BOT_SCENARIO_EXPECT_KEYS)}"
         assert expect.get("statuses") or expect.get("signals") or expect.get("reasons"), f"{path}: expect needs an outcome"
@@ -222,7 +258,7 @@ def bot_scenarios():
                           "host": data.get("host", SITE_HOST),
                           "client": data.get("client", "host"),
                           "policy": data.get("policy") or {},
-                          "fp_check": fp_check,
+                          "fp_check": fp_check, "warmup": warmup,
                           "requests": requests, "expect": expect})
     return scenarios
 

@@ -69,7 +69,7 @@ func TestAllRequestStdoutCoverage(t *testing.T) {
 }
 func TestEarlyGatewayRequestsAreLogged(t *testing.T) {
 	a := &App{access: make(chan accessEvent, 8)}
-	r := httptest.NewRequest("GET", "http://unknown.test/private?token=secret", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://unknown.test/private?token=secret", nil)
 	w := httptest.NewRecorder()
 	a.Public(w, r)
 	if w.Code != 503 {
@@ -87,9 +87,15 @@ func TestEarlyGatewayRequestsAreLogged(t *testing.T) {
 	}
 	event = <-a.access
 	var out bytes.Buffer
-	emitSecurityEvent(slog.New(slog.NewJSONHandler(&out, nil)), event)
-	if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "private") {
-		t.Fatal("URL leaked", out.String())
+	if err := emitSecurityEvent(slog.New(slog.NewJSONHandler(&out, nil)), event); err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if e := json.Unmarshal(out.Bytes(), &record); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(out.String(), "secret") || strings.Contains(out.String(), "token=") || record["path_class"] != "/private" {
+		t.Fatal("query string leaked or path class missing", out.String())
 	}
 }
 func TestSlowDatabaseDoesNotStallStdout(t *testing.T) {
@@ -105,7 +111,7 @@ func TestSlowDatabaseDoesNotStallStdout(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.runAccessLogger(ctx, func(ctx context.Context, batch []accessEvent) error {
+		a.runAccessLogger(ctx, func(ctx context.Context, _ []accessEvent) error {
 			once.Do(func() { close(entered) })
 			<-ctx.Done()
 			return ctx.Err()
@@ -152,11 +158,17 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 12, Revision: settings.Revision}, 200)
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 24, Revision: settings.Revision}, 409)
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 6, AuditRetentionHours: 6, Revision: settings.Revision + 1}, 200)
-	anonymous, err := http.Get(api.base + "/api/log-settings")
+	request, e := http.NewRequestWithContext(context.Background(), http.MethodGet, api.base+"/api/log-settings", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	anonymous, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	anonymous.Body.Close()
+	if err = anonymous.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if anonymous.StatusCode != 401 {
 		t.Fatal("unauthenticated settings")
 	}
@@ -185,11 +197,15 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 		t.Fatal(err)
 	}
 	var exists bool
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", oldAccess).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", oldAccess).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("deleted unexported access")
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE id=$1)", oldAudit).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE id=$1)", oldAudit).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("deleted unexported audit")
 	}
@@ -197,7 +213,9 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 		t.Fatal("sink failure not reported")
 	}
 	var pending bool
-	a.db.QueryRow(ctx, "SELECT NOT stdout_emitted FROM audit_events WHERE id=$1", oldAudit).Scan(&pending)
+	if err = a.db.QueryRow(ctx, "SELECT NOT stdout_emitted FROM audit_events WHERE id=$1", oldAudit).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
 	if !pending {
 		t.Fatal("failed export acknowledged")
 	}
@@ -206,7 +224,11 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback:", e)
+		}
+	}()
 	if err = audit(ctx, tx, "admin", "test.uncommitted", "safe"); err != nil {
 		t.Fatal(err)
 	}
@@ -220,19 +242,25 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tx.Rollback(ctx)
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(out.String(), "test.uncommitted") {
 		t.Fatal("rolled-back audit exported")
 	}
 	if strings.Count(out.String(), `"action":"test.retained"`) != 1 {
 		t.Fatal("audit missing/duplicated by replicas", out.String())
 	}
-	a.db.QueryRow(ctx, "SELECT stdout_emitted FROM access_logs WHERE id=$1", oldAccess).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT stdout_emitted FROM access_logs WHERE id=$1", oldAccess).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("access export unacknowledged")
 	}
 	// Reset only test scheduling, then parallel cleanups should perform one pass.
-	a.db.Exec(ctx, "UPDATE log_maintenance SET last_cleanup_at=NULL WHERE id")
+	if _, err = a.db.Exec(ctx, "UPDATE log_maintenance SET last_cleanup_at=NULL WHERE id"); err != nil {
+		t.Fatal(err)
+	}
 	go func() { errs <- a.cleanupLogs(ctx) }()
 	go func() { errs <- b.cleanupLogs(ctx) }()
 	for range 2 {
@@ -240,28 +268,40 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", oldAccess).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", oldAccess).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if exists {
 		t.Fatal("old exported access retained")
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE id=$1)", oldAudit).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE id=$1)", oldAudit).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if exists {
 		t.Fatal("old exported audit retained")
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", recent).Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM access_logs WHERE id=$1)", recent).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("recent access deleted")
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM traffic_evidence WHERE id='old')").Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM traffic_evidence WHERE id='old')").Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if exists {
 		t.Fatal("system evidence ceiling ignored")
 	}
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM traffic_evidence WHERE id='recent')").Scan(&exists)
+	if err = a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM traffic_evidence WHERE id='recent')").Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
 	if !exists {
 		t.Fatal("recent evidence deleted")
 	}
 	var count int64
-	a.db.QueryRow(ctx, "SELECT access_deleted FROM log_maintenance WHERE id").Scan(&count)
+	if err = a.db.QueryRow(ctx, "SELECT access_deleted FROM log_maintenance WHERE id").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
 	if count != 1 {
 		t.Fatal("cleanup duplicated", count)
 	}
@@ -284,7 +324,11 @@ func TestLogRetentionShutdownFlush(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tx.Rollback(ctx)
+			defer func() {
+				if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+					t.Error("rollback:", e)
+				}
+			}()
 			const audits = storedLogBatchSize + 1
 			if _, err = tx.Exec(ctx, "INSERT INTO audit_events(at,actor,action,resource) SELECT now()-interval '7 hours','admin','test.shutdown','safe' FROM generate_series(1,$1)", audits); err != nil {
 				t.Fatal(err)
@@ -536,7 +580,9 @@ func TestBacklogSampleFailureNotSilent(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() {
-		_, _ = a.db.Exec(ctx, "ALTER TABLE access_logs RENAME COLUMN stdout_emitted_broken TO stdout_emitted")
+		if _, e := a.db.Exec(ctx, "ALTER TABLE access_logs RENAME COLUMN stdout_emitted_broken TO stdout_emitted"); e != nil && !strings.Contains(e.Error(), "does not exist") {
+			t.Error(e)
+		}
 	})
 	a.sampleUnexportedBacklog(ctx)
 	if a.unexportedAccess.Load() != 41 {
@@ -545,7 +591,7 @@ func TestBacklogSampleFailureNotSilent(t *testing.T) {
 	expose := func() string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		a.prom.handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		a.prom.handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/metrics", nil))
 		return w.Body.String()
 	}
 	if body := expose(); !strings.Contains(body, "aegis_backlog_sample_failures") {

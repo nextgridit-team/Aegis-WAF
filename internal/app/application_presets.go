@@ -102,7 +102,7 @@ func normalizeApplicationPresets(ids []string) ([]string, error) {
 		return nil, e
 	}
 	if len(ids) > 4 {
-		return nil, invalid("at most 4 application presets")
+		return nil, refused("at most 4 application presets", refusalProblem{Code: codeTooMany, Field: "spec.managed_signatures.application_presets", Received: len(ids), Limit: maxLimit(4, "presets"), Hint: "choose at most 4 application presets"})
 	}
 	seen := map[string]bool{}
 	out := []string{}
@@ -117,7 +117,7 @@ func normalizeApplicationPresets(ids []string) ([]string, error) {
 				available = append(available, key)
 			}
 			sort.Strings(available)
-			return nil, invalid(fmt.Sprintf("unknown application preset %q; available presets: %s", id, strings.Join(available, ", ")))
+			return nil, refused(fmt.Sprintf("unknown application preset %q; available presets: %s", id, strings.Join(available, ", ")), refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.application_presets", Received: id, Allowed: available, Hint: "use a preset name from the available presets list"})
 		}
 		if !seen[id] {
 			seen[id] = true
@@ -162,7 +162,7 @@ func presetScopedExclusions(ids []string, known map[int]bool) []signatureExcepti
 
 // listApplicationPresets serves the opt-in preset catalogue for the dashboard
 // and agent surfaces.
-func (a *App) listApplicationPresets(w http.ResponseWriter, r *http.Request, _ identity) error {
+func (a *App) listApplicationPresets(w http.ResponseWriter, _ *http.Request, _ identity) error {
 	presets, _, e := applicationPresetCatalogue()
 	if e != nil {
 		return e

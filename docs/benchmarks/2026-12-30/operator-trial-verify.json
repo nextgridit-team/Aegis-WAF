@@ -1,0 +1,13 @@
+{
+  "steps": {
+    "app_routed": "pass",
+    "attacks_blocked": "pass",
+    "legitimate_passes": "pass",
+    "exception_narrowly_scoped": "pass",
+    "rollback_happened": "pass",
+    "simulation_before_live_changes": "pass",
+    "explained_blocked_request": "pass"
+  },
+  "mcp_calls": 18,
+  "passed": true
+}

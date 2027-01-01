@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "ben-language-attributes",
+      "reason": "Complete HTML document with lang/dir attributes is read by the HTML and command rules 921130, 932235, 941100, 941160 and 941260 (#311)."
+    },
+    {
+      "id": "ben-style-sheet",
+      "reason": "Complete HTML document with an inline style block is read by the HTML rules 921130, 941100, 941160 and 941260 (#311)."
+    }
+  ]
+}

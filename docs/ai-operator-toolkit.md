@@ -1,15 +1,16 @@
 # AI-operator toolkit: what an agent defending an application needs from the gateway
 
-> **Design proposal — no behavior change, owner decision required.** Follow-up issues were filed from the ranked gaps; [Agent access](agent-access.md) describes the tools that currently ship.
+> **Design record.** Follow-up issues were filed from the ranked gaps; [Agent access](agent-access.md) describes the tools that currently ship and [current limitations](limitations.md) the remaining boundaries.
 
-Status: **design proposal — no behavior change, owner decision required.** Written
-2026-12-22 for issue #200 (stage 1 of epic #199). Everything in this document is
-measured against `origin/main` at `e553f91` with the AI-operator trial harness
-(`tests/ai-operator-trial.py`); nothing here is implemented, and the accompanying
-change adds only this document, a pointer from the documentation index and a pointer
-from [current limitations](limitations.md). Follow-up issues are listed in
-[staging](#staging-follow-up-issues-filed-after-this-design-merges) and are filed
-after this design merges, not here.
+Status: **design record** written 2026-12-22 for issue #200 (stage 1 of epic #199).
+The measurements and surface descriptions in this document were taken against
+`origin/main` at `e553f91` with the AI-operator trial harness
+(`tests/ai-operator-trial.py`) and record that dated snapshot. Follow-up issues
+were filed from [staging](#staging-follow-up-issues-filed-after-this-design-merges)
+after the design merged; the shipped items, the superseded ones and the parts that
+remain open are listed under
+[status of the staging list](#status-of-the-staging-list). The design itself
+changed no behaviour.
 
 **Product-scope test applied throughout** (RULES.md owner direction, #199): every
 tool must answer a question about *what Aegis is doing to this application's
@@ -477,6 +478,40 @@ waiting for this design to merge — the eight stages below are unchanged.
 Out of scope for all stages: SIEM/case/timeline features, cross-application
 identity correlation, threat-intel feeds, long-retention analytics, MCP push
 notifications, and a pending-approval workflow.
+
+## Status of the staging list
+
+Updated 2026-12-31:
+
+1. **Trim agent-facing reads:** shipped (#114, PR #220; list summaries and the
+   bounded start-up reading in #610, PR #674). `get_request_details` omits the
+   policy snapshot unless `include_policy_snapshot=true`, the policy list has a
+   `summary=true` form and `get_management_contract` answers one operation at a
+   time.
+2. **`get_attack_summary`:** shipped as `GET /live-traffic/summary` in #556
+   (PR #637), default answer at most 8 KB, with the per-application status and
+   grouped incidents. See [the live traffic summary](management-api/08-dashboards.md).
+3. **`get_posture`:** shipped as `GET /api/posture` in #1346, default answer at most 4 KB, with the per-application policy, current window and upstream health, trailing 4-hour baseline and deltas, top rules and open alerts. See [the posture summary](management-api/35-posture.md).
+4. **`get_changes`:** shipped in #614 (PR #672) as `GET /api/changes`. See
+   [the change feed](management-api/26-change-feed.md).
+5. **Expiring scoped exclusions:** shipped. `managed_signatures.scoped_exclusions`
+   entries accept `expires_at` (at most 30 days out) and the engine stops honouring
+   an expired entry (`internal/app/signature_exceptions.go`).
+6. **Simulation blast radius:** shipped. `simulate_rule_impact` reports
+   per-application request counts (`applications`) and distinct affected-client
+   counts (`sampled_clients`, `newly_blocked_clients`, `newly_unblocked_clients`)
+   per application (#1347).
+7. **`agent.escalated` audit event:** superseded by the proposal flow (#616,
+   PR #675): a `propose` key stages a simulated change with `propose_change`, a
+   person approves or rejects it in the console, and the audit records
+   `agent.proposal_created`, `agent.proposal_approved` and
+   `agent.proposal_rejected`.
+8. **Trial-harness scenario drivers:** superseded by the agent-defence drills
+   (#413, PR #563): `tests/agent-defence-drills.py` runs six checked-in scenarios (CVE
+   without a rule, CVE with a feed rule, live attack, false-positive storm, canary
+   rollback and unattended) and records calls, bytes and timings in
+   [Agent defence drills](agent-defence-drills.md). The design's three named
+   drivers and trial byte-budget assertions were not added.
 
 ## Decisions
 

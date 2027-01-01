@@ -8,7 +8,7 @@ account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
 ## Agents: read the summary first
 
-An agent connected over MCP starts with `list_management_operations`, then `list_applications` and `list_policies`, which return compact summaries by default; `get_policy` reads one complete policy by id and `{"detail":"full"}` returns a complete list when needed. Read one operation's payload with `get_management_contract` and its `operation` pattern instead of loading the whole contract. For traffic, start with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. To catch up after a pause, `get_changes` (Read permission) returns what changed since the previous cursor — configuration edits with actor and object, new alerts, rule and feed updates, and certificate or geolocation state changes — in time order, with the next cursor. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
+An agent connected over MCP starts with `list_management_operations`, then `list_applications` and `list_policies`, which return compact summaries by default; `get_policy` reads one complete policy by id and `{"detail":"full"}` returns a complete list when needed. Discovery lists the routes visible to the key's scopes together with its boundary and each route's restriction tags, because scope visibility alone does not make an operation executable; a key with an application scope discovers its applications, policies and rules with the list tools and names an in-scope `site_id` for per-application evidence, while a policy shared beyond its scope is refused. Read one operation's payload with `get_management_contract` and its `operation` pattern instead of loading the whole contract. For an application's API contract, `get_api_contract_inventory`, `get_api_contract_violations` and `list_undeclared_endpoints` return compact bounded reads of the inventory summary, top violations by endpoint and undeclared endpoints; importing a contract and changing enforcement still go through `simulate_rule_impact` and the exact `management_operation` with its receipt. For traffic, start with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. To catch up after a pause, `get_changes` (Read permission) returns what changed since the previous cursor — configuration edits with actor and object, new alerts, rule and feed updates, and certificate or geolocation state changes — in time order, with the next cursor. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
 
 ## From issue to pull request
 
@@ -77,18 +77,35 @@ and `skills/**`, which ship inside the product and always get the full checks. A
 both its old and its new path; code files inside `docs/`, symbolic links, executable files and
 anything else count as code. Any mixed change, an unreadable file list or a failed decision runs
 every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule.
-Every check but the image build runs once per pull request commit and once per merge-queue entry;
-the image build runs once per merge-queue entry, and a pull request reports it as skipped. A
-documentation-only merge to `main` does not rebuild `latest` unless the published image was built
-before the last code change. Release tags, the nightly build and manual runs always run in full.
+Every check but the image build and the complete browser suite runs once per pull request commit and
+once per merge-queue entry; the image build runs once per merge-queue entry, and a pull request
+reports it as skipped. A documentation-only merge to `main` does not rebuild `latest` unless the
+published image was built before the last code change. Release tags, the nightly build and manual runs
+always run in full.
+
+## Complete browser suite before merge
+
+The complete browser suite (`tests/acme-browser.py`) runs once, in the merge queue, on the merged
+result. A change runs it when it touches any file under `web/`, or `tests/browser.cjs`, or
+`tests/acme-browser.py`; `scripts/browser-scope.py` holds the rule and the merge-queue workflow runs
+its copy from the base commit. Other changes and pull requests report the `Complete browser suite`
+job as skipped, which GitHub counts as passed. A failed or cancelled run does not pass, and an
+unreadable file list or classification failure runs the suite instead of skipping it. The nightly
+browser workflow stays scheduled and on demand.
+
+The check is wired but is not a required check yet: the owner adds `Complete browser suite` to the
+merge queue's required checks after this change lands. The workflow must land first, because a
+required check that never reports blocks the queue; until the ruleset lists it, a failed or
+cancelled run does not block a merge.
 
 ## Tests the merge queue already passed
 
 The merge queue tests the commit that lands on the default branch, so a push to `main` does not
 run the `PostgreSQL integration and race checks` and `Complete matrix tests without race` suites
 again when a run of the **PR integration** workflow started by `merge_group` passed that exact
-commit. The `Complete matrix tests without race` check runs the matrix tests in side-by-side parts
-and passes only when every part passed; a part that failed, was skipped or was cancelled fails it.
+commit. The `PostgreSQL integration and race checks` and `Complete matrix tests without race`
+checks each run their tests in side-by-side parts and pass only when every part passed; a part
+that failed, was skipped or was cancelled fails the check.
 Each suite is decided on its own: a job that is skipped, cancelled, missing or unfinished
 is not passed, and an answer that cannot be read or is unclear runs the suite in the build again.
 Releases, the nightly build and manual runs always run every check. The run summary names the

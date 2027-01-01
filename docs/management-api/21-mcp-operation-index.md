@@ -10,6 +10,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `DELETE /api/address-objects/{id}` | configuration |
 | `DELETE /api/agent-keys/{id}` | agent_admin |
 | `DELETE /api/ai/provider` | configuration |
+| `DELETE /api/cloudflare` | configuration |
+| `DELETE /api/cloudflare/under-attack` | configuration |
 | `DELETE /api/alert-rules/{id}` | configuration |
 | `DELETE /api/application-sessions/{id}` | enforce |
 | `DELETE /api/certificates/{id}` | certificates |
@@ -33,6 +35,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/agent-access` | agent_admin |
 | `GET /api/agent-keys` | agent_admin |
 | `GET /api/ai/provider` | read |
+| `GET /api/cloudflare` | read |
 | `GET /api/alert-deliveries` | read |
 | `GET /api/alert-rules` | read |
 | `GET /api/alert-setup` | read |
@@ -55,6 +58,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/endpoint-costs` | read |
 | `GET /api/field-learning/decisions` | read |
 | `GET /api/field-learning/drafts` | read |
+| `GET /api/field-learning/drift` | read |
 | `GET /api/geolocation/local` | read |
 | `GET /api/geolocation/status` | read |
 | `GET /api/identity-providers/{id}` | read |
@@ -70,9 +74,10 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies/{id}/rule-set-update` | read |
+| `GET /api/policy-capacity` | read |
 | `GET /api/policies` | read |
 | `GET /api/policies/{id}` | read |
-| `GET /api/policy-capacity` | read |
+| `GET /api/posture` | read |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
 | `GET /api/rule-catalog` | read |
@@ -90,16 +95,25 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/sites` | read |
 | `GET /api/sites/{id}/api-contract` | read |
 | `GET /api/sites/{id}/api-contract/endpoints` | read |
+| `GET /api/sites/{id}/api-contract/summary` | read |
+| `GET /api/sites/{id}/api-contract/violations` | read |
+| `GET /api/sites/{id}/api-contract/undeclared` | read |
+| `GET /api/sites/{id}/api-contract/enforcement` | read |
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |
 | `GET /api/temporary-blocks` | read |
+| `GET /api/suggestions` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
 | `POST /api/acme/certificates` | certificates |
 | `POST /api/acme/jobs/{id}/retry` | certificates |
 | `POST /api/address-groups` | configuration |
 | `POST /api/address-objects` | configuration |
+| `POST /api/address-objects/import` | configuration |
 | `POST /api/ai/provider/test` | configuration |
+| `POST /api/cloudflare/blocklist/preview` | configuration |
+| `POST /api/cloudflare/blocklist/sync` | configuration |
+| `POST /api/cloudflare/test` | configuration |
 | `POST /api/alert-rules` | configuration |
 | `POST /api/alert-setup/certificate-rules` | configuration |
 | `POST /api/alert-setup/certificate-rules/dismiss` | configuration |
@@ -135,6 +149,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/switch` | enforce |
+| `POST /api/protection-check` | read |
+| `POST /api/protection-settings/batch` | configuration |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |
@@ -151,11 +167,17 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/sites/{id}/api-contract` | configuration |
 | `POST /api/temporary-blocks` | enforce |
 | `POST /api/temporary-blocks/{id}/cancel` | enforce |
+| `POST /api/suggestions/{id}/dismiss` | configuration |
+| `POST /api/suggestions/{id}/done` | configuration |
 | `POST /api/upstreams/test` | configuration |
 | `PUT /api/address-groups/{id}` | configuration |
 | `PUT /api/address-objects/{id}` | configuration |
 | `PUT /api/agent-access` | agent_admin |
 | `PUT /api/ai/provider` | configuration |
+| `PUT /api/cloudflare` | configuration |
+| `PUT /api/cloudflare/auto-blocks` | configuration |
+| `PUT /api/cloudflare/blocklist` | configuration |
+| `PUT /api/cloudflare/under-attack` | configuration |
 | `PUT /api/alert-rules/{id}` | configuration |
 | `PUT /api/application-access/{id}` | enforce |
 | `PUT /api/application-declarations/{id}` | enforce |
@@ -172,6 +194,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `PUT /api/rules/{id}` | enforce |
 | `PUT /api/saved-searches/{id}` | configuration |
 | `PUT /api/sites/{id}` | configuration |
+| `PUT /api/sites/{id}/api-contract/enforcement` | configuration |
 | `PUT /api/traffic-settings/{id}` | configuration |
 
 `GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`.

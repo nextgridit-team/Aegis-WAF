@@ -3,6 +3,7 @@ package app
 import (
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -98,7 +99,11 @@ code{font-family:ui-monospace,monospace;font-size:.875rem;word-break:break-all}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	io.WriteString(w, b.String())
+	if _, e := io.WriteString(w, b.String()); e != nil {
+		// The status and headers have already been written; record the
+		// truncated error page instead of discarding the failure.
+		slog.Warn("writing the block page failed", "status", status, "error", e)
+	}
 }
 
 // validateBlockPageText enforces the per-site block page contract: bounded
@@ -107,11 +112,11 @@ code{font-family:ui-monospace,monospace;font-size:.875rem;word-break:break-all}
 // together with every other control rune.
 func validateBlockPageText(field, value string, maxChars int) error {
 	if len(value) > maxChars {
-		return invalid(field + " must be at most " + strconv.Itoa(maxChars) + " bytes")
+		return refused(field+" must be at most "+strconv.Itoa(maxChars)+" bytes", refusalProblem{Code: codeTooLarge, Field: field, Received: len(value), Limit: maxLimit(maxChars, "bytes"), Hint: "shorten " + field + " to at most " + strconv.Itoa(maxChars) + " bytes"})
 	}
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			return invalid(field + " must be plain text without control characters")
+			return refused(field+" must be plain text without control characters", refusalProblem{Code: codeInvalidValue, Field: field, Hint: "remove control characters from " + field})
 		}
 	}
 	return nil

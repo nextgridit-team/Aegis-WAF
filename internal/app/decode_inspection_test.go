@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -75,7 +76,7 @@ func decodeRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptio
 }
 
 func decodeRequest(method, target, contentType, body string, headers map[string]string) *http.Request {
-	r := httptest.NewRequest(method, "http://app.test"+target, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(context.Background(), method, "http://app.test"+target, strings.NewReader(body))
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")
 	if contentType != "" {

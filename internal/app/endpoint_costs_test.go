@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -20,16 +19,19 @@ import (
 // show up as upstream time on the access event, with the WAF-added remainder
 // staying small.
 func TestUpstreamTimeMeasuredOnForwardingPath(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(80 * time.Millisecond)
 		w.WriteHeader(200)
-		io.WriteString(w, "ok")
+		writeTestString(t, w, "ok")
 	}))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
+	u, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	w := httptest.NewRecorder()
 	a.Public(w, r)
@@ -56,12 +58,15 @@ func TestUpstreamTimeMeasuredOnForwardingPath(t *testing.T) {
 // Requests the WAF answers itself (redirects, blocks) never reach the
 // forwarding leg, so they record no upstream time.
 func TestUpstreamTimeAbsentWhenNotForwarded(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
+	u, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1, RedirectHTTPS: true}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	w := httptest.NewRecorder()
 	a.Public(w, r)
 	if w.Code != http.StatusPermanentRedirect {
@@ -82,15 +87,18 @@ func TestEndpointCostsAPI(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	c := testAPI{t, client, server.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "correct horse battery gateway", "secret": cfg.BootstrapSecret}, 201)
 	data := c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "correct horse battery gateway"}, 200)
 	var login map[string]string
-	json.Unmarshal(data, &login)
+	mustDecode(t, data, &login)
 	c.csrf = login["csrf"]
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer up.Close()
 	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Cost app", "hostnames": []string{"cost.example.com"}, "upstream": up.URL, "enabled": true}, 200))
 	// Two requests to one normalized class (one forwarded, one blocked) plus
@@ -166,7 +174,7 @@ func TestEndpointCostsAPI(t *testing.T) {
 		t.Fatal(e)
 	}
 	data = c.call("GET", "/api/endpoint-costs?site_id="+strconv.FormatInt(site, 10)+"&hours=2", nil, 200)
-	json.Unmarshal(data, &report)
+	mustDecode(t, data, &report)
 	if len(report.Endpoints) != 0 {
 		t.Fatalf("rows outside the lookback still reported: %+v", report.Endpoints)
 	}
@@ -183,9 +191,12 @@ func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	aDB := newTestReplica(t, cfg)
 	ctx := context.Background()
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
+	u, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	aPub := &App{access: make(chan accessEvent, 10)}
 	aPub.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
 	for _, tc := range []struct {
@@ -200,13 +211,13 @@ func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
 		// A fresh valid sibling rides the same CopyFrom batch as the
 		// garbage-path event; a class that still poisons the batch drops
 		// this sibling's row with it.
-		sib := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+		sib := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 		sib.RemoteAddr = "192.0.2.10:1234"
 		sw := httptest.NewRecorder()
 		aPub.Public(sw, sib)
 		sibling := <-aPub.access
 
-		r := httptest.NewRequest("GET", "http://app.example.com"+tc.path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com"+tc.path, nil)
 		r.RemoteAddr = "192.0.2.10:1234"
 		w := httptest.NewRecorder()
 		aPub.Public(w, r)
@@ -248,12 +259,15 @@ func TestBatchStrictOnUnsanitizedPathClass(t *testing.T) {
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	aDB := newTestReplica(t, cfg)
 	ctx := context.Background()
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
+	u, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	aPub := &App{access: make(chan accessEvent, 10)}
 	aPub.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	aPub.Public(httptest.NewRecorder(), r)
 	sibling := <-aPub.access

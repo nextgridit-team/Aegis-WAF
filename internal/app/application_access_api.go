@@ -17,7 +17,7 @@ func readIdentityProvider(ctx context.Context, q rowQuerier, id int64) (storedId
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT settings,revision,secret_cipher,key_id FROM identity_providers WHERE id=$1", id).Scan(&raw, &p.Revision, &p.Cipher, &p.KeyID)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return p, apiError{404, "identity provider not found"}
+		return p, refusedAt(404, "identity provider not found", refusalProblem{Code: codeNotFound, Field: "provider_id", Received: id, Hint: "list identity providers to find a current provider id"})
 	}
 	if e != nil {
 		return p, e
@@ -27,17 +27,21 @@ func readIdentityProvider(ctx context.Context, q rowQuerier, id int64) (storedId
 	return p, e
 }
 func readApplicationAccess(ctx context.Context, q rowQuerier, id int64) (applicationAccess, error) {
-	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30}}
+	out := applicationAccess{SiteID: id, Settings: applicationAccessSettings{AllowedGroups: []string{}, SessionMinutes: 30, Exceptions: []applicationAccessException{}, IdentityHeaders: defaultIdentityHeaderSettings(), IdentityToken: defaultIdentityTokenSettings()}}
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT a.settings,coalesce(a.revision,0) FROM sites s LEFT JOIN application_access a ON a.site_id=s.id WHERE s.id=$1", id).Scan(&raw, &out.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return out, apiError{404, "application not found"}
+		return out, refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 	}
 	if e != nil {
 		return out, e
 	}
 	if len(raw) > 0 {
 		e = json.Unmarshal(raw, &out.Settings)
+		if e == nil {
+			out.Settings.IdentityHeaders = normalizeIdentityHeaderDefaults(out.Settings.IdentityHeaders)
+			out.Settings.IdentityToken = normalizeIdentityTokenDefaults(out.Settings.IdentityToken)
+		}
 	}
 	return out, e
 }
@@ -71,8 +75,8 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 			return e
 		}
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var old storedIdentityProvider
 		if id != 0 {
 			var err error
@@ -86,7 +90,7 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 			if old.Settings.Type != settings.Type {
 				return invalid("create a new provider to change its type")
 			}
-			before, after := "", ""
+			var before, after string
 			if settings.Type == "oidc" {
 				before = old.Settings.OIDC.Issuer + "\n" + old.Settings.OIDC.ClientID
 				after = settings.OIDC.Issuer + "\n" + settings.OIDC.ClientID
@@ -112,7 +116,10 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 		if settings.Type == "ldap" && (input.ClearSecret || input.Secret == "" && !old.HasSecret) {
 			return invalid("LDAP requires a nonempty service bind password")
 		}
-		raw, _ := json.Marshal(settings)
+		raw, marshalErr := json.Marshal(settings)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if id == 0 {
 			if err := tx.QueryRow(ctx, "INSERT INTO identity_providers(settings) VALUES($1) RETURNING id", raw).Scan(&id); err != nil {
 				return err
@@ -149,6 +156,15 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 	respond(w, 200, map[string]int64{"id": id})
 	return nil
 }
+func resolveApplicationAccessSettings(input applicationAccessInput, old applicationAccess) (applicationAccessSettings, error) {
+	settings := input.applicationAccessSettings
+	if input.IdentityToken != nil {
+		settings.IdentityToken = *input.IdentityToken
+	} else {
+		settings.IdentityToken = old.Settings.IdentityToken
+	}
+	return normalizeApplicationAccess(settings)
+}
 func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, actor identity) error {
 	id, e := resourceID(r)
 	if e != nil {
@@ -158,18 +174,18 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 	if e = decode(w, r, &input); e != nil {
 		return e
 	}
-	settings, e := normalizeApplicationAccess(input.applicationAccessSettings)
-	if e != nil {
-		return e
-	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		old, err := readApplicationAccess(ctx, tx, id)
 		if err != nil {
 			return err
 		}
+		settings, err := resolveApplicationAccessSettings(input, old)
+		if err != nil {
+			return err
+		}
 		if old.Revision != input.Revision {
-			return apiError{409, "application access changed; reload before saving"}
+			return refusedAt(409, "application access changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("application access is at revision %d; reload it and retry with that revision", old.Revision)})
 		}
 		if settings.ProviderID != 0 {
 			p, err := readIdentityProvider(ctx, tx, settings.ProviderID)
@@ -177,22 +193,28 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				return err
 			}
 			if settings.Enabled && !p.Settings.Enabled {
-				return invalid("enable the identity provider before assigning required access")
+				return refused("enable the identity provider before assigning required access", refusalProblem{Code: codeConflict, Field: "provider_id", Received: settings.ProviderID, Hint: "enable the identity provider or choose another one"})
 			}
 			if p.Settings.Type == "ldap" {
 				for _, g := range settings.AllowedGroups {
 					if !validGroupDN(g) {
-						return invalid("LDAP allowed_groups must use group distinguished names")
+						return refused("LDAP allowed_groups must use group distinguished names", refusalProblem{Code: codeInvalidValue, Field: "allowed_groups", Received: g, Hint: "list LDAP groups as group distinguished names"})
 					}
 				}
 			}
+		}
+		if err := validateApplicationAccessExceptionSources(ctx, tx, settings); err != nil {
+			return err
 		}
 		if settings.PublicOrigin != "" {
 			var hosts []string
 			if err := tx.QueryRow(ctx, "SELECT hostnames FROM sites WHERE id=$1", id).Scan(&hosts); err != nil {
 				return err
 			}
-			u, _ := url.Parse(settings.PublicOrigin)
+			u, originErr := url.Parse(settings.PublicOrigin)
+			if originErr != nil {
+				return refused("public_origin must match one of this application's hostnames", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: settings.PublicOrigin, Hint: "use the HTTPS origin of one of this application's hostnames"})
+			}
 			matched := false
 			for _, host := range hosts {
 				if host == requestHost(u.Host) {
@@ -200,12 +222,36 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 				}
 			}
 			if !matched {
-				return invalid("public_origin must match one of this application's hostnames")
+				return refused("public_origin must match one of this application's hostnames", refusalProblem{Code: codeInvalidValue, Field: "public_origin", Received: settings.PublicOrigin, Hint: "use the HTTPS origin of one of this application's hostnames"})
 			}
 		}
-		raw, _ := json.Marshal(settings)
+		var rawHeaders []byte
+		if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT settings FROM proxy_headers WHERE site_id=$1),'{}'::jsonb)", id).Scan(&rawHeaders); err != nil {
+			return err
+		}
+		var siteHeaders HeaderSettings
+		if len(rawHeaders) > 0 {
+			if err := json.Unmarshal(rawHeaders, &siteHeaders); err != nil {
+				return err
+			}
+		}
+		if err := validateIdentityHeaderConflicts(settings.IdentityHeaders, siteHeaders); err != nil {
+			return err
+		}
+		if err := validateIdentityTokenConflicts(settings.IdentityToken, siteHeaders); err != nil {
+			return err
+		}
+		raw, marshalErr := json.Marshal(settings)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if _, err := tx.Exec(ctx, "INSERT INTO application_access(site_id,provider_id,settings) VALUES($1,nullif($2::bigint,0),$3) ON CONFLICT(site_id) DO UPDATE SET provider_id=excluded.provider_id,settings=excluded.settings,revision=application_access.revision+1", id, settings.ProviderID, raw); err != nil {
 			return err
+		}
+		if settings.IdentityToken.Enabled {
+			if _, err := a.ensureIdentitySigningKeyTx(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM application_sessions WHERE site_id=$1", id); err != nil {
 			return err
@@ -250,22 +296,23 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
 			var used bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM application_access WHERE provider_id=$1)", id).Scan(&used); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM application_access WHERE provider_id=$1)", id).Scan(&used); e != nil {
 				return e
 			}
 			if used {
 				return apiError{409, "provider is assigned to applications; remove its assignments first"}
 			}
-			tag, e := tx.Exec(r.Context(), "DELETE FROM identity_providers WHERE id=$1", id)
+			tag, e := tx.Exec(ctx, "DELETE FROM identity_providers WHERE id=$1", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{404, "provider not found"}
 			}
-			return audit(r.Context(), tx, actor.Username, "identity_provider.deleted", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, actor.Username, "identity_provider.deleted", strconv.FormatInt(id, 10))
 		})
 		if e != nil {
 			return e
@@ -274,7 +321,7 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 	m.HandleFunc("GET /api/application-access", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
+		return a.list(w, r, `SELECT s.id AS site_id,s.name,s.hostnames,coalesce(a.revision,0) AS revision,jsonb_build_object('identity_headers',jsonb_build_object('enabled',false,'subject',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Subject'),'username',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-User'),'email',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Email'),'groups',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Groups')),'identity_token',jsonb_build_object('enabled',false,'header','X-Aegis-Identity-Token','ttl_seconds',60)) || coalesce(a.settings,jsonb_build_object('enabled',false,'provider_id',0,'public_origin','https://'||s.hostnames[1],'allowed_groups','[]'::jsonb,'allow_any_authenticated',false,'session_minutes',30,'exceptions','[]'::jsonb)) AS settings FROM sites s LEFT JOIN application_access a ON a.site_id=s.id ORDER BY s.id`)
 	}))
 	m.HandleFunc("GET /api/application-access/{id}", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
 		id, e := resourceID(r)
@@ -305,11 +352,12 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if len(id) < 16 || len(id) > 128 {
 			return invalid("invalid session ID")
 		}
-		e := a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := tx.Exec(r.Context(), "DELETE FROM application_sessions WHERE id=$1", id); e != nil {
+		ctx := r.Context()
+		e := a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := tx.Exec(ctx, "DELETE FROM application_sessions WHERE id=$1", id); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, actor.Username, "application_session.revoked", id)
+			return audit(ctx, tx, actor.Username, "application_session.revoked", id)
 		})
 		if e != nil {
 			return e
@@ -322,14 +370,15 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := readApplicationAccess(r.Context(), tx, id); e != nil {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := readApplicationAccess(ctx, tx, id); e != nil {
 				return e
 			}
-			if _, e := tx.Exec(r.Context(), "DELETE FROM application_sessions WHERE site_id=$1", id); e != nil {
+			if _, e := tx.Exec(ctx, "DELETE FROM application_sessions WHERE site_id=$1", id); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, actor.Username, "application_sessions.revoked", fmt.Sprint(id))
+			return audit(ctx, tx, actor.Username, "application_sessions.revoked", fmt.Sprint(id))
 		})
 		if e != nil {
 			return e
@@ -338,3 +387,5 @@ func applicationAccessAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(applicationAccessAPI) }

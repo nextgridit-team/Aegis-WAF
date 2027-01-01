@@ -80,7 +80,7 @@ func TestAgentProposalCanaryDiffs(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	startPath := fmt.Sprintf("/api/policies/%d/canary", policyID)
 	spec := proposalCanarySpecInput(t, view)
@@ -140,7 +140,7 @@ func TestAgentProposalCanaryStartThroughPropose(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	proposed := f.propose(t, map[string]any{
 		"method": "POST", "path": fmt.Sprintf("/api/policies/%d/canary", policyID),
@@ -189,7 +189,7 @@ func TestAgentProposalCanaryDecisionWithoutOpenCanary(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	startPath := fmt.Sprintf("/api/policies/%d/canary", policyID)
 	for _, suffix := range []string{"/promote", "/cancel"} {
 		changes := proposalDiffOf(t, f.a, "POST /api/policies/{id}/canary"+suffix, startPath+suffix, map[string]any{})
@@ -210,7 +210,7 @@ func TestAgentProposalCanaryStartWhileOpenRefused(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	startPath := fmt.Sprintf("/api/policies/%d/canary", policyID)
 	spec := proposalCanarySpecInput(t, view)

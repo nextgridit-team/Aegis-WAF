@@ -880,10 +880,10 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
 INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
 
--- Version 64: self-signed management certificate for MANAGEMENT_TLS=auto (#912).
--- One row shared by every replica: the certificate chain plus the sealed
--- private key, so a first start serves TLS before any operator-uploaded
--- certificate exists and every replica presents the same certificate.
+-- Version 64: self-signed management TLS certificate for MANAGEMENT_TLS=auto
+-- (#912). One row holds the public chain and the sealed private key so the
+-- certificate survives restarts, is shared by replicas and is renewed before
+-- it expires.
 CREATE TABLE IF NOT EXISTS management_auto_certificate(
   id boolean PRIMARY KEY DEFAULT true CHECK(id),
   chain_pem text NOT NULL,
@@ -894,3 +894,258 @@ CREATE TABLE IF NOT EXISTS management_auto_certificate(
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
+-- Version 65: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: opt-in rule set watching (#717). A policy may opt in to watch a
+-- newer bundled rule set beside its current one for a bounded window before
+-- the policy switches to it. The setting names the window, the traffic floor
+-- and the result that allows the switch; one watch row records each run and
+-- its grouped comparison counts, and samples keep recent differences.
+-- Numbered 67 because rule provenance (#557) claims 61, certificate renewal
+-- information (#872) claims 62, field-declaration learning review (#326)
+-- claims 63, the automatic management TLS certificate (#912) claims 64,
+-- rule retirement metadata with curated default selection (#67) claims 65 and
+-- per-socket WebSocket close summaries (#900) claims 66.
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
+  policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
+  enabled boolean NOT NULL DEFAULT false,
+  window_minutes int NOT NULL DEFAULT 60,
+  min_compared_requests int NOT NULL DEFAULT 20,
+  allowed_result text NOT NULL DEFAULT 'clean',
+  disabled_reason text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS policy_rule_set_watches(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','switched','kept','cancelled')),
+  from_set_id text NOT NULL,
+  from_version text NOT NULL,
+  to_set_id text NOT NULL,
+  to_version text NOT NULL,
+  window_minutes int NOT NULL,
+  min_compared_requests int NOT NULL,
+  allowed_result text NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  window_end timestamptz NOT NULL,
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT '',
+  decision_reason text NOT NULL DEFAULT '',
+  compared bigint NOT NULL DEFAULT 0,
+  newly_blocked bigint NOT NULL DEFAULT 0,
+  newly_allowed bigint NOT NULL DEFAULT 0,
+  would_change bigint NOT NULL DEFAULT 0,
+  dropped bigint NOT NULL DEFAULT 0,
+  actor text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS policy_rule_set_watches_open ON policy_rule_set_watches(policy_id) WHERE status='watching';
+CREATE INDEX IF NOT EXISTS policy_rule_set_watches_due ON policy_rule_set_watches(window_end) WHERE status='watching';
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
+  id bigserial PRIMARY KEY,
+  watch_id bigint NOT NULL REFERENCES policy_rule_set_watches ON DELETE CASCADE,
+  at timestamptz NOT NULL DEFAULT now(),
+  method text NOT NULL,
+  path text NOT NULL,
+  current_blocked boolean NOT NULL,
+  candidate_blocked boolean NOT NULL,
+  current_rule_ids bigint[] NOT NULL DEFAULT '{}',
+  candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
+
+-- Version 68: Cloudflare edge connection (#907, stage 1). One row holds the
+-- sealed API token and the verified Cloudflare account; the selection table
+-- lists the applications that take part and their last-known proxied state.
+-- Deleting the connection cascades to the selection. Numbered 68 because the
+-- opt-in rule set watching migration (#717) claimed 67 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_connections(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  token_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  account_id text NOT NULL,
+  account_name text NOT NULL DEFAULT '',
+  token_status text NOT NULL DEFAULT 'active',
+  token_expires_on timestamptz,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  revision bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cloudflare_applications(
+  site_id bigint PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL DEFAULT '',
+  zone_name text NOT NULL DEFAULT '',
+  proxied boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;
+
+-- Version 69: suggestions that say when an attack is better stopped outside
+-- Aegis (#920). One row per (type, application, cause): the background
+-- evaluator refreshes a row while its cause is present, closes it when the
+-- cause disappears and never reopens a cause an operator dismissed. first_seen
+-- and last_seen bound the evidence window, opened_at is when the suggestion
+-- last opened (set on insert and on reopen; the alert trigger counts it),
+-- state_at/state_by/state_reason record who decided and why, details holds the copy-ready fields and
+-- evidence the supporting numbers and untrusted request examples. Numbered 69
+-- because the Cloudflare edge connection migration (#907) claimed 68 on the default branch.
+CREATE TABLE IF NOT EXISTS suggestions(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  type text NOT NULL,
+  severity text NOT NULL CHECK(severity IN ('info','warning','critical')),
+  state text NOT NULL DEFAULT 'open' CHECK(state IN ('open','done','dismissed')),
+  cause text NOT NULL,
+  title text NOT NULL,
+  summary text NOT NULL,
+  action text NOT NULL,
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  evidence jsonb NOT NULL DEFAULT '{}'::jsonb,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  opened_at timestamptz NOT NULL DEFAULT now(),
+  state_at timestamptz,
+  state_by text NOT NULL DEFAULT '',
+  state_reason text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
+CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
+INSERT INTO schema_version VALUES (69) ON CONFLICT DO NOTHING;
+
+-- Version 70: optional API contract enforcement per application (#593 stage 2).
+-- Each application carries one settings row: whether schema violations and
+-- undeclared endpoints are blocked or only observed (default observe), plus a
+-- bounded list of endpoint-scoped exceptions. Existing applications get no row
+-- and keep the Observe-only behavior; no stored row changes on upgrade.
+-- Numbered 70 because the attack-stopping suggestions work (#920) claimed 69
+-- on the default branch.
+CREATE TABLE IF NOT EXISTS api_contract_enforcement(
+  site_id bigint PRIMARY KEY REFERENCES sites ON DELETE CASCADE,
+  schema_violations text NOT NULL DEFAULT 'observe' CHECK(schema_violations IN ('observe','block')),
+  undeclared_endpoints text NOT NULL DEFAULT 'observe' CHECK(undeclared_endpoints IN ('observe','block')),
+  exceptions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  revision bigint NOT NULL DEFAULT 1
+);
+INSERT INTO schema_version VALUES (70) ON CONFLICT DO NOTHING;
+
+-- Version 71: Cloudflare edge blocklist and allowlist (#907, stage 2). The
+-- connection stores the chosen address groups and whether the allowlist is
+-- the only entry; list_id and the two tables remember only the Cloudflare IP
+-- list and per-zone custom rule Aegis created, so it never edits the owner's
+-- own lists or rules and repairs drift. cloudflare_blocklist_entries mirrors
+-- the entries Aegis last pushed to the Cloudflare list. Numbered 71 because
+-- the API contract enforcement migration (#593) claimed 70 on the default
+-- branch.
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS block_group_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS allow_group_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS allowlist_only boolean NOT NULL DEFAULT false;
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS list_id text NOT NULL DEFAULT '';
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS blocklist_synced_at timestamptz;
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS blocklist_error text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS cloudflare_blocklist_entries(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  entry text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, entry)
+);
+CREATE TABLE IF NOT EXISTS cloudflare_zone_rules(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL,
+  ruleset_id text NOT NULL,
+  rule_id text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, zone_id)
+);
+INSERT INTO schema_version VALUES (71) ON CONFLICT DO NOTHING;
+
+-- Version 72: automatic Cloudflare edge blocks during an attack (#907, stage
+-- 3). The connection stores the automatic block mode (off, watch or on, off
+-- by default), and cloudflare_auto_blocks records each bounded automatic
+-- entry with its reason and end time. Only rows marked sent are included in
+-- the Cloudflare list while the mode is on; watch mode records what would
+-- have been sent without sending it. Deleting the connection cascades.
+-- Numbered 72 because the Cloudflare edge blocklist migration (#907) claimed
+-- 71 on the default branch.
+ALTER TABLE cloudflare_connections ADD COLUMN IF NOT EXISTS auto_block_mode text NOT NULL DEFAULT 'off' CHECK(auto_block_mode IN ('off','watch','on'));
+CREATE TABLE IF NOT EXISTS cloudflare_auto_blocks(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  address text NOT NULL,
+  site_id bigint NOT NULL DEFAULT 0,
+  reason text NOT NULL CHECK(reason IN ('flood','temporary_block','client_risk')),
+  sent boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY(connection_id, address)
+);
+CREATE INDEX IF NOT EXISTS cloudflare_auto_blocks_expiry ON cloudflare_auto_blocks(connection_id, expires_at);
+INSERT INTO schema_version VALUES (72) ON CONFLICT DO NOTHING;
+
+-- Version 73: signed identity token for application access (#1168). Each row
+-- is one ES256 signing key; private_key_cipher is sealed with the deployment
+-- encryption key named by key_id. expires_at begins rotation and verify_until
+-- ends publication in the application JWKS endpoint. Numbered 73 because the
+-- automatic Cloudflare edge blocks migration (#907 stage 3) claimed 72 on the
+-- default branch.
+CREATE TABLE IF NOT EXISTS application_identity_signing_keys(
+  kid text PRIMARY KEY,
+  private_key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  verify_until timestamptz NOT NULL,
+  retired_at timestamptz
+);
+INSERT INTO schema_version VALUES (73) ON CONFLICT DO NOTHING;
+
+-- Version 74: manual Cloudflare Under Attack emergency switch (#907, stage 4).
+-- One row per zone keeps the security level Aegis found before it turned
+-- Under Attack mode on, the end time at which that earlier setting is
+-- restored, and the last Cloudflare failure so the operator sees it. confirmed
+-- is false until Cloudflare accepted the change, so the background worker can
+-- finish a pending attempt after a failure or restart. Deleting the connection
+-- cascades.
+-- Numbered 74 because the signed identity token migration (#1168) claimed 73
+-- on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_under_attack(
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL,
+  zone_name text NOT NULL DEFAULT '',
+  previous_level text NOT NULL CHECK(previous_level IN ('off','essentially_off','low','medium','high')),
+  confirmed boolean NOT NULL DEFAULT false,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  started_by text NOT NULL DEFAULT '',
+  expires_at timestamptz NOT NULL,
+  last_error text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(connection_id, zone_id)
+);
+CREATE INDEX IF NOT EXISTS cloudflare_under_attack_expiry ON cloudflare_under_attack(connection_id, expires_at);
+INSERT INTO schema_version VALUES (74) ON CONFLICT DO NOTHING;
+
+-- Version 75: calm notice on the official rule source while this build's own
+-- rule release is newer than the last signed release (#1278). The column is
+-- empty for every other state; the last signed sync stays in last_success.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS notice text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (75) ON CONFLICT DO NOTHING;

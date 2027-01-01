@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "saved-searches"} */
 /* Saved-search fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/saved-searches-ui.cjs */
 const { chromium } = require("playwright");
@@ -34,7 +35,10 @@ const assert = require("node:assert/strict"),
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (dialog) => dialog.accept());
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     let meRole = "operator";
     let saved = [];
     let nextID = 1;
@@ -110,8 +114,23 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.locator("#access-filters [name=from]").fill("2026-11-17T11:00");
+    await page.evaluate(() => {
+      window.__preFilterSavedForm = document.querySelector("#saved-search-form");
+    });
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("blocked=true"));
+    // The filter submit re-enters the activity view: wait for the reloaded
+    // composition so the form filled below is the new one, not a node the
+    // in-flight render is about to replace.
+    await page.waitForFunction(() => {
+      const form = document.querySelector("#saved-search-form");
+      return (
+        form &&
+        form !== window.__preFilterSavedForm &&
+        !document.querySelector("#view .loading")
+      );
+    });
+    await page.waitForFunction(() => document.body.textContent.includes("198.51.100.7"));
     // Saving captures exactly the filters in the URL, timestamps included.
     await page.locator("#saved-search-form input[name=name]").fill("Blocked POSTs");
     await page.locator("#saved-search-form button[type=submit]").click();
@@ -129,6 +148,11 @@ const assert = require("node:assert/strict"),
     // Clear, then apply: the saved search restores the filters into the URL.
     await page.locator('[data-activity-action="clear"]').first().click();
     await page.waitForFunction(() => location.hash === "#activity");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#access-filters [name="site_id"]')?.value === "" &&
+        document.querySelector('#access-filters [name="blocked"]')?.value === "",
+    );
     await page.locator('[data-activity-action="saved-search-apply"]').click();
     await page.waitForFunction(() => location.hash.includes("site_id=2"));
     assert.match(decodeURIComponent(page.url()), /blocked=true/, "apply restores the decision filter");
@@ -147,7 +171,15 @@ const assert = require("node:assert/strict"),
       "2026-11-17T11:00",
       "applied search must restore the time filter in local time",
     );
-    // Rename through the inline form.
+    // Rename through the row menu and the inline form.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs" })
+      .locator("[data-row-menu]")
+      .click();
+    await page
+      .locator('[data-activity-action="saved-search-rename"]')
+      .waitFor({ state: "visible" });
     await page.locator('[data-activity-action="saved-search-rename"]').click();
     await page.locator("#saved-search-rename input[name=name]").fill("Blocked POSTs renamed");
     await page.locator("#saved-search-rename button[type=submit]").click();
@@ -155,9 +187,51 @@ const assert = require("node:assert/strict"),
     assert.equal(puts.length, 1, "one rename call");
     assert.match(puts[0].path, /\/api\/saved-searches\/\d+$/, "rename targets the saved search id");
     assert.equal(puts[0].body.name, "Blocked POSTs renamed");
-    // Delete removes the row.
-    await page.locator('[data-activity-action="saved-search-delete"]').click();
-    await page.getByText("No saved searches yet").waitFor();
+    // Delete asks in the dashboard dialog: it names the saved search, focus
+    // starts on Cancel, Escape cancels without calling the API, and focus
+    // returns to the Delete action that opened it.
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Blocked POSTs renamed" })
+      .locator("[data-row-menu]")
+      .click();
+    const deleteButton = page.locator('[data-activity-action="saved-search-delete"]');
+    await deleteButton.click();
+    const deleteDialog = page.getByRole("dialog", { name: "Delete saved search" });
+    await deleteDialog
+      .getByRole("heading", { name: "Delete saved search" })
+      .waitFor();
+    assert.match(
+      await deleteDialog.innerText(),
+      /Blocked POSTs renamed/,
+      "the dialog names the saved search it deletes",
+    );
+    assert.deepEqual(
+      await deleteDialog
+        .getByRole("button")
+        .evaluateAll((buttons) =>
+          buttons.map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
+        ),
+      ["Close dialog", "Cancel", "Delete saved search"],
+    );
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.textContent),
+      "Cancel",
+      "focus starts on the safe choice",
+    );
+    await page.keyboard.press("Escape");
+    await deleteDialog.waitFor({ state: "detached" });
+    assert.equal(deletes.length, 0, "Escape cancels the delete");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("data-activity-action") ===
+        "saved-search-delete",
+    );
+    await deleteButton.click();
+    await deleteDialog
+      .getByRole("button", { name: "Delete saved search", exact: true })
+      .click();
+    await page.getByText("Set request filters and save them under a name to reopen them later.").waitFor();
     assert.equal(deletes.length, 1, "one delete call");
     // A read-only administrator sees the panel without manage controls.
     meRole = "read_only";

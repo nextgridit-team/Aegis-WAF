@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"sort"
@@ -258,7 +259,7 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 			return e
 		}
 		set, e := readSignatureSet(r.Context(), tx, options.SetID)
-		tx.Rollback(r.Context())
+		rollbackTx(r.Context(), tx, "policy capacity check")
 		if e != nil {
 			return e
 		}
@@ -337,10 +338,18 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 		}
 	}
 	if result.WouldCreateNew {
-		if entry := nearestManagedConfiguration(before, options); entry != nil {
+		entry, err := nearestManagedConfiguration(before, options)
+		if err != nil {
+			return err
+		}
+		if entry != nil {
 			result.NearestPolicyID = entry.Policies[0].ID
 			result.NearestPolicy = entry.Policies[0].Name
-			result.DifferingFields = managedOptionDiff(entry.Options, options)
+			diff, err := managedOptionDiff(entry.Options, options)
+			if err != nil {
+				return err
+			}
+			result.DifferingFields = diff
 		}
 	}
 	respond(w, 200, result)
@@ -358,26 +367,40 @@ func (a *App) signatureRuleCount(ctx context.Context, setID string) (int, error)
 }
 
 // The closest reusable posture by number of differing option fields.
-func nearestManagedConfiguration(configurations map[string]*managedConfiguration, candidate managedSignatureOptions) *managedConfiguration {
+func nearestManagedConfiguration(configurations map[string]*managedConfiguration, candidate managedSignatureOptions) (*managedConfiguration, error) {
 	var best *managedConfiguration
 	bestCount := -1
 	for _, entry := range configurations {
-		count := len(managedOptionDiff(entry.Options, candidate))
+		diff, err := managedOptionDiff(entry.Options, candidate)
+		if err != nil {
+			return nil, err
+		}
+		count := len(diff)
 		if bestCount < 0 || count < bestCount {
 			best, bestCount = entry, count
 		}
 	}
-	return best
+	return best, nil
 }
 
 // Differing JSON fields between two option sets; omitempty absences on both
 // sides compare equal, so an inert field only counts when it is actually set.
-func managedOptionDiff(existing, candidate managedSignatureOptions) []string {
+func managedOptionDiff(existing, candidate managedSignatureOptions) ([]string, error) {
 	left, right := map[string]any{}, map[string]any{}
-	raw, _ := json.Marshal(existing)
-	json.Unmarshal(raw, &left)
-	raw, _ = json.Marshal(candidate)
-	json.Unmarshal(raw, &right)
+	raw, err := json.Marshal(existing)
+	if err != nil {
+		return nil, fmt.Errorf("encode existing managed signature options: %w", err)
+	}
+	if err = json.Unmarshal(raw, &left); err != nil {
+		return nil, fmt.Errorf("decode existing managed signature options: %w", err)
+	}
+	raw, err = json.Marshal(candidate)
+	if err != nil {
+		return nil, fmt.Errorf("encode candidate managed signature options: %w", err)
+	}
+	if err = json.Unmarshal(raw, &right); err != nil {
+		return nil, fmt.Errorf("decode candidate managed signature options: %w", err)
+	}
 	seen := map[string]bool{}
 	diffs := []string{}
 	for field, value := range left {
@@ -392,5 +415,5 @@ func managedOptionDiff(existing, candidate managedSignatureOptions) []string {
 		}
 	}
 	sort.Strings(diffs)
-	return diffs
+	return diffs, nil
 }

@@ -35,12 +35,31 @@ type networkAccessResult struct {
 	BypassWAF  bool   `json:"bypass_waf,omitempty"`
 }
 
+// networkAccessOptionProblems lists every invalid network-access option in one
+// refusal (#873).
+func networkAccessOptionProblems(s networkAccessSettings) []refusalProblem {
+	problems := []refusalProblem{}
+	if s.AllowScope != "geo" && s.AllowScope != "all" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "spec.network_access.allow_scope", Received: s.AllowScope, Allowed: []string{"geo", "all"}, Hint: "set allow_scope to geo or all"})
+	}
+	if s.GeoMode != "off" && s.GeoMode != "observe" && s.GeoMode != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "spec.network_access.geo_mode", Received: s.GeoMode, Allowed: []string{"off", "observe", "block"}, Hint: "set geo_mode to off, observe or block"})
+	}
+	if s.GeoStrategy != "block_selected" && s.GeoStrategy != "allow_selected" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "spec.network_access.geo_strategy", Received: s.GeoStrategy, Allowed: []string{"block_selected", "allow_selected"}, Hint: "set geo_strategy to block_selected or allow_selected"})
+	}
+	if s.UnknownCountry != "allow" && s.UnknownCountry != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "spec.network_access.unknown_country", Received: s.UnknownCountry, Allowed: []string{"allow", "block"}, Hint: "set unknown_country to allow or block"})
+	}
+	return problems
+}
+
 func normalizeNetworkCIDRs(values []string) ([]string, []netip.Prefix, error) {
 	p := defaultProtection()
 	p.FloodExemptCIDRs = values
 	compiled, e := compileProtection(p)
 	if e != nil {
-		return nil, nil, invalid("provide up to 128 valid client IPs/CIDRs; all-address /0 entries are not accepted")
+		return nil, nil, refused("provide up to 128 valid client IPs/CIDRs; all-address /0 entries are not accepted", refusalProblem{Code: codeInvalidValue, Field: "cidrs", Limit: maxLimit(128, "entries"), Hint: "use valid IP addresses or CIDRs, at most 128, none covering all addresses"})
 	}
 	normalized := append([]string{}, compiled.FloodExemptCIDRs...)
 	sort.Strings(normalized)
@@ -59,14 +78,14 @@ func compileNetworkAccess(s networkAccessSettings, mode string) (*networkAccessP
 	if s.UnknownCountry == "" {
 		s.UnknownCountry = "allow"
 	}
-	if (s.AllowScope != "geo" && s.AllowScope != "all") || (s.GeoMode != "off" && s.GeoMode != "observe" && s.GeoMode != "block") || (s.GeoStrategy != "block_selected" && s.GeoStrategy != "allow_selected") || (s.UnknownCountry != "allow" && s.UnknownCountry != "block") {
-		return nil, invalid("invalid network access or geographical policy option")
+	if problems := networkAccessOptionProblems(s); len(problems) > 0 {
+		return nil, refused("invalid network access or geographical policy option", problems...)
 	}
 	if mode == "" {
 		mode = "off"
 	}
 	if mode != "off" && mode != "observe" && mode != "block" {
-		return nil, invalid("invalid network policy mode")
+		return nil, refused("invalid network policy mode", refusalProblem{Code: codeInvalidValue, Field: "spec.mode", Received: mode, Allowed: []string{"off", "observe", "block"}, Hint: "set spec.mode to off, observe or block"})
 	}
 	var blocked, allowed []netip.Prefix
 	var e error
@@ -77,14 +96,14 @@ func compileNetworkAccess(s networkAccessSettings, mode string) (*networkAccessP
 		return nil, e
 	}
 	if len(s.Countries) > 250 {
-		return nil, invalid("at most 250 geographical country codes")
+		return nil, refused("at most 250 geographical country codes", refusalProblem{Code: codeTooMany, Field: "spec.network_access.countries", Received: len(s.Countries), Limit: maxLimit(250, "countries"), Hint: "list at most 250 country codes"})
 	}
 	countries := map[string]bool{}
 	normalized := []string{}
 	for _, country := range s.Countries {
 		code := strings.ToUpper(strings.TrimSpace(country))
 		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' || code == "ZZ" || code == "XX" {
-			return nil, invalid("use two-letter country codes such as US, CA or GB; configure unknown locations separately")
+			return nil, refused("use two-letter country codes such as US, CA or GB; configure unknown locations separately", refusalProblem{Code: codeInvalidValue, Field: "spec.network_access.countries", Received: country, Hint: "use two-letter ISO country codes such as US, CA or GB"})
 		}
 		if !countries[code] {
 			countries[code] = true
@@ -92,7 +111,7 @@ func compileNetworkAccess(s networkAccessSettings, mode string) (*networkAccessP
 		}
 	}
 	if s.GeoMode != "off" && len(countries) == 0 {
-		return nil, invalid("select at least one country for a geographical policy")
+		return nil, refused("select at least one country for a geographical policy", refusalProblem{Code: codeMissingField, Field: "spec.network_access.countries", Hint: "list at least one country code, or set geo_mode off"})
 	}
 	sort.Strings(normalized)
 	s.Countries = normalized
@@ -134,7 +153,7 @@ func (p *networkAccessPolicy) evaluate(ip netip.Addr, reliable bool, lookup func
 		country = lookup()
 	}
 	result = networkAccessResult{Decision: "geo_allow", Mode: mode, Country: country, GeoChecked: true}
-	deny := false
+	var deny bool
 	if country == "" {
 		deny = p.Settings.UnknownCountry == "block"
 	} else if p.Settings.GeoStrategy == "allow_selected" {

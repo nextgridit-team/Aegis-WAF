@@ -1,3 +1,4 @@
+import { emptyState } from "./empty-state";
 export type SignatureEntry = {
   id: number;
   name: string;
@@ -49,7 +50,7 @@ export async function mountSignatureBrowser(
   const requestCount = inventory.rules.filter(
     (rule) => rule.scope === "request",
   ).length;
-  host.innerHTML = `<p class="muted">${inventory.rules.length} bundle entries · ${requestCount} request rules. Response rules run only when enabled in the policy. Setup entries configure the engine. Paranoia level and policy exclusions also determine which request rules run.</p><div class="signature-filters"><label class="field">Search signatures<input type="search" data-signature-search placeholder="Rule ID, description or tag"></label><label class="field">Category<select aria-label="Category" data-signature-category><option value="">All categories</option>${categories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}</select></label><label class="field">Entry type<select aria-label="Entry type" data-signature-scope><option value="request">Request rules</option><option value="all">All bundle entries</option><option value="setup">Setup</option><option value="response">Response · optional</option></select></label></div>${c.exclusions ? '<p class="muted">Check Exclude to disable a request or response rule in this policy. Changes take effect only when you save the policy. The full set remains selected.</p>' : ""}${c.selection ? '<p class="muted">Select detection rules. Engine setup, scoring and enforcement helpers are retained automatically.</p><div class="row-actions"><button type="button" class="secondary compact" data-signature-select-all>Select matching</button><button type="button" class="secondary compact" data-signature-clear-all>Clear matching</button></div>' : ""}<p data-signature-count role="status"></p><div class="table-wrap" tabindex="0" role="region" aria-label="Signature inventory"><table><thead><tr>${hasChoice ? `<th scope="col">${c.selection ? "Include" : "Exclude"}</th>` : ""}<th scope="col">Rule</th><th scope="col">Category</th><th scope="col">Details</th></tr></thead><tbody></tbody></table></div><div class="signature-pagination"><button type="button" class="secondary compact" data-signature-previous>Previous</button><span data-signature-page></span><button type="button" class="secondary compact" data-signature-next>Next</button></div>`;
+  host.innerHTML = `<p class="muted">${inventory.rules.length} bundle entries · ${requestCount} request rules. Response rules run only when enabled in the policy. Setup entries configure the engine. Paranoia level and policy exclusions also determine which request rules run.</p><div class="signature-filters"><label class="field">Search signatures<input type="search" data-signature-search placeholder="Rule ID, description or tag"></label><label class="field">Category<select aria-label="Category" data-signature-category><option value="">All categories</option>${categories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}</select></label><label class="field">Entry type<select aria-label="Entry type" data-signature-scope><option value="request">Request rules</option><option value="all">All bundle entries</option><option value="setup">Setup</option><option value="response">Response · optional</option></select></label></div>${c.exclusions ? '<p class="muted">Check Exclude to disable a request or response rule in this policy. Changes take effect only when you save the policy. The full set remains selected.</p>' : ""}${c.selection ? '<p class="muted">Select detection rules. Engine setup, scoring and enforcement helpers are retained automatically.</p><div class="row-actions"><button type="button" class="secondary compact" data-signature-select-all>Select matching</button><button type="button" class="secondary compact" data-signature-clear-all>Clear matching</button></div>' : ""}<p data-signature-count role="status"></p><div class="table-shell"><div class="table-wrap" tabindex="0" role="region" aria-label="Signature inventory"><table><thead><tr>${hasChoice ? `<th scope="col">${c.selection ? "Include" : "Exclude"}</th>` : ""}<th scope="col">Rule</th><th scope="col">Category</th><th scope="col">Details</th></tr></thead><tbody></tbody></table></div><span class="table-scroll-cue" aria-hidden="true" hidden>Scroll sideways →</span></div><div data-signature-empty hidden></div><div class="signature-pagination"><button type="button" class="secondary compact" data-signature-previous>Previous</button><span data-signature-page></span><button type="button" class="secondary compact" data-signature-next>Next</button></div>`;
   const search = host.querySelector<HTMLInputElement>(
     "[data-signature-search]",
   )!;
@@ -85,21 +86,35 @@ export async function mountSignatureBrowser(
             .includes(term)),
     );
   };
+  const emptyBox = host.querySelector<HTMLElement>("[data-signature-empty]")!;
+  const tableWrap = host.querySelector<HTMLElement>(".table-wrap")!;
+  const pagination = host.querySelector<HTMLElement>(".signature-pagination")!;
   const draw = () => {
     const filtered = filteredRules();
     const pages = Math.max(1, Math.ceil(filtered.length / 25));
     page = Math.min(page, pages - 1);
     const exclusions = excluded();
     count.textContent = `${filtered.length} matching entries${c.selection ? ` · ${c.selection.size} selected` : c.exclusions ? ` · ${exclusions.size} excluded in this policy` : ""}`;
-    body.innerHTML =
-      filtered
-        .slice(page * 25, page * 25 + 25)
-        .map(
-          (rule) =>
-            `<tr>${c.selection ? `<td>${rule.selectable ? `<input type="checkbox" data-select-signature="${rule.id}" aria-label="Include rule ${rule.id}" ${c.selection.has(rule.id) ? "checked" : ""}>` : '<span class="muted">Retained support</span>'}</td>` : c.exclusions ? `<td>${rule.scope !== "setup" ? `<input type="checkbox" data-exclude-signature="${rule.id}" aria-label="Exclude rule ${rule.id}" ${exclusions.has(rule.id) ? "checked" : ""}>` : '<span class="muted">—</span>'}</td>` : ""}<td><strong>#${rule.id} · ${esc(rule.name)}</strong><small>${esc(rule.scope === "response" ? "Response · optional" : rule.scope === "setup" ? "Engine setup" : "Request rule")}</small></td><td>${esc(rule.category)}<small>${rule.paranoia_level ? `Paranoia ${rule.paranoia_level}` : "All paranoia levels"}</small></td><td>${esc(rule.severity)} · phase ${rule.phase}<details><summary>Metadata</summary><small>${esc(rule.source)}</small><small>${esc(rule.tags.join(", "))}</small></details></td></tr>`,
-        )
-        .join("") ||
-      `<tr><td colspan="${hasChoice ? 4 : 3}" class="muted">No signatures match these filters.</td></tr>`;
+    body.innerHTML = filtered
+      .slice(page * 25, page * 25 + 25)
+      .map(
+        (rule) =>
+          `<tr>${c.selection ? `<td>${rule.selectable ? `<input type="checkbox" data-select-signature="${rule.id}" aria-label="Include rule ${rule.id}" ${c.selection.has(rule.id) ? "checked" : ""}>` : '<span class="muted">Retained support</span>'}</td>` : c.exclusions ? `<td>${rule.scope !== "setup" ? `<input type="checkbox" data-exclude-signature="${rule.id}" aria-label="Exclude rule ${rule.id}" ${exclusions.has(rule.id) ? "checked" : ""}>` : '<span class="muted">—</span>'}</td>` : ""}<td><strong>#${rule.id} · ${esc(rule.name)}</strong><small>${esc(rule.scope === "response" ? "Response · optional" : rule.scope === "setup" ? "Engine setup" : "Request rule")}</small></td><td>${esc(rule.category)}<small>${rule.paranoia_level ? `Paranoia ${rule.paranoia_level}` : "All paranoia levels"}</small></td><td>${esc(rule.severity)} · phase ${rule.phase}<details><summary>Metadata</summary><small>${esc(rule.source)}</small><small>${esc(rule.tags.join(", "))}</small></details></td></tr>`,
+      )
+      .join("");
+    const empty = !filtered.length;
+    tableWrap.hidden = empty;
+    pagination.hidden = empty;
+    emptyBox.hidden = !empty;
+    emptyBox.innerHTML = empty
+      ? emptyState({
+          filtered: inventory.rules.length > 0,
+          description:
+            inventory.rules.length > 0
+              ? "Try another search or category, or choose All bundle entries."
+              : "Signatures appear here once the set loads.",
+        })
+      : "";
     previous.disabled = page === 0;
     next.disabled = page + 1 >= pages;
     host.querySelector<HTMLElement>("[data-signature-page]")!.textContent =

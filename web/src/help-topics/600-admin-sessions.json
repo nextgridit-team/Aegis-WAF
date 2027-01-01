@@ -1,0 +1,8 @@
+{
+  "id": "admin-sessions",
+  "title": "Administrator sessions",
+  "summary": "See every signed-in browser for your account, with address, user agent, created and last-seen times.",
+  "detail": "Sessions live in PostgreSQL, so revoking one takes effect on the next request from any replica. Revoking all sessions happens automatically when a password or MFA changes and after password recovery. Each session lasts twelve hours and is bound to a hashed cookie token with CSRF double-check.",
+  "guide": "security.md",
+  "labels": ["Sessions", "Revoke session", "Sign-in", "Administrator sessions"]
+}

@@ -1,3 +1,7 @@
+import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
+import { temporaryBlockStatusLabel } from "./plain-labels";
 export type TemporaryBlock = {
   id: number;
   site_id: number;
@@ -19,7 +23,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
@@ -46,9 +50,14 @@ const conditionText = (b: TemporaryBlock, esc: (v: unknown) => string) => {
 export function makeTemporaryBlocks(c: C) {
   const { api, esc } = c;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   async function renderSection() {
-    const blocks = await api<TemporaryBlock[]>("/temporary-blocks");
+    const result = await loadSection("Temporary blocks", () =>
+      api<TemporaryBlock[]>("/temporary-blocks"),
+    );
+    if (!result.ok)
+      return sectionFailure(result.kind, "Temporary blocks", "section");
+    const blocks = result.value;
     const canManage = c.canManage() && c.sites().length > 0;
     const createButton = canManage
       ? '<div class="heading-actions"><button type="button" class="secondary compact" data-action="new-temporary-block">Create block</button></div>'
@@ -58,26 +67,52 @@ export function makeTemporaryBlocks(c: C) {
       const ends = active
         ? `${remaining(b.remaining_seconds)} remaining<small class="domain">Ends ${esc(new Date(b.expires_at).toLocaleString())}</small>`
         : `${esc(new Date(b.expires_at).toLocaleString())}<small class="domain">${esc(b.cancelled_at ? `Cancelled ${new Date(b.cancelled_at).toLocaleString()}` : "Expired")}</small>`;
-      return [
-        `<strong>${esc(siteName(b.site_id))}</strong>`,
-        conditionText(b, esc),
-        esc(b.created_by),
-        esc(b.reason),
-        `<span class="badge ${active ? "danger" : "neutral"}">${esc(b.status)}</span><small class="domain">${ends}</small>`,
-        active && c.canManage()
-          ? `<button type="button" class="danger compact" data-action="cancel-temporary-block" data-id="${b.id}">Cancel</button>`
-          : "",
-      ];
+      return {
+        cells: [
+          `<strong>${esc(siteName(b.site_id))}</strong>`,
+          conditionText(b, esc),
+          esc(b.created_by),
+          esc(b.reason),
+          `<span class="badge ${active ? "danger" : "neutral"}" title="${esc(b.status)}">${esc(temporaryBlockStatusLabel(b.status))}</span><small class="domain">${ends}</small>`,
+        ],
+        actions:
+          active && c.canManage()
+            ? [
+                {
+                  label: "Cancel",
+                  action: "cancel-temporary-block",
+                  id: b.id,
+                  danger: true,
+                },
+              ]
+            : [],
+      };
     });
-    return `<section class="section"><div class="section-heading"><div><h2>Temporary blocks</h2><p>Short-lived blocks that apply over any assigned policy without changing it. They never affect management access.</p></div>${createButton}</div>${
-      blocks.length
-        ? c.table(
-            ["Application", "Condition", "Creator", "Reason", "Remaining", ""],
-            rows,
-            "Temporary blocks",
-          )
-        : '<p class="muted">No temporary blocks. Create one to block a source or path for up to 24 hours.</p>'
-    }</section>`;
+    return drawSection(
+      "Temporary blocks",
+      blocks,
+      () =>
+        `<section class="section"><div class="section-heading"><div><h2>Temporary blocks</h2><p>Short-lived blocks that apply over any assigned policy without changing it. They never affect management access.</p></div>${createButton}</div>${
+          blocks.length
+            ? c.table(
+                [
+                  "Application",
+                  "Condition",
+                  "Creator",
+                  "Reason",
+                  "Remaining",
+                  "",
+                ],
+                rows,
+                "Temporary blocks",
+              )
+            : emptyState({
+                description:
+                  "Temporary blocks appear here while active or recently ended. Use Create block to block a source or path for up to 24 hours.",
+              })
+        }</section>`,
+      "section",
+    );
   }
   function openCreate() {
     const options = c
@@ -97,7 +132,9 @@ export function makeTemporaryBlocks(c: C) {
         .filter(Boolean);
       const pathPrefix = String(f.get("path_prefix") || "").trim();
       if (!cidrs.length && !pathPrefix)
-        throw new Error("Provide at least one source CIDR or a path prefix.");
+        throw new UserError(
+          "Provide at least one source CIDR or a path prefix.",
+        );
       await api("/temporary-blocks", "POST", {
         site_id: Number(f.get("site_id")),
         source_cidrs: cidrs,
@@ -116,7 +153,16 @@ export function makeTemporaryBlocks(c: C) {
       return true;
     }
     if (action === "cancel-temporary-block") {
-      if (!id || !confirm(`Stop temporary block #${id} early?`)) return true;
+      if (!id) return true;
+      const blocks = await api<TemporaryBlock[]>("/temporary-blocks");
+      const block = blocks.find((b) => b.id === id);
+      if (!block) return true;
+      const confirmed = await confirmDialog({
+        title: "Stop temporary block",
+        body: `<p>Stop the temporary block on <strong>${esc(siteName(block.site_id))}</strong> (${conditionText(block, esc)}) now? Matching traffic is no longer blocked.</p>`,
+        action: "Stop block",
+      });
+      if (!confirmed) return true;
       await api(`/temporary-blocks/${id}/cancel`, "POST", {});
       await c.refresh();
       c.notice("Temporary block cancelled.");

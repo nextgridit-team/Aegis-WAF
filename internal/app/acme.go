@@ -23,7 +23,10 @@ import (
 	"golang.org/x/crypto/acme"
 )
 
+// StagingDirectory is the Let's Encrypt staging ACME directory URL.
 const StagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+
+// ProductionDirectory is the Let's Encrypt production ACME directory URL.
 const ProductionDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 
 func privateKey() ([]byte, crypto.Signer, error) {
@@ -143,7 +146,7 @@ func (a *App) registerAccount(w http.ResponseWriter, r *http.Request, i identity
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "ACME account registration")
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700013)"); e != nil {
 		return e
 	}
@@ -202,9 +205,10 @@ func (a *App) issue(w http.ResponseWriter, r *http.Request, i identity) error {
 		return invalid(e.Error())
 	}
 	var id int64
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM acme_accounts WHERE id=$1)", b.AccountID).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM acme_accounts WHERE id=$1)", b.AccountID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
@@ -212,20 +216,20 @@ func (a *App) issue(w http.ResponseWriter, r *http.Request, i identity) error {
 		}
 		if b.DNSCredentialID != nil {
 			var found bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM dns_credentials WHERE id=$1)", *b.DNSCredentialID).Scan(&found); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM dns_credentials WHERE id=$1)", *b.DNSCredentialID).Scan(&found); e != nil {
 				return e
 			}
 			if !found {
 				return invalid("DNS credential not found")
 			}
 		}
-		if e := tx.QueryRow(r.Context(), "INSERT INTO certificates(name,origin,domains,account_id,challenge_type,dns_credential_id) VALUES($1,'acme',$2,$3,$4,$5) RETURNING id", b.Name, d, b.AccountID, b.ChallengeType, b.DNSCredentialID).Scan(&id); e != nil {
+		if e := tx.QueryRow(ctx, "INSERT INTO certificates(name,origin,domains,account_id,challenge_type,dns_credential_id) VALUES($1,'acme',$2,$3,$4,$5) RETURNING id", b.Name, d, b.AccountID, b.ChallengeType, b.DNSCredentialID).Scan(&id); e != nil {
 			return e
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO jobs(certificate_id) VALUES($1)", id); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO jobs(certificate_id) VALUES($1)", id); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "acme.issuance.queued", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "acme.issuance.queued", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -242,7 +246,7 @@ func (a *App) retryJob(w http.ResponseWriter, r *http.Request, i identity) error
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "ACME job retry")
 	tag, e := tx.Exec(r.Context(), "UPDATE jobs SET status='queued',next_attempt=now(),updated_at=now() WHERE id=$1 AND status='retry'", id)
 	if e != nil {
 		return e
@@ -297,6 +301,8 @@ func acmeFailure(stage string, e error) string {
 	}
 	return stage + " failed; check CA connectivity, DNS, and database health"
 }
+
+// ACMEWorker issues and renews ACME certificates until ctx is cancelled.
 func (a *App) ACMEWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -322,8 +328,12 @@ func (a *App) schedule(ctx context.Context) {
 	if _, err := a.db.Exec(c, `INSERT INTO jobs(certificate_id) SELECT c.id FROM certificates c WHERE c.origin='acme' AND (c.not_after IS NULL OR `+certificateRenewalDueSQL+`<=now()) ON CONFLICT DO NOTHING`); err != nil {
 		slog.Warn("ACME renewal scheduling failed", "error", err)
 	}
-	_, _ = a.db.Exec(c, "DELETE FROM sessions WHERE expires_at<now(); DELETE FROM login_limits WHERE expires_at<now(); DELETE FROM acme_challenges WHERE expires_at<now()")
-	_ = a.cleanupDNSRecords(c, 0, true)
+	if _, err := a.db.Exec(c, "DELETE FROM sessions WHERE expires_at<now(); DELETE FROM login_limits WHERE expires_at<now(); DELETE FROM acme_challenges WHERE expires_at<now()"); err != nil {
+		slog.Warn("ACME expiry cleanup failed", "error", err)
+	}
+	if err := a.cleanupDNSRecords(c, 0, true); err != nil {
+		slog.Warn("ACME DNS challenge cleanup failed", "error", err)
+	}
 }
 func (a *App) runJobs(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -364,11 +374,15 @@ func (a *App) runJob(parent context.Context, job, cert int64) {
 		return
 	}
 	defer func() {
-		c, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		// The advisory lock is released even when the issuance context is
+		// already cancelled: keep its values and bound the unlock on its own.
+		c, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
 		var ok bool
 		if e := conn.QueryRow(c, "SELECT pg_advisory_unlock($1)", lock).Scan(&ok); e != nil || !ok {
-			conn.Conn().Close(c)
+			if closeErr := conn.Conn().Close(c); closeErr != nil {
+				slog.Warn("ACME advisory lock connection close failed", "error", closeErr)
+			}
 		}
 	}()
 	var lost atomic.Bool
@@ -435,11 +449,17 @@ func (a *App) runJob(parent context.Context, job, cert int64) {
 		}
 		c, stop := context.WithTimeout(parent, 5*time.Second)
 		defer stop()
-		_, _ = a.db.Exec(c, "UPDATE jobs SET status='retry',error=$3,next_attempt=now()+$4::interval,updated_at=now() WHERE id=$1 AND owner=$2 AND status='running'", job, owner, msg, fmt.Sprintf("%d seconds", int(backoff.Seconds())))
+		if _, updateErr := a.db.Exec(c, "UPDATE jobs SET status='retry',error=$3,next_attempt=now()+$4::interval,updated_at=now() WHERE id=$1 AND owner=$2 AND status='running'", job, owner, msg, fmt.Sprintf("%d seconds", int(backoff.Seconds()))); updateErr != nil {
+			slog.Warn("ACME job failure status update failed", "job_id", job, "error", updateErr)
+		}
 	}
-	c, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	// Challenge cleanup must still finish when the request context is
+	// cancelled, so it keeps the request values and bounds itself separately.
+	c, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()
-	_ = (http01Provider{a}).CleanUp(c, job)
+	if cleanupErr := (http01Provider{a}).CleanUp(c, job); cleanupErr != nil {
+		slog.Warn("ACME HTTP-01 challenge cleanup failed", "job_id", job, "error", cleanupErr)
+	}
 }
 func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	var hosts []string
@@ -472,9 +492,13 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	done := false
 	defer func() {
 		if !done {
-			c, stop := context.WithTimeout(context.Background(), 3*time.Second)
+			// The failed-order record is written even when the issuance
+			// context is cancelled: keep its values and bound the update.
+			c, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer stop()
-			_, _ = a.db.Exec(c, "UPDATE acme_orders SET status='failed',error='Issuance interrupted or failed; see job status' WHERE id=$1", orderID)
+			if _, updateErr := a.db.Exec(c, "UPDATE acme_orders SET status='failed',error='Issuance interrupted or failed; see job status' WHERE id=$1", orderID); updateErr != nil {
+				slog.Warn("ACME order failure status update failed", "order_id", orderID, "error", updateErr)
+			}
 		}
 	}()
 	var provider ChallengeProvider = http01Provider{a}
@@ -485,9 +509,12 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		}
 		provider = p
 		defer func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			// DNS challenge cleanup also outlives the issuance context.
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			_ = p.CleanUp(cleanup, job)
+			if cleanupErr := p.CleanUp(cleanup, job); cleanupErr != nil {
+				slog.Warn("ACME DNS challenge cleanup failed", "job_id", job, "error", cleanupErr)
+			}
 		}()
 	}
 	for _, authURL := range order.AuthzURLs {
@@ -614,7 +641,7 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	return e
 }
 
-func (a *App) directoryTerms(w http.ResponseWriter, r *http.Request, i identity) error {
+func (a *App) directoryTerms(w http.ResponseWriter, r *http.Request, _ identity) error {
 	directory := r.URL.Query().Get("url")
 	if directory == "staging" {
 		directory = StagingDirectory

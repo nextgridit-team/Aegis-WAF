@@ -25,6 +25,8 @@ func TestSealedSnapshotCache(t *testing.T) {
 	a := &App{cfg: cfg}
 	p, _ := compileProtection(defaultProtection())
 	p.budgetScope = 3
+	p.hiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/docs/", Exact: false}}}
+	p.honeypotField = &compiledHoneypotField{Routes: []compiledHoneypotRoute{{Pattern: "/contact", Exact: true}}}
 	spec := probeRule("path", "", "equals", "/.env")
 	rule, e := compileRule(spec)
 	if e != nil {
@@ -66,7 +68,13 @@ func TestSealedSnapshotCache(t *testing.T) {
 	if selected := selectPolicy(restored.policyBindings[1], netip.MustParseAddr("203.0.113.1"), true); selected == nil || selected.Protection.budgetScope != 3 {
 		t.Fatal("restored policy scope lost")
 	}
-	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequest("GET", "http://cached.test/.env", nil)), now)
+	if link := restored.policyBindings[1][0].Protection.hiddenLink; link == nil || len(link.Routes) != 1 || link.Routes[0].Pattern != "/docs/" || link.Routes[0].Exact {
+		t.Fatalf("restored hidden link routes lost: %+v", link)
+	}
+	if field := restored.policyBindings[1][0].Protection.honeypotField; field == nil || len(field.Routes) != 1 || field.Routes[0].Pattern != "/contact" || !field.Routes[0].Exact {
+		t.Fatalf("restored honeypot field routes lost: %+v", field)
+	}
+	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequestWithContext(context.Background(), "GET", "http://cached.test/.env", nil)), now)
 	if len(results) != 0 {
 		t.Fatal("restoring cache extended rule expiry")
 	}
@@ -92,7 +100,7 @@ func TestSealedSnapshotCache(t *testing.T) {
 				t.Fatal(e)
 			}
 			legacy.Format = 2 // The previous format did not carry authentication requirements.
-			raw, _ = json.Marshal(legacy)
+			raw = mustJSON(t, legacy)
 			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
 			if e != nil {
 				t.Fatal(e)
@@ -118,6 +126,48 @@ func TestSealedSnapshotCache(t *testing.T) {
 			copy := append([]byte{}, sealed...)
 			copy[len(copy)-1] ^= 1
 			_, e := a.decodeSnapshot(copy, now)
+			return e
+		},
+		"corrupt hidden link": func() error {
+			raw, e := open(a.cfg.Key, a.cacheAAD(), sealed)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var cached cachedSnapshot
+			if e = json.Unmarshal(raw, &cached); e != nil {
+				t.Fatal(e)
+			}
+			cached.Bindings[1][0].HiddenLink = &compiledHiddenLink{Routes: []compiledLinkRoute{{Pattern: "/", Exact: false}}}
+			raw, e = json.Marshal(cached)
+			if e != nil {
+				t.Fatal(e)
+			}
+			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = a.decodeSnapshot(old, now)
+			return e
+		},
+		"corrupt honeypot field": func() error {
+			raw, e := open(a.cfg.Key, a.cacheAAD(), sealed)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var cached cachedSnapshot
+			if e = json.Unmarshal(raw, &cached); e != nil {
+				t.Fatal(e)
+			}
+			cached.Bindings[1][0].HoneypotField = &compiledHoneypotField{Routes: []compiledHoneypotRoute{{Pattern: "/", Exact: false}}}
+			raw, e = json.Marshal(cached)
+			if e != nil {
+				t.Fatal(e)
+			}
+			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = a.decodeSnapshot(old, now)
 			return e
 		},
 		"corrupt contract": func() error {
@@ -183,17 +233,17 @@ func TestSnapshotCacheStartupBeforeDatabaseInitialization(t *testing.T) {
 		t.Fatal("cache did not restore before database initialization")
 	}
 	w := httptest.NewRecorder()
-	b.Public(w, httptest.NewRequest("GET", "http://offline.test/", nil))
+	b.Public(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://offline.test/", nil))
 	if w.Code != 202 {
 		t.Fatal("cached proxy unavailable", w.Code)
 	}
 	w = httptest.NewRecorder()
-	b.Management().ServeHTTP(w, httptest.NewRequest("GET", "/readyz", nil))
+	b.Management().ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	if w.Code != 200 {
 		t.Fatal("cached replica unready", w.Code)
 	}
 	w = httptest.NewRecorder()
-	request := httptest.NewRequest("GET", "/api/sites", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "/api/sites", nil)
 	request.AddCookie(&http.Cookie{Name: "aegis_waf_session", Value: "cannot-be-verified-offline"})
 	b.Management().ServeHTTP(w, request)
 	if w.Code != 503 {
@@ -215,7 +265,7 @@ func TestSnapshotCacheStartupBeforeDatabaseInitialization(t *testing.T) {
 		t.Fatal("database recovery not reflected")
 	}
 	raw := httptest.NewRecorder()
-	c.Management().ServeHTTP(raw, httptest.NewRequest("GET", "/readyz", nil))
+	c.Management().ServeHTTP(raw, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	var ready map[string]bool
 	json.Unmarshal(raw.Body.Bytes(), &ready)
 	if !ready["ready"] {

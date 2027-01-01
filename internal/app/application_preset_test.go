@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"net/netip"
@@ -38,7 +39,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 	}
 	save := func(name, method, path, contentType, body string, blocked bool) {
 		t.Helper()
-		r := httptest.NewRequest(method, "http://regression.test"+path, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(context.Background(), method, "http://regression.test"+path, strings.NewReader(body))
 		if contentType != "" {
 			r.Header.Set("Content-Type", contentType)
 		}
@@ -73,7 +74,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 	if closer, ok := bare.WAF.(interface{ Close() error }); ok {
 		defer closer.Close()
 	}
-	r := httptest.NewRequest("POST", "http://regression.test/wp-json/wp/v2/posts/1", strings.NewReader(jsonBody(map[string]any{"title": "Hello", "content": blockContent, "status": "publish"})))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test/wp-json/wp/v2/posts/1", strings.NewReader(jsonBody(map[string]any{"title": "Hello", "content": blockContent, "status": "publish"})))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("User-Agent", "Regression client")
 	if _, blocked, _ := a.inspectManaged(bare, bareOptions, r, netip.MustParseAddr("198.51.100.1"), true); !blocked {

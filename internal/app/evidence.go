@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"regexp"
 	"strings"
@@ -17,7 +18,9 @@ import (
 // Used only by management/evidence queries, never routing or inspection.
 const evidenceRetentionWindowSQL = "(SELECT make_interval(hours=>retention_hours) FROM log_settings WHERE id)"
 
-// Capture is disabled by default. Field values require a per-site allowlist.
+// TrafficSettings selects which traffic fields are captured, which are redacted and
+// the sampling limits. Capture is disabled by default. Field values require a
+// per-site allowlist.
 type TrafficSettings struct {
 	SecurityEventsDisabled bool     `json:"security_events_disabled"`
 	SecuritySamples        bool     `json:"security_samples"`
@@ -41,6 +44,8 @@ type capturePolicy struct {
 	Settings  TrafficSettings
 	budget    *captureBudget
 }
+
+// TrafficEvidence is the stored record of one captured request and its rule results.
 type TrafficEvidence struct {
 	SchemaVersion int             `json:"schema_version"`
 	Facts         map[string]Fact `json:"facts"`
@@ -55,9 +60,6 @@ type evidenceEvent struct {
 	data        []byte
 }
 
-func defaultTrafficSettings() TrafficSettings {
-	return TrafficSettings{QueryKeys: []string{}, HeaderKeys: []string{}, JSONBodyKeys: []string{}, SampleEvery: 1, MaxPerMinute: 60, RetentionHours: 24}
-}
 func validateTrafficSettings(s TrafficSettings) error {
 	if len(s.RedactPatterns) > 8 {
 		return errors.New("at most eight evidence redaction patterns")
@@ -216,12 +218,6 @@ func capturedFact(field string, f Fact) Fact {
 	}
 	return out
 }
-func (p *capturePolicy) capture(f *requestFacts, results []RuleResult, now time.Time) *evidenceEvent {
-	if !p.permit(now) {
-		return nil
-	}
-	return p.captureAllowed(f, results, now)
-}
 func (p *capturePolicy) captureFact(field string, f Fact) Fact {
 	if f.State != "present" || len(p.redactors) == 0 {
 		return capturedFact(field, f)
@@ -256,7 +252,11 @@ func evidenceRedactors(s TrafficSettings) []*regexp.Regexp {
 func (p *capturePolicy) captureAllowed(f *requestFacts, results []RuleResult, now time.Time) *evidenceEvent {
 	s := p.Settings
 	e := TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{}, Results: results, BodyLength: f.request.ContentLength}
-	e.ContentType, _, _ = mime.ParseMediaType(f.request.Header.Get("Content-Type"))
+	// A malformed Content-Type is optional metadata: leave the recorded type
+	// empty instead of storing a partial parse.
+	if mediaType, _, parseErr := mime.ParseMediaType(f.request.Header.Get("Content-Type")); parseErr == nil {
+		e.ContentType = mediaType
+	}
 	if len(e.ContentType) > 128 {
 		e.ContentType = "[truncated]"
 	}
@@ -304,7 +304,7 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(ctx)
+	defer evidenceRollback(ctx, tx)
 	sites := []int64{}
 	seen := map[int64]bool{}
 	for _, event := range batch {
@@ -340,14 +340,20 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		if results == nil {
 			results = []RuleResult{}
 		}
-		resultJSON, _ := json.Marshal(results)
+		resultJSON, marshalErr := json.Marshal(results)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		id := ""
 		if event.evidence != nil && existing[event.site] {
 			ev := event.evidence
 			id = ev.id
 			evidenceRows = append(evidenceRows, []any{ev.id, ev.at, ev.site, ev.expires, ev.data})
 		}
-		signalJSON, _ := json.Marshal(event.signals)
+		signalJSON, marshalErr := json.Marshal(event.signals)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if event.signals == nil {
 			signalJSON = []byte("[]")
 		}
@@ -358,16 +364,36 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		if event.violations == nil {
 			violationJSON = []byte("[]")
 		}
-		exemptJSON, _ := json.Marshal(event.exemptions)
+		exemptJSON, marshalErr := json.Marshal(event.exemptions)
+		if marshalErr != nil {
+			return marshalErr
+		}
 		if event.exemptions == nil {
 			exemptJSON = []byte("[]")
 		}
-		botJSON, _ := json.Marshal(event.bot)
-		managedJSON, _ := json.Marshal(event.managed)
-		networkJSON, _ := json.Marshal(event.network)
-		items[i] = []any{event.at, event.site, event.method, event.status, event.duration, event.peer, resultJSON, id, event.country, event.blocked, signalJSON, exemptJSON, event.policyID, event.policyRevision, event.policyName, managedJSON, networkJSON, event.regionCode, event.regionName, event.responseSource, event.listener, event.observedCountry, event.locationSource, event.locationReferenceIP, botJSON, event.requestID, event.host, event.siteName, event.stdoutEmitted, event.pathClass, event.upstreamUS, event.fingerprint, event.replica, event.sequence, violationJSON, liveSourceNetwork(event.peer, event.locationSource)}
+		botJSON, marshalErr := json.Marshal(event.bot)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		managedJSON, marshalErr := json.Marshal(event.managed)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		networkJSON, marshalErr := json.Marshal(event.network)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		websocketJSON := []byte("{}")
+		if event.websocket != nil {
+			var marshalErr error
+			websocketJSON, marshalErr = json.Marshal(event.websocket)
+			if marshalErr != nil {
+				return marshalErr
+			}
+		}
+		items[i] = []any{event.at, event.site, event.method, event.status, event.duration, event.peer, resultJSON, id, event.country, event.blocked, signalJSON, exemptJSON, event.policyID, event.policyRevision, event.policyName, managedJSON, networkJSON, event.regionCode, event.regionName, event.responseSource, event.listener, event.observedCountry, event.locationSource, event.locationReferenceIP, botJSON, event.requestID, event.host, event.siteName, event.stdoutEmitted, event.pathClass, event.upstreamUS, event.fingerprint, event.replica, event.sequence, violationJSON, liveSourceNetwork(event.peer, event.locationSource), websocketJSON}
 	}
-	if _, e = tx.CopyFrom(ctx, pgx.Identifier{"access_logs"}, []string{"at", "site_id", "method", "status", "duration_ms", "peer", "rule_results", "event_id", "country", "blocked", "signals", "protection_exemptions", "policy_id", "policy_revision", "policy_name", "managed_signatures", "network_access", "region_code", "region_name", "response_source", "listener", "observed_country", "location_source", "location_reference_ip", "bot", "request_id", "host", "site_name", "stdout_emitted", "path_class", "upstream_us", "client_fingerprint", "replica", "sequence", "api_contract_violations", "source_network"}, pgx.CopyFromRows(items)); e != nil {
+	if _, e = tx.CopyFrom(ctx, pgx.Identifier{"access_logs"}, []string{"at", "site_id", "method", "status", "duration_ms", "peer", "rule_results", "event_id", "country", "blocked", "signals", "protection_exemptions", "policy_id", "policy_revision", "policy_name", "managed_signatures", "network_access", "region_code", "region_name", "response_source", "listener", "observed_country", "location_source", "location_reference_ip", "bot", "request_id", "host", "site_name", "stdout_emitted", "path_class", "upstream_us", "client_fingerprint", "replica", "sequence", "api_contract_violations", "source_network", "websocket"}, pgx.CopyFromRows(items)); e != nil {
 		return e
 	}
 	if len(evidenceRows) > 0 {
@@ -379,4 +405,12 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		return e
 	}
 	return tx.Commit(ctx)
+}
+
+// evidenceRollback aborts an unfinished access batch transaction. A rollback
+// after a commit returns ErrTxClosed, which is expected and not logged.
+func evidenceRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("evidence transaction rollback failed", "error", e)
+	}
 }

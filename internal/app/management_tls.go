@@ -2,91 +2,94 @@ package app
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
+	"net"
 	"time"
 )
 
-// Management TLS selects from cached certificates independently of public-site
-// routing. This allows recovery/setup with an uploaded or ACME-issued wildcard
-// before any upstream application exists. Private keys never leave the process in plaintext.
+// ManagementTLSConfig returns the management listener's TLS configuration from
+// cached certificates independently of public-site routing. This allows
+// recovery/setup with an uploaded or ACME-issued wildcard before any upstream
+// application exists. Private keys never leave the process in plaintext. In
+// MANAGEMENT_TLS=auto mode a stored matching certificate is preferred and the
+// stored self-signed certificate is the fallback when none fits.
 func (a *App) ManagementTLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		snapshot := a.active.Load()
-		if snapshot == nil {
-			return nil, errors.New("management certificates are not loaded")
+		cert, e := a.selectStoredManagementCertificate(hello, time.Now())
+		if e == nil {
+			return cert, nil
 		}
-		if selected := selectManagementCertificateAny(snapshot.certificates, requestHost(hello.ServerName), time.Now()); selected != nil {
-			return selected, nil
+		if a.cfg.ManagementTLS == ManagementTLSAuto {
+			return a.managementAutoCertificate()
 		}
-		return nil, errors.New("no currently valid management certificate for hostname")
+		return nil, e
 	}}
 }
 
-// ManagementAutoTLSConfig is the MANAGEMENT_TLS=auto handshake: a stored
-// certificate that covers the client's server name wins as soon as the
-// configuration snapshot loads it, and the self-signed certificate stored in
-// PostgreSQL answers every other handshake, including an IP-address visit that
-// sends no server name.
-func (a *App) ManagementAutoTLSConfig() *tls.Config {
-	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		name := requestHost(hello.ServerName)
-		if name != "" {
-			if snapshot := a.active.Load(); snapshot != nil {
-				if selected := selectManagementCertificateNamed(snapshot.certificates, name, time.Now()); selected != nil {
-					return selected, nil
-				}
-			}
-		}
-		if pair := a.autoManagementCert.Load(); pair != nil {
-			return pair, nil
-		}
-		return nil, errors.New("no management certificate available yet")
-	}}
-}
-
-// selectManagementCertificateNamed picks the currently valid certificate with
-// the longest remaining life whose names cover name, preferring the lowest id
-// on a tie. An empty name selects nothing.
-func selectManagementCertificateNamed(certs map[int64]*tls.Certificate, name string, now time.Time) *tls.Certificate {
-	if name == "" {
-		return nil
+// selectStoredManagementCertificate returns the newest currently valid stored
+// certificate that covers the requested server name. In auto mode a request
+// without a server name (an IP-address visit) matches stored certificates by
+// the local address the browser connected to; when none fits, the self-signed
+// fallback answers it.
+func (a *App) selectStoredManagementCertificate(hello *tls.ClientHelloInfo, now time.Time) (*tls.Certificate, error) {
+	snapshot := a.active.Load()
+	if snapshot == nil {
+		return nil, errors.New("management certificates are not loaded")
 	}
-	return selectManagementCertificate(certs, now, func(leaf *x509.Certificate) bool {
-		return leaf.VerifyHostname(name) == nil
-	})
-}
-
-// selectManagementCertificateAny is the MANAGEMENT_TLS=true selection: a
-// client that sent no server name may receive any valid certificate, matching
-// the behaviour before MANAGEMENT_TLS=auto existed.
-func selectManagementCertificateAny(certs map[int64]*tls.Certificate, name string, now time.Time) *tls.Certificate {
-	return selectManagementCertificate(certs, now, func(leaf *x509.Certificate) bool {
-		return name == "" || leaf.VerifyHostname(name) == nil
-	})
-}
-
-func selectManagementCertificate(certs map[int64]*tls.Certificate, now time.Time, matches func(*x509.Certificate) bool) *tls.Certificate {
+	name := requestHost(hello.ServerName)
+	if name == "" && a.cfg.ManagementTLS == ManagementTLSAuto {
+		name = localManagementAddress(hello)
+		if name == "" {
+			return nil, errors.New("no stored management certificate covers an address without a server name")
+		}
+	}
 	var selected *tls.Certificate
 	var selectedID int64
-	for id, pair := range certs {
-		if !usableManagementCertificate(pair, now) || !matches(pair.Leaf) {
+	for id, pair := range snapshot.certificates {
+		if !managementCertificateFits(pair, name, now) {
 			continue
 		}
-		if selected == nil || certificateOutranks(pair.Leaf, id, selected.Leaf, selectedID) {
-			selected, selectedID = pair, id
+		if managementCertificateNewer(pair, id, selected, selectedID) {
+			selected = pair
+			selectedID = id
 		}
 	}
-	return selected
+	if selected == nil {
+		return nil, errors.New("no currently valid management certificate for hostname")
+	}
+	return selected, nil
 }
 
-func usableManagementCertificate(pair *tls.Certificate, now time.Time) bool {
-	return pair != nil && pair.Leaf != nil && !now.Before(pair.Leaf.NotBefore) && now.Before(pair.Leaf.NotAfter)
+func managementCertificateFits(pair *tls.Certificate, name string, now time.Time) bool {
+	if pair == nil || pair.Leaf == nil {
+		return false
+	}
+	if now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return false
+	}
+	return name == "" || pair.Leaf.VerifyHostname(name) == nil
 }
 
-func certificateOutranks(candidate *x509.Certificate, candidateID int64, current *x509.Certificate, currentID int64) bool {
-	if candidate.NotAfter.After(current.NotAfter) {
+// localManagementAddress returns the non-unspecified local IP address a
+// no-SNI connection reached, so a stored certificate carrying that IP SAN can
+// still fit an IP-address visit.
+func localManagementAddress(hello *tls.ClientHelloInfo) string {
+	if hello == nil || hello.Conn == nil {
+		return ""
+	}
+	addr, ok := hello.Conn.LocalAddr().(*net.TCPAddr)
+	if !ok || addr.IP == nil || addr.IP.IsUnspecified() {
+		return ""
+	}
+	return addr.IP.String()
+}
+
+func managementCertificateNewer(pair *tls.Certificate, id int64, selected *tls.Certificate, selectedID int64) bool {
+	if selected == nil {
 		return true
 	}
-	return candidate.NotAfter.Equal(current.NotAfter) && candidateID < currentID
+	if pair.Leaf.NotAfter.After(selected.Leaf.NotAfter) {
+		return true
+	}
+	return pair.Leaf.NotAfter.Equal(selected.Leaf.NotAfter) && id < selectedID
 }

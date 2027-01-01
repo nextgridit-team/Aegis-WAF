@@ -66,11 +66,13 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		if e.evidence != nil {
 			var sample TrafficEvidence
 			if json.Unmarshal(e.evidence.data, &sample) == nil && len(sample.Facts) > 0 {
-				raw, _ := json.Marshal(sample.Facts)
-				text := truncateUTF8(string(raw), 2048)
-				payload = &text
-				truncated = len(raw) > len(text)
-				source = "redacted_request_context"
+				raw, marshalErr := json.Marshal(sample.Facts)
+				if marshalErr == nil {
+					text := truncateUTF8(string(raw), 2048)
+					payload = &text
+					truncated = len(raw) > len(text)
+					source = "redacted_request_context"
+				}
 			}
 		}
 	}
@@ -90,6 +92,7 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		slog.Any("rule_triggered", triggers), slog.Any("matched_payload", payload), slog.String("matched_payload_source", source), slog.Bool("payload_truncated", truncated),
 		slog.Any("rule_ids", ids), slog.Any("signature_ids", signatureIDs), slog.Any("signals", signals), slog.Any("network_access", e.network), slog.Any("bot", e.bot),
 	}
+	attrs = append(attrs, securityEventLocationAttrs(e)...)
 	if e.listener != "" {
 		attrs = append(attrs, slog.String("listener", e.listener))
 	}
@@ -128,10 +131,15 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 	if len(e.violations) > 0 {
 		attrs = append(attrs, slog.Any("api_contract_violations", e.violations))
 	}
+	if e.websocket != nil {
+		attrs = append(attrs, slog.Any("websocket", e.websocket))
+	}
 	if payload != nil {
 		attrs = append(attrs, slog.String("request_sample", *payload))
 	}
 	record := slog.NewRecord(time.Now(), slog.LevelInfo, "request completed", 0)
 	record.AddAttrs(attrs...)
+	// The event is logged outside the request that produced it, so it uses its
+	// own context rather than a request context that may already be done.
 	return logger.Handler().Handle(context.Background(), record)
 }

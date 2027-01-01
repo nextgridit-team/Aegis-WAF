@@ -18,6 +18,10 @@ func (b *decisionBuilder) applyApplicationAccess() bool {
 		b.addUnknown("application_access_identity", "retained traffic has no identity claims")
 		return false
 	}
+	if applicationAccessExceptionRequest(b.ev.request, access.Exceptions, b.ev.clientIP) {
+		b.addLayer(explainLayer{Layer: "application_access", Outcome: "allow", Reason: "open_path"})
+		return false
+	}
 	if !access.ProviderEnabled || b.ev.identity == nil || !identityAllowed(access.Settings, *b.ev.identity, access.ProviderType) {
 		b.addLayer(explainLayer{Layer: "application_access", Outcome: "block", Reason: "identity_denied"})
 		b.addMatched(explainMatch{Field: "identity"})
@@ -159,8 +163,28 @@ func syntheticRateBlocked(blocked bool, status int, signal string) bool {
 
 func (b *decisionBuilder) recordRateBlock(reason string, status int) {
 	b.addLayer(explainLayer{Layer: "rate_limit", Outcome: "block", Mode: b.policy.Mode, Reason: reason})
+	if field := rateBlockMatchField(reason); field != "" {
+		b.addMatched(explainMatch{Field: field})
+	}
 	b.addBlock("rate_limit", reason, status)
 	b.protectionBlocked = true
+}
+
+// rateBlockMatchField names the request part each rate-limit denial was
+// keyed on. An outage denial matched no request part at all.
+func rateBlockMatchField(reason string) string {
+	switch reason {
+	case "endpoint_rate":
+		return "path"
+	case "application_rate":
+		return "host"
+	case "fingerprint_rate":
+		return "client_fingerprint"
+	case "rate_state_unavailable":
+		return ""
+	default:
+		return "client_ip"
+	}
 }
 
 func firstLegacyBotSignal(signals []string) string {
@@ -318,6 +342,8 @@ func botReasonMatches(reasons []string) []explainMatch {
 			out = append(out, explainMatch{Field: "header", Key: "accept"}, explainMatch{Field: "header", Key: "accept-language"})
 		case "sensitive_path_probe":
 			out = append(out, explainMatch{Field: "path"})
+		case "request_frequency":
+			out = append(out, explainMatch{Field: "client_ip"})
 		}
 	}
 	return out
@@ -478,7 +504,7 @@ func (b *decisionBuilder) applyMethodPolicy() {
 }
 
 func (b *decisionBuilder) applyTrapPolicy() {
-	if b.policy == nil || len(b.policy.traps) == 0 {
+	if b.policy == nil || (len(b.policy.traps) == 0 && b.policy.robots == nil && b.policy.hiddenLink == nil) {
 		return
 	}
 	if !b.ev.pathKnown {
@@ -486,11 +512,53 @@ func (b *decisionBuilder) applyTrapPolicy() {
 		b.addUnknown("trap_route", "retained request path was not available")
 		return
 	}
+	if b.policy.hiddenLink != nil && b.ev.app != nil && matchPath(b.ev.path) == b.ev.app.hiddenLinkPath() && !b.previewAgentRequest() {
+		b.trapHit = true
+		b.trapReason = "hidden_link"
+		b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "hidden_link"})
+		b.addMatched(explainMatch{Field: "path"})
+		return
+	}
 	if _, hit := b.policy.matchTrap(b.ev.method, b.ev.path); hit {
 		b.trapHit = true
+		b.trapReason = "trap_path"
 		b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "trap_path"})
 		b.addMatched(explainMatch{Field: "path"})
+		return
 	}
+	b.applyRobotsTrapPolicy()
+}
+
+// previewAgentRequest reports whether the explained request's User-Agent
+// names a link-preview or prefetch agent that the hidden-link visit path
+// allow-lists.
+func (b *decisionBuilder) previewAgentRequest() bool {
+	req := b.ev.request
+	if req == nil {
+		req = b.ev.botRequest
+	}
+	return req != nil && isLinkPreviewUserAgent(req.UserAgent())
+}
+
+// applyRobotsTrapPolicy explains a robots.txt-derived trap match when the
+// policy honors the application's robots.txt and the site's cached file is
+// available. The matched Disallow pattern is named in the matched list.
+func (b *decisionBuilder) applyRobotsTrapPolicy() {
+	if b.policy.robots == nil || b.ev.app == nil || b.ev.route == nil {
+		return
+	}
+	_, trap, hit := matchRobotsTraps(b.policy, b.ev.app.robotsRules(b.ev.route.site.ID), b.ev.method, b.ev.path)
+	if !hit {
+		return
+	}
+	b.trapHit = true
+	b.trapReason = "robots_ignored"
+	b.addLayer(explainLayer{Layer: "deception", Outcome: "allow", Reason: "robots_ignored"})
+	mode := "prefix"
+	if trap.Exact {
+		mode = "exact"
+	}
+	b.addMatched(explainMatch{Field: "path", Key: trap.Pattern, Op: mode})
 }
 
 func (b *decisionBuilder) applyManaged(ctx context.Context) error {

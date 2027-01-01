@@ -1,0 +1,16 @@
+{
+  "id": "proxy-host",
+  "title": "Application and upstream",
+  "summary": "An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.",
+  "detail": "The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements. Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.",
+  "guide": "getting-started.md",
+  "labels": [
+    "Application",
+    "Upstream URL",
+    "Upstreams",
+    "Upstream",
+    "Hostnames",
+    "Application hostname",
+    "Domains"
+  ]
+}

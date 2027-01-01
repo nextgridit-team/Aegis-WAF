@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"sort"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
@@ -12,6 +12,7 @@ type policyCommunity struct {
 	Enabled      bool         `json:"enabled"`
 	Mode         string       `json:"mode"`
 	UpdateMode   string       `json:"update_mode"`
+	Selection    string       `json:"selection,omitempty"`
 	Technologies []string     `json:"technologies,omitempty"`
 	Rules        []policyRule `json:"rules"`
 	// Deselected records the official rules a follow-mode operator keeps out
@@ -22,6 +23,7 @@ type policyCommunityInput struct {
 	Enabled      bool     `json:"enabled"`
 	Mode         string   `json:"mode"`
 	UpdateMode   string   `json:"update_mode,omitempty"`
+	Selection    string   `json:"selection,omitempty"`
 	RuleIDs      []int64  `json:"rule_ids"`
 	Technologies []string `json:"technologies,omitempty"`
 	// Rules accepts the read view's expanded `rules` array verbatim so a
@@ -36,7 +38,7 @@ func normalizeCommunityMode(mode string) (string, error) {
 		mode = "inherit" // Older policy revisions and API clients follow policy mode.
 	}
 	if mode != "inherit" && mode != "observe" && mode != "block" {
-		return "", invalid("community mode must be inherit, observe or block")
+		return "", refused("community mode must be inherit, observe or block", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.mode", Received: mode, Allowed: []string{"inherit", "observe", "block"}, Hint: "set mode to inherit, observe or block"})
 	}
 	return mode, nil
 }
@@ -46,19 +48,6 @@ func normalizeCommunityMode(mode string) (string, error) {
 // stored selection is preserved. An application's own labels take precedence.
 func normalizeCommunityTechnologies(values []string) ([]string, error) {
 	return normalizeTechnologyLabels(values)
-}
-
-// Catalogue actions describe safe import defaults. Their policy-owned mode is
-// explicit; native rules retain their saved action. Policy mode caps both.
-func effectivePolicyRuleAction(s policySpec, rule policyRule) string {
-	return effectivePolicyRuleActionForSite(s, rule, nil)
-}
-
-// A technology-scoped guard enforces only when the effective selection names
-// a matching technology; catalogue rules without a scoped technology enforce
-// as before.
-func communityTechnologySelected(c *policyCommunity, feed *policyFeedRule) bool {
-	return communityTechnologySelectedFor(c, feed, nil)
 }
 
 // Stored groups retain snapshots even when disabled. Effective groups gate all
@@ -112,7 +101,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 		input.RuleIDs = viewRuleIDs(input.Rules)
 	}
 	if len(input.RuleIDs) > 100 {
-		return nil, invalid("at most 100 community mitigations per policy")
+		return nil, refused("at most 100 community mitigations per policy", refusalProblem{Code: codeTooMany, Field: "spec.community_mitigations.rule_ids", Received: len(input.RuleIDs), Limit: maxLimit(100, "mitigations"), Hint: "select at most 100 community mitigations"})
 	}
 	technologies, e := normalizeCommunityTechnologies(input.Technologies)
 	if e != nil {
@@ -126,11 +115,20 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	if e != nil {
 		return nil, e
 	}
-	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Technologies: technologies, Rules: []policyRule{}}
+	selection, e := normalizeCommunitySelection(input.Selection)
+	if e != nil {
+		return nil, e
+	}
+	if updateMode != "follow" {
+		selection = ""
+	} else if selection == "" {
+		selection = "recommended"
+	}
+	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Selection: selection, Technologies: technologies, Rules: []policyRule{}}
 	seen := map[int64]bool{}
-	for _, id := range input.RuleIDs {
+	for n, id := range input.RuleIDs {
 		if id < 1 || seen[id] {
-			return nil, invalid("select each community mitigation only once")
+			return nil, refused("select each community mitigation only once", refusalProblem{Code: codeDuplicate, Field: fmt.Sprintf("spec.community_mitigations.rule_ids[%d]", n), Received: id, Hint: "list each community mitigation id once"})
 		}
 		seen[id] = true
 		rule, ok := frozen[id]
@@ -142,59 +140,38 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 			}
 		}
 		if rule.Feed == nil {
-			return nil, invalid("community selections must reference catalogue rules")
+			return nil, refused("community selections must reference catalogue rules", refusalProblem{Code: codeInvalidValue, Field: "spec.community_mitigations.rule_ids", Received: id, Hint: "use a community rule id from the catalogue"})
 		}
 		out.Rules = append(out.Rules, rule)
 	}
 	if out.UpdateMode == "follow" {
-		feedID, rules, e := officialCommunityRules(ctx, tx)
+		feed, e := loadOfficialFeedState(ctx, tx, out.Selection)
 		if e != nil {
 			return nil, e
 		}
-		if feedID != 0 {
+		if feed.FeedID != 0 {
 			// A follow-mode operator may keep official rules out of the
 			// policy; the deselection persists across syncs instead of being
-			// silently resurrected.
-			deselected := map[int64]bool{}
-			for _, rule := range rules {
-				deselected[rule.RuleID] = true
-			}
-			for _, id := range input.RuleIDs {
-				delete(deselected, id)
-			}
-			out.Deselected = []int64{}
-			for id := range deselected {
-				out.Deselected = append(out.Deselected, id)
-			}
-			sort.Slice(out.Deselected, func(i, j int) bool { return out.Deselected[i] < out.Deselected[j] })
-			out.Rules = followedCommunityRules(out.Rules, feedID, rules, deselected)
+			// silently resurrected. A retired rule is substituted or dropped
+			// exactly as the sync resolves it.
+			out.Rules, out.Deselected = followedCommunityRules(out.Rules, feed)
 		}
 	}
 	if input.Enabled && len(out.Rules) == 0 {
-		return nil, invalid("select at least one community mitigation")
+		return nil, refused("select at least one community mitigation", refusalProblem{Code: codeMissingField, Field: "spec.community_mitigations.rule_ids", Hint: "select at least one community mitigation id, or disable community mitigations"})
 	}
 	return out, nil
 }
 func communitySelection(ctx context.Context, tx pgx.Tx) (*policyCommunity, error) {
-	rows, e := tx.Query(ctx, "SELECT id FROM rule_catalog WHERE available AND feed_id=(SELECT feed_id FROM built_in_rule_feeds WHERE key='aegis-community') ORDER BY id LIMIT 101")
+	feed, e := loadOfficialFeedState(ctx, tx, "recommended")
 	if e != nil {
 		return nil, e
 	}
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		ids = append(ids, id)
+	ids := make([]int64, 0, len(feed.Rules))
+	for _, rule := range feed.Rules {
+		ids = append(ids, rule.RuleID)
 	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	return (&App{}).normalizeCommunity(ctx, tx, &policyCommunityInput{Enabled: len(ids) > 0, RuleIDs: ids, UpdateMode: "follow"}, nil)
+	return (&App{}).normalizeCommunity(ctx, tx, &policyCommunityInput{Enabled: len(ids) > 0, RuleIDs: ids, UpdateMode: "follow", Selection: "recommended"}, nil)
 }
 
 // Bundle the shipped feed so the baseline is protected before the first network
@@ -209,7 +186,7 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	if id == nil || revision != 0 {
 		return nil
 	}
-	raw, e := community.Files.ReadFile("release.json")
+	raw, e := community.Files.ReadFile("release-v5.json")
 	if e != nil {
 		return e
 	}

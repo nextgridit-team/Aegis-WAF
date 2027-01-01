@@ -197,8 +197,11 @@ export type LiveEvent = {
   rule_ids: string[];
   result: string;
   observed: boolean;
+  signals?: string[];
+  rule_results?: { action?: string; result?: string }[];
   client_objects?: string[];
   response_source: string;
+  bot_decision?: string;
   location_source?: string;
   location_reference_ip?: string;
   source_network?: string;

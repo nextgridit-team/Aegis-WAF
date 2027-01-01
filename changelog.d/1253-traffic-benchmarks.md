@@ -1,0 +1,7 @@
+---
+category: Added
+title: Benchmarks for inspection-heavy and hostile traffic
+---
+- **Inspection-heavy benchmark.** `tests/traffic-benchmark.py` measures legitimate bodies close to the 1 MiB inspection limit (JSON, form, multipart, XML, GraphQL and Base64) with response inspection on, across bundled, custom, community, API-contract and combined configurations. It reports requests per second per CPU core, p50, p99 and allocated bytes per request.
+- **Hostile-traffic benchmark.** The same harness streams the four normal visitor request shapes from their own addresses while many-connection, malformed, slow-header, slow-body, expensive-rule and mixed attacks run, reusing the resource-exhaustion cases and adding the missing malformed and connection-churn streams. It reports normal-visitor success, p50/p99 before, during and after each attack, recovery time, Aegis CPU, memory and inspection reservations, attacker cost per request and per KB, and whether any Block-mode request passed without inspection.
+- **Modes and comparison.** `--short` is an about-one-minute CI sample; the full release mode measures all six bodies per configuration. `tests/compare-traffic.py --before TAG --after TAG` runs two images on the same computer and writes a before/after comparison report. Pass marks are recorded in `tests/traffic_benchmark_baseline.json`; two marks stay fixed: Aegis does not crash, and no request in Block mode passes without inspection. The metrics exposition now includes `aegis_inspection_reservations_in_use`.

@@ -754,13 +754,6 @@ func expressionEndsSensitive(word string, holds func(map[string]bool, string) bo
 	return false
 }
 
-// expressionJoinedEndingSensitive reports whether a word ending tail behind
-// prefix is sensitive: a credential compound or system name, or a hash
-// compound behind a long or owner prefix.
-func expressionJoinedEndingSensitive(prefix, tail string) bool {
-	return expressionEndingSensitive(prefix, tail, expressionSetHolds)
-}
-
 // expressionEndingSensitive reports whether a word ending tail behind prefix
 // is sensitive under the given word matcher.
 func expressionEndingSensitive(prefix, tail string, holds func(map[string]bool, string) bool) bool {

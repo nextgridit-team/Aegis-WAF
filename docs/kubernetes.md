@@ -1,8 +1,8 @@
 # Kubernetes and OKD
 
-Install with the steps in [Getting started](../README.md#getting-started). This page covers what comes after: the public address, updates, backups and settings. On OKD and OpenShift, use `oc` in place of `kubectl`.
+Install with the same one-line command as Docker, adding `--target kubernetes`, `--target okd` or `--target openshift` ([cluster installation](getting-started.md#install-into-a-cluster)), or with the manual steps in [Getting started](../README.md#getting-started). This page covers what comes after: the public address, updates, backups and settings. On OKD and OpenShift, use `oc` in place of `kubectl`.
 
-**Status: experimental.** The files in [`deploy/kubernetes`](../deploy/kubernetes) and [`deploy/okd`](../deploy/okd) were tested on a one-node Kubernetes 1.37 cluster with the `restricted` pod security level. The OKD variant was tested there with OKD-style assigned user IDs, not yet on a real OKD or OpenShift cluster. Please [report](https://github.com/nextgridit-team/Aegis-WAF/issues) what you find.
+**Status: experimental.** The files in [`deploy/kubernetes`](../deploy/kubernetes) and [`deploy/okd`](../deploy/okd) were tested on a one-node Kubernetes 1.37 cluster with the `restricted` pod security level. The OKD variant and its installer detection are tested with OKD-style assigned user IDs, not yet on a real OKD or OpenShift cluster. Please [report](https://github.com/nextgridit-team/Aegis-WAF/issues) what you find.
 
 ## What gets installed
 
@@ -37,7 +37,7 @@ Use this for a trial only. The router hides the visitor's address, so Aegis sees
 
 ## Choose a version
 
-The files use the `latest` image, which changes often. For production, set `newTag` in `deploy/kubernetes/kustomization.yaml` to a [version tag](https://github.com/nextgridit-team/Aegis-WAF/releases). The OKD files use the same setting.
+The files use the `latest` image, the newest build. To stay on the newest finished release, set `newTag` in `deploy/kubernetes/kustomization.yaml` to `stable`; a [version tag](https://github.com/nextgridit-team/Aegis-WAF/releases) such as `v1.0.0` stays on that version until you choose another. The OKD files use the same setting. The one-line install with `--version stable` or `--version v1.0.0` sets it for you.
 
 ## Update
 

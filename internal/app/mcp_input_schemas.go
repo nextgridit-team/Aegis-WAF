@@ -33,8 +33,12 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
 	case "get_changes":
 		return agentInputSpec{schema: changesFilterSchema(), optional: true}
+	case "get_posture":
+		return agentInputSpec{schema: postureInputSchema()}
 	case "explain_request":
 		return agentInputSpec{schema: explainRequestInputSchema()}
+	case "check_protection":
+		return agentInputSpec{schema: protectionCheckInputSchema()}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
 	case "block_temporary":
@@ -45,6 +49,12 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: listApplicationsSchema(), optional: true}
 	case "list_rules":
 		return agentInputSpec{schema: listDetailSchema("rule definitions (the present full list)"), optional: true}
+	case "get_api_contract_inventory":
+		return agentInputSpec{schema: contractInventoryInputSchema(), optional: true}
+	case "get_api_contract_violations":
+		return agentInputSpec{schema: contractViolationsInputSchema(), optional: true}
+	case "list_undeclared_endpoints":
+		return agentInputSpec{schema: contractUndeclaredInputSchema(), optional: true}
 	}
 	return agentInputSpec{schema: map[string]any{"type": "object"}}
 }
@@ -124,13 +134,21 @@ func decodeListApplicationsInput(input json.RawMessage) (listApplicationsInput, 
 	if len(input) == 0 {
 		return body, nil
 	}
+	allowed := []string{"detail", "technology"}
+	if unknown := unknownObjectFields(input, stringSet(allowed)); len(unknown) > 0 {
+		problems := make([]refusalProblem, 0, len(unknown))
+		for _, field := range unknown {
+			problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: allowed, Hint: "remove the unknown field; accepted fields: " + strings.Join(allowed, ", ")})
+		}
+		return body, refused("invalid list_applications input: "+unknownFieldMessage(unknown), problems...)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.DisallowUnknownFields()
 	if e := decoder.Decode(&body); e != nil {
-		return body, invalid("invalid list_applications input: provide only detail and technology")
+		return body, refused("invalid list_applications input: provide only detail and technology", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide an input object with detail and technology"})
 	}
 	if e := decoder.Decode(new(any)); e != io.EOF {
-		return body, invalid("invalid list_applications input: provide one object")
+		return body, refused("invalid list_applications input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
 	}
 	return body, nil
 }
@@ -142,7 +160,7 @@ func applyListApplicationsDetail(detail string, values url.Values) error {
 		values.Set("summary", "true")
 	case "full":
 	default:
-		return invalid("detail must be summary or full")
+		return refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
 	}
 	return nil
 }
@@ -151,7 +169,7 @@ func applyListApplicationsDetail(detail string, values url.Values) error {
 func applyListApplicationsTechnology(value string, values url.Values) error {
 	label := strings.TrimSpace(value)
 	if len(label) < 1 || len(label) > maxTechnologyLabelBytes {
-		return invalid("technology labels must be 1-64 bytes")
+		return refused("technology labels must be 1-64 bytes", refusalProblem{Code: codeOutOfRange, Field: "input.technology", Received: len(label), Limit: rangeLimit(1, maxTechnologyLabelBytes), Hint: "pass one technology label of 1-64 bytes"})
 	}
 	values.Set("technology", label)
 	return nil
@@ -178,13 +196,20 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 		Detail string `json:"detail"`
 	}
 	if len(input) > 0 {
+		if unknown := unknownObjectFields(input, stringSet([]string{"detail"})); len(unknown) > 0 {
+			problems := make([]refusalProblem, 0, len(unknown))
+			for _, field := range unknown {
+				problems = append(problems, refusalProblem{Code: codeUnknownField, Field: "input." + field, Allowed: []string{"detail"}, Hint: "remove the unknown field; pass only detail as summary or full"})
+			}
+			return "", refused("invalid "+tool+" input: "+unknownFieldMessage(unknown), problems...)
+		}
 		decoder := json.NewDecoder(bytes.NewReader(input))
 		decoder.DisallowUnknownFields()
 		if e := decoder.Decode(&body); e != nil {
-			return "", invalid("invalid " + tool + " input: provide only detail as summary or full")
+			return "", refused("invalid "+tool+" input: provide only detail as summary or full", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "provide {\"detail\":\"summary\"} or {\"detail\":\"full\"}"})
 		}
 		if e := decoder.Decode(new(any)); e != io.EOF {
-			return "", invalid("invalid " + tool + " input: provide one object")
+			return "", refused("invalid "+tool+" input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
 		}
 	}
 	switch body.Detail {
@@ -193,7 +218,7 @@ func listDetailQuery(tool string, input json.RawMessage) (string, error) {
 	case "full":
 		return "", nil
 	}
-	return "", invalid("detail must be summary or full")
+	return "", refused("detail must be summary or full", refusalProblem{Code: codeInvalidValue, Field: "input.detail", Received: body.Detail, Allowed: []string{"summary", "full"}, Hint: "set detail to summary or full"})
 }
 
 // agentInputAccepted reports whether one body tool's raw input is
@@ -259,21 +284,24 @@ func ruleActivationSchema() map[string]any {
 }
 
 // temporaryBlockInputSchema publishes the body block_temporary sends to
-// POST /api/temporary-blocks. At least one of source_cidrs and path_prefix
-// must be supplied (checked by the handler); the lifetime bound matches the
-// API's 60–86400 second limit.
+// POST /api/temporary-blocks. Exactly one of site_id, site_ids and
+// all_applications selects the applications (checked by the handler); at least
+// one of source_cidrs and path_prefix must be supplied; the lifetime bound
+// matches the API's 60–86400 second limit.
 func temporaryBlockInputSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"site_id":      map[string]any{"type": "integer", "minimum": 1},
-			"source_cidrs": map[string]any{"type": "array", "maxItems": maxTemporaryBlockCIDRs, "items": map[string]any{"type": "string", "maxLength": 128}},
-			"path_prefix":  map[string]any{"type": "string", "maxLength": maxTemporaryBlockPathPrefix},
-			"ttl_seconds":  map[string]any{"type": "integer", "minimum": minTemporaryBlockSeconds, "maximum": maxTemporaryBlockSeconds},
-			"reason":       map[string]any{"type": "string", "minLength": 1, "maxLength": maxTemporaryBlockReason},
+			"site_id":          map[string]any{"type": "integer", "minimum": 1, "description": "One application id; mutually exclusive with site_ids and all_applications"},
+			"site_ids":         map[string]any{"type": "array", "minItems": 1, "maxItems": maxTemporaryBlockSites, "items": map[string]any{"type": "integer", "minimum": 1}, "description": "Applications the block applies to; mutually exclusive with site_id and all_applications"},
+			"all_applications": map[string]any{"type": "boolean", "description": "Apply to every application this key may manage; mutually exclusive with site_id and site_ids"},
+			"source_cidrs":     map[string]any{"type": "array", "maxItems": maxTemporaryBlockCIDRs, "items": map[string]any{"type": "string", "maxLength": 128}},
+			"path_prefix":      map[string]any{"type": "string", "maxLength": maxTemporaryBlockPathPrefix},
+			"ttl_seconds":      map[string]any{"type": "integer", "minimum": minTemporaryBlockSeconds, "maximum": maxTemporaryBlockSeconds},
+			"reason":           map[string]any{"type": "string", "minLength": 1, "maxLength": maxTemporaryBlockReason},
 		},
-		"required": []string{"site_id", "ttl_seconds", "reason"},
+		"required": []string{"ttl_seconds", "reason"},
 	}
 }
 
@@ -319,14 +347,28 @@ func explainRequestInputSchema() map[string]any {
 	}
 }
 
+// protectionCheckInputSchema publishes check_protection input: the single
+// application the built-in protection check runs against.
+func protectionCheckInputSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"site_id": map[string]any{"type": "integer", "minimum": 1, "description": "Application id from list_applications or GET /api/sites"},
+		},
+		"required": []string{"site_id"},
+	}
+}
+
 // simulationTestPayloadSchema publishes the shape of one synthetic test
 // payload for simulate_rule_impact. It mirrors simulationPayload and the
-// bounds simulatePayload enforces; keep the two in step.
+// bounds validateSimulationPayloadBounds enforces; keep the two in step.
 func simulationTestPayloadSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
+			"name":      map[string]any{"type": "string", "maxLength": maxSimulationTestNameBytes, "description": "Optional label echoed with this test's result"},
 			"host":      map[string]any{"type": "string", "description": "Hostname the synthetic request targets; a host no route covers answers unroutable"},
 			"method":    map[string]any{"type": "string", "description": "Defaults to GET"},
 			"path":      map[string]any{"type": "string", "maxLength": 2048, "description": "Relative request path; defaults to /"},
@@ -353,7 +395,9 @@ func simulationTestPayloadSchema() map[string]any {
 				},
 				"required": []string{"subject"},
 			},
-			"expected": map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"expected":          map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+			"websocket_message": map[string]any{"type": "string", "maxLength": maxInspectionBytes, "description": "One client-to-server WebSocket text message to check against the candidate WebSocket control and message inspection; omit body with it"},
+			"scheme":            map[string]any{"type": "string", "enum": []string{"http", "https"}, "description": "Connection scheme a websocket_message handshake models; defaults to https"},
 		},
 	}
 }

@@ -66,6 +66,11 @@ func (f *requestFlow) rejectEnforced() bool {
 		f.rt.site.rejectRequest(f.rec, f.r, f.methodStatus, "method_not_allowed")
 		return true
 	}
+	if f.contractBlocked {
+		f.rec.Header().Set("Cache-Control", "no-store")
+		f.rt.site.rejectRequest(f.rec, f.r, http.StatusForbidden, "api_contract_violation")
+		return true
+	}
 	return false
 }
 
@@ -159,6 +164,18 @@ func (f *requestFlow) redirectToHTTPS() bool {
 // limits, stamps the proxy identity and serves the reverse proxy, recording
 // the upstream service time on the flow.
 func (f *requestFlow) forward(r *http.Request) {
+	if plan := f.hiddenLinkPlan(); plan != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		plan.cancel = cancel
+		r = r.WithContext(context.WithValue(ctx, hiddenLinkContextKey{}, plan))
+		defer cancel()
+	}
+	if plan := f.honeypotFieldPlan(); plan != nil {
+		ctx, cancel := context.WithCancel(r.Context())
+		plan.cancel = cancel
+		r = r.WithContext(context.WithValue(ctx, honeypotContextKey{}, plan))
+		defer cancel()
+	}
 	f.forwardVia(r, f.rt.proxy, "upstream")
 }
 
@@ -205,5 +222,11 @@ func (f *requestFlow) forwardVia(r *http.Request, proxy *httputil.ReverseProxy, 
 		if v := state.inspectionUS.Load(); v > 0 && f.upstreamUS > v {
 			f.upstreamUS -= v
 		}
+	}
+	if f.hiddenLinkUS > 0 && f.upstreamUS > f.hiddenLinkUS {
+		f.upstreamUS -= f.hiddenLinkUS
+	}
+	if f.honeypotUS > 0 && f.upstreamUS > f.honeypotUS {
+		f.upstreamUS -= f.honeypotUS
 	}
 }

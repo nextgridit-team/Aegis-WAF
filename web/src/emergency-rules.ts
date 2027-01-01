@@ -1,3 +1,7 @@
+import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
+import { confirmDialog } from "./confirm-dialog";
+import { emptyState } from "./empty-state";
+import { emergencyStatusLabel, ruleActionLabel } from "./plain-labels";
 export type EmergencyRule = {
   id: number;
   site_id: number;
@@ -33,7 +37,7 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  table: (h: string[], r: string[][], label: string) => string;
+  table: typeof import("./ui").table;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
@@ -53,9 +57,14 @@ const remaining = (seconds: number) => {
 export function makeEmergencyRules(c: C) {
   const { api, esc } = c;
   const siteName = (id: number) =>
-    c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
+    c.sites().find((s) => s.id === id)?.name || `Application #${id}`;
   async function renderSection() {
-    const entries = await api<EmergencyRule[]>("/emergency-rules");
+    const result = await loadSection("Emergency rules", () =>
+      api<EmergencyRule[]>("/emergency-rules"),
+    );
+    if (!result.ok)
+      return sectionFailure(result.kind, "Emergency rules", "section");
+    const entries = result.value;
     const canManage = c.canManage() && c.sites().length > 0;
     const createButton = canManage
       ? '<div class="heading-actions"><button type="button" class="secondary compact" data-action="new-emergency-rule">Add emergency rule</button></div>'
@@ -67,41 +76,78 @@ export function makeEmergencyRules(c: C) {
       let timing = "No expiry";
       if (active) {
         timing = `${remaining(e.remaining_seconds)} remaining<small class="domain">Ends ${esc(new Date(e.expires_at || "").toLocaleString())}</small>`;
-        if (e.warning) timing += '<span class="badge warning">Expiring soon</span>';
+        if (e.warning)
+          timing += '<span class="badge warning">Expiring soon</span>';
       } else if (e.status === "cancelled") {
         timing = `<small class="domain">Cancelled ${esc(new Date(e.cancelled_at || "").toLocaleString())}</small>`;
       } else if (e.status === "expired") {
         timing = `<small class="domain">Expired ${esc(new Date(e.expires_at || "").toLocaleString())}</small>`;
       }
       const statusClass = live ? "danger" : "neutral";
-      const actions = live && c.canManage()
-        ? `<div class="row-actions">${active ? `<button type="button" class="secondary compact" data-action="extend-emergency-rule" data-id="${e.id}">Extend</button>` : ""}${active ? `<button type="button" class="secondary compact" data-action="permanent-emergency-rule" data-id="${e.id}">Make permanent</button>` : ""}<button type="button" class="danger compact" data-action="cancel-emergency-rule" data-id="${e.id}">Cancel</button></div>`
-        : "";
-      return [
-        `<strong>${esc(siteName(e.site_id))}</strong>`,
-        `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id} · ${esc(e.rule_action)}</small>`,
-        esc(e.created_by),
-        esc(e.reason),
-        `<span class="badge ${statusClass}">${esc(e.status)}</span><small class="domain">${timing}</small>`,
+      const actions: {
+        label: string;
+        action: string;
+        id: number;
+        visible?: boolean;
+        danger?: boolean;
+      }[] = [];
+      if (live && c.canManage()) {
+        if (active)
+          actions.push({
+            label: "Extend",
+            action: "extend-emergency-rule",
+            id: e.id,
+            visible: true,
+          });
+        if (active)
+          actions.push({
+            label: "Make permanent",
+            action: "permanent-emergency-rule",
+            id: e.id,
+          });
+        actions.push({
+          label: "Cancel",
+          action: "cancel-emergency-rule",
+          id: e.id,
+          danger: true,
+        });
+      }
+      return {
+        cells: [
+          `<strong>${esc(siteName(e.site_id))}</strong>`,
+          `<strong>${esc(e.rule_name || `Rule #${e.rule_id}`)}</strong><small class="domain">#${e.rule_id}</small><small class="domain"><span class="emergency-rule-action" title="${esc(e.rule_action)}">${esc(ruleActionLabel(e.rule_action))}</span></small>`,
+          esc(e.created_by),
+          esc(e.reason),
+          `<span class="badge ${statusClass}" title="${esc(e.status)}">${esc(emergencyStatusLabel(e.status))}</span><small class="domain">${timing}</small>`,
+        ],
         actions,
-      ];
+      };
     });
-    return `<section class="section"><div class="section-heading"><div><h2>Emergency rules</h2><p>Scoped native rules that apply over any assigned policy outside its 100-rule budget. At most 5 active per application; they never affect management access.</p></div>${createButton}</div>${
-      entries.length
-        ? c.table(
-            ["Application", "Rule", "Creator", "Reason", "Status", ""],
-            rows,
-            "Emergency rules",
-          )
-        : '<p class="muted">No emergency rules. Attach a scoped rule to an application for up to 24 hours when its policy is full.</p>'
-    }</section>`;
+    return drawSection(
+      "Emergency rules",
+      entries,
+      () =>
+        `<section class="section"><div class="section-heading"><div><h2>Emergency rules</h2><p>Scoped native rules that apply over any assigned policy outside its 100-rule budget. At most 5 active per application; they never affect management access.</p></div>${createButton}</div>${
+          entries.length
+            ? c.table(
+                ["Application", "Rule", "Creator", "Reason", "Status", ""],
+                rows,
+                "Emergency rules",
+              )
+            : emptyState({
+                description:
+                  "Emergency rules appear here while active or recently ended. Use Add emergency rule to attach a scoped rule when a policy is full.",
+              })
+        }</section>`,
+      "section",
+    );
   }
   function ruleOptions(rules: RuleOption[], siteId: number) {
     const options = rules
       .filter((r) => r.site_id === siteId)
       .map(
         (r) =>
-          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(r.action)}</option>`,
+          `<option value="${r.id}">#${r.id} · ${esc(r.name || "Unnamed rule")} · ${esc(ruleActionLabel(r.action))}</option>`,
       )
       .join("");
     return options || '<option value="">No rules for this application</option>';
@@ -120,9 +166,15 @@ export function makeEmergencyRules(c: C) {
       "Add emergency rule",
       `<form id="emergency-rule-form"><p class="form-intro">The rule applies only to this application's public traffic and ends by itself at expiry. Management access stays reachable.</p><label class="field">Application<select name="site_id" required>${siteOptions}</select></label><label class="field">Rule<select name="rule_id" required>${ruleOptions(rules, firstSite)}</select></label><small>Only rules scoped to the chosen application are listed. Create a rule first if none appear.</small><label class="field">Duration (seconds)<input name="ttl_seconds" type="number" min="60" max="86400" value="3600" required></label><small>60 seconds to 24 hours (86400 seconds).</small><label class="field">Reason<input name="reason" maxlength="500" required placeholder="Virtual patch while the CVE is unpatched"></label><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Add emergency rule">Add emergency rule</button></div></form>`,
     );
-    const form = document.getElementById("emergency-rule-form") as HTMLFormElement | null;
-    const siteSelect = form?.querySelector<HTMLSelectElement>('select[name="site_id"]');
-    const ruleSelect = form?.querySelector<HTMLSelectElement>('select[name="rule_id"]');
+    const form = document.getElementById(
+      "emergency-rule-form",
+    ) as HTMLFormElement | null;
+    const siteSelect = form?.querySelector<HTMLSelectElement>(
+      'select[name="site_id"]',
+    );
+    const ruleSelect = form?.querySelector<HTMLSelectElement>(
+      'select[name="rule_id"]',
+    );
     if (siteSelect && ruleSelect) {
       siteSelect.onchange = () => {
         ruleSelect.innerHTML = ruleOptions(rules, Number(siteSelect.value));
@@ -130,7 +182,8 @@ export function makeEmergencyRules(c: C) {
     }
     c.formHandler("emergency-rule-form", async (f) => {
       const ruleId = Number(f.get("rule_id"));
-      if (!ruleId) throw new Error("Choose a rule scoped to this application.");
+      if (!ruleId)
+        throw new UserError("Choose a rule scoped to this application.");
       await api("/emergency-rules", "POST", {
         site_id: Number(f.get("site_id")),
         rule_id: ruleId,
@@ -139,7 +192,9 @@ export function makeEmergencyRules(c: C) {
       });
       c.closeEditor();
       await c.refresh();
-      c.notice("Emergency rule added. It ends at its expiry unless extended or made permanent.");
+      c.notice(
+        "Emergency rule added. It ends at its expiry unless extended or made permanent.",
+      );
     });
   }
   function openExtend(entry: EmergencyRule) {
@@ -162,7 +217,11 @@ export function makeEmergencyRules(c: C) {
       await openCreate();
       return true;
     }
-    if (action === "extend-emergency-rule" || action === "permanent-emergency-rule" || action === "cancel-emergency-rule") {
+    if (
+      action === "extend-emergency-rule" ||
+      action === "permanent-emergency-rule" ||
+      action === "cancel-emergency-rule"
+    ) {
       const entries = await api<EmergencyRule[]>("/emergency-rules");
       const entry = entries.find((e) => e.id === id);
       if (!entry) return true;
@@ -171,13 +230,24 @@ export function makeEmergencyRules(c: C) {
         return true;
       }
       if (action === "permanent-emergency-rule") {
-        if (!confirm(`Make emergency rule #${id} permanent? It will keep applying until cancelled.`)) return true;
+        const confirmed = await confirmDialog({
+          title: "Make emergency rule permanent",
+          body: `<p>Keep <strong>${esc(entry.rule_name || `Rule #${entry.rule_id}`)}</strong> on <strong>${esc(siteName(entry.site_id))}</strong> until you cancel it?</p>`,
+          action: "Make permanent",
+          tone: "primary",
+        });
+        if (!confirmed) return true;
         await api(`/emergency-rules/${id}/make-permanent`, "POST", {});
         await c.refresh();
         c.notice("Emergency rule made permanent.");
         return true;
       }
-      if (!confirm(`Cancel emergency rule #${id}? Its protection stops now.`)) return true;
+      const confirmed = await confirmDialog({
+        title: "Cancel emergency rule",
+        body: `<p>Stop <strong>${esc(entry.rule_name || `Rule #${entry.rule_id}`)}</strong> on <strong>${esc(siteName(entry.site_id))}</strong> now? Its protection ends immediately.</p>`,
+        action: "Stop protection",
+      });
+      if (!confirmed) return true;
       await api(`/emergency-rules/${id}/cancel`, "POST", {});
       await c.refresh();
       c.notice("Emergency rule cancelled.");

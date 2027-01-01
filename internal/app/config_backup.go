@@ -30,9 +30,11 @@ import (
 const (
 	// configBundleVersion is the version this deployment exports. Version 2
 	// adds the per-site access_required marker so a restore can tell that an
-	// application relied on its login gate (#410). Version 1 bundles still
-	// import: they simply carry no marker.
-	configBundleVersion    = 2
+	// application relied on its login gate (#410). Version 3 adds the
+	// per-site sign-in exceptions, so a restore knows which open paths the
+	// source application had. Version 1 and 2 bundles still import: version 2
+	// carries the marker only, and version 1 carries neither.
+	configBundleVersion    = 3
 	configBundleMinVersion = 1
 	configBundleSecrets    = "excluded"
 	configImportBodyLimit  = 32 << 20
@@ -92,25 +94,26 @@ type exportSignatureSet struct {
 }
 
 type exportSite struct {
-	Name           string          `json:"name"`
-	Hostnames      []string        `json:"hostnames"`
-	Technologies   []string        `json:"technologies,omitempty"`
-	Upstream       string          `json:"upstream"`
-	Certificate    string          `json:"certificate"`
-	AccessRequired bool            `json:"access_required,omitempty"`
-	RedirectHTTPS  bool            `json:"redirect_https"`
-	PreserveHost   bool            `json:"preserve_host"`
-	Enabled        bool            `json:"enabled"`
-	TrafficProfile string          `json:"traffic_profile"`
-	StreamWindow   int             `json:"stream_window_bytes"`
-	UpstreamTLS    json.RawMessage `json:"upstream_tls"`
-	BlockTitle     string          `json:"block_title"`
-	BlockContact   string          `json:"block_contact"`
-	BlockReference string          `json:"block_reference"`
-	Headers        json.RawMessage `json:"headers"`
-	Protection     json.RawMessage `json:"protection"`
-	Traffic        json.RawMessage `json:"traffic"`
-	Declarations   json.RawMessage `json:"declarations,omitempty"`
+	Name             string                       `json:"name"`
+	Hostnames        []string                     `json:"hostnames"`
+	Technologies     []string                     `json:"technologies,omitempty"`
+	Upstream         string                       `json:"upstream"`
+	Certificate      string                       `json:"certificate"`
+	AccessRequired   bool                         `json:"access_required,omitempty"`
+	AccessExceptions []applicationAccessException `json:"access_exceptions"`
+	RedirectHTTPS    bool                         `json:"redirect_https"`
+	PreserveHost     bool                         `json:"preserve_host"`
+	Enabled          bool                         `json:"enabled"`
+	TrafficProfile   string                       `json:"traffic_profile"`
+	StreamWindow     int                          `json:"stream_window_bytes"`
+	UpstreamTLS      json.RawMessage              `json:"upstream_tls"`
+	BlockTitle       string                       `json:"block_title"`
+	BlockContact     string                       `json:"block_contact"`
+	BlockReference   string                       `json:"block_reference"`
+	Headers          json.RawMessage              `json:"headers"`
+	Protection       json.RawMessage              `json:"protection"`
+	Traffic          json.RawMessage              `json:"traffic"`
+	Declarations     json.RawMessage              `json:"declarations,omitempty"`
 }
 
 // exportRule carries the source rule ID so policy specs (which reference rules

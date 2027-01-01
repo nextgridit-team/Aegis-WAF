@@ -21,6 +21,8 @@ func explainAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/request-explanations", a.wrap(true, a.explainRequest))
 }
 
+func init() { registerRoutes(explainAPI) }
+
 func (a *App) explainRequest(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var input explainRequestInput
 	if e := decode(w, r, &input); e != nil {
@@ -230,8 +232,9 @@ func buildExplanationRequest(ctx context.Context, spec explainRequestSpec, host,
 func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id int64) (requestExplanation, error) {
 	var siteID int64
 	var host, method, peer string
-	var evidenceData []byte
-	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),coalesce(l.peer,''),CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &peer, &evidenceData)
+	var blocked bool
+	var managedRaw, evidenceData []byte
+	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),coalesce(l.peer,''),l.blocked,l.managed_signatures,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &peer, &blocked, &managedRaw, &evidenceData)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return requestExplanation{}, apiError{404, "request log not found"}
 	}
@@ -254,7 +257,18 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 		method: method, path: path, pathKnown: pathKnown, clientIP: ip,
 		botRequest: botReq, facts: recordedFacts(method, peer, evidence), recorded: true, recordedID: id,
 	}
-	return evaluateRequestDecision(ctx, ev)
+	explanation, e := evaluateRequestDecision(ctx, ev)
+	if e != nil {
+		return requestExplanation{}, e
+	}
+	if blocked {
+		knownPath := ""
+		if pathKnown {
+			knownPath = path
+		}
+		explanation.SuggestedException = recordedManagedSuggestion(managedRaw, knownPath)
+	}
+	return explanation, nil
 }
 
 func parseRecordedEvidence(data []byte) TrafficEvidence {

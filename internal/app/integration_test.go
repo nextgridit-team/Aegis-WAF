@@ -47,9 +47,14 @@ func swapDefaultTransport(t *testing.T, transport http.RoundTripper) http.RoundT
 }
 
 func (c *testAPI) call(method, path string, body any, want int) []byte {
+	return c.callContext(context.Background(), method, path, body, want)
+}
+
+// callContext issues a management API request on the caller's context.
+func (c *testAPI) callContext(ctx context.Context, method, path string, body any, want int) []byte {
 	c.t.Helper()
-	b, _ := json.Marshal(body)
-	r, e := http.NewRequest(method, c.base+path, bytes.NewReader(b))
+	b := mustJSON(c.t, body)
+	r, e := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(b))
 	if e != nil {
 		c.t.Fatal(e)
 	}
@@ -61,7 +66,10 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 		c.t.Fatal(e)
 	}
 	defer res.Body.Close()
-	data, _ := io.ReadAll(res.Body)
+	data, e := io.ReadAll(res.Body)
+	if e != nil {
+		c.t.Fatal(e)
+	}
 	if res.StatusCode != want {
 		c.t.Fatalf("%s %s: got %d want %d: %s", method, path, res.StatusCode, want, data)
 	}
@@ -110,7 +118,10 @@ func TestIntegration(t *testing.T) {
 	s1, s2 := httptest.NewServer(a.Management()), httptest.NewServer(b.Management())
 	defer s1.Close()
 	defer s2.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	c := testAPI{t, client, s1.URL, ""}
 	other := testAPI{t, client, s2.URL, ""}
@@ -118,22 +129,27 @@ func TestIntegration(t *testing.T) {
 	t.Run("bootstrap sessions and CSRF", func(t *testing.T) {
 		c.t = t
 		other.t = t
-		c.call("GET", "/api/me", nil, 401)
-		c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": password, "secret": "incorrect"}, 403)
-		c.call("POST", "/api/setup", map[string]string{"username": "", "password": "", "secret": " \t" + cfg.BootstrapSecret + "\r\n "}, 400)
-		c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": password, "secret": cfg.BootstrapSecret}, 201)
-		c.call("POST", "/api/setup", map[string]string{"username": "other", "password": password, "secret": cfg.BootstrapSecret}, 409)
-		data := c.call("POST", "/api/login", map[string]string{"username": "admin", "password": password}, 200)
+		c.callContext(ctx, "GET", "/api/me", nil, 401)
+		c.callContext(ctx, "POST", "/api/setup", map[string]string{"username": "admin", "password": password, "secret": "incorrect"}, 403)
+		c.callContext(ctx, "POST", "/api/setup", map[string]string{"username": "", "password": "", "secret": " \t" + cfg.BootstrapSecret + "\r\n "}, 400)
+		c.callContext(ctx, "POST", "/api/setup", map[string]string{"username": "admin", "password": password, "secret": cfg.BootstrapSecret}, 201)
+		c.callContext(ctx, "POST", "/api/setup", map[string]string{"username": "other", "password": password, "secret": cfg.BootstrapSecret}, 409)
+		data := c.callContext(ctx, "POST", "/api/login", map[string]string{"username": "admin", "password": password}, 200)
 		var login map[string]string
-		json.Unmarshal(data, &login)
+		if e := json.Unmarshal(data, &login); e != nil {
+			t.Fatal(e)
+		}
 		c.csrf = login["csrf"]
 		other.csrf = c.csrf
-		other.call("GET", "/api/me", nil, 200)
+		other.callContext(ctx, "GET", "/api/me", nil, 200)
 		saved := c.csrf
 		c.csrf = "bad"
-		c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 403)
+		c.callContext(ctx, "POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 403)
 		c.csrf = saved
-		r, _ := http.NewRequest("POST", s1.URL+"/api/logout", strings.NewReader("{}"))
+		r, e := http.NewRequestWithContext(ctx, "POST", s1.URL+"/api/logout", strings.NewReader("{}"))
+		if e != nil {
+			t.Fatal(e)
+		}
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Requested-With", "aegis-waf")
 		r.Header.Set("X-CSRF-Token", saved)
@@ -147,9 +163,11 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("accepted cross-origin mutation")
 		}
 	})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(202)
-		io.WriteString(w, "application response")
+		if _, e := io.WriteString(w, "application response"); e != nil {
+			t.Errorf("write upstream response: %v", e)
+		}
 	}))
 	defer upstream.Close()
 	now := time.Now()
@@ -158,7 +176,7 @@ func TestIntegration(t *testing.T) {
 	t.Run("upload attach encryption and shared snapshots", func(t *testing.T) {
 		c.t = t
 		other.t = t
-		certID = mustID(t, c.call("POST", "/api/certificates", map[string]string{"name": "Application TLS", "chain_pem": chain, "private_key_pem": key}, 200))
+		certID = mustID(t, c.callContext(ctx, "POST", "/api/certificates", map[string]string{"name": "Application TLS", "chain_pem": chain, "private_key_pem": key}, 200))
 		var encrypted []byte
 		if e := a.db.QueryRow(ctx, "SELECT key_cipher FROM certificates WHERE id=$1", certID).Scan(&encrypted); e != nil {
 			t.Fatal(e)
@@ -167,11 +185,11 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("private key stored as plaintext")
 		}
 		body := map[string]any{"initial_policy_id": 0, "name": "Application", "hostnames": []string{"app.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": true, "preserve_host": true, "enabled": true}
-		siteID = mustID(t, c.call("POST", "/api/sites", body, 200))
+		siteID = mustID(t, c.callContext(ctx, "POST", "/api/sites", body, 200))
 		body["name"] = "Duplicate"
-		c.call("POST", "/api/sites", body, 409)
+		c.callContext(ctx, "POST", "/api/sites", body, 409)
 		body["hostnames"] = []string{"other.example.com"}
-		c.call("POST", "/api/sites", body, 400)
+		c.callContext(ctx, "POST", "/api/sites", body, 400)
 		for _, replica := range []*App{a, b} {
 			if e := replica.refresh(ctx); e != nil {
 				t.Fatal(e)
@@ -180,14 +198,14 @@ func TestIntegration(t *testing.T) {
 			if e != nil || pair.Leaf.SerialNumber.Int64() != 100 {
 				t.Fatal(e)
 			}
-			r := httptest.NewRequest("GET", "http://app.example.com/safe", nil)
+			r := httptest.NewRequestWithContext(ctx, "GET", "http://app.example.com/safe", nil)
 			w := httptest.NewRecorder()
 			replica.Public(w, r)
 			if w.Code != 308 || w.Header().Get("Location") != "https://app.example.com/safe" {
 				t.Fatalf("redirect: %d %v", w.Code, w.Header())
 			}
 		}
-		read := other.call("GET", "/api/certificates", nil, 200)
+		read := other.callContext(ctx, "GET", "/api/certificates", nil, 200)
 		if bytes.Contains(read, []byte("PRIVATE KEY")) || bytes.Contains(read, []byte("key_cipher")) {
 			t.Fatal("key exposed")
 		}
@@ -205,14 +223,22 @@ func TestIntegration(t *testing.T) {
 	getTLS := func(t *testing.T, want int64) {
 		t.Helper()
 		transport.CloseIdleConnections()
-		r, _ := http.NewRequest("GET", tlsServer.URL+"/", nil)
+		r, e := http.NewRequestWithContext(context.Background(), "GET", tlsServer.URL+"/", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
 		r.Host = "app.example.com"
 		res, e := httpsClient.Do(r)
 		if e != nil {
 			t.Fatal(e)
 		}
-		data, _ := io.ReadAll(res.Body)
-		res.Body.Close()
+		data, e := io.ReadAll(res.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 		if res.StatusCode != 202 || string(data) != "application response" || res.TLS.PeerCertificates[0].SerialNumber.Int64() != want {
 			t.Fatalf("unexpected proxied TLS response: %d %s", res.StatusCode, data)
 		}
@@ -221,14 +247,14 @@ func TestIntegration(t *testing.T) {
 		c.t = t
 		getTLS(t, 100)
 		wrong, wkey := testCertificate(t, []string{"wrong.example.com"}, 101, now.Add(-time.Hour), now.Add(time.Hour))
-		c.call("PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "wrong", "chain_pem": wrong, "private_key_pem": wkey}, 400)
+		c.callContext(ctx, "PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "wrong", "chain_pem": wrong, "private_key_pem": wkey}, 400)
 		getTLS(t, 100)
 		replacement, rkey := testCertificate(t, []string{"app.example.com"}, 102, now.Add(-time.Hour), now.Add(90*24*time.Hour))
 		_, e := a.db.Exec(ctx, "ALTER TABLE audit_events ADD CONSTRAINT test_failure CHECK(action<>'certificate.replaced')")
 		if e != nil {
 			t.Fatal(e)
 		}
-		c.call("PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "replace", "chain_pem": replacement, "private_key_pem": rkey}, 503)
+		c.callContext(ctx, "PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "replace", "chain_pem": replacement, "private_key_pem": rkey}, 503)
 		if _, e = a.db.Exec(ctx, "ALTER TABLE audit_events DROP CONSTRAINT test_failure"); e != nil {
 			t.Fatal(e)
 		}
@@ -236,7 +262,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(e)
 		}
 		getTLS(t, 100)
-		c.call("PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "replace", "chain_pem": replacement, "private_key_pem": rkey}, 200)
+		c.callContext(ctx, "PUT", fmt.Sprintf("/api/certificates/%d", certID), map[string]string{"name": "replace", "chain_pem": replacement, "private_key_pem": rkey}, 200)
 		pollCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() { defer close(done); b.Background(pollCtx) }()
@@ -247,17 +273,17 @@ func TestIntegration(t *testing.T) {
 		cancel()
 		<-done
 		getTLS(t, 102)
-		c.call("DELETE", fmt.Sprintf("/api/certificates/%d", certID), nil, 409)
+		c.callContext(ctx, "DELETE", fmt.Sprintf("/api/certificates/%d", certID), nil, 409)
 	})
 	t.Run("ACME shared challenges coordinated issuance retry and renewal", func(t *testing.T) {
 		c.t = t
 		ca := newTestCA(t, a, b)
 		defer ca.server.Close()
 		swapDefaultTransport(t, ca.server.Client().Transport)
-		c.call("GET", "/api/acme/directory?url="+url.QueryEscape(ca.server.URL+"/directory"), nil, 200)
-		c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": false}, 400)
-		account := mustID(t, c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": true}, 201))
-		acmeCert := mustID(t, c.call("POST", "/api/acme/certificates", map[string]any{"name": "ACME application", "domains": []string{"acme.example.com"}, "account_id": account}, 202))
+		c.callContext(ctx, "GET", "/api/acme/directory?url="+url.QueryEscape(ca.server.URL+"/directory"), nil, 200)
+		c.callContext(ctx, "POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": false}, 400)
+		account := mustID(t, c.callContext(ctx, "POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": true}, 201))
+		acmeCert := mustID(t, c.callContext(ctx, "POST", "/api/acme/certificates", map[string]any{"name": "ACME application", "domains": []string{"acme.example.com"}, "account_id": account}, 202))
 		var job int64
 		if e := a.db.QueryRow(ctx, "SELECT id FROM jobs WHERE certificate_id=$1", acmeCert).Scan(&job); e != nil {
 			t.Fatal(e)
@@ -279,24 +305,30 @@ func TestIntegration(t *testing.T) {
 			t.Fatalf("orders %d, replica challenges %d", ca.orders.Load(), ca.challenges.Load())
 		}
 		var oldChain string
-		a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&oldChain)
-		c.call("PUT", fmt.Sprintf("/api/certificates/%d/renewal", acmeCert), map[string]any{"renew_before_days": 45}, 200)
+		if e := a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&oldChain); e != nil {
+			t.Fatal(e)
+		}
+		c.callContext(ctx, "PUT", fmt.Sprintf("/api/certificates/%d/renewal", acmeCert), map[string]any{"renew_before_days": 45}, 200)
 
-		c.call("POST", fmt.Sprintf("/api/certificates/%d/renew", certID), map[string]any{}, 409)
-		c.call("POST", "/api/certificates/999999/renew", map[string]any{}, 404)
+		c.callContext(ctx, "POST", fmt.Sprintf("/api/certificates/%d/renew", certID), map[string]any{}, 409)
+		c.callContext(ctx, "POST", "/api/certificates/999999/renew", map[string]any{}, 404)
 		savedCSRF := c.csrf
 		c.csrf = ""
-		c.call("POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 403)
+		c.callContext(ctx, "POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 403)
 		c.csrf = savedCSRF
-		forced := mustID(t, c.call("POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 202))
-		c.call("POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 409)
+		forced := mustID(t, c.callContext(ctx, "POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 202))
+		c.callContext(ctx, "POST", fmt.Sprintf("/api/certificates/%d/renew", acmeCert), map[string]any{}, 409)
 		var stillActive string
-		a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&stillActive)
+		if e := a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&stillActive); e != nil {
+			t.Fatal(e)
+		}
 		if stillActive != oldChain {
 			t.Fatal("queueing renewal replaced the certificate before issuance")
 		}
 		b.runJob(ctx, forced, acmeCert)
-		a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&stillActive)
+		if e := a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&stillActive); e != nil {
+			t.Fatal(e)
+		}
 		if stillActive == oldChain {
 			t.Fatal("forced early renewal did not replace the certificate")
 		}
@@ -318,20 +350,28 @@ func TestIntegration(t *testing.T) {
 		}
 		a.runJob(ctx, renewal, acmeCert)
 		var kept string
-		a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&kept)
-		a.db.QueryRow(ctx, "SELECT status,error FROM jobs WHERE id=$1", renewal).Scan(&jobStatus, &msg)
+		if e := a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", acmeCert).Scan(&kept); e != nil {
+			t.Fatal(e)
+		}
+		if e := a.db.QueryRow(ctx, "SELECT status,error FROM jobs WHERE id=$1", renewal).Scan(&jobStatus, &msg); e != nil {
+			t.Fatal(e)
+		}
 		if kept != oldChain || jobStatus != "retry" || msg == "" {
 			t.Fatalf("failed renewal did not preserve certificate: %s %s", jobStatus, msg)
 		}
 		var next time.Time
-		a.db.QueryRow(ctx, "SELECT next_attempt FROM jobs WHERE id=$1", renewal).Scan(&next)
+		if e := a.db.QueryRow(ctx, "SELECT next_attempt FROM jobs WHERE id=$1", renewal).Scan(&next); e != nil {
+			t.Fatal(e)
+		}
 		if !next.After(time.Now()) {
 			t.Fatal("missing retry backoff")
 		}
 		ca.fail.Store(false)
-		c.call("POST", fmt.Sprintf("/api/acme/jobs/%d/retry", renewal), map[string]any{}, 202)
+		c.callContext(ctx, "POST", fmt.Sprintf("/api/acme/jobs/%d/retry", renewal), map[string]any{}, 202)
 		b.runJob(ctx, renewal, acmeCert)
-		a.db.QueryRow(ctx, "SELECT status,error FROM jobs WHERE id=$1", renewal).Scan(&jobStatus, &msg)
+		if e := a.db.QueryRow(ctx, "SELECT status,error FROM jobs WHERE id=$1", renewal).Scan(&jobStatus, &msg); e != nil {
+			t.Fatal(e)
+		}
 		if jobStatus != "succeeded" {
 			t.Fatalf("retry did not succeed: %s", msg)
 		}
@@ -341,10 +381,16 @@ func TestIntegration(t *testing.T) {
 		}
 		a.schedule(ctx)
 		var orphan int64
-		a.db.QueryRow(ctx, "SELECT id FROM jobs WHERE certificate_id=$1 AND status='queued'", acmeCert).Scan(&orphan)
-		a.db.Exec(ctx, "UPDATE jobs SET status='running',owner='dead-replica' WHERE id=$1", orphan)
+		if e := a.db.QueryRow(ctx, "SELECT id FROM jobs WHERE certificate_id=$1 AND status='queued'", acmeCert).Scan(&orphan); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := a.db.Exec(ctx, "UPDATE jobs SET status='running',owner='dead-replica' WHERE id=$1", orphan); e != nil {
+			t.Fatal(e)
+		}
 		b.runJob(ctx, orphan, acmeCert)
-		a.db.QueryRow(ctx, "SELECT status FROM jobs WHERE id=$1", orphan).Scan(&jobStatus)
+		if e := a.db.QueryRow(ctx, "SELECT status FROM jobs WHERE id=$1", orphan).Scan(&jobStatus); e != nil {
+			t.Fatal(e)
+		}
 		if jobStatus != "succeeded" {
 			t.Fatal("orphaned job not recovered")
 		}
@@ -352,7 +398,7 @@ func TestIntegration(t *testing.T) {
 	t.Run("audit access log persistence and session revocation", func(t *testing.T) {
 		c.t = t
 		other.t = t
-		data := c.call("GET", "/api/audit", nil, 200)
+		data := c.callContext(ctx, "GET", "/api/audit", nil, 200)
 		for _, action := range []string{"certificate.uploaded", "certificate.replaced", "site.saved", "acme.certificate.issued"} {
 			if !bytes.Contains(data, []byte(action)) {
 				t.Fatal("missing audit: " + action)
@@ -366,16 +412,20 @@ func TestIntegration(t *testing.T) {
 		go func() { defer close(done); b.logWorker(logCtx) }()
 		eventually(t, func() bool {
 			var n int
-			a.db.QueryRow(ctx, "SELECT count(*) FROM access_logs WHERE site_id=$1", siteID).Scan(&n)
+			if e := a.db.QueryRow(ctx, "SELECT count(*) FROM access_logs WHERE site_id=$1", siteID).Scan(&n); e != nil {
+				t.Fatal(e)
+			}
 			return n > 0
 		})
 		cancel()
 		<-done
-		c.call("POST", "/api/logout", map[string]any{}, 200)
-		other.call("GET", "/api/me", nil, 401)
-		data = c.call("POST", "/api/login", map[string]string{"username": "admin", "password": password}, 200)
+		c.callContext(ctx, "POST", "/api/logout", map[string]any{}, 200)
+		other.callContext(ctx, "GET", "/api/me", nil, 401)
+		data = c.callContext(ctx, "POST", "/api/login", map[string]string{"username": "admin", "password": password}, 200)
 		var login map[string]string
-		json.Unmarshal(data, &login)
+		if e := json.Unmarshal(data, &login); e != nil {
+			t.Fatal(e)
+		}
 		c.csrf = login["csrf"]
 	})
 	t.Run("database failure retains last working proxy and refuses administration", func(t *testing.T) {
@@ -386,8 +436,8 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("database failure not reported")
 		}
 		getTLS(t, 102)
-		c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 503)
-		c.call("GET", "/readyz", nil, 200)
+		c.callContext(ctx, "POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 503)
+		c.callContext(ctx, "GET", "/readyz", nil, 200)
 	})
 }
 
@@ -476,8 +526,13 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 		var envelope struct {
 			Payload string `json:"payload"`
 		}
-		json.NewDecoder(r.Body).Decode(&envelope)
-		body, _ := base64.RawURLEncoding.DecodeString(envelope.Payload)
+		if e := json.NewDecoder(r.Body).Decode(&envelope); e != nil {
+			ca.t.Errorf("ACME envelope: %v", e)
+		}
+		body, e := base64.RawURLEncoding.DecodeString(envelope.Payload)
+		if e != nil {
+			ca.t.Errorf("ACME payload encoding: %v", e)
+		}
 		if e := json.Unmarshal(body, v); e != nil {
 			ca.t.Errorf("ACME payload: %v", e)
 		}
@@ -549,7 +604,7 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, a := range ca.replicas {
-			r := httptest.NewRequest("GET", "http://acme.example.com/.well-known/acme-challenge/shared-challenge-token", nil)
+			r := httptest.NewRequestWithContext(r.Context(), "GET", "http://acme.example.com/.well-known/acme-challenge/shared-challenge-token", nil)
 			rec := httptest.NewRecorder()
 			a.Public(rec, r)
 			if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), "shared-challenge-token.") {
@@ -564,7 +619,12 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 			CSR string `json:"csr"`
 		}
 		decodePayload(&body)
-		der, _ := base64.RawURLEncoding.DecodeString(body.CSR)
+		der, e := base64.RawURLEncoding.DecodeString(body.CSR)
+		if e != nil {
+			ca.t.Errorf("ACME CSR encoding: %v", e)
+			w.WriteHeader(400)
+			return
+		}
 		csr, e := x509.ParseCertificateRequest(der)
 		if e != nil {
 			ca.t.Error(e)
@@ -574,10 +634,20 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 		if e = csr.CheckSignature(); e != nil {
 			ca.t.Error(e)
 		}
-		issuerKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		issuerKey, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if e != nil {
+			ca.t.Errorf("generate test CA key: %v", e)
+			w.WriteHeader(500)
+			return
+		}
 		now := time.Now()
 		issuer := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, SubjectKeyId: []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}}
-		rootDER, _ := x509.CreateCertificate(rand.Reader, issuer, issuer, &issuerKey.PublicKey, issuerKey)
+		rootDER, e := x509.CreateCertificate(rand.Reader, issuer, issuer, &issuerKey.PublicKey, issuerKey)
+		if e != nil {
+			ca.t.Errorf("create test CA certificate: %v", e)
+			w.WriteHeader(500)
+			return
+		}
 		leaf := &x509.Certificate{SerialNumber: big.NewInt(ca.orders.Load() + 200), DNSNames: csr.DNSNames, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(90 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
 		leafDER, e := x509.CreateCertificate(rand.Reader, leaf, issuer, csr.PublicKey, issuerKey)
 		if e != nil {
@@ -593,7 +663,9 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, pending)
 	case "/certificate/1":
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
-		io.WriteString(w, ca.chain)
+		if _, e := io.WriteString(w, ca.chain); e != nil {
+			ca.t.Errorf("write certificate chain: %v", e)
+		}
 	default:
 		if ca.ariEnabled.Load() && strings.HasPrefix(r.URL.Path, "/renewal-info/") {
 			ca.serveARI(w, r)
@@ -631,8 +703,16 @@ func TestConcurrentBootstrap(t *testing.T) {
 	codes := make(chan int, 2)
 	for index, base := range []string{left.URL, right.URL} {
 		go func(index int, base string) {
-			body, _ := json.Marshal(map[string]string{"username": fmt.Sprintf("admin-%d", index), "password": "a unique bootstrap test password", "secret": cfg.BootstrapSecret})
-			req, _ := http.NewRequest("POST", base+"/api/setup", bytes.NewReader(body))
+			body, e := json.Marshal(map[string]string{"username": fmt.Sprintf("admin-%d", index), "password": "a unique bootstrap test password", "secret": cfg.BootstrapSecret})
+			if e != nil {
+				codes <- 0
+				return
+			}
+			req, e := http.NewRequestWithContext(context.Background(), "POST", base+"/api/setup", bytes.NewReader(body))
+			if e != nil {
+				codes <- 0
+				return
+			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Requested-With", "aegis-waf")
 			res, e := http.DefaultClient.Do(req)
@@ -645,7 +725,7 @@ func TestConcurrentBootstrap(t *testing.T) {
 		}(index, base)
 	}
 	one, two := <-codes, <-codes
-	if !((one == 201 && two == 409) || (one == 409 && two == 201)) {
+	if (one != 201 || two != 409) && (one != 409 || two != 201) {
 		t.Fatalf("bootstrap race returned %d and %d", one, two)
 	}
 	var count int

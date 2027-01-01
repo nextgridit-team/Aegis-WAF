@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -79,6 +82,9 @@ func alertAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/alert-deliveries", a.wrap(true, a.listAlertDeliveries))
 	alertSetupAPI(a, m)
 }
+
+func init() { registerRoutes(alertAPI) }
+
 func (a *App) listNotificationChannels(w http.ResponseWriter, r *http.Request, _ identity) error {
 	rows, err := a.db.Query(r.Context(), "SELECT id,name,provider,enabled,revision FROM notification_channels ORDER BY id")
 	if err != nil {
@@ -124,13 +130,14 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 			return err
 		}
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		var cipher []byte
 		keyID := ""
 		revision := int64(0)
 		previousProvider := ""
 		if id != 0 {
-			if e := tx.QueryRow(r.Context(), "SELECT config_cipher,key_id,revision,provider FROM notification_channels WHERE id=$1 FOR UPDATE", id).Scan(&cipher, &keyID, &revision, &previousProvider); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT config_cipher,key_id,revision,provider FROM notification_channels WHERE id=$1 FOR UPDATE", id).Scan(&cipher, &keyID, &revision, &previousProvider); e != nil {
 				return e
 			}
 			if in.Revision != revision {
@@ -144,7 +151,10 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 			if in.Provider == "automation" && len(in.Config.Secret) < 32 {
 				return invalid("automation signing secret must contain at least 32 bytes")
 			}
-			raw, _ := json.Marshal(in.Config)
+			raw, e := json.Marshal(in.Config) //nolint:gosec // G117: the configuration is sealed immediately and never logged or returned
+			if e != nil {
+				return fmt.Errorf("encode notification channel configuration: %w", e)
+			}
 			cipher, err = seal(a.cfg.Key, a.cfg.KeyID+":notification-channel-v1", raw)
 			if err != nil {
 				return err
@@ -155,19 +165,19 @@ func (a *App) saveNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 		}
 		if id == 0 {
 			var count int
-			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM notification_channels").Scan(&count); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT count(*) FROM notification_channels").Scan(&count); e != nil {
 				return e
 			}
 			if count >= 32 {
 				return invalid("notification destination limit reached (32)")
 			}
-			if e := tx.QueryRow(r.Context(), "INSERT INTO notification_channels(name,provider,enabled,config_cipher,key_id) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Name, in.Provider, in.Enabled, cipher, keyID).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO notification_channels(name,provider,enabled,config_cipher,key_id) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Name, in.Provider, in.Enabled, cipher, keyID).Scan(&id); e != nil {
 				return e
 			}
-		} else if _, e := tx.Exec(r.Context(), "UPDATE notification_channels SET name=$2,provider=$3,enabled=$4,config_cipher=$5,key_id=$6,revision=revision+1 WHERE id=$1", id, in.Name, in.Provider, in.Enabled, cipher, keyID); e != nil {
+		} else if _, e := tx.Exec(ctx, "UPDATE notification_channels SET name=$2,provider=$3,enabled=$4,config_cipher=$5,key_id=$6,revision=revision+1 WHERE id=$1", id, in.Name, in.Provider, in.Enabled, cipher, keyID); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "notification_channel.saved", itoa(id))
+		return audit(ctx, tx, who.Username, "notification_channel.saved", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -180,22 +190,23 @@ func (a *App) deleteNotificationChannel(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		var used bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM alert_rules WHERE $1=ANY(channel_ids))", id).Scan(&used); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM alert_rules WHERE $1=ANY(channel_ids))", id).Scan(&used); e != nil {
 			return e
 		}
 		if used {
 			return invalid("remove this destination from alert rules first")
 		}
-		tag, e := tx.Exec(r.Context(), "DELETE FROM notification_channels WHERE id=$1", id)
+		tag, e := tx.Exec(ctx, "DELETE FROM notification_channels WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "destination not found"}
 		}
-		return audit(r.Context(), tx, who.Username, "notification_channel.deleted", itoa(id))
+		return audit(ctx, tx, who.Username, "notification_channel.deleted", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -287,6 +298,7 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"acme_failure":                      normalizeCountAlertRule,
 	"inspection_saturation":             normalizeCountAlertRule,
 	"flood_capacity_exceeded":           normalizeCountAlertRule,
+	"connection_limit_reached":          normalizeConnectionLimitAlertRule,
 	"canary_trip":                       normalizeCountAlertRule,
 	"certificate_expiry":                normalizeCertificateExpiryRule,
 	"feed_stale":                        normalizeFeedStaleRule,
@@ -294,12 +306,13 @@ var alertKindValidators = map[string]func(*alertRule) error{
 	"access_log_loss":                   normalizeAccessLossAlertRule,
 	"storage_pressure":                  normalizeStoragePressureRule,
 	"storage_growth":                    normalizeStorageGrowthRule,
+	"suggestion_opened":                 normalizeCountAlertRule,
 }
 
 func normalizeAlertKind(in *alertRule) error {
 	validator, ok := alertKindValidators[in.Kind]
 	if !ok {
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure or storage_growth")
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, connection_limit_reached, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure, storage_growth or suggestion_opened")
 	}
 	return validator(in)
 }
@@ -343,6 +356,16 @@ func normalizeManagementPlaintextAlertRule(in *alertRule) error {
 	}
 	if in.SiteID != 0 {
 		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeConnectionLimitAlertRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.SiteID != 0 {
+		return invalid("connection limit alerts are per replica, not per application; do not scope them to an application")
 	}
 	return nil
 }
@@ -434,10 +457,11 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			return err
 		}
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
 		if in.SiteID != 0 {
 			var exists bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", in.SiteID).Scan(&exists); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", in.SiteID).Scan(&exists); e != nil {
 				return e
 			}
 			if !exists {
@@ -445,43 +469,46 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			}
 		}
 		var channels int
-		if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM notification_channels WHERE id=ANY($1)", in.ChannelIDs).Scan(&channels); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT count(*) FROM notification_channels WHERE id=ANY($1)", in.ChannelIDs).Scan(&channels); e != nil {
 			return e
 		}
 		if channels != len(in.ChannelIDs) {
 			return invalid("destination not found")
 		}
-		raw, _ := json.Marshal(in)
+		raw, e := json.Marshal(in)
+		if e != nil {
+			return fmt.Errorf("encode alert rule: %w", e)
+		}
 		if id == 0 {
 			var count int
-			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM alert_rules").Scan(&count); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT count(*) FROM alert_rules").Scan(&count); e != nil {
 				return e
 			}
 			if count >= 64 {
 				return invalid("alert rule limit reached (64)")
 			}
-			if e := tx.QueryRow(r.Context(), "INSERT INTO alert_rules(spec,channel_ids) VALUES($1,$2) RETURNING id", raw, in.ChannelIDs).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO alert_rules(spec,channel_ids) VALUES($1,$2) RETURNING id", raw, in.ChannelIDs).Scan(&id); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE alert_rules SET spec=$2,channel_ids=$3,revision=revision+1,created_at=now(),last_emitted=NULL,next_eval=now() WHERE id=$1 AND revision=$4", id, raw, in.ChannelIDs, in.Revision)
+			tag, e := tx.Exec(ctx, "UPDATE alert_rules SET spec=$2,channel_ids=$3,revision=revision+1,created_at=now(),last_emitted=NULL,next_eval=now() WHERE id=$1 AND revision=$4", id, raw, in.ChannelIDs, in.Revision)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "alert rule changed; reload before saving"}
 			}
-			if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+			if e := clearActiveStorageAlerts(ctx, tx, id); e != nil {
 				return e
 			}
 		}
-		if e := recordAlertRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+		if e := recordAlertRuleOfferDecision(ctx, tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
-		if e := recordCertificateRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+		if e := recordCertificateRuleOfferDecision(ctx, tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))
+		return audit(ctx, tx, who.Username, "alert_rule.saved", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -494,18 +521,19 @@ func (a *App) deleteAlertRule(w http.ResponseWriter, r *http.Request, who identi
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "DELETE FROM alert_rules WHERE id=$1", id)
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "DELETE FROM alert_rules WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "alert rule not found"}
 		}
-		if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+		if e := clearActiveStorageAlerts(ctx, tx, id); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, who.Username, "alert_rule.deleted", itoa(id))
+		return audit(ctx, tx, who.Username, "alert_rule.deleted", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -559,15 +587,16 @@ func (a *App) acknowledgeAlert(w http.ResponseWriter, r *http.Request, who ident
 	if err != nil {
 		return err
 	}
-	err = a.alertChange(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "UPDATE alerts SET acknowledged_at=coalesce(acknowledged_at,now()),acknowledged_by=CASE WHEN acknowledged_at IS NULL THEN $2 ELSE acknowledged_by END WHERE id=$1", id, who.Username)
+	ctx := r.Context()
+	err = a.alertChange(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "UPDATE alerts SET acknowledged_at=coalesce(acknowledged_at,now()),acknowledged_by=CASE WHEN acknowledged_at IS NULL THEN $2 ELSE acknowledged_by END WHERE id=$1", id, who.Username)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "alert not found"}
 		}
-		return audit(r.Context(), tx, who.Username, "alert.acknowledged", itoa(id))
+		return audit(ctx, tx, who.Username, "alert.acknowledged", itoa(id))
 	})
 	if err != nil {
 		return err
@@ -609,7 +638,7 @@ func (a *App) getAlert(w http.ResponseWriter, r *http.Request, _ identity) error
 	var ack, cleared *time.Time
 	var by string
 	err = a.db.QueryRow(r.Context(), "SELECT data,acknowledged_at,acknowledged_by,cleared_at FROM alerts WHERE id=$1", id).Scan(&raw, &ack, &by, &cleared)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return apiError{404, "alert not found"}
 	}
 	if err != nil {
@@ -644,7 +673,7 @@ func (a *App) alertChange(ctx context.Context, fn func(pgx.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer alertRollback(ctx, tx)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(0x4145474953414c52)); err != nil {
 		return err
 	}
@@ -652,4 +681,12 @@ func (a *App) alertChange(ctx context.Context, fn func(pgx.Tx) error) error {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// alertRollback aborts an unfinished alert transaction. A rollback after a
+// commit returns ErrTxClosed, which is expected and not logged.
+func alertRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("alert transaction rollback failed", "error", e)
+	}
 }

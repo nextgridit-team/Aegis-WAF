@@ -48,7 +48,7 @@ func TestPolicyRuleActionCeiling(t *testing.T) {
 				}
 				for _, matches := range [][]string{{"observe"}, {"block"}, {"observe", "block"}} {
 					t.Run(fmt.Sprintf("%s/replica%d/cache%t/%v", mode, replicaIndex, recovery, matches), func(t *testing.T) {
-						request := httptest.NewRequest("GET", "http://bot.test/action-probe", nil)
+						request := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/action-probe", nil)
 						request.Header.Set("User-Agent", "browser")
 						wantBlocked := false
 						for _, action := range matches {
@@ -91,7 +91,7 @@ func TestPolicyRuleActionCeiling(t *testing.T) {
 								t.Fatal("observed rule result was not persisted", e)
 							}
 							var output bytes.Buffer
-							if e := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); e != nil {
+							if e := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); e != nil { //nolint:contextcheck // test calls the event emitter directly, without a request context
 								t.Fatal(e)
 							}
 							var logged map[string]any
@@ -122,7 +122,7 @@ func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
 		if e := a.refresh(ctx); e != nil {
 			t.Fatal(e)
 		}
-		r := httptest.NewRequest("GET", "http://bot.test/action-probe", nil)
+		r := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/action-probe", nil)
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()
 		a.Public(w, r)
@@ -161,7 +161,7 @@ func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
 		if refresh {
 			expected = "block"
 		}
-		raw, _ := json.Marshal(input)
+		raw := mustJSON(t, input)
 		summary, e := a.simulateRuleImpact(ctx, agentPrincipal{ID: key.ID, Scopes: []string{"read", "enforce", "configuration"}}, mux, simulationInput{Method: "PUT", Path: path, Input: raw, TestPayloads: []simulationPayload{{Host: "bot.test", Method: "GET", Path: "/action-probe", ClientIP: "198.51.100.2", Headers: map[string]string{"User-Agent": "browser"}, Expected: expected}}})
 		if e != nil || !summary.Eligible || len(summary.Harness) != 1 || !summary.Harness[0].Passed || a.active.Load() != before {
 			t.Fatalf("simulation refresh=%t: %+v, %v", refresh, summary, e)

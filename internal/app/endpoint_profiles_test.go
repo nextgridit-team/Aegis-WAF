@@ -21,7 +21,7 @@ func TestMachineEndpointBotScoring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "https://api.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "https://api.test/", nil)
 	request.Header.Set("User-Agent", "Mozilla/5.0")
 	for _, profile := range []string{"web", "api", "streaming"} {
 		app := &App{}
@@ -121,7 +121,7 @@ func TestAPIProfileRetainsManagedInspection(t *testing.T) {
 		{`{"text":"` + strings.Repeat("x", 5000) + `"}`, 413, "managed_signature_rejected"},
 		{`{"text":"hello"}`, 502, "response_rejected"},
 	} {
-		request := httptest.NewRequest("POST", "http://managed.test/v1/chat/completions", strings.NewReader(test.body))
+		request := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/v1/chat/completions", strings.NewReader(test.body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("User-Agent", "curl/8")
 		request.Header.Set("Accept", "application/json")

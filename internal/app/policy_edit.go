@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -17,22 +21,55 @@ import (
 // simulation receipts, tighten-only classification and audit are identical to
 // a full save, and every untouched field keeps its stored value.
 
-// policyEditRequest is the body of POST /api/policies/{id}/edits.
+// maxPolicyEdits bounds one batched POST /api/policies/{id}/edits request.
+const maxPolicyEdits = 20
+
+// policyEditRequest is the body of POST /api/policies/{id}/edits. A caller
+// sends one edit in edit or a short list in edits, never both; every edit in
+// the list applies to the same base revision and is stored by one save.
 type policyEditRequest struct {
-	Revision int64      `json:"revision"`
-	Edit     policyEdit `json:"edit"`
+	Revision int64        `json:"revision"`
+	Edit     *policyEdit  `json:"edit,omitempty"`
+	Edits    []policyEdit `json:"edits,omitempty"`
+}
+
+// requestEdits returns the edits the request names after checking that it
+// named one form and a bounded number of entries.
+func (r policyEditRequest) requestEdits() ([]policyEdit, error) {
+	if r.Edit != nil && r.Edits != nil {
+		return nil, refused("provide either edit or edits, not both", refusalProblem{Code: codeInvalidValue, Field: "edits", Hint: "send one edit in edit or a list in edits"})
+	}
+	if r.Edit != nil {
+		return []policyEdit{*r.Edit}, nil
+	}
+	if r.Edits == nil {
+		return nil, refused("an edit is required", refusalProblem{Code: codeMissingField, Field: "edit", Hint: "send one edit in edit or a list in edits"})
+	}
+	if len(r.Edits) == 0 {
+		return nil, refused("edits must contain at least one edit", refusalProblem{Code: codeInvalidValue, Field: "edits", Hint: "include one or more edits in edits"})
+	}
+	if len(r.Edits) > maxPolicyEdits {
+		return nil, refused("at most 20 edits per request", refusalProblem{Code: codeTooMany, Field: "edits", Received: len(r.Edits), Limit: maxLimit(maxPolicyEdits, "edits"), Hint: "send at most 20 edits in one request"})
+	}
+	return r.Edits, nil
 }
 
 // policyEdit names one small change. Only the fields its kind uses may be
 // set; the others must be omitted.
 type policyEdit struct {
-	Kind            string              `json:"kind"`
-	Mode            string              `json:"mode,omitempty"`
-	Threshold       string              `json:"threshold,omitempty"`
-	Value           *int                `json:"value,omitempty"`
-	ScopedExclusion *signatureException `json:"scoped_exclusion,omitempty"`
-	Group           string              `json:"group,omitempty"`
-	RuleID          int64               `json:"rule_id,omitempty"`
+	Kind                  string              `json:"kind"`
+	Mode                  string              `json:"mode,omitempty"`
+	Threshold             string              `json:"threshold,omitempty"`
+	Value                 *int                `json:"value,omitempty"`
+	ScopedExclusion       *signatureException `json:"scoped_exclusion,omitempty"`
+	Group                 string              `json:"group,omitempty"`
+	RuleID                int64               `json:"rule_id,omitempty"`
+	Action                string              `json:"action,omitempty"`
+	Enabled               *bool               `json:"enabled,omitempty"`
+	RequestsPerSecond     *int                `json:"requests_per_second,omitempty"`
+	Burst                 *int                `json:"burst,omitempty"`
+	SiteRequestsPerSecond *int                `json:"site_requests_per_second,omitempty"`
+	SiteBurst             *int                `json:"site_burst,omitempty"`
 }
 
 // editPolicy applies one named edit to a stored policy and saves it through
@@ -47,6 +84,11 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
+	edits, e := body.requestEdits()
+	if e != nil {
+		return e
+	}
+	listed := body.Edits != nil
 	ctx := r.Context()
 	var result policySaveResult
 	e = a.change(ctx, func(tx pgx.Tx) error {
@@ -54,8 +96,13 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		if e != nil {
 			return e
 		}
-		if e := applyPolicyEdit(&base, body.Edit); e != nil {
-			return e
+		for n, edit := range edits {
+			if e := applyPolicyEdit(&base, edit); e != nil {
+				if listed {
+					return reframePolicyEditRefusal(e, fmt.Sprintf("edits[%d]", n))
+				}
+				return e
+			}
 		}
 		result, e = a.savePolicyTx(ctx, tx, id, policyInput{Spec: base, Applications: applications, Revision: body.Revision}, i)
 		return e
@@ -63,7 +110,11 @@ func (a *App) editPolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]any{"id": result.ID, "revision": result.Revision, "changed": result.Changed})
+	answer := map[string]any{"id": result.ID, "revision": result.Revision, "changed": result.Changed}
+	if len(result.Warnings) > 0 {
+		answer["warnings"] = result.Warnings
+	}
+	respond(w, 200, answer)
 	return nil
 }
 
@@ -74,12 +125,12 @@ func loadPolicyEditBase(ctx context.Context, tx pgx.Tx, id, revision int64) (pol
 	var storedRevision int64
 	var raw []byte
 	if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&storedRevision, &raw); errors.Is(e, pgx.ErrNoRows) {
-		return policySpecInput{}, nil, apiError{404, "policy not found"}
+		return policySpecInput{}, nil, refusedAt(404, "policy not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list policies to find a current policy id"})
 	} else if e != nil {
 		return policySpecInput{}, nil, e
 	}
 	if storedRevision != revision {
-		return policySpecInput{}, nil, apiError{409, "policy changed; reload before saving"}
+		return policySpecInput{}, nil, refusedAt(409, "policy changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: revision, Hint: fmt.Sprintf("the policy is at revision %d; reload it and retry with that revision", storedRevision)})
 	}
 	var base policySpecInput
 	if e := json.Unmarshal(raw, &base); e != nil {
@@ -114,48 +165,113 @@ func readPolicyAssignmentsForEdit(ctx context.Context, tx pgx.Tx, id int64) ([]p
 	return assignments, nil
 }
 
+// policyEditAppliers holds one handler per edit kind. Each feature registers
+// its own kinds from an init function, so adding a kind does not grow a
+// central switch (G18).
+var policyEditAppliers = map[string]func(*policySpecInput, policyEdit) error{}
+
+func registerPolicyEdit(kind string, apply func(*policySpecInput, policyEdit) error) {
+	policyEditAppliers[kind] = apply
+}
+
+func init() {
+	registerPolicyEdit("add_scoped_exclusion", applyAddScopedExclusion)
+	registerPolicyEdit("remove_scoped_exclusion", applyRemoveScopedExclusion)
+	registerPolicyEdit("set_mode", applySetMode)
+	registerPolicyEdit("set_threshold", applySetThreshold)
+	registerPolicyEdit("add_rule", applyAddGroupRule)
+	registerPolicyEdit("remove_rule", applyRemoveGroupRule)
+}
+
+// policyEditKindNames lists the registered kinds in stable order.
+func policyEditKindNames() []string {
+	names := make([]string, 0, len(policyEditAppliers))
+	for name := range policyEditAppliers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// reframePolicyEditRefusal names the batch position of an edit's own field in
+// its refusal; a single edit keeps the edit.<field> path unchanged.
+func reframePolicyEditRefusal(e error, prefix string) error {
+	var re *refusalError
+	if !errors.As(e, &re) {
+		return e
+	}
+	updated := *re
+	updated.refusal.refusalProblem = reframeEditProblem(re.refusal.refusalProblem, prefix)
+	if len(re.refusal.Problems) > 0 {
+		updated.refusal.Problems = make([]refusalProblem, len(re.refusal.Problems))
+		for n, problem := range re.refusal.Problems {
+			updated.refusal.Problems[n] = reframeEditProblem(problem, prefix)
+		}
+	}
+	return &updated
+}
+
+// reframeEditProblem replaces the edit field prefix with the list position.
+func reframeEditProblem(problem refusalProblem, prefix string) refusalProblem {
+	switch {
+	case problem.Field == "edit":
+		problem.Field = prefix
+	case strings.HasPrefix(problem.Field, "edit."):
+		problem.Field = prefix + strings.TrimPrefix(problem.Field, "edit")
+	}
+	problem.Hint = strings.ReplaceAll(problem.Hint, "edit.", prefix+".")
+	return problem
+}
+
 // applyPolicyEdit changes only the field the named edit targets and rejects
 // an edit kind that carries fields it does not use.
 func applyPolicyEdit(spec *policySpecInput, edit policyEdit) error {
-	switch edit.Kind {
-	case "add_scoped_exclusion":
-		return applyAddScopedExclusion(spec, edit)
-	case "remove_scoped_exclusion":
-		return applyRemoveScopedExclusion(spec, edit)
-	case "set_mode":
-		return applySetMode(spec, edit)
-	case "set_threshold":
-		return applySetThreshold(spec, edit)
-	case "add_rule":
-		return applyAddGroupRule(spec, edit)
-	case "remove_rule":
-		return applyRemoveGroupRule(spec, edit)
-	default:
-		return invalid("unknown policy edit kind; use add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule or remove_rule")
+	apply, ok := policyEditAppliers[edit.Kind]
+	if !ok {
+		allowed := policyEditKindNames()
+		return refused("unknown policy edit kind; use one of "+strings.Join(allowed, ", "), refusalProblem{Code: codeInvalidValue, Field: "edit.kind", Received: edit.Kind, Allowed: allowed, Hint: "set edit.kind to one of the supported edit kinds"})
 	}
+	return apply(spec, edit)
 }
 
 // onlyEditFields rejects edit fields a kind does not use, so a misspelled or
-// misplaced field cannot be silently ignored.
+// misplaced field cannot be silently ignored. It derives every set field from
+// the struct's JSON tags, so a new edit field needs no change here.
 func onlyEditFields(edit policyEdit, allowed ...string) error {
-	used := map[string]bool{
-		"mode":             edit.Mode != "",
-		"threshold":        edit.Threshold != "",
-		"value":            edit.Value != nil,
-		"scoped_exclusion": edit.ScopedExclusion != nil,
-		"group":            edit.Group != "",
-		"rule_id":          edit.RuleID != 0,
-	}
 	allowedSet := map[string]bool{}
 	for _, field := range allowed {
 		allowedSet[field] = true
 	}
-	for _, field := range []string{"mode", "threshold", "value", "scoped_exclusion", "group", "rule_id"} {
-		if used[field] && !allowedSet[field] {
-			return invalid(edit.Kind + " does not accept " + field)
+	for _, field := range editSetFields(edit) {
+		if !allowedSet[field] {
+			return refused(edit.Kind+" does not accept "+field, refusalProblem{Code: codeInvalidValue, Field: "edit." + field, Hint: "remove edit." + field + " or use an edit kind that accepts it"})
 		}
 	}
 	return nil
+}
+
+// editSetFields lists the JSON names of the edit's set fields, excluding kind.
+func editSetFields(edit policyEdit) []string {
+	value := reflect.ValueOf(edit)
+	kind := value.Type()
+	fields := []string{}
+	for n := 0; n < value.NumField(); n++ {
+		name := editFieldName(kind.Field(n))
+		if name == "kind" || value.Field(n).IsZero() {
+			continue
+		}
+		fields = append(fields, name)
+	}
+	return fields
+}
+
+// editFieldName reads one struct field's JSON name.
+func editFieldName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if name == "" {
+		return strings.ToLower(field.Name)
+	}
+	return name
 }
 
 func applyAddScopedExclusion(spec *policySpecInput, edit policyEdit) error {
@@ -163,7 +279,7 @@ func applyAddScopedExclusion(spec *policySpecInput, edit policyEdit) error {
 		return e
 	}
 	if edit.ScopedExclusion == nil {
-		return invalid("add_scoped_exclusion requires scoped_exclusion")
+		return refused("add_scoped_exclusion requires scoped_exclusion", refusalProblem{Code: codeMissingField, Field: "edit.scoped_exclusion", Hint: "include the scoped_exclusion object to add"})
 	}
 	spec.ManagedSignatures.ScopedExclusions = append(spec.ManagedSignatures.ScopedExclusions, *edit.ScopedExclusion)
 	return nil
@@ -174,7 +290,7 @@ func applyRemoveScopedExclusion(spec *policySpecInput, edit policyEdit) error {
 		return e
 	}
 	if edit.ScopedExclusion == nil {
-		return invalid("remove_scoped_exclusion requires scoped_exclusion")
+		return refused("remove_scoped_exclusion requires scoped_exclusion", refusalProblem{Code: codeMissingField, Field: "edit.scoped_exclusion", Hint: "include the scoped_exclusion object to remove, with its exact scope and rule_ids"})
 	}
 	want := exclusionKey(*edit.ScopedExclusion)
 	exclusions := spec.ManagedSignatures.ScopedExclusions
@@ -185,7 +301,7 @@ func applyRemoveScopedExclusion(spec *policySpecInput, edit policyEdit) error {
 		spec.ManagedSignatures.ScopedExclusions = append(exclusions[:n], exclusions[n+1:]...)
 		return nil
 	}
-	return invalid("scoped exclusion was not found in the policy")
+	return refused("scoped exclusion was not found in the policy", refusalProblem{Code: codeNotFound, Field: "edit.scoped_exclusion", Hint: "read the policy with get_policy and copy one stored scoped_exclusions entry exactly"})
 }
 
 func applySetMode(spec *policySpecInput, edit policyEdit) error {
@@ -193,7 +309,7 @@ func applySetMode(spec *policySpecInput, edit policyEdit) error {
 		return e
 	}
 	if edit.Mode == "" {
-		return invalid("set_mode requires mode")
+		return refused("set_mode requires mode", refusalProblem{Code: codeMissingField, Field: "edit.mode", Allowed: []string{"off", "observe", "block"}, Hint: "set edit.mode to off, observe or block"})
 	}
 	spec.Mode = edit.Mode
 	return nil
@@ -204,13 +320,13 @@ func applySetThreshold(spec *policySpecInput, edit policyEdit) error {
 		return e
 	}
 	if edit.Threshold != "inbound_threshold" && edit.Threshold != "outbound_threshold" {
-		return invalid("set_threshold threshold must be inbound_threshold or outbound_threshold")
+		return refused("set_threshold threshold must be inbound_threshold or outbound_threshold", refusalProblem{Code: codeInvalidValue, Field: "edit.threshold", Received: edit.Threshold, Allowed: []string{"inbound_threshold", "outbound_threshold"}, Hint: "set edit.threshold to inbound_threshold or outbound_threshold"})
 	}
 	if edit.Value == nil {
-		return invalid("set_threshold requires value")
+		return refused("set_threshold requires value", refusalProblem{Code: codeMissingField, Field: "edit.value", Hint: "set edit.value to the new threshold between 1 and 100"})
 	}
 	if *edit.Value < 1 || *edit.Value > 100 {
-		return invalid("set_threshold value must be 1-100")
+		return refused("set_threshold value must be 1-100", refusalProblem{Code: codeOutOfRange, Field: "edit.value", Received: *edit.Value, Limit: rangeLimit(1, 100), Hint: "set edit.value between 1 and 100"})
 	}
 	if edit.Threshold == "inbound_threshold" {
 		spec.ManagedSignatures.Threshold = *edit.Value
@@ -224,8 +340,8 @@ func applyAddGroupRule(spec *policySpecInput, edit policyEdit) error {
 	if e := onlyEditFields(edit, "group", "rule_id"); e != nil {
 		return e
 	}
-	if edit.Group == "" || edit.RuleID < 1 {
-		return invalid("add_rule requires group and rule_id")
+	if problems := missingRuleEditFields(edit); len(problems) > 0 {
+		return refused("add_rule requires group and rule_id", problems...)
 	}
 	group, ids, e := policyGroupForEdit(spec, edit.Group)
 	if e != nil {
@@ -233,7 +349,7 @@ func applyAddGroupRule(spec *policySpecInput, edit policyEdit) error {
 	}
 	for _, id := range ids {
 		if id == edit.RuleID {
-			return invalid("rule is already in the policy group")
+			return refused("rule is already in the policy group", refusalProblem{Code: codeConflict, Field: "edit.rule_id", Received: edit.RuleID, Hint: "remove one of the duplicate rule ids from the group"})
 		}
 	}
 	group.RuleIDs = append(ids, edit.RuleID)
@@ -244,8 +360,8 @@ func applyRemoveGroupRule(spec *policySpecInput, edit policyEdit) error {
 	if e := onlyEditFields(edit, "group", "rule_id"); e != nil {
 		return e
 	}
-	if edit.Group == "" || edit.RuleID < 1 {
-		return invalid("remove_rule requires group and rule_id")
+	if problems := missingRuleEditFields(edit); len(problems) > 0 {
+		return refused("remove_rule requires group and rule_id", problems...)
 	}
 	group, ids, e := policyGroupForEdit(spec, edit.Group)
 	if e != nil {
@@ -258,10 +374,23 @@ func applyRemoveGroupRule(spec *policySpecInput, edit policyEdit) error {
 		}
 	}
 	if len(kept) == len(ids) {
-		return invalid("rule is not in the policy group")
+		return refused("rule is not in the policy group", refusalProblem{Code: codeNotFound, Field: "edit.rule_id", Received: edit.RuleID, Hint: "read the policy with get_policy and use a rule_id the group contains"})
 	}
 	group.RuleIDs = kept
 	return nil
+}
+
+// missingRuleEditFields lists the edit fields add_rule and remove_rule require
+// so one refusal names every missing one (#873).
+func missingRuleEditFields(edit policyEdit) []refusalProblem {
+	problems := []refusalProblem{}
+	if edit.Group == "" {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: "edit.group", Hint: "set edit.group to a policy group name"})
+	}
+	if edit.RuleID < 1 {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: "edit.rule_id", Received: edit.RuleID, Limit: rangeLimit(1, 1<<62), Hint: "set edit.rule_id to a positive rule id"})
+	}
+	return problems
 }
 
 // policyGroupForEdit finds one policy group by its stored name and returns
@@ -282,5 +411,5 @@ func policyGroupForEdit(spec *policySpecInput, name string) (*policyGroupInput, 
 		group.Rules = nil
 		return group, ids, nil
 	}
-	return nil, nil, invalid("policy group was not found: " + name)
+	return nil, nil, refused("policy group was not found: "+name, refusalProblem{Code: codeNotFound, Field: "edit.group", Received: name, Hint: "read the policy with get_policy and use a stored group name"})
 }

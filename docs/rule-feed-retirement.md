@@ -1,11 +1,13 @@
 # Rule retirement metadata and selection policy
 
-> **Design proposal — not implemented.** Current catalogue selection is described in [Rule catalogues](rule-feeds.md) and [Current limitations](limitations.md).
+> **Implemented.** The retirement metadata, curated Recommended selection and
+> All available choice are described for operators in [Rule catalogues and
+> source subscriptions](rule-feeds.md) and [Upgrade notes](updating.md).
 
-Status: **design proposal — no behavior change, owner decision required.** Written
-2026-12-08 for issue #67 (deferred from #56/PR #65). Nothing in this document is
-implemented; the accompanying change adds the document and a pointer from the
-documentation index only.
+Status: **adopted and implemented.** Written 2026-12-08 for issue #67
+(deferred from #56/PR #65); the owner adopted Option C on 2026-12-27. The
+implementation uses descriptor schema 5 because schema 4 already carries the
+detection pack (`docs/rule-feed-distribution.md`).
 
 ## Why this exists
 
@@ -16,7 +18,7 @@ $ python3 scripts/build-rule-feed.py --check
 PASS: release 9, 100 individual rules, 133447 archive bytes
 ```
 
-`rules/community/release.json` records `rule_count: 100`; the directory holds 100
+`rules/community/release-v5.json` records `rule_count: 100`; the directory holds 100
 rule files (93 KEV-researched rules covering 100 CVEs, the .NET/Node.js Brotli
 guard, the PHP multipart guard, and five November 10 guards —
 [rule feeds](rule-feeds.md)). Policies hold at most 100 effective rules
@@ -53,7 +55,7 @@ file", and deletion is indistinguishable to a consumer from a publisher mistake.
   catalogue and every policy revision (`followCommunityPolicies`).
 - **The rule format is strict.** `feed_catalog_format.go:69`
   (`strictFeedJSON`) decodes with `DisallowUnknownFields`, and
-  `feed_catalog_format.go:147` requires `schema_version == 1` per rule file.
+  `feed_catalog_format.go` accepts `schema_version` 1 and 2 per rule file.
   Adding a field to a rule is therefore a format version bump, not an optional
   extra.
 
@@ -187,19 +189,22 @@ Two version numbers move, in a fixed order:
   (catalogue unchanged, error recorded, last-good protection retained). That is
   the correct failure mode but it means the format cannot be used before the
   consumer supports it.
-- **descriptor `schema_version: 4`** — declares "this release may contain
-  retirement metadata". Old clients reject the descriptor outright, which is a
-  cleaner, earlier failure than a per-file reject, and keeps the release
-  descriptor as the compatibility contract.
+- **descriptor `schema_version: 5`** — declares "this release may contain
+  retirement metadata and carries a curated selection". Old clients reject the
+  descriptor outright, which is a cleaner, earlier failure than a per-file
+  reject, and keeps the release descriptor as the compatibility contract.
+  Schema 4 already named the detection-pack release, so the retirement-capable
+  descriptor is schema 5 with an optional `package.detections` count.
 
 The publisher gate refuses `deprecated_by`/`supersedes` in any release whose
-descriptor is not schema 4, so a retirement cannot be published by accident into
+descriptor is not schema 5, so a retirement cannot be published by accident into
 a channel that cannot carry it. Rollout: ship the consumer, then bump the
-descriptor, then publish the first retirement.
+descriptor, then publish the first retirement. Releases without a selection
+(schema 3 and 4) keep the all-active behaviour.
 
 ### 1.7 Rollback
 
-- Reverting the binary: an older replica rejects descriptor schema 4 and keeps its
+- Reverting the binary: an older replica rejects descriptor schema 5 and keeps its
   last-good catalogue and policy snapshots; it does not partially apply.
 - Reverting a release: adding a rule back and removing its `deprecated_by` is a
   normal content change; the catalogue revision increments and followers re-adopt
@@ -222,7 +227,7 @@ descriptor, then publish the first retirement.
 | Following policy adopts a retirement                             | Snapshot replaced in place, `policy.feed_rule_retired` audit, no duplicate |
 | Following policy, successor already selected                     | Duplicate dropped, count falls by one, audited                             |
 | Pinned policy                                                    | No mutation; `items` reports retirement and successor                      |
-| Old client against descriptor schema 4                           | Descriptor rejected, last-good catalogue retained                          |
+| Old client against descriptor schema 5                           | Descriptor rejected, last-good catalogue retained                          |
 | Old client against a schema 2 rule file in a schema 3 descriptor | Descriptor accepted, rule rejected, sync aborts, last-good retained        |
 
 ## Part 2 — selection policy
@@ -271,9 +276,13 @@ The release descriptor carries a publisher-curated default:
 }
 ```
 
-- Following policies adopt `recommended`, not "everything available"; the policy
-  editor shows **Recommended (N)** as the default and **All available (M)** as an
-  explicit choice that stays capped at 100.
+- New following policies adopt `recommended`, not "everything available"; the
+  policy editor shows **Recommended (N)** as the default and **All available (M)**
+  as an explicit choice that stays capped at 100.
+- An update never takes rules away from an existing policy: following policies
+  without a stored choice keep `all`, and `recommended` is offered on policy
+  reads with the count of rules that would go, the rule list when the
+  policy is opened, and the recorded-traffic preview.
 - The publisher gate applies the 100 ceiling to `len(recommended)`.
 - The catalogue can then exceed 100 for browsing and pinning without breaking any
   following policy.
@@ -303,14 +312,67 @@ Part 1 (retirement) plus Option B, keeping 100 as the per-policy ceiling.
 
 ## Recommendation
 
-Option **C**, shipped in three independently reviewable steps:
+Option **C**, adopted and shipped in three independently reviewable steps:
 
-1. Retirement metadata: rule schema 2, descriptor schema 4, publisher gate,
-   catalogue/API fields, following substitution, pinned visibility, audit action,
-   regression fixtures from §1.8.
-2. Curated default selection in the descriptor plus the policy editor's
-   Recommended/All split and the baseline migration.
+1. Retirement metadata: rule schema 2, descriptor schema 5, publisher gate,
+   catalogue/API fields (`retired`, `replaced_by`), following substitution, pinned
+   visibility, `policy.feed_rule_retired` audit event, regression fixtures from
+   §1.8.
+2. Curated default selection in the descriptor (`selection.recommended` and
+   `rationale`, sourced from `rules/community/selection.json`) plus the policy
+   editor's Recommended/All split and the baseline migration.
 3. The first real retirement, which is a content decision (below).
+
+## Implementation notes
+
+- **Schema 5.** `rules/community/release-v5.json` now carries
+  `schema_version: 5`, `selection.recommended` (currently 42 of the 100 shipped
+  rules) and `selection.rationale`. The descriptor cap for schema 5 is
+  16 KiB to hold a full 100-ID list; schema 3 and 4 stay at 4 KiB. The
+  `package.detections` field stays optional in schema 5.
+- **Rule schema 2.** `deprecated_by` names one active successor in the same
+  release; `supersedes` is its exact inverse. The publisher gate and the Go
+  client both reject missing successors, chains, cycles, self-references,
+  duplicate IDs and asymmetric pairs. Retired files stay in the archive so
+  pinned policies can refresh and the catalogue documents the successor.
+- **Capacity.** The publisher gate caps both the active (non-retired) rules and
+  `selection.recommended` at 100. A retirement with a successor keeps the active
+  set at 100, so the 101st active rule lands by retiring one rule; retirement
+  without a successor lowers the active count. `rule_count` in the archive may
+  exceed 100 through retired files.
+- **Catalogue and API.** Retirement travels in `rule_catalog.metadata`
+  (`deprecated_by`, `supersedes`). `GET /api/rule-catalog` and
+  `GET /api/rule-feeds/{id}/items` return `retired` and `replaced_by`; the
+  catalogue also returns `recommended` for the Official update set counts.
+- **Policies.** `spec.community_mitigations.selection` is `recommended` or
+  `all`. New following policies adopt `recommended`; `all` is the explicit
+  capped choice. When the feed carries more rules than the 100-rule policy
+  limit allows, the rules a policy already has come first and the remaining room
+  is filled in feed order. On sync, a following policy's retired rule snapshot is
+  replaced in place by its successor's current snapshot (duplicates dropped) and
+  each substitution writes one `policy.feed_rule_retired` audit event whose
+  resource is `<policy id> <old entry id> -> <new entry id>`. Pinned policies are
+  never mutated; their picker shows the retired marker and successor.
+- **Upgrade.** `rule_feeds.selection` adds the schema-65 column. Existing
+  following policies without a selection keep `all` (the rules they already
+  had); the Recommended set is offered on policy reads and the dashboard, and
+  existing complete official selections that migrate from the pre-follow format
+  keep the explicit `all` selection. A policy an earlier v1.1 build moved to
+  `recommended` keeps that stored selection and carries a notice with one click
+  to `all`.
+- **Signed selection.** The curated selection is a `selection.json` member of
+  the package archive, and the client refuses a schema-5 descriptor whose
+  `selection` differs from that signed document (or whose package omits it), so
+  the release signature that authenticates the package also authenticates the
+  default set. A schema-3 or schema-4 descriptor cannot parse the schema-5
+  package, so an older schema cannot strip the curation.
+- **Curation.** `rules/community/selection.json` holds the reviewed default:
+  currently the 40 request-pattern mitigations plus the technology-scoped Brotli
+  and multipart guards. The 53 temporary endpoint-containment guards and five
+  partial HTTP-containment guards are excluded because they disable legitimate
+  operations; the rationale is part of the descriptor. Changing the selection is
+  a per-release curation step, and `scripts/check-rule-revisions.py` requires a
+  release revision bump when it changes.
 
 Rationale: the measured cost of more rules is small, but the cap is a
 review-quality bound, not a performance bound. Retirement metadata fixes the
@@ -321,16 +383,11 @@ answering either question.
 
 ## Immediate unblock for the 101st rule
 
-Until step 1 ships, the only ways to publish a 101st rule are:
-
-- delete a rule file (today's withdrawal): followers lose it silently, pinned
-  policies keep enforcing it with no signal; or
-- raise the gate constant and the five enforcement sites (Option A), which is the
-  behaviour change this design argues against making piecemeal.
-
-Neither is a retirement, which is why this design exists. The alternative is to
-hold the 101st rule until the metadata ships — the shipped catalogue is not
-degrading by staying at 100.
+With the retirement metadata and curated selection shipped, the 101st active
+rule is published by adding it as a successor and retiring one active rule
+(`deprecated_by`/`supersedes`) so the active set stays at 100, or by retiring
+without a successor to lower the active count. Deleting a rule remains the
+withdrawal mechanism only after its successor has shipped for a release cycle.
 
 ## Out of scope
 
@@ -341,6 +398,9 @@ the findings is a separate release-tooling change and is deliberately not folded
 in here.
 
 ## Facts verified for this document
+
+These are the 2026-12-08 design-time snapshot the proposal was written against;
+the shipped catalogue now carries the schema-5 descriptor and 42 recommended rules.
 
 - `python3 scripts/build-rule-feed.py --check` → `PASS: release 9, 100 individual
 rules, 133447 archive bytes`; `rules/community/release.json` records
@@ -360,14 +420,14 @@ rules, 133447 archive bytes`; `rules/community/release.json` records
 - No container build, deployment, feed sync or network access was used to produce
   this document; all counts come from the repository.
 
-## Decisions requested
+## Decisions adopted
 
-1. Adopt Part 1 as specified (rule schema 2, descriptor schema 4, net-zero
-   publisher gate, following substitution with `policy.feed_rule_retired`, pinned
-   visibility) — or drop a piece (for example chains, or keeping deprecated files
-   in the release).
-2. Choose the selection policy: A (raise the cap), B (curated default), or C
-   (both, cap unchanged). The recommendation is C.
-3. Name the content decision for the first retirement: which shipped rule is
-   replaced, by what, and whether it stays in the release for one cycle. This is a
-   coverage/compatibility judgement, not a code change.
+1. Part 1 adopted as specified (rule schema 2, descriptor schema 5 because
+   detection packs already use schema 4, net-zero publisher gate, following
+   substitution with `policy.feed_rule_retired`, pinned visibility).
+2. Selection policy: **Option C** — retirement metadata plus a curated default,
+   cap unchanged at 100. The old all-available behaviour stays reachable as the
+   explicit capped choice and the Baseline migration ships with an upgrade note.
+3. The first retirement itself is a per-release content decision; the publisher
+   curation for this release keeps the 42 reviewed defaults in
+   `rules/community/selection.json`.

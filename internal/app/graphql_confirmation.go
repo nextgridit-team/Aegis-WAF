@@ -81,27 +81,37 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 	if !ok {
 		return nil, nil
 	}
-	keyed, ok := state.Variables().Args().(collection.Keyed)
-	if !ok {
-		return nil, nil
-	}
-	documents, confirmed = map[string]*graphqlDocument{}, map[string]*graphqlDocument{}
-	checked := map[string]bool{}
+	keyed := state.Variables().Args()
+	var checked map[string]bool
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
 		if !graphqlArgumentName.MatchString(key) {
-			collectEscapedDocument(documents, key, match.Value())
+			if value := match.Value(); escapedValue(value) {
+				if documents == nil {
+					documents = map[string]*graphqlDocument{}
+				}
+				collectEscapedDocument(documents, key, value)
+			}
 			continue
 		}
 		if checked[key] {
 			continue
 		}
+		if checked == nil {
+			checked = map[string]bool{}
+		}
 		checked[key] = true
 		document, valid, parsed := graphqlArgumentDocuments(keyed, key)
 		if parsed {
+			if documents == nil {
+				documents = map[string]*graphqlDocument{}
+			}
 			documents[key] = document
 		}
 		if valid {
+			if confirmed == nil {
+				confirmed = map[string]*graphqlDocument{}
+			}
 			confirmed[key] = document
 		}
 	}
@@ -125,7 +135,7 @@ func escapedDocument(key, value string) *graphqlDocument {
 	if ok {
 		return &graphqlDocument{key: key, literals: literals}
 	}
-	literals = escapedLiterals(value)
+	literals = escapedLiterals(value, nil)
 	if len(literals) == 0 {
 		return nil
 	}
@@ -145,7 +155,7 @@ func escapedValueLiterals(value string) []string {
 	if !escapedValue(value) {
 		return nil
 	}
-	return escapedLiterals(value)
+	return escapedLiterals(value, nil)
 }
 
 // collectEscapedDocument adds the document an escaped value under a name
@@ -360,15 +370,15 @@ func (p *graphqlParser) stringValue() {
 	var out strings.Builder
 	for p.pos < len(p.src) {
 		c := p.src[p.pos]
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			p.pos++
 			p.kind, p.text = gqlString, out.String()
 			return
-		case c == '\n' || c == '\r':
+		case '\n', '\r':
 			p.fail()
 			return
-		case c == '\\':
+		case '\\':
 			if p.pos+1 >= len(p.src) {
 				p.fail()
 				return
@@ -411,7 +421,7 @@ func (p *graphqlParser) stringValue() {
 func (p *graphqlParser) unicodeEscape() (rune, bool) {
 	read := func() (rune, bool) {
 		if strings.HasPrefix(p.src[p.pos:], "{") {
-			r, next, ok := bracedHexEscape(p.src, p.pos)
+			r, next, ok := bracedHexEscape(p.src, p.pos, nil)
 			if ok {
 				p.pos = next
 			}
@@ -422,7 +432,7 @@ func (p *graphqlParser) unicodeEscape() (rune, bool) {
 		}
 		v, e := strconv.ParseUint(p.src[p.pos:p.pos+4], 16, 32)
 		p.pos += 4
-		return rune(v), e == nil
+		return rune(v), e == nil //nolint:gosec // G115: four hex digits read here are at most 0xFFFF and fit in a rune
 	}
 	r, ok := read()
 	if !ok {
@@ -472,14 +482,12 @@ func (p *graphqlParser) expect(kind gqlKind, text string) {
 	p.next()
 }
 
-func (p *graphqlParser) name() string {
+func (p *graphqlParser) name() {
 	if p.err != nil || p.kind != gqlName {
 		p.fail()
-		return ""
+		return
 	}
-	text := p.text
 	p.next()
-	return text
 }
 
 func (p *graphqlParser) enter() bool {
@@ -679,7 +687,7 @@ func normalizeGraphQLOptions(o *managedSignatureOptions) error {
 		o.GraphQLConfirmation = "on"
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
-		return invalid("GraphQL confirmation must be on or off")
+		return refused("GraphQL confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "graphql_confirmation", Received: o.GraphQLConfirmation, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

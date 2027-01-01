@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"sort"
 	"strconv"
@@ -50,6 +51,27 @@ var decodeDetectorFiles = []string{
 // decoded, inspected or named in evidence.
 var decodeSkippedHeaders = map[string]bool{"authorization": true, "proxy-authorization": true, "cookie": true, "sec-websocket-key": true, "sec-websocket-accept": true}
 
+// decodeSkippedHeadersCanonical is decodeSkippedHeaders keyed by the canonical
+// MIME header spelling, so a header name from the request is tested without
+// lowercasing it into a fresh string. textproto.CanonicalMIMEHeaderKey returns
+// an already-canonical name unchanged.
+var decodeSkippedHeadersCanonical = canonicalHeaderNames(decodeSkippedHeaders)
+
+// canonicalHeaderNames keys a header-name set by its canonical MIME spelling.
+func canonicalHeaderNames(names map[string]bool) map[string]bool {
+	canonical := make(map[string]bool, len(names))
+	for name := range names {
+		canonical[textproto.CanonicalMIMEHeaderKey(name)] = true
+	}
+	return canonical
+}
+
+// decodeSkippedHeader reports whether a header name, in any case, is one the
+// decode pass never inspects.
+func decodeSkippedHeader(name string) bool {
+	return decodeSkippedHeadersCanonical[textproto.CanonicalMIMEHeaderKey(name)]
+}
+
 // decodedField names a request value whose decoded form matched, the
 // transformation chain that produced it and the rules it matched. The decoded
 // text itself is never recorded.
@@ -79,14 +101,16 @@ func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza
 
 // decodeBase64Text returns the printable text a value decodes to. Values in
 // either Base64 alphabet, padded or not, qualify; a space is read as '+' since
-// unescaped Base64 in a query string loses its plus signs.
+// unescaped Base64 in a query string loses its plus signs. The decoded bytes
+// are read as text: a byte-order mark that names UTF-8 or UTF-16 is
+// transcoded first, the way a text reader reads them.
 func decodeBase64Text(raw string) (string, bool) {
-	s := strings.ReplaceAll(strings.TrimSpace(raw), " ", "+")
+	s := strings.TrimSpace(raw)
 	trimmed := strings.TrimRight(s, "=")
 	if len(s)-len(trimmed) > 2 || len(trimmed) < decodeMinLength {
 		return "", false
 	}
-	standard, urlSafe := false, false
+	standard, urlSafe, spaced := false, false, false
 	for i := 0; i < len(trimmed); i++ {
 		c := trimmed[i]
 		switch {
@@ -95,6 +119,11 @@ func decodeBase64Text(raw string) (string, bool) {
 			standard = true
 		case c == '-' || c == '_':
 			urlSafe = true
+		case c == ' ':
+			// A space is read as '+' since unescaped Base64 in a query
+			// string loses its plus signs; the replaced string is built
+			// only for a value that reaches the decoder.
+			spaced, standard = true, true
 		default:
 			return "", false
 		}
@@ -106,8 +135,15 @@ func decodeBase64Text(raw string) (string, bool) {
 	if urlSafe {
 		encoding = base64.RawURLEncoding
 	}
+	if spaced {
+		trimmed = strings.ReplaceAll(trimmed, " ", "+")
+	}
 	out, e := encoding.DecodeString(trimmed)
-	if e != nil || !printableText(out) {
+	if e != nil {
+		return "", false
+	}
+	out = bomText(out)
+	if !printableText(out) {
 		return "", false
 	}
 	return string(out), true
@@ -174,8 +210,8 @@ func decodeCandidates(tx types.Transaction, r *http.Request) (out []decodeCandid
 	}
 	variables := state.Variables()
 	total := 0
-	seen := map[string]bool{}
-	add := func(name, field, raw string) {
+	var seen map[string]bool
+	add := func(place xmlTextPlace, key, raw string) {
 		if limit || len(strings.TrimSpace(raw)) < decodeMinLength {
 			return
 		}
@@ -193,11 +229,15 @@ func decodeCandidates(tx types.Transaction, r *http.Request) (out []decodeCandid
 		if len(chain) == 0 {
 			return
 		}
-		key := name + "\x00" + value
-		if seen[key] {
+		if seen == nil {
+			seen = map[string]bool{}
+		}
+		name, field := place.name(key)
+		dedupe := name + "\x00" + value
+		if seen[dedupe] {
 			return
 		}
-		seen[key] = true
+		seen[dedupe] = true
 		total += len(value)
 		if len(out) >= decodeMaxValues || total > decodeMaxTotalBytes {
 			limit = true
@@ -216,26 +256,27 @@ func decodeCandidates(tx types.Transaction, r *http.Request) (out []decodeCandid
 		if strings.HasPrefix(match.Key(), pathArgumentPrefix) && strings.Contains(r.URL.Path, match.Value()) {
 			continue
 		}
-		add(match.Key(), "ARGS:"+match.Key(), match.Value())
+		add(xmlTextArgument, match.Key(), match.Value())
 	}
 	for _, match := range variables.RequestCookies().FindAll() {
-		add("REQUEST_COOKIES:"+match.Key(), "REQUEST_COOKIES:"+match.Key(), match.Value())
+		add(xmlTextCookie, match.Key(), match.Value())
 	}
 	for _, match := range variables.RequestHeaders().FindAll() {
-		name := strings.ToLower(match.Key())
-		if decodeSkippedHeaders[name] {
+		if decodeSkippedHeader(match.Key()) {
 			continue
 		}
-		add("REQUEST_HEADERS:"+name, "REQUEST_HEADERS:"+name, match.Value())
+		add(xmlTextHeader, match.Key(), match.Value())
 	}
-	for n, segment := range strings.Split(r.URL.Path, "/") {
+	n := -1
+	for segment := range strings.SplitSeq(r.URL.Path, "/") {
+		n++
 		if segment != "" {
-			add("REQUEST_FILENAME:"+strconv.Itoa(n), "REQUEST_FILENAME:segment "+strconv.Itoa(n), segment)
+			add(xmlTextPathSegment, strconv.Itoa(n), segment)
 		}
 	}
 	if len(variables.ArgsPost().FindAll()) == 0 {
 		if body := variables.RequestBody().Get(); body != "" {
-			add("REQUEST_BODY", "REQUEST_BODY", body)
+			add(xmlTextBody, "REQUEST_BODY", body)
 		}
 	}
 	return out, limit
@@ -265,7 +306,7 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspect
 	// The joined element text of XML request values (issues #738, #747,
 	// #755 and #756) is a derived value like a decoded layer: it rides the
 	// same inspection, including the values the decode pass unwrapped.
-	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates)
+	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates, d.options.ArgumentLimit)
 	if xmlLimit {
 		d.result.Inspection = "xml_limit"
 		if d.options.Mode == "block" {
@@ -300,6 +341,7 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 		}
 		return false, 0
 	}
+	modes := d.waiverModes(nil)
 	for start := 0; start < len(candidates); start += batch {
 		end := min(start+batch, len(candidates))
 		tx, e := d.newDecodeTransaction(engine)
@@ -311,19 +353,50 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 			closeDecodeTransaction(tx)
 			return true, http.StatusServiceUnavailable
 		}
-		d.collectDecodeMatches(tx, candidates[start:end])
 		// The shared engine is DetectionOnly: the inbound blocking
 		// evaluation's match against the per-transaction threshold above
 		// replaces the deny interruption the per-config engine took here
 		// (plain deny = 403, only under Block -- Observe records the decoded
-		// matches without blocking).
+		// matches without blocking). Joined element text is judged by its
+		// own text, so its confirmations may remove the weight of a match on
+		// that text before the threshold is applied.
+		hadBlocking := containsInt(d.result.RuleIDs, proseBlockingRule)
+		d.collectDecodeMatches(tx, candidates[start:end])
 		matched := matchedInboundThreshold(tx)
+		if matched && hasJoinedTextCandidate(candidates[start:end]) {
+			matched = d.joinedTextThreshold(tx, candidates[start:end], modes)
+		}
+		if !matched && !hadBlocking {
+			d.result.RuleIDs = withoutRuleID(d.result.RuleIDs, proseBlockingRule)
+		}
 		closeDecodeTransaction(tx)
 		if matched && d.options.Mode == "block" {
 			return true, http.StatusForbidden
 		}
 	}
 	return false, 0
+}
+
+// hasJoinedTextCandidate reports whether a batch carries a value from the
+// joined element text walk.
+func hasJoinedTextCandidate(candidates []decodeCandidate) bool {
+	for _, candidate := range candidates {
+		if joinedTextCandidate(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// withoutRuleID returns ids without target, keeping the other ids in order.
+func withoutRuleID(ids []int, target int) []int {
+	kept := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id != target {
+			kept = append(kept, id)
+		}
+	}
+	return kept
 }
 
 // newDecodeTransaction opens the decode transaction and applies this
@@ -467,7 +540,7 @@ func normalizeDecodeOptions(o *managedSignatureOptions) error {
 		o.DecodeInspection = "on"
 	}
 	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
-		return invalid("decode inspection must be on or off")
+		return refused("decode inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "decode_inspection", Received: o.DecodeInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

@@ -44,6 +44,12 @@ export const icons: Record<string, string> = {
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6",
   refresh: "M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3",
   logout: "M9 4H4v16h5M10 12h11m-4-4 4 4-4 4",
+  cloud:
+    "M7 18a4 4 0 0 1 0-8 5 5 0 0 1 9.6-1.4A4 4 0 1 1 17 18H7Z",
+  menu: "M4 7h16M4 12h16M4 17h16",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z",
 };
 export const icon = (name: string) =>
   `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name] || icons.shield}"/></svg>`;
@@ -56,6 +62,10 @@ export const button = (
   `<button type="button" class="${style}" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
 export const badge = (label: string, tone = "neutral") =>
   `<span class="badge ${tone}"><span class="badge-dot"></span>${esc(label)}</span>`;
+export const helpLink = (topic: string) =>
+  `<a href="/help.html#${esc(topic)}" target="_blank" rel="noopener noreferrer">Details</a>`;
+export const helper = (text: string, topic?: string) =>
+  `<small class="field-help">${esc(text)}${topic ? ` ${helpLink(topic)}` : ""}</small>`;
 export const field = (
   name: string,
   label: string,
@@ -78,8 +88,145 @@ export const authority = (a: Account) =>
     : a.directory.includes("acme-v02.api.letsencrypt.org")
       ? "Let’s Encrypt · production"
       : new URL(a.directory).host;
-export const heading = (title: string, text: string, buttons = "") =>
-  `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
-export function table(headers: string[], rows: string[][], label: string) {
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(label)}"><table><thead><tr>${headers.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+export type TableOptions = {
+  className?: string;
+  // Extra attributes for the scrollable wrapper, such as data-context-help-ignore.
+  attributes?: string;
+};
+
+export type Column = string | { label: string; align?: "right" };
+export type TableAction = {
+  label: string;
+  action?: string;
+  id?: string | number;
+  href?: string;
+  attrs?: Record<string, string | undefined>;
+  danger?: boolean;
+  visible?: boolean;
+};
+export type TableRow = {
+  cells: string[];
+  actions?: TableAction[];
+  open?: { action: string; id?: string | number };
+};
+export type TableRowInput = string[] | TableRow;
+
+// A request's method and bounded path class: the path is shortened with an
+// ellipsis when it is long, keeping the full value in the title attribute.
+export const requestCell = (method: string, pathClass?: string) => {
+  const path = pathClass || "";
+  return `<span class="request-method">${esc(method)}</span>${
+    path
+      ? ` <span class="mono request-path" title="${esc(path)}">${esc(path)}</span>`
+      : ""
+  }`;
+};
+
+const attribute = (name: string, value: string) =>
+  `${name}="${esc(value)}"`;
+
+function actionMarkup(action: TableAction) {
+  const parts = [
+    "<button",
+    `type="button"`,
+    `role="menuitem"`,
+    `class="row-menu-item${action.danger ? " danger" : ""}"`,
+  ];
+  if (action.action) parts.push(attribute("data-action", action.action));
+  if (action.id !== undefined)
+    parts.push(attribute("data-id", String(action.id)));
+  if (action.attrs)
+    for (const [name, value] of Object.entries(action.attrs))
+      if (value !== undefined && /^[a-z0-9-]+$/.test(name))
+        parts.push(attribute(name, value));
+  parts.push(`>${esc(action.label)}</button>`);
+  return parts.join(" ");
+}
+
+function visibleActionMarkup(action: TableAction) {
+  if (action.href) {
+    return `<a class="subtle compact row-action" href="${esc(action.href)}">${esc(action.label)}</a>`;
+  }
+  const parts = [
+    "<button",
+    `type="button"`,
+    `class="subtle compact row-action"`,
+  ];
+  if (action.action) parts.push(attribute("data-action", action.action));
+  if (action.id !== undefined)
+    parts.push(attribute("data-id", String(action.id)));
+  if (action.attrs)
+    for (const [name, value] of Object.entries(action.attrs))
+      if (value !== undefined && /^[a-z0-9-]+$/.test(name))
+        parts.push(attribute(name, value));
+  parts.push(`>${esc(action.label)}</button>`);
+  return parts.join(" ");
+}
+
+function actionsCell(actions: TableAction[] | undefined) {
+  const list = actions || [];
+  // At most one visible action; destructive actions always stay in the menu.
+  const visible = list.find((action) => action.visible && !action.danger);
+  const menu = list.filter((action) => action !== visible);
+  const parts: string[] = [];
+  if (visible) parts.push(visibleActionMarkup(visible));
+  if (menu.length) {
+    parts.push(
+      `<button type="button" class="icon-button row-menu-toggle" data-row-menu aria-haspopup="menu" aria-expanded="false" aria-label="More actions" title="More actions">${icon("more")}</button><div class="row-menu" role="menu" hidden>${menu.map(actionMarkup).join("")}</div>`,
+    );
+  }
+  return `<td class="table-actions"><div class="row-action-group">${parts.join("")}</div></td>`;
+}
+
+function cellMarkup(cell: string, align?: "right") {
+  return `<td${align === "right" ? ' class="num"' : ""}>${cell}</td>`;
+}
+
+export function table(
+  headers: Column[],
+  rows: TableRowInput[],
+  label: string,
+  options: TableOptions = {},
+) {
+  const hasActions = rows.some(
+    (row) => !Array.isArray(row) && row.actions !== undefined,
+  );
+  const columns = headers.map((header) =>
+    typeof header === "string"
+      ? { label: header, align: undefined as "right" | undefined }
+      : { label: header.label, align: header.align },
+  );
+  const head = columns
+    .map((column, index) => {
+      const classes: string[] = [];
+      if (column.align === "right") classes.push("num");
+      if (hasActions && index === columns.length - 1)
+        classes.push("table-actions");
+      const cls = classes.length ? ` class="${classes.join(" ")}"` : "";
+      return `<th scope="col"${cls}>${column.label}</th>`;
+    })
+    .join("");
+  const body = rows
+    .map((input) => {
+      if (Array.isArray(input)) {
+        return `<tr>${input
+          .map((cell, index) => cellMarkup(cell, columns[index]?.align))
+          .join("")}</tr>`;
+      }
+      const open = input.open
+        ? ` class="row-open" tabindex="0"${input.open.action ? attribute("data-action", input.open.action) : ""}${input.open.id !== undefined ? attribute("data-id", String(input.open.id)) : ""}`
+        : "";
+      const cells = input.cells
+        .map((cell, index) => cellMarkup(cell, columns[index]?.align))
+        .join("");
+      return `<tr${open}>${cells}${
+        hasActions ? actionsCell(input.actions) : ""
+      }</tr>`;
+    })
+    .join("");
+  const wrapClass = options.className
+    ? `table-wrap ${esc(options.className)}`
+    : "table-wrap";
+  const wrapAttributes = options.attributes ? " " + options.attributes : "";
+  return `<div class="table-shell"><div class="${wrapClass}" tabindex="0" role="region" aria-label="${esc(label)}"${wrapAttributes}><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div><span class="table-scroll-cue" aria-hidden="true" hidden>Scroll sideways →</span></div>`;
 }

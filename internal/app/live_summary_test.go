@@ -100,8 +100,15 @@ func TestLiveBlockKindsAreCompleteAndUnique(t *testing.T) {
 	if liveBlockKindForReason("unknown:key") != "other" || liveBlockKindName("other") != liveBlockTypeOther {
 		t.Fatal("an unknown reason must fall back to the other kind")
 	}
-	if code, ok := liveBlockKindForName("SQL injection"); !ok || code != "sql_injection" {
-		t.Fatalf("kind by display name = %q %v", code, ok)
+	search, args := liveTrafficFilter{q: "SQL injection"}.searchSQL("l", []any{})
+	if len(args) != 2 {
+		t.Fatalf("name search args = %v", args)
+	}
+	if reasons, ok := args[1].([]string); !ok || len(reasons) == 0 || !slices.Equal(reasons, liveBlockKindReasons("sql_injection")) {
+		t.Fatalf("kind name search selects reasons %v", args[1])
+	}
+	if !strings.Contains(search, liveKindReasonSQL("l")) {
+		t.Fatalf("kind name search has no kind condition: %s", search)
 	}
 }
 

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "feeds"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -39,9 +40,15 @@ const path = require("node:path");
     });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     let sources = [];
     let syncFails = true;
     let capped = false;
+    let calm = false;
+    let calmKeepsSuccess = false;
     let imported = 0;
     const requests = [];
     const spec = {
@@ -89,6 +96,7 @@ const path = require("node:path");
               last_success: null,
               next_sync: new Date().toISOString(),
               error: "",
+              notice: "",
               candidates: 0,
               pending: 0,
               rule_count: 0,
@@ -100,7 +108,16 @@ const path = require("node:path");
         } else json = sources;
       }
       if (url.pathname === "/api/rule-feeds/1/sync") {
-        if (capped) {
+        if (calm) {
+          sources[0] = {
+            ...sources[0],
+            error: "",
+            notice:
+              "the rules in this build are newer than the last signed release",
+            last_success: calmKeepsSuccess ? sources[0].last_success : null,
+          };
+          json = { synced: true, notice: sources[0].notice };
+        } else if (capped) {
           status = 400;
           sources[0] = {
             ...sources[0],
@@ -115,11 +132,12 @@ const path = require("node:path");
           sources[0].last_success = new Date(
             Date.now() - 2 * 60 * 60 * 1000,
           ).toISOString();
-          json = { error: sources[0].error };
+          json = { error: sources[0].error, operator_message: true };
         } else {
           sources[0] = {
             ...sources[0],
             error: "",
+            notice: "",
             last_success: new Date().toISOString(),
             candidates: 1,
             pending: 1,
@@ -158,6 +176,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Add source", exact: true })
       .click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button",{name:"Use Aegis starter feed",exact:true}).count(),0);
     await dialog.getByLabel("Name",{exact:true}).fill("Aegis starter rules");
     await dialog.getByLabel("Feed URL",{exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");
@@ -221,7 +240,10 @@ const path = require("node:path");
     capped = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page.getByText("1 of 2000 rules stored", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const sourceRow = () =>
+      page.locator(".table-wrap tbody tr").filter({ hasText: "Aegis starter rules" });
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Review", exact: true }).click();
     await dialog.getByText(spec.name, { exact: true }).waitFor();
     assert.equal(await dialog.locator("img").count(), 0);
     await dialog.getByText("View rule JSON", { exact: true }).click();
@@ -252,14 +274,32 @@ const path = require("node:path");
         `feed overflow ${width}`,
       );
     }
-    page.once("dialog", (d) => d.accept());
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await sourceRow().locator("[data-row-menu]").click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    const removeDialog = page.getByRole("dialog", { name: "Remove rule source" });
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis starter rules/,
+      "the remove dialog names the rule source it removes",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
     await page
-      .getByRole("heading", { name: "No rule sources yet", exact: true })
+      .getByRole("heading", { name: "Nothing yet", exact: true })
       .waitFor();
     await page
       .getByRole("button", { name: "Use Aegis community feed", exact: true })
       .click();
+    // The quick-add prefills the schema-5 channel main builds, not the frozen
+    // schema-3/4 channel v1.0 installations read.
+    assert.equal(
+      await dialog.getByLabel("Feed URL", { exact: true }).inputValue(),
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json",
+    );
     await dialog
       .getByRole("button", { name: "Add source", exact: true })
       .click();
@@ -271,13 +311,138 @@ const path = require("node:path");
     await page
       .getByText("Official · not yet synced", { exact: true })
       .waitFor();
+    // A development build whose own rule release is unsigned shows the calm
+    // built-in-rules state, not the error state or its alert banner.
+    calm = true;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    const officialRow = page
+      .locator(".table-wrap tbody tr")
+      .filter({ hasText: "Aegis community mitigations" });
+    await officialRow
+      .getByText("Official · built-in rules", { exact: true })
+      .waitFor();
+    await officialRow.getByText("Built-in rules", { exact: true }).waitFor();
+    await officialRow
+      .getByText(
+        "the rules in this build are newer than the last signed release",
+        { exact: true },
+      )
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "Rule feed problems." })
+        .count(),
+      0,
+    );
+    calm = false;
     await page.getByRole("button", { name: "Sync now", exact: true }).click();
     await page
       .getByText("Official · signature-verified", { exact: true })
       .waitFor();
+    // The same calm state one upgrade later: a source that already completed a
+    // signed sync keeps its last success and up-to-date status, and must still
+    // show the calm notice beside them.
+    calm = true;
+    calmKeepsSuccess = true;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    await officialRow.getByText("Up to date", { exact: true }).waitFor();
+    await officialRow
+      .getByText(
+        "the rules in this build are newer than the last signed release",
+        { exact: true },
+      )
+      .waitFor();
+    calm = false;
+    calmKeepsSuccess = false;
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await officialRow
+      .getByText("Official · signature-verified", { exact: true })
+      .waitFor();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth > innerWidth,
+        ),
+        false,
+        `official feed overflow ${width}`,
+      );
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    // With the official source present, the community button opens its review
+    // instead of offering a second subscription.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", {
+        name: "Aegis community mitigations",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .locator(".table-wrap tbody tr")
+      .filter({ hasText: "Aegis community mitigations" })
+      .locator("[data-row-menu]")
+      .click();
+    await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+    await removeDialog
+      .getByRole("heading", { name: "Remove rule source" })
+      .waitFor();
+    assert.match(
+      await removeDialog.innerText(),
+      /Aegis community mitigations/,
+      "the remove dialog names the official source",
+    );
+    await removeDialog
+      .getByRole("button", { name: "Remove source", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Nothing yet", exact: true })
+      .waitFor();
+    // The published schema-3/4 channel for v1.0 installations is also an
+    // official, signature-verified source.
+    await page.getByRole("button", { name: "Add source", exact: true }).click();
+    await dialog
+      .getByLabel("Name", { exact: true })
+      .fill("Published v1 channel");
+    await dialog
+      .getByLabel("Feed URL", { exact: true })
+      .fill(
+        "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json",
+      );
+    await dialog
+      .getByRole("button", { name: "Add source", exact: true })
+      .click();
+    await dialog.waitFor({ state: "detached" });
+    await page
+      .getByText("Official · not yet synced", { exact: true })
+      .waitFor();
+    assert.equal(
+      await page
+        .getByText("Custom · untrusted source", { exact: true })
+        .count(),
+      0,
+    );
+    // The community button recognises a subscription at the old official
+    // address as the existing one and opens it.
+    await page
+      .getByRole("button", { name: "Use Aegis community feed", exact: true })
+      .click();
+    await dialog
+      .getByRole("heading", { name: "Published v1 channel", exact: true })
+      .waitFor();
+    assert.equal(await dialog.getByLabel("Name", { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: custom rule source form, trust badges, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
+      "PASS: custom rule source form, trust badges on both official channels, legacy URL compatibility, sync failure/retry, per-source rule cap visibility, escaped review JSON, draft imports, removal and 4 responsive layouts.",
     );
   } finally {
     await browser.close();

@@ -22,19 +22,23 @@ const (
 	maxTemporaryBlockPathPrefix = 1024
 	maxTemporaryBlockReason     = 500
 	maxActiveTemporaryBlocks    = 20
+	maxTemporaryBlockSites      = 100
 )
 
 // temporaryBlockInput is the POST /api/temporary-blocks payload. A block
 // matches when every supplied condition matches: each source CIDR is an OR
 // set, and path_prefix narrows by normalized path prefix. At least one
 // condition must be present so a request never means "block everything" by
-// accident.
+// accident. Exactly one selector names the applications: site_id, a site_ids
+// list, or all_applications for every application the caller may manage.
 type temporaryBlockInput struct {
-	SiteID      int64    `json:"site_id"`
-	SourceCIDRs []string `json:"source_cidrs,omitempty"`
-	PathPrefix  string   `json:"path_prefix,omitempty"`
-	TTLSeconds  int      `json:"ttl_seconds"`
-	Reason      string   `json:"reason"`
+	SiteID          int64    `json:"site_id"`
+	SiteIDs         []int64  `json:"site_ids,omitempty"`
+	AllApplications bool     `json:"all_applications,omitempty"`
+	SourceCIDRs     []string `json:"source_cidrs,omitempty"`
+	PathPrefix      string   `json:"path_prefix,omitempty"`
+	TTLSeconds      int      `json:"ttl_seconds"`
+	Reason          string   `json:"reason"`
 }
 
 // temporaryBlockView is the management read shape. Status is derived from
@@ -65,43 +69,101 @@ type compiledTemporaryBlock struct {
 
 // normalizeTemporaryBlockInput validates one create payload and returns the
 // normalized copy used for storage: CIDRs are masked and deduplicated, the
-// path prefix is kept in its saved spelling for normalized comparison, and
-// the reason is trimmed.
+// path prefix is kept in its saved spelling for normalized comparison, the
+// reason is trimmed and the application selector is reduced to one form.
 func normalizeTemporaryBlockInput(in temporaryBlockInput) (temporaryBlockInput, error) {
-	if e := validateTemporaryBlockSite(in.SiteID, in.TTLSeconds); e != nil {
-		return in, e
-	}
-	in.Reason = strings.TrimSpace(in.Reason)
-	if e := validateTemporaryBlockText(in.Reason, in.PathPrefix); e != nil {
-		return in, e
-	}
-	cidrs, e := normalizeTemporaryCIDRs(in.SourceCIDRs)
+	normalized, e := normalizeTemporaryBlockSelectors(in)
 	if e != nil {
 		return in, e
 	}
-	in.SourceCIDRs = cidrs
-	if len(in.SourceCIDRs) == 0 && in.PathPrefix == "" {
-		return in, errors.New("provide at least one source CIDR or a path prefix")
+	if e := validateTemporaryBlockTTL(normalized.TTLSeconds); e != nil {
+		return in, e
+	}
+	normalized.Reason = strings.TrimSpace(normalized.Reason)
+	if e := validateTemporaryBlockText(normalized.Reason, normalized.PathPrefix); e != nil {
+		return in, e
+	}
+	cidrs, e := normalizeTemporaryCIDRs(normalized.SourceCIDRs)
+	if e != nil {
+		return in, e
+	}
+	normalized.SourceCIDRs = cidrs
+	if len(normalized.SourceCIDRs) == 0 && normalized.PathPrefix == "" {
+		return in, refused("provide at least one source CIDR or a path prefix", refusalProblem{Code: codeMissingField, Field: "source_cidrs", Hint: "supply at least one source_cidrs entry or a path_prefix"})
+	}
+	return normalized, nil
+}
+
+// normalizeTemporaryBlockSelectors validates the application selector: exactly
+// one of site_id, site_ids or all_applications, with site_ids deduplicated and
+// bounded. Site existence and scope resolution happen inside the transaction.
+func normalizeTemporaryBlockSelectors(in temporaryBlockInput) (temporaryBlockInput, error) {
+	set := 0
+	if in.SiteID != 0 {
+		set++
+	}
+	if len(in.SiteIDs) > 0 {
+		set++
+	}
+	if in.AllApplications {
+		set++
+	}
+	if set == 0 {
+		return in, refused("site_id is required", refusalProblem{Code: codeMissingField, Field: "site_id", Received: in.SiteID, Hint: "set site_id, site_ids or all_applications to the applications the block applies to"})
+	}
+	if set > 1 {
+		return in, refused("name the applications once using site_id, site_ids or all_applications", refusalProblem{Code: codeInvalidValue, Field: "site_id", Hint: "send exactly one of site_id, site_ids or all_applications"})
+	}
+	if in.SiteID != 0 {
+		if in.SiteID < 1 {
+			return in, refused("site_id is required", refusalProblem{Code: codeMissingField, Field: "site_id", Received: in.SiteID, Hint: "set site_id to a positive application id from GET /api/sites"})
+		}
+		return in, nil
+	}
+	if len(in.SiteIDs) > 0 {
+		ids, e := normalizeTemporaryBlockSiteList(in.SiteIDs)
+		if e != nil {
+			return in, e
+		}
+		in.SiteIDs, in.SiteID = ids, 0
 	}
 	return in, nil
 }
 
-func validateTemporaryBlockSite(site int64, ttl int) error {
-	if site < 1 {
-		return errors.New("site_id is required")
+// normalizeTemporaryBlockSiteList validates and deduplicates an explicit
+// application list, preserving input order.
+func normalizeTemporaryBlockSiteList(raw []int64) ([]int64, error) {
+	if len(raw) > maxTemporaryBlockSites {
+		return nil, refused(fmt.Sprintf("at most %d applications may be named in one temporary block", maxTemporaryBlockSites), refusalProblem{Code: codeTooMany, Field: "site_ids", Received: len(raw), Limit: maxLimit(maxTemporaryBlockSites, "applications"), Hint: "use all_applications or name at most 100 applications"})
 	}
+	out := make([]int64, 0, len(raw))
+	seen := map[int64]bool{}
+	for n, id := range raw {
+		if id < 1 {
+			return nil, refused("site_ids entries must be positive application ids", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("site_ids[%d]", n), Received: id, Limit: rangeLimit(1, 1<<31-1), Hint: "use application ids from GET /api/sites"})
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// validateTemporaryBlockTTL checks the block lifetime bounds.
+func validateTemporaryBlockTTL(ttl int) error {
 	if ttl < minTemporaryBlockSeconds || ttl > maxTemporaryBlockSeconds {
-		return fmt.Errorf("ttl_seconds must be between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds)
+		return refused(fmt.Sprintf("ttl_seconds must be between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds), refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: ttl, Limit: rangeLimit(minTemporaryBlockSeconds, maxTemporaryBlockSeconds), Hint: fmt.Sprintf("use ttl_seconds between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds)})
 	}
 	return nil
 }
 
 func validateTemporaryBlockText(reason, pathPrefix string) error {
 	if reason == "" || len(reason) > maxTemporaryBlockReason || containsNUL(reason) || !utf8.ValidString(reason) {
-		return fmt.Errorf("provide a reason of 1–%d readable bytes", maxTemporaryBlockReason)
+		return refused(fmt.Sprintf("provide a reason of 1–%d readable bytes", maxTemporaryBlockReason), refusalProblem{Code: codeInvalidValue, Field: "reason", Limit: maxLimit(maxTemporaryBlockReason, "bytes"), Hint: fmt.Sprintf("give a readable reason of 1–%d bytes", maxTemporaryBlockReason)})
 	}
 	if len(pathPrefix) > maxTemporaryBlockPathPrefix || (pathPrefix != "" && !strings.HasPrefix(pathPrefix, "/")) || containsNUL(pathPrefix) || !utf8.ValidString(pathPrefix) {
-		return fmt.Errorf("path_prefix must start with / and fit %d bytes", maxTemporaryBlockPathPrefix)
+		return refused(fmt.Sprintf("path_prefix must start with / and fit %d bytes", maxTemporaryBlockPathPrefix), refusalProblem{Code: codeInvalidValue, Field: "path_prefix", Received: pathPrefix, Limit: maxLimit(maxTemporaryBlockPathPrefix, "bytes"), Hint: fmt.Sprintf("start path_prefix with / and fit %d readable bytes", maxTemporaryBlockPathPrefix)})
 	}
 	return nil
 }
@@ -114,17 +176,17 @@ func normalizeTemporaryCIDRs(raw []string) ([]string, error) {
 		return []string{}, nil
 	}
 	if len(raw) > maxTemporaryBlockCIDRs {
-		return nil, fmt.Errorf("at most %d source CIDRs are allowed", maxTemporaryBlockCIDRs)
+		return nil, refused(fmt.Sprintf("at most %d source CIDRs are allowed", maxTemporaryBlockCIDRs), refusalProblem{Code: codeTooMany, Field: "source_cidrs", Received: len(raw), Limit: maxLimit(maxTemporaryBlockCIDRs, "CIDRs"), Hint: fmt.Sprintf("list at most %d source CIDRs", maxTemporaryBlockCIDRs)})
 	}
 	out := make([]string, 0, len(raw))
 	seen := map[string]bool{}
-	for _, value := range raw {
+	for n, value := range raw {
 		if len(value) > 128 {
-			return nil, errors.New("invalid source CIDR")
+			return nil, refused("invalid source CIDR", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("source_cidrs[%d]", n), Limit: maxLimit(128, "bytes"), Hint: "use IPv4 or IPv6 addresses or CIDRs without zones"})
 		}
 		prefix, e := parseTemporaryPrefix(value)
 		if e != nil {
-			return nil, errors.New("invalid source CIDR")
+			return nil, refused("invalid source CIDR", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("source_cidrs[%d]", n), Received: value, Hint: "use IPv4 or IPv6 addresses or CIDRs without zones"})
 		}
 		text := prefix.String()
 		if !seen[text] {
@@ -242,6 +304,8 @@ func (f *requestFlow) evaluateTemporaryBlock() {
 	for _, block := range blocks {
 		if matched, _ := block.matches(f.clientIP, path, now); matched {
 			f.temporaryBlocked = true
+			matchedBlock := block
+			f.temporaryBlock = &matchedBlock
 			f.signals = append(f.signals, "temporary_block")
 			return
 		}
@@ -252,18 +316,25 @@ func (f *requestFlow) evaluateTemporaryBlock() {
 // matches a simulation metadata evaluation, so offline simulation can prove
 // blocks and allows without touching live policy definitions.
 func temporaryBlockMatchesPath(blocks []compiledTemporaryBlock, ip netip.Addr, get func(string, string) Fact, now time.Time) (bool, bool) {
+	matched, unknown := temporaryBlockHit(blocks, ip, get, now)
+	return matched != nil, unknown
+}
+
+// temporaryBlockHit returns the first active overlay that matches the
+// request, plus whether any other overlay could not be decided from the facts.
+func temporaryBlockHit(blocks []compiledTemporaryBlock, ip netip.Addr, get func(string, string) Fact, now time.Time) (*compiledTemporaryBlock, bool) {
 	path := get("path", "")
 	unknown := false
-	for _, block := range blocks {
-		matched, uncertain := block.matches(ip, path, now)
+	for n := range blocks {
+		matched, uncertain := blocks[n].matches(ip, path, now)
 		if matched {
-			return true, false
+			return &blocks[n], false
 		}
 		if uncertain {
 			unknown = true
 		}
 	}
-	return false, unknown
+	return nil, unknown
 }
 
 // applyTemporaryBlock evaluates the application's temporary block overlay for
@@ -283,9 +354,10 @@ func (b *decisionBuilder) applyTemporaryBlock() bool {
 		}
 		return Fact{State: "missing"}
 	}
-	matched, uncertain := temporaryBlockMatchesPath(blocks, b.ev.clientIP, get, time.Now())
-	if matched {
+	matched, uncertain := temporaryBlockHit(blocks, b.ev.clientIP, get, time.Now())
+	if matched != nil {
 		b.addLayer(explainLayer{Layer: "temporary_block", Outcome: "block", Reason: "temporary_block"})
+		b.addTemporaryBlockMatches(matched)
 		b.addBlock("temporary_block", "temporary_block", http.StatusForbidden)
 		return true
 	}
@@ -294,6 +366,15 @@ func (b *decisionBuilder) applyTemporaryBlock() bool {
 		b.addUnknown("temporary_block", "the request path is not available to decide the block condition")
 	}
 	return false
+}
+
+func (b *decisionBuilder) addTemporaryBlockMatches(block *compiledTemporaryBlock) {
+	if len(block.SourceCIDRs) > 0 || block.PathPrefix == "" {
+		b.addMatched(explainMatch{Field: "client_ip"})
+	}
+	if block.PathPrefix != "" {
+		b.addMatched(explainMatch{Field: "path", Op: "prefix"})
+	}
 }
 
 func temporaryBlockAuditResource(id, site int64) string {
@@ -306,22 +387,22 @@ func temporaryBlockRequireSite(ctx context.Context, tx pgx.Tx, site int64) error
 		return e
 	}
 	if !exists {
-		return apiError{404, "site not found"}
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "site_id", Received: site, Hint: "set site_id to an existing application id from GET /api/sites"})
 	}
 	return nil
 }
 
-// temporaryBlockAgentPolicy applies a tighten-only key's caps to a new block:
-// its lifetime is bounded by the key's exclusion cap (when set), and its
-// active blocks count against the key's active-block cap.
-func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identity, in temporaryBlockInput) error {
+// temporaryBlockAgentPolicy applies a tighten-only key's caps to a new block
+// batch: its lifetime is bounded by the key's exclusion cap (when set), and
+// every created application block counts against the key's active-block cap.
+func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identity, ttl, count int) error {
 	if !i.TightenOnly {
 		return nil
 	}
-	if i.AgentCaps.MaxExclusionSeconds > 0 && in.TTLSeconds > i.AgentCaps.MaxExclusionSeconds {
+	if i.AgentCaps.MaxExclusionSeconds > 0 && ttl > i.AgentCaps.MaxExclusionSeconds {
 		message := fmt.Sprintf("this key may place blocks of at most %d seconds", i.AgentCaps.MaxExclusionSeconds)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Field: "ttl_seconds", Received: ttl, Limit: maxLimit(i.AgentCaps.MaxExclusionSeconds, "seconds"), Hint: fmt.Sprintf("use ttl_seconds at most %d", i.AgentCaps.MaxExclusionSeconds)})
 	}
 	if i.AgentCaps.MaxActiveBlocks <= 0 {
 		return nil
@@ -338,15 +419,27 @@ func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identi
 	if ownEmergency, e = agentActiveEmergencyRuleCount(ctx, tx, i.Username); e != nil {
 		return e
 	}
-	if ownBlocks+ownRules+ownEmergency >= i.AgentCaps.MaxActiveBlocks {
+	if ownBlocks+ownRules+ownEmergency+count > i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Received: count, Limit: maxLimit(i.AgentCaps.MaxActiveBlocks, "active blocking rules"), Hint: "cancel one of this key's active blocking entries or add fewer applications at once"})
 	}
 	return nil
 }
 
-// createTemporaryBlock handles POST /api/temporary-blocks.
+// createdTemporaryBlock is one block row a create call made, used to build the
+// response for a single or multi-application call.
+type createdTemporaryBlock struct {
+	ID        int64
+	SiteID    int64
+	ExpiresAt time.Time
+}
+
+// createTemporaryBlock handles POST /api/temporary-blocks. One call may name
+// one application (site_id), a list (site_ids) or every application the
+// caller may manage (all_applications); each resolved application gets its own
+// block row with the same conditions, expiry and reason, and every row is
+// audited and cancellable on its own.
 func (a *App) createTemporaryBlock(w http.ResponseWriter, r *http.Request, i identity) error {
 	var in temporaryBlockInput
 	if e := decode(w, r, &in); e != nil {
@@ -354,35 +447,174 @@ func (a *App) createTemporaryBlock(w http.ResponseWriter, r *http.Request, i ide
 	}
 	normalized, e := normalizeTemporaryBlockInput(in)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
-	var id int64
-	var expires time.Time
+	var created []createdTemporaryBlock
 	ctx := r.Context()
 	e = a.change(ctx, func(tx pgx.Tx) error {
-		if e := temporaryBlockRequireSite(ctx, tx, normalized.SiteID); e != nil {
-			return e
-		}
-		if e := a.temporaryBlockAgentPolicy(ctx, tx, i, normalized); e != nil {
-			return e
-		}
-		var active int
-		if e := tx.QueryRow(ctx, "SELECT count(*) FROM temporary_blocks WHERE site_id=$1 AND cancelled_at IS NULL AND expires_at>now()", normalized.SiteID).Scan(&active); e != nil {
-			return e
-		}
-		if active >= maxActiveTemporaryBlocks {
-			return apiError{409, fmt.Sprintf("temporary block limit reached for this application (%d active)", maxActiveTemporaryBlocks)}
-		}
-		if e := tx.QueryRow(ctx, "INSERT INTO temporary_blocks(site_id,source_cidrs,path_prefix,reason,created_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+$6::integer*interval '1 second') RETURNING id,expires_at", normalized.SiteID, normalized.SourceCIDRs, normalized.PathPrefix, normalized.Reason, i.Username, normalized.TTLSeconds).Scan(&id, &expires); e != nil {
-			return e
-		}
-		return audit(ctx, tx, i.Username, "temporary_block.created", temporaryBlockAuditResource(id, normalized.SiteID))
+		var err error
+		created, err = a.createTemporaryBlocksTx(ctx, tx, i, normalized)
+		return err
 	})
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]any{"id": id, "site_id": normalized.SiteID, "expires_at": expires, "status": "active"})
+	respond(w, 200, temporaryBlockCreateResponse(created))
 	return nil
+}
+
+// createTemporaryBlocksTx resolves the target applications and creates one
+// block row for each inside the caller's transaction, so one simulation
+// receipt and one configuration change cover every application.
+func (a *App) createTemporaryBlocksTx(ctx context.Context, tx pgx.Tx, i identity, in temporaryBlockInput) ([]createdTemporaryBlock, error) {
+	sites, e := temporaryBlockTargetSites(ctx, tx, in, i.ApplicationScope)
+	if e != nil {
+		return nil, e
+	}
+	if e := a.temporaryBlockAgentPolicy(ctx, tx, i, in.TTLSeconds, len(sites)); e != nil {
+		return nil, e
+	}
+	if e := checkTemporaryBlockCapacity(ctx, tx, sites); e != nil {
+		return nil, e
+	}
+	return a.insertTemporaryBlocks(ctx, tx, i, in, sites)
+}
+
+// temporaryBlockTargetSites resolves the input selector to application ids:
+// one existing site, an explicit list checked for existence in input order,
+// or every site inside the caller's application scope (all sites for an
+// unscoped caller).
+func temporaryBlockTargetSites(ctx context.Context, tx pgx.Tx, in temporaryBlockInput, scope []int64) ([]int64, error) {
+	if in.SiteID > 0 {
+		if e := temporaryBlockRequireSite(ctx, tx, in.SiteID); e != nil {
+			return nil, e
+		}
+		return []int64{in.SiteID}, nil
+	}
+	if len(in.SiteIDs) > 0 {
+		return existingTemporaryBlockSites(ctx, tx, in.SiteIDs)
+	}
+	return scopedTemporaryBlockSites(ctx, tx, scope)
+}
+
+// existingTemporaryBlockSites checks every named application exists and
+// returns the list in input order.
+func existingTemporaryBlockSites(ctx context.Context, tx pgx.Tx, sites []int64) ([]int64, error) {
+	existing := map[int64]bool{}
+	rows, e := tx.Query(ctx, "SELECT id FROM sites WHERE id=ANY($1)", sites)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		existing[id] = true
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	for n, id := range sites {
+		if !existing[id] {
+			return nil, refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: fmt.Sprintf("site_ids[%d]", n), Received: id, Hint: "use application ids from GET /api/sites"})
+		}
+	}
+	return sites, nil
+}
+
+// scopedTemporaryBlockSites lists every application an all_applications block
+// reaches: the caller's own application scope, or every site when unscoped.
+func scopedTemporaryBlockSites(ctx context.Context, tx pgx.Tx, scope []int64) ([]int64, error) {
+	query := "SELECT id FROM sites ORDER BY id"
+	args := []any{}
+	if scope != nil {
+		query = "SELECT id FROM sites WHERE id=ANY($1) ORDER BY id"
+		args = append(args, scope)
+	}
+	rows, e := tx.Query(ctx, query, args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		out = append(out, id)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if len(out) == 0 {
+		return nil, refused("all_applications matched no application", refusalProblem{Code: codeNotFound, Field: "all_applications", Hint: "create an application or name one with site_id or site_ids"})
+	}
+	return out, nil
+}
+
+// checkTemporaryBlockCapacity enforces the fixed per-application active-block
+// limit for every target application before any row is inserted.
+func checkTemporaryBlockCapacity(ctx context.Context, tx pgx.Tx, sites []int64) error {
+	rows, e := tx.Query(ctx, "SELECT site_id,count(*) FROM temporary_blocks WHERE site_id=ANY($1) AND cancelled_at IS NULL AND expires_at>now() GROUP BY site_id", sites)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	counts := map[int64]int{}
+	for rows.Next() {
+		var site int64
+		var active int
+		if e = rows.Scan(&site, &active); e != nil {
+			return e
+		}
+		counts[site] = active
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for _, site := range sites {
+		if counts[site] >= maxActiveTemporaryBlocks {
+			return refusedAt(409, fmt.Sprintf("temporary block limit reached for this application (%d active)", maxActiveTemporaryBlocks), refusalProblem{Code: codeTooMany, Field: "site_id", Received: site, Limit: maxLimit(maxActiveTemporaryBlocks, "active blocks"), Hint: "cancel an active temporary block or wait for one to expire"})
+		}
+	}
+	return nil
+}
+
+// insertTemporaryBlocks writes one block row per target application with the
+// shared conditions, reason and transaction-time expiry, and audits every
+// created block as its own change.
+func (a *App) insertTemporaryBlocks(ctx context.Context, tx pgx.Tx, i identity, in temporaryBlockInput, sites []int64) ([]createdTemporaryBlock, error) {
+	created := make([]createdTemporaryBlock, 0, len(sites))
+	for _, site := range sites {
+		var item createdTemporaryBlock
+		if e := tx.QueryRow(ctx, "INSERT INTO temporary_blocks(site_id,source_cidrs,path_prefix,reason,created_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+$6::integer*interval '1 second') RETURNING id,site_id,expires_at", site, in.SourceCIDRs, in.PathPrefix, in.Reason, i.Username, in.TTLSeconds).Scan(&item.ID, &item.SiteID, &item.ExpiresAt); e != nil {
+			return nil, e
+		}
+		created = append(created, item)
+	}
+	for _, item := range created {
+		if e := audit(ctx, tx, i.Username, "temporary_block.created", temporaryBlockAuditResource(item.ID, item.SiteID)); e != nil {
+			return nil, e
+		}
+	}
+	return created, nil
+}
+
+// temporaryBlockCreateResponse renders the create answer: the historical
+// single-application object for one block, and a blocks list for a
+// multi-application call.
+func temporaryBlockCreateResponse(created []createdTemporaryBlock) map[string]any {
+	if len(created) == 1 {
+		return map[string]any{"id": created[0].ID, "site_id": created[0].SiteID, "expires_at": created[0].ExpiresAt, "status": "active"}
+	}
+	blocks := make([]map[string]any, 0, len(created))
+	for _, item := range created {
+		blocks = append(blocks, map[string]any{"id": item.ID, "site_id": item.SiteID, "expires_at": item.ExpiresAt, "status": "active"})
+	}
+	return map[string]any{"blocks": blocks, "count": len(created), "expires_at": created[0].ExpiresAt, "status": "active"}
 }
 
 // listTemporaryBlocks handles GET /api/temporary-blocks with an optional
@@ -455,17 +687,16 @@ func (a *App) cancelTemporaryBlockTx(ctx context.Context, tx pgx.Tx, i identity,
 	var expires time.Time
 	e := tx.QueryRow(ctx, "SELECT site_id,created_by,cancelled_at,expires_at FROM temporary_blocks WHERE id=$1 FOR UPDATE", id).Scan(&site, &createdBy, &cancelledAt, &expires)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return site, apiError{404, "temporary block not found"}
+		return site, refusedAt(404, "temporary block not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list temporary blocks to find a current block id"})
 	}
 	if e != nil {
 		return site, e
 	}
-	if i.TightenOnly && createdBy != i.Username {
-		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only cancel their own temporary blocks")
-		return site, invalid("tighten-only keys may only cancel their own temporary blocks")
+	if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only cancel their own temporary blocks", Hint: "cancel a temporary block this key created"}); e != nil {
+		return site, e
 	}
 	if cancelledAt != nil || !time.Now().Before(expires) {
-		return site, apiError{409, "temporary block is not active"}
+		return site, refusedAt(409, "temporary block is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active temporary block can be cancelled"})
 	}
 	if _, e = tx.Exec(ctx, "UPDATE temporary_blocks SET cancelled_at=now(),cancelled_by=$2 WHERE id=$1", id, i.Username); e != nil {
 		return site, e
@@ -544,6 +775,8 @@ func temporaryBlockAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/temporary-blocks/{id}/cancel", a.wrap(true, a.cancelTemporaryBlock))
 }
 
+func init() { registerRoutes(temporaryBlockAPI) }
+
 // temporaryBlockJSON returns the cached form used by the sealed snapshot.
 func temporaryBlockJSON(block compiledTemporaryBlock) cachedTemporaryBlock {
 	out := cachedTemporaryBlock{ID: block.ID, SiteID: block.SiteID, PathPrefix: block.PathPrefix, ExpiresAt: block.ExpiresAt}
@@ -564,3 +797,5 @@ func restoreTemporaryBlock(c cachedTemporaryBlock) (compiledTemporaryBlock, erro
 	}
 	return compileTemporaryBlock(c.ID, c.SiteID, c.SourceCIDRs, c.PathPrefix, c.ExpiresAt)
 }
+
+func init() { registerSnapshotSection(80, "temporary blocks", appSnapshotSection(loadTemporaryBlocks)) }

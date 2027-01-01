@@ -179,6 +179,26 @@ func listTOTPSuffix(ctx context.Context, db *pgxpool.Pool, q listQuery, sql stri
 	return out, rows.Err()
 }
 
+// listApplicationSigningKeySuffix lists application identity token signing
+// keys, whose AAD embeds the key identifier.
+func listApplicationSigningKeySuffix(ctx context.Context, db *pgxpool.Pool, q listQuery, sql string) ([]reseedTarget, error) {
+	rows, e := db.Query(ctx, sql, q.kids, q.limit)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var out []reseedTarget
+	for rows.Next() {
+		var kid, sealing string
+		var cipher []byte
+		if e = rows.Scan(&kid, &sealing, &cipher); e != nil {
+			return nil, e
+		}
+		out = append(out, reseedTarget{id: kid, kid: sealing, cipher: cipher, suffix: ":application-identity-signing-key:" + kid})
+	}
+	return out, rows.Err()
+}
+
 // resealedTables enumerates every stored secret, in stable table order. Each
 // descriptor's suffix mirrors exactly what the read path reconstructs.
 var resealedTables = []sealedTable{
@@ -203,6 +223,16 @@ var resealedTables = []sealedTable{
 		updateSQL: "UPDATE certificates SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
 	},
 	{
+		name: "management_auto_certificate",
+		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
+			return countByKid(ctx, db, "SELECT key_id,count(*) FROM management_auto_certificate GROUP BY key_id")
+		},
+		list: func(ctx context.Context, db *pgxpool.Pool, q listQuery) ([]reseedTarget, error) {
+			return listSingleRow(ctx, db, q, "SELECT key_id,key_cipher FROM management_auto_certificate WHERE key_id=ANY($1)", managementAutoCertAAD)
+		},
+		updateSQL: "UPDATE management_auto_certificate SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
+	},
+	{
 		name: "dns_credentials",
 		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
 			return countByKid(ctx, db, "SELECT key_id,count(*) FROM dns_credentials GROUP BY key_id")
@@ -211,6 +241,16 @@ var resealedTables = []sealedTable{
 			return listFixedSuffix(ctx, db, q, "SELECT id,key_id,token_cipher FROM dns_credentials WHERE key_id=ANY($1) ORDER BY id LIMIT $2", ":dns-credential")
 		},
 		updateSQL: "UPDATE dns_credentials SET token_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
+	},
+	{
+		name: "cloudflare_connections",
+		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
+			return countByKid(ctx, db, "SELECT key_id,count(*) FROM cloudflare_connections GROUP BY key_id")
+		},
+		list: func(ctx context.Context, db *pgxpool.Pool, q listQuery) ([]reseedTarget, error) {
+			return listSingleRow(ctx, db, q, "SELECT key_id,token_cipher FROM cloudflare_connections WHERE key_id=ANY($1)", cloudflareSealContext)
+		},
+		updateSQL: "UPDATE cloudflare_connections SET token_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
 	},
 	{
 		name: "ai_provider",
@@ -283,13 +323,13 @@ var resealedTables = []sealedTable{
 		updateSQL: "UPDATE administrators SET totp_pending_cipher=$1,totp_pending_key_id=$2 WHERE id=$3 AND totp_pending_key_id=$4",
 	},
 	{
-		name: "management_auto_certificate",
+		name: "application_identity_signing_keys",
 		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
-			return countByKid(ctx, db, "SELECT key_id,count(*) FROM management_auto_certificate GROUP BY key_id")
+			return countByKid(ctx, db, "SELECT key_id,count(*) FROM application_identity_signing_keys GROUP BY key_id")
 		},
 		list: func(ctx context.Context, db *pgxpool.Pool, q listQuery) ([]reseedTarget, error) {
-			return listSingleRow(ctx, db, q, "SELECT key_id,key_cipher FROM management_auto_certificate WHERE key_id=ANY($1)", managementAutoCertAADSuffix)
+			return listApplicationSigningKeySuffix(ctx, db, q, "SELECT kid,key_id,private_key_cipher FROM application_identity_signing_keys WHERE key_id=ANY($1) ORDER BY kid LIMIT $2")
 		},
-		updateSQL: "UPDATE management_auto_certificate SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
+		updateSQL: "UPDATE application_identity_signing_keys SET private_key_cipher=$1,key_id=$2 WHERE kid=$3 AND key_id=$4",
 	},
 }

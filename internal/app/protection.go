@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -14,7 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Limits are local to each replica. No database round trip occurs on the request path.
+// ProtectionSettings holds the per-site protection limits, which are local to each
+// replica. No database round trip occurs on the request path.
 type ProtectionSettings struct {
 	BotChallenge          botChallengeSettings `json:"bot_challenge"`
 	TrustedAddresses      addressSelection     `json:"trusted_addresses"`
@@ -51,12 +51,16 @@ type ProtectionSettings struct {
 type protectionPolicy struct {
 	connectionLimits *connectionLimitSettings
 	connectionMode   string
+	websocket        *compiledWebsocket
 	network          *networkAccessPolicy
 	budgetScope      int64
 	botFingerprint   string
 	endpoints        []compiledEndpointRate
 	traps            []compiledTrap
 	decoy            compiledDecoy
+	robots           *compiledRobots
+	hiddenLink       *compiledHiddenLink
+	honeypotField    *compiledHoneypotField
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
@@ -65,13 +69,44 @@ type protectionPolicy struct {
 func defaultProtection() ProtectionSettings {
 	return ProtectionSettings{Mode: "off", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, BotMode: "off", TrustedProxies: []string{}, ClientIPHeader: "x-forwarded-for", FloodExemptCIDRs: []string{}, BotExemptCIDRs: []string{}}
 }
-func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
-	validMode := func(m string) bool { return m == "off" || m == "observe" || m == "block" }
-	if !validMode(s.Mode) || !validMode(s.BotMode) {
-		return nil, invalid("mode must be off, observe or block")
+
+// protectionModeProblems names every invalid protection mode in one refusal.
+func protectionModeProblems(s ProtectionSettings) []refusalProblem {
+	problems := []refusalProblem{}
+	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "mode", Received: s.Mode, Allowed: []string{"off", "observe", "block"}, Hint: "set mode to off, observe or block"})
 	}
-	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 || s.SiteRequestsPerSecond < 1 || s.SiteRequestsPerSecond > 1000000 || s.SiteBurst < s.SiteRequestsPerSecond || s.SiteBurst > 2000000 {
-		return nil, invalid("provide positive limits and bursts at least as large as the requests per second limit")
+	if s.BotMode != "off" && s.BotMode != "observe" && s.BotMode != "block" {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: "bot_mode", Received: s.BotMode, Allowed: []string{"off", "observe", "block"}, Hint: "set bot_mode to off, observe or block"})
+	}
+	return problems
+}
+
+// protectionBudgetProblems names every out-of-range rate or burst in one
+// refusal.
+func protectionBudgetProblems(s ProtectionSettings) []refusalProblem {
+	problems := []refusalProblem{}
+	if s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "requests_per_second", Received: s.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use 1–100000"})
+	}
+	if s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "burst", Received: s.Burst, Limit: rangeLimit(s.RequestsPerSecond, 1000000), Hint: "set burst at least requests_per_second and at most 1000000"})
+	}
+	if s.SiteRequestsPerSecond < 1 || s.SiteRequestsPerSecond > 1000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "site_requests_per_second", Received: s.SiteRequestsPerSecond, Limit: rangeLimit(1, 1000000), Hint: "use 1–1000000"})
+	}
+	if s.SiteBurst < s.SiteRequestsPerSecond || s.SiteBurst > 2000000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "site_burst", Received: s.SiteBurst, Limit: rangeLimit(s.SiteRequestsPerSecond, 2000000), Hint: "set site_burst at least site_requests_per_second and at most 2000000"})
+	}
+	return problems
+}
+
+func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
+	if problems := protectionModeProblems(s); len(problems) > 0 {
+		return nil, refused("mode must be off, observe or block", problems...)
+	}
+	if problems := protectionBudgetProblems(s); len(problems) > 0 {
+		return nil, refused("provide positive limits and bursts at least as large as the requests per second limit", problems...)
 	}
 	s.ClientIPHeader = strings.ToLower(strings.TrimSpace(s.ClientIPHeader))
 	if s.ClientIPHeader == "" {
@@ -80,7 +115,7 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 	switch s.ClientIPHeader {
 	case "x-forwarded-for", "x-real-ip", "cf-connecting-ip":
 	default:
-		return nil, invalid("client_ip_header must be x-forwarded-for, x-real-ip or cf-connecting-ip")
+		return nil, refused("client_ip_header must be x-forwarded-for, x-real-ip or cf-connecting-ip", refusalProblem{Code: codeInvalidValue, Field: "client_ip_header", Received: s.ClientIPHeader, Allowed: []string{"x-forwarded-for", "x-real-ip", "cf-connecting-ip"}, Hint: "choose one supported client address header, or clear trusted proxies"})
 	}
 	var err error
 	s.BotChallenge, err = normalizeBotChallenge(s.BotChallenge)
@@ -97,7 +132,10 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 		return nil, err
 	}
 	p := &protectionPolicy{ProtectionSettings: s}
-	raw, _ := json.Marshal(s)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
 	p.botFingerprint = hash(string(raw))
 	for _, list := range []struct {
 		raw        []string
@@ -105,13 +143,14 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 		normalized *[]string
 		limit      int
 		label      string
+		field      string
 	}{
-		{s.TrustedProxies, &p.trusted, &p.TrustedProxies, 32, "trusted proxies"},
-		{s.FloodExemptCIDRs, &p.floodExempt, &p.FloodExemptCIDRs, 128, "HTTP flood exemptions"},
-		{s.BotExemptCIDRs, &p.botExempt, &p.BotExemptCIDRs, 128, "bot exemptions"},
+		{s.TrustedProxies, &p.trusted, &p.TrustedProxies, 32, "trusted proxies", "trusted_proxies"},
+		{s.FloodExemptCIDRs, &p.floodExempt, &p.FloodExemptCIDRs, 128, "HTTP flood exemptions", "flood_exempt_cidrs"},
+		{s.BotExemptCIDRs, &p.botExempt, &p.BotExemptCIDRs, 128, "bot exemptions", "bot_exempt_cidrs"},
 	} {
 		if len(list.raw) > list.limit {
-			return nil, invalid(list.label + " exceeds its entry limit")
+			return nil, refused(list.label+" exceeds its entry limit", refusalProblem{Code: codeTooMany, Field: list.field, Received: len(list.raw), Limit: maxLimit(list.limit, "entries"), Hint: "list at most " + strconv.Itoa(list.limit) + " entries"})
 		}
 		*list.normalized = []string{}
 		seen := map[netip.Prefix]bool{}
@@ -120,19 +159,19 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 			if e != nil {
 				ip, err := netip.ParseAddr(strings.TrimSpace(raw))
 				if err != nil || ip.Zone() != "" {
-					return nil, invalid(list.label + " requires valid IP addresses or CIDRs")
+					return nil, refused(list.label+" requires valid IP addresses or CIDRs", refusalProblem{Code: codeInvalidValue, Field: list.field, Received: raw, Hint: "use valid IP addresses or CIDRs without zones"})
 				}
 				ip = ip.Unmap()
 				prefix = netip.PrefixFrom(ip, ip.BitLen())
 			}
 			if prefix.Addr().Is4In6() {
 				if prefix.Bits() < 96 {
-					return nil, invalid("mapped IPv4 CIDRs require at least a /96 prefix")
+					return nil, refused("mapped IPv4 CIDRs require at least a /96 prefix", refusalProblem{Code: codeOutOfRange, Field: list.field, Received: raw, Limit: rangeLimit(96, 128), Hint: "use an unmapped IPv4 CIDR or at least a /96"})
 				}
 				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 			}
 			if prefix.Bits() == 0 {
-				return nil, invalid(list.label + " cannot include all addresses; use Off to disable a component")
+				return nil, refused(list.label+" cannot include all addresses; use Off to disable a component", refusalProblem{Code: codeInvalidValue, Field: list.field, Received: raw, Hint: "remove the all-address /0 entry and use Off to disable the component"})
 			}
 			prefix = prefix.Masked()
 			if seen[prefix] {
@@ -209,8 +248,11 @@ func (p *protectionPolicy) clientIP(r *http.Request) netip.Addr {
 
 // transportPeer is the direct connection peer of a request, never a header.
 func transportPeer(r *http.Request) netip.Addr {
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	peer, _ := netip.ParseAddr(host)
+	host := remotePeerHost(r.RemoteAddr)
+	peer, e := netip.ParseAddr(host)
+	if e != nil {
+		return netip.Addr{}
+	}
 	return peer.Unmap()
 }
 
@@ -353,9 +395,6 @@ func (l *floodLimiter) allow(key rateKey, rate, burst int, now time.Time) (allow
 	l.buckets[key] = b
 	return allowed, false
 }
-func (a *App) protect(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time) ([]string, bool, int) {
-	return a.protectResolved(p, site, r, ip, now, true)
-}
 func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, reliable bool) ([]string, bool, int) {
 	signals := []string{}
 	blocked := false
@@ -368,18 +407,27 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		if p.budgetScope != 0 {
 			budgetPrefix = "policy:" + strconv.FormatInt(p.budgetScope, 10) + ":"
 		}
-		limits := []rateLimit{{rateKey{site, budgetPrefix + ip.String()}, p.RequestsPerSecond, p.Burst}, {rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst}}
+		// Limits are charged narrowest first, in groups: the client's own
+		// budgets (address and a per-client endpoint override) form one
+		// group and are charged together, then the fingerprint budget,
+		// then a site-wide endpoint override, then the application-wide
+		// budget. A group that refuses the request stops every broader
+		// group from being charged, so a refusal never draws on budgets
+		// wider than the one that refused it.
+		// The client's own budgets are keyed on the per-client limit
+		// identity (clientLimitKey), not the exact address: an IPv6
+		// sender can use any address in its /64, so per-address state
+		// would count one sender as many clients.
+		clientKey := clientLimitKey(ip)
+		limits := []rateLimit{{rateKey{site, budgetPrefix + clientKey}, p.RequestsPerSecond, p.Burst, rateGroupClient}}
 		// A matching endpoint override adds one more budget underneath the
 		// client and site budgets: first matching pattern wins, keyed by
 		// client for per-client scope or by site for site-wide scope. The
 		// override can only tighten enforcement, never widen it.
+		rule, endpointMatched := p.matchEndpoint(r.URL.Path)
 		endpointIndex := -1
-		if rule, ok := p.matchEndpoint(r.URL.Path); ok {
-			subject := ip.String()
-			if rule.SiteWide {
-				subject = "*"
-			}
-			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + subject + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst})
+		if endpointMatched && !rule.SiteWide {
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + clientKey + "|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupClient})
 			endpointIndex = len(limits) - 1
 		}
 		// A site that opted into client fingerprinting adds one more shared
@@ -391,14 +439,22 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		// already chose per client. Absent fingerprints (plain HTTP, or a
 		// handshake that could not be parsed) degrade to the IP-keyed budgets
 		// alone.
-		fingerprint, _ := r.Context().Value(clientFingerprintKey{}).(string)
+		fingerprint := ""
+		if value, ok := r.Context().Value(clientFingerprintKey{}).(string); ok {
+			fingerprint = value
+		}
 		fingerprintIndex := -1
 		if fingerprint != "" {
-			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "fp:" + fingerprint}, p.RequestsPerSecond, p.Burst})
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "fp:" + fingerprint}, p.RequestsPerSecond, p.Burst, rateGroupFingerprint})
 			fingerprintIndex = len(limits) - 1
 		}
+		if endpointMatched && rule.SiteWide {
+			limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*|ep" + strconv.Itoa(rule.Index)}, rule.Rate, rule.Burst, rateGroupSiteEndpoint})
+			endpointIndex = len(limits) - 1
+		}
+		limits = append(limits, rateLimit{rateKey{site, budgetPrefix + "*"}, p.SiteRequestsPerSecond, p.SiteBurst, rateGroupApplication})
 		var decisions [4]bool
-		saturated, err := takeRateState(r.Context(), &a.flood, limits, decisions[:], now)
+		saturated, err := takeRateState(r.Context(), rateStateCall{client: clientWorkKey(site, clientKey), local: &a.flood, limits: limits, out: decisions[:]}, now)
 		client, total, endpoint, identified := true, true, true, true
 		if err != nil {
 			signals = append(signals, "rate_state_unavailable")
@@ -406,12 +462,12 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 				return signals, true, http.StatusServiceUnavailable
 			}
 		} else {
-			client, total = decisions[0], decisions[1]
+			client, total = decisions[0], decisions[len(limits)-1]
 			if endpointIndex >= 0 {
 				endpoint = decisions[endpointIndex]
 			}
 			if fingerprintIndex >= 0 {
-				identified = decisions[fingerprintIndex]
+				identified = decisions[fingerprintIndex] //nolint:gosec // G602: limits has at most four entries (client, one endpoint override, fingerprint, application), so the index is in range
 			}
 		}
 		if saturated {
@@ -510,22 +566,26 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 		return e
 	}
 	p = compiled.ProtectionSettings
-	raw, _ := json.Marshal(p)
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	raw, marshalErr := json.Marshal(p)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
-			return apiError{404, "application not found"}
+			return refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
 			return e
 		}
-		if e := validateAddressConsumers(r.Context(), tx); e != nil {
+		if e := validateAddressConsumers(ctx, tx); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "protection.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "protection.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -533,3 +593,5 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 	respond(w, 200, p)
 	return nil
 }
+
+func init() { registerSnapshotSection(50, "protection", (*App).loadProtection) }

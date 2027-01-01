@@ -11,6 +11,14 @@
 [![Build and publish](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-167565)](LICENSE)
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+```
+
+Installed in about 18 seconds: the median of ten fresh installs on a fast desktop, with Docker already installed and the download included. Slower computers and connections take longer.
+
+Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+
 [Get started](#getting-started) · [See it](#see-it) · [How well it works](#how-well-it-works) · [Is it right for you?](#is-aegis-right-for-you) · [Guides](docs/README.md) · [Get help](#help-and-feedback)
 
 ## What is it?
@@ -34,6 +42,19 @@ Aegis is free, open source and runs on your own machine. You manage it in your b
 </picture>
 
 Want the details? See [all features and how they work](docs/features.md).
+
+### Put a login in front of your apps
+
+Some apps have a weak login, or none at all. Aegis can ask people to sign in **before** they reach the app. You don't have to change the app.
+
+- **Use the accounts you already have**: Authentik, Microsoft Entra ID, Google, or any other service that supports OpenID Connect (OIDC). OpenLDAP and Active Directory work too.
+- **Choose who gets in**, app by app: only certain groups, or everyone who can sign in. With Google, "everyone" can mean any Google account, so limit it there first.
+- **Multi-factor login** comes from your sign-in service, if it uses OIDC.
+- **Stay in control**: see who is signed in, and end a session at any time. If the sign-in service is down, nobody new gets in.
+
+![The Application access page: the customer portal requires sign-in through the company's own sign-in service, for two groups. The other apps are public.](docs/screenshots/application-access.png)
+
+The app needs to use HTTPS. The login covers the whole app. You can leave out single paths that must work without one, such as a webhook or a health check; Aegis still checks those requests for attacks. An app keeps its own login too. If that login uses the same sign-in service, people usually don't have to enter their password again. [Set up a login](docs/application-access.md). For Authentik, step by step: [Put applications behind an Authentik login](docs/authentik.md).
 
 ### Your AI agent can help run it
 
@@ -59,7 +80,28 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 
 ## Getting started
 
-You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
+> [!NOTE]
+> This page describes the newest build, `latest`, which has features that are not in the newest finished release yet. For the newest finished release, read [the newest release](https://github.com/nextgridit-team/Aegis-WAF/releases/latest).
+
+You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+```
+
+It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version; a release without automatic HTTPS installs with the dashboard on this computer only. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+
+It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
+
+The Docker dashboard opens from another computer on the same network, over HTTPS. It is never published on a public address; a computer with only a public address keeps it on localhost and shows how to reach it with a secure tunnel.
+
+> [!WARNING]
+> Never put the dashboard on the public internet. [Set up HTTPS for it](docs/deployment.md#remote-https-management) before opening it from a computer outside your own network.
+
+<details>
+<summary><b>Install manually instead (uses Git and Python)</b></summary>
+
+You also need [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
 
 **1. Download Aegis and create its passwords.**
 
@@ -77,18 +119,13 @@ This makes a folder called `secrets`. Keep a copy somewhere safe: you need it to
 docker compose up -d --wait
 ```
 
-<details>
-<summary>It says a port is already in use</summary>
-
-Another program is using port 80 or 443. You can try Aegis on other ports:
+If it says a port is already in use, another program is using port 80 or 443. You can try Aegis on other ports:
 
 ```sh
 HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d --wait
 ```
 
 To protect real apps, Aegis needs ports 80 and 443. [Change ports](docs/deployment.md#listener-mappings).
-
-</details>
 
 **3. Open the dashboard.** Show your setup code:
 
@@ -101,10 +138,20 @@ Open **http://localhost:9090** on the same computer, enter the code and create y
 > [!WARNING]
 > Never put the dashboard on the public internet. To open it from another computer, [set up HTTPS for it](docs/deployment.md#remote-https-management) first.
 
+</details>
+
 <details>
 <summary><b>Use Kubernetes, OKD or OpenShift instead</b></summary>
 
-Do step 1 above, then follow the part for your cluster. These files are new and experimental.
+Use the same line with the target for your cluster:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --target kubernetes
+```
+
+For OKD or OpenShift, use `--target okd` or `--target openshift`. The script reads the current `kubectl` or `oc` context, checks the cluster's API groups, shows the cluster name, context and namespace, and asks before it changes anything (`--yes` skips the question). It then creates the namespace and keys, installs the files for your version, waits until Aegis is ready and shows the private `port-forward` command for the dashboard. These files are new and experimental. [Cluster installation](docs/getting-started.md#install-into-a-cluster) · [Public address, updates and storage](docs/kubernetes.md).
+
+**Manually, with Git and Python:** first run step 1 of the manual instructions above, then follow the part for your cluster.
 
 **Kubernetes**
 
@@ -136,7 +183,7 @@ Then make the dashboard available on your computer, and leave this running:
 oc port-forward deployment/aegis-waf 9090:9090
 ```
 
-Then continue with step 3. [Public address, updates and storage](docs/kubernetes.md).
+Then continue with step 3 of the manual instructions.
 
 </details>
 
@@ -169,14 +216,14 @@ We publish our test results, including where we fall short.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/results-dark.png">
-  <img src="docs/graphics/results-light.png" alt="What gets stopped, and what gets stopped by mistake. Attacks stopped: 674 of 675, 99.9%, goal 90% or more. Harmless tests stopped: 7 of 141, 5.0%, goal 5% or less. Everyday requests stopped: 41 of 1,247, 3.3%, goal 3% or less, not met yet. Default protection, tested December 28, 2026 with GoTestWAF and our own set of everyday requests." width="100%">
+  <img src="docs/graphics/results-light.png" alt="What gets stopped, and what gets stopped by mistake. Attacks stopped: 674 of 675, 99.9%, goal 90% or more. Harmless tests stopped: 7 of 141, 5.0%, goal 5% or less. Everyday requests stopped: 41 of 1,247, 3.3%, goal 3% or less, not met yet. Default protection, tested December 30, 2026 with GoTestWAF and our own set of everyday requests." width="100%">
 </picture>
 
 About 3 in 100 everyday requests in our test were stopped by mistake. That is why new apps start by watching: you see the false alarms first and can allow them before anything is blocked.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/speed-dark.png">
-  <img src="docs/graphics/speed-light.png" alt="Time for one small request, shorter is better. Straight to the app without Aegis: 1.03 milliseconds, 15,450 requests a second. Through Aegis with no attack rules: 1.22 milliseconds, 13,029 requests a second. Through Aegis with attack rules on: 1.47 milliseconds, 10,808 requests a second. One test on one PC, October 25, 2026." width="100%">
+  <img src="docs/graphics/speed-light.png" alt="Time for one small request, shorter is better. Straight to the app without Aegis: 0.83 milliseconds, 19,207 requests a second. Through Aegis with no attack rules: 1.76 milliseconds, 9,087 requests a second. Through Aegis with attack rules on: 1.76 milliseconds, 9,043 requests a second. One test on one PC, December 30, 2026." width="100%">
 </picture>
 
 These are results from a lab, not a promise. We also use these tests to improve Aegis, so expect real attackers to be harder to stop. [The exact numbers and how to repeat the tests](docs/benchmarks.md#readme-results) · [Compared with other tools](docs/proxy-comparison.md)
@@ -193,12 +240,12 @@ No firewall catches everything. Keep your apps up to date and use strong passwor
 
 ## Where the project stands
 
-Aegis is young and under active development. The current versions are **release candidates** for version 1.0: ready to try, but expect changes.
+Aegis is young and under active development. The [newest finished release](https://github.com/nextgridit-team/Aegis-WAF/releases/latest) is ready to use, but the newest build keeps changing: ready to try, but expect changes.
 
-- **For something you rely on**, [choose a fixed version](docs/getting-started.md#choose-an-image-tag-and-update). Without that, you get the newest build.
+- **The one-line install follows `latest`**, so updating gives you the newest build. To stay on the newest finished release or a version you choose, see [how to choose an image tag](docs/getting-started.md#choose-an-image-tag-and-update).
 - **Before you update**, [make a backup](docs/deployment.md#backups-and-recovery) and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases). Aegis never updates itself.
 
-[What changed](CHANGELOG.md) · [What is left for 1.0](https://github.com/nextgridit-team/Aegis-WAF/milestone/1)
+[What changed](CHANGELOG.md) · [What is planned next](https://github.com/nextgridit-team/Aegis-WAF/milestones)
 
 <a id="support-security-and-contributions"></a>
 

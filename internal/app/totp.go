@@ -3,7 +3,7 @@ package app
 import (
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: RFC 6238 TOTP uses HMAC-SHA1 for authenticator compatibility
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
@@ -24,9 +24,10 @@ const (
 // totpAt derives the six-digit code for one 30-second step.
 func totpAt(secret []byte, step int64) string {
 	var counter [8]byte
-	binary.BigEndian.PutUint64(counter[:], uint64(step))
+	binary.BigEndian.PutUint64(counter[:], uint64(step)) //nolint:gosec // G115: the time step is non-negative for all current clocks
 	mac := hmac.New(sha1.New, secret)
-	mac.Write(counter[:])
+	// hash.Hash documents that Write never returns an error.
+	_, _ = mac.Write(counter[:])
 	sum := mac.Sum(nil)
 	offset := sum[len(sum)-1] & 0x0f
 	value := (uint32(sum[offset]) & 0x7f) << 24

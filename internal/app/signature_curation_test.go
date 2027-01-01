@@ -53,7 +53,7 @@ func TestCuratedSignatureSelection(t *testing.T) {
 			query  string
 			attack bool
 		}{{"chair", false}, {"1' UNION SELECT password FROM users --", true}, {"<script>alert(1)</script>", false}} {
-			r := httptest.NewRequest("GET", "http://app.test/search?q="+url.QueryEscape(tc.query), nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/search?q="+url.QueryEscape(tc.query), nil)
 			r.Header.Set("User-Agent", "browser")
 			r.Header.Set("Accept", "text/html")
 			result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
@@ -226,7 +226,7 @@ func TestCuratedResponseSelection(t *testing.T) {
 			binding.ManagedOptions = options
 			binding.ManagedKey = runtime.Key
 			binding.ManagedSet = &set
-			r := httptest.NewRequest("GET", "http://managed.test/", nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 			r.Header.Set("User-Agent", "browser")
 			r.Header.Set("Accept", "text/html")
 			w := httptest.NewRecorder()

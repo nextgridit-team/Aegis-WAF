@@ -21,7 +21,7 @@ import (
 func (a *App) apiContractImport(w http.ResponseWriter, r *http.Request, i identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	var input struct {
 		Document any `json:"document"`
@@ -34,16 +34,13 @@ func (a *App) apiContractImport(w http.ResponseWriter, r *http.Request, i identi
 		return e
 	}
 	ctx := r.Context()
-	tx, e := a.db.Begin(ctx)
+	var contractID int64
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		var err error
+		contractID, err = contractStore(ctx, tx, site, contractParsed{stored: stored, endpoints: endpoints}, i.Username)
+		return err
+	})
 	if e != nil {
-		return e
-	}
-	defer rollbackContract(ctx, tx)
-	contractID, e := contractStore(ctx, tx, site, contractParsed{stored: stored, endpoints: endpoints}, i.Username)
-	if e != nil {
-		return e
-	}
-	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
 	respond(w, 201, map[string]any{"id": contractID, "endpoints": len(endpoints)})
@@ -57,21 +54,11 @@ type contractParsed struct {
 	endpoints []contractEndpoint
 }
 
-// rollbackContract rolls back an unfinished import transaction, treating the
-// expected ErrTxClosed after a successful commit as success.
-func rollbackContract(ctx context.Context, tx pgx.Tx) {
-	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
-		slog.Warn("api contract rollback failed", "error", e)
-	}
-}
-
 // contractStore writes one contract import inside the caller's transaction:
 // the versioned document row, the wholesale inventory replacement and the
-// audit event, returning the new contract id.
+// audit event, returning the new contract id. The caller's a.change owns the
+// configuration version bump and the MCP simulation receipt check.
 func contractStore(ctx context.Context, tx pgx.Tx, site int64, parsed contractParsed, actor string) (int64, error) {
-	if _, e := tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
-		return 0, e
-	}
 	if e := contractRequireSite(ctx, tx, site); e != nil {
 		return 0, e
 	}
@@ -91,9 +78,6 @@ func contractStore(ctx context.Context, tx pgx.Tx, site int64, parsed contractPa
 		fmt.Sprintf("site:%d endpoints:%d contract:%d", site, len(parsed.endpoints), contractID)); e != nil {
 		return 0, e
 	}
-	if _, e := tx.Exec(ctx, "UPDATE config_version SET version=version+1 WHERE id"); e != nil {
-		return 0, e
-	}
 	return contractID, nil
 }
 
@@ -105,7 +89,7 @@ func contractRequireSite(ctx context.Context, tx pgx.Tx, site int64) error {
 		return e
 	}
 	if !exists {
-		return apiError{404, "site not found"}
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: site, Hint: "list applications and use a current application id"})
 	}
 	return nil
 }
@@ -167,7 +151,7 @@ func contractParamList(parameters []contractParam) []contractParam {
 func (a *App) apiContractCurrent(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	var current struct {
 		ID        int64     `json:"id"`
@@ -191,7 +175,7 @@ func (a *App) apiContractCurrent(w http.ResponseWriter, r *http.Request, _ ident
 func (a *App) apiContractEndpoints(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil {
-		return invalid("site id must be an integer")
+		return refused("site id must be an integer", refusalProblem{Code: codeInvalidValue, Field: "id", Received: r.PathValue("id"), Hint: "use a positive integer application id in the path"})
 	}
 	endpoints, e := a.contractInventory(r.Context(), site)
 	if e != nil {

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "rule-set-update"} */
 /* Policy rule set update fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/policy-rule-set-update-ui.cjs */
 const { chromium } = require("playwright");
@@ -40,9 +41,12 @@ const assert = require("node:assert/strict"),
     const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
     });
-    page.on("dialog", (dialog) => dialog.accept());
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     const basePolicy = (id, name, setID) => ({
       id,
       revision: 1,
@@ -124,6 +128,7 @@ const assert = require("node:assert/strict"),
       incompatible_exclusions: [
         { rule_id: 942999 },
         { rule_id: 942998, path_prefix: "/old", parameters: ["q"] },
+        { category: "OLD TEST", path_prefix: "/old" },
       ],
       recorded_traffic: {
         lookback_minutes: 60,
@@ -204,6 +209,7 @@ const assert = require("node:assert/strict"),
           dropped_exclusions: [
             { rule_id: 942999 },
             { rule_id: 942998, path_prefix: "/old", parameters: ["q"] },
+            { category: "OLD TEST", path_prefix: "/old" },
           ],
         };
       }
@@ -268,6 +274,9 @@ const assert = require("node:assert/strict"),
         await page.evaluate(async (next) => {
           document.documentElement.dataset.theme = next;
           await new Promise((resolve) => requestAnimationFrame(resolve));
+          // Let the 150 ms colour transitions finish so the capture shows the
+          // settled theme, not buttons frozen mid-transition.
+          await new Promise((resolve) => setTimeout(resolve, 250));
         }, theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -290,6 +299,7 @@ const assert = require("node:assert/strict"),
     const dialogText = await page.locator("dialog[open]").innerText();
     assert.match(dialogText, /#942999/);
     assert.match(dialogText, /#942998 on \/old \(q\)/);
+    assert.match(dialogText, /OLD TEST on \/old/);
     assert.match(
       dialogText,
       /1 of 2 recorded requests in the last 60 minutes were re-evaluated for 1 application: 0 newly blocked, 1 newly allowed, 1 unknown/,
@@ -314,6 +324,11 @@ const assert = require("node:assert/strict"),
     await rollbackNotice.waitFor();
     assert.match(await rollbackNotice.innerText(), /switched from v4\.30\.0 to v4\.32\.0/);
     await rollbackNotice
+      .getByRole("button", { name: "Return to v4.30.0", exact: true })
+      .click();
+    const returnDialog = page.getByRole("dialog", { name: "Return to v4.30.0" });
+    await returnDialog.getByRole("heading", { name: "Return to v4.30.0" }).waitFor();
+    await returnDialog
       .getByRole("button", { name: "Return to v4.30.0", exact: true })
       .click();
     await updateNoticeFor(1).waitFor();

@@ -92,7 +92,7 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	}
 }
 func TestRemoteManagementCookieStaysSecure(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://192.168.100.8:9090/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://192.168.100.8:9090/", nil)
 	if !sessionCookie(r, "value", 60).Secure {
 		t.Fatal("remote HTTP weakened session cookie")
 	}

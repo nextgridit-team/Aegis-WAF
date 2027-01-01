@@ -55,7 +55,7 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 				target += "?q=" + url.QueryEscape("1' UNION SELECT password FROM users --")
 				want = 403
 			}
-			request := httptest.NewRequest("GET", target, nil)
+			request := httptest.NewRequestWithContext(context.Background(), "GET", target, nil)
 			request.Header.Set("User-Agent", "browser")
 			request.Header.Set("Accept", "text/html")
 			response := httptest.NewRecorder()

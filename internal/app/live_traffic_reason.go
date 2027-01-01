@@ -108,17 +108,6 @@ func liveBlockKindReasons(code string) []string {
 	return keys
 }
 
-// liveBlockKindForName returns the kind code whose display name matches one
-// text value, if any, so a text search can select a kind by its display name.
-func liveBlockKindForName(name string) (string, bool) {
-	for _, entry := range liveBlockReasonTypeList() {
-		if strings.EqualFold(entry.Type, name) {
-			return entry.Code, true
-		}
-	}
-	return "", false
-}
-
 // liveBlockReasonStep is one CASE branch of the SQL reason classifier. The
 // key "managed:*" marks the managed-rule family branch, whose reason carries
 // the CRS family number after the prefix.

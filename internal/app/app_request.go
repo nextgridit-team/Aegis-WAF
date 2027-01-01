@@ -21,10 +21,6 @@ import (
 // keeps the inbound request's Host header, false rewrites it to the target's.
 type preserveHost bool
 
-func newProxy(target *url.URL, preserve bool) *httputil.ReverseProxy {
-	return newProxyWithHeaders(target, preserveHost(preserve), HeaderSettings{})
-}
-
 // newProxyWithHeaders builds the reverse proxy every forwarded request uses:
 // the site's header settings, bot cookie and application credential
 // stripping, managed response inspection, and the upstream transport with
@@ -32,9 +28,12 @@ func newProxy(target *url.URL, preserve bool) *httputil.ReverseProxy {
 func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings HeaderSettings) *httputil.ReverseProxy {
 	p := &httputil.ReverseProxy{BufferPool: &forwardingBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
+		restoreODataQuery(pr, target)
 		rewriteProxyHeaders(pr, settings)
 		stripBotCookies(pr.Out)
-		stripApplicationCredentials(pr.Out)
+		identityState := applicationIdentityHeaderStateFrom(pr.In)
+		stripApplicationCredentials(pr.Out, identityState.Configured)
+		applyUpstreamIdentityHeaders(pr.Out.Header, identityState)
 		if state, ok := pr.In.Context().Value(managedResponseKey{}).(*managedResponseState); ok && state != nil {
 			pr.Out.Header.Set("Accept-Encoding", "identity")
 		}
@@ -50,7 +49,18 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 		if err := inspectManagedResponse(response); err != nil {
 			return err
 		}
+		if response.StatusCode == http.StatusSwitchingProtocols {
+			if session, ok := response.Request.Context().Value(websocketSessionKey{}).(*websocketSession); ok && session != nil {
+				session.configureCompression(response.Header.Get("Sec-WebSocket-Extensions"))
+			}
+		}
 		settings.applyResponseSecurity(response.Header, forwardingIdentity(response.Request).Proto == "https")
+		if plan, ok := response.Request.Context().Value(hiddenLinkContextKey{}).(*hiddenLinkPlan); ok && plan != nil {
+			plan.apply(response)
+		}
+		if plan, ok := response.Request.Context().Value(honeypotContextKey{}).(*honeypotPlan); ok && plan != nil {
+			plan.apply(response)
+		}
 		return nil
 	}, Transport: &http.Transport{Proxy: forwardingProxySetting(), DialContext: forwardingGuardedDialContext(), ForceAttemptHTTP2: true, MaxIdleConns: 200, MaxIdleConnsPerHost: 20, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, e error) {
 		var rejected managedResponseError
@@ -77,10 +87,25 @@ func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings Header
 
 func requestHost(raw string) string {
 	h := raw
-	if v, _, e := net.SplitHostPort(raw); e == nil {
-		h = v
+	if strings.IndexByte(raw, ':') >= 0 {
+		if v, _, e := net.SplitHostPort(raw); e == nil {
+			h = v
+		}
 	}
 	return strings.ToLower(strings.TrimSuffix(h, "."))
+}
+
+// requestPort returns the port a request reached the gateway on: the port in
+// its Host header when present, otherwise the scheme default for the
+// request's protocol.
+func requestPort(r *http.Request, proto string) string {
+	if _, port, e := net.SplitHostPort(r.Host); e == nil && port != "" {
+		return port
+	}
+	if proto == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // TLSConfig serves the gateway's TLS listeners: certificates resolve per SNI
@@ -114,8 +139,13 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	// lands on the access row for the request.
 	requestID := token()
 	w.Header().Set("X-Request-ID", requestID)
+	stripIdentityHeaders(r, nil)
 	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
 		a.serveACMEChallenge(w, r, started, requestID)
+		return
+	}
+	if r.URL.Path == applicationJWKSPath {
+		a.serveApplicationJWKS(w, r, started, requestID)
 		return
 	}
 	f := &requestFlow{app: a, w: w, r: r, started: started, requestID: requestID}
@@ -129,6 +159,8 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.resolvePolicyContext(f.r)
 	f.evaluateTemporaryBlock()
 	f.runProtection()
+	f.appendCloudflareBypassSignal()
+	f.appendClientHeaderUntrustedSignal()
 	f.checkCanaryCredentials()
 	f.evaluateBotPolicy(f.r)
 	done := a.metrics.begin(f.r, f.rt.site.ID)
@@ -136,6 +168,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.evaluateRequestRules()
 	f.evaluateMethodPolicy()
 	f.evaluateTrapPolicy()
+	f.evaluateHoneypotField()
 	f.validateAPIContract()
 	cleanup, proceed := f.beginManagedInspection(f.r)
 	if cleanup != nil {
@@ -161,6 +194,12 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.redirectToHTTPS() {
 		return
+	}
+	if f.evaluateWebsocketPolicy(f.r) {
+		return
+	}
+	if f.websocket != nil {
+		defer f.finishWebsocket()
 	}
 	f.forward(f.r)
 }
@@ -211,13 +250,19 @@ type requestFlow struct {
 	// riskEnforced carries the risk ladder's block verdict (the tier's
 	// remaining duration) to the response stage that answers it.
 	riskEnforced riskEnforcement
+	// riskEvaluated records that the request-time risk ladder applied this
+	// request's request-time contributions, so the deferred update carries
+	// only the response-time contributions (never both).
+	riskEvaluated bool
 
-	signals           []string
-	protectionBlocked bool
-	protectionStatus  int
+	signals                    []string
+	applicationAccessException bool
+	protectionBlocked          bool
+	protectionStatus           int
 	// temporaryBlocked is set when the application's temporary block overlay
 	// matched this request; it is answered before any policy protection.
 	temporaryBlocked bool
+	temporaryBlock   *compiledTemporaryBlock
 
 	path    string
 	results []RuleResult
@@ -238,15 +283,34 @@ type requestFlow struct {
 	managedResult  managedSignatureResult
 	managedBlocked bool
 	managedStatus  int
+	managedRuntime *managedSignatureRuntime
+	managedOptions managedSignatureOptions
 	methodBlocked  bool
 	methodStatus   int
 	queryBlocked   bool
+	// contractBlocked is set when optional API contract enforcement refused
+	// the request for a violation not covered by an exception.
+	contractBlocked bool
 
-	trapHit   bool
-	trapDecoy compiledDecoy
+	trapHit    bool
+	trapDecoy  compiledDecoy
+	trapSignal string
+
+	websocket             *websocketSession
+	websocketRelease      func()
+	websocketClient       *websocketClientWork
+	websocketRefused      bool
+	websocketBlocked      bool
+	websocketRefuseReason string
 
 	connectionState *connectionRequestState
 	upstreamUS      int64
+	// hiddenLinkUS accumulates the hidden-link injection time so the
+	// forwarding path keeps WAF-added time out of the upstream service time.
+	hiddenLinkUS int64
+	// honeypotUS accumulates the form honeypot injection time for the same
+	// upstream service-time accounting.
+	honeypotUS int64
 }
 
 // resolveRoute loads the active configuration and resolves the request's
@@ -284,19 +348,30 @@ func (f *requestFlow) resolveRoute() bool {
 // application's client-IP context, then enforces the application access
 // gate. It reports whether the gate answered the request.
 func (f *requestFlow) applyRequestContext(r *http.Request) bool {
+	ctx := r.Context()
 	s, rt := f.s, f.rt
 	if s.rateState != nil && s.rateState.stored.Settings.Backend == "redis" {
-		r = r.WithContext(context.WithValue(r.Context(), rateStateKey{}, s.rateState))
+		ctx = context.WithValue(ctx, rateStateKey{}, s.rateState)
+		r = r.WithContext(ctx)
 	}
 	secureApplication := r.TLS != nil
 	if protection := s.protection[rt.site.ID]; protection != nil {
 		secureApplication = secureApplication || protection.forwardedProto(r) == "https"
-		r = r.WithContext(context.WithValue(r.Context(), applicationClientIPKey{}, protection.clientIP(r).String()))
+		ctx = context.WithValue(ctx, applicationClientIPKey{}, protection.clientIP(r).String())
+		r = r.WithContext(ctx)
 	}
+	identityState := &applicationIdentityHeaderState{Configured: applicationIdentityHeaderNames(s.applicationAccess[rt.site.ID].Settings)}
+	ctx = withApplicationIdentityHeaderState(ctx, identityState)
+	r = r.WithContext(ctx)
+	stripIdentityHeaders(r, identityState.Configured)
+	mark := &applicationAccessExceptionMark{}
+	ctx = context.WithValue(ctx, applicationAccessExceptionMarkKey{}, mark)
+	r = r.WithContext(ctx)
 	if f.app.applicationAccessGate(f.w, r, rt.site, secureApplication) {
 		return true
 	}
-	stripApplicationCredentials(r)
+	f.applicationAccessException = mark.matched
+	stripApplicationCredentials(r, identityState.Configured)
 	f.r = r
 	return false
 }
@@ -324,6 +399,9 @@ func (f *requestFlow) newResponseRecorder() {
 		}
 		rt.site.Headers.applyResponseSecurity(h, f.secureResponse)
 	}, onHijack: func(c net.Conn) net.Conn {
+		if f.websocket != nil {
+			c = newWebsocketConn(c, f.websocket)
+		}
 		return &trackedConnection{Conn: c, closed: func() { f.app.ConnectionState(c, http.StateClosed) }}
 	}}
 }

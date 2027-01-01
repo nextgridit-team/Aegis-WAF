@@ -67,7 +67,8 @@ type policyRuleSetRollback struct {
 }
 
 type policyExclusionDrop struct {
-	RuleID      int      `json:"rule_id"`
+	RuleID      int      `json:"rule_id,omitempty"`
+	Category    string   `json:"category,omitempty"`
 	PathPrefix  string   `json:"path_prefix,omitempty"`
 	Parameters  []string `json:"parameters,omitempty"`
 	ClientCIDRs []string `json:"client_cidrs,omitempty"`
@@ -83,6 +84,7 @@ type policyRuleSetPreview struct {
 	SwitchAvailable        bool                   `json:"switch_available"`
 	NeedsReview            bool                   `json:"needs_review"`
 	ReviewReason           string                 `json:"review_reason,omitempty"`
+	CommunitySelection     string                 `json:"community_selection,omitempty"`
 	IncompatibleExclusions []policyExclusionDrop  `json:"incompatible_exclusions"`
 	RecordedTraffic        *policyRuleSetTraffic  `json:"recorded_traffic,omitempty"`
 	Rollback               *policyRuleSetRollback `json:"rollback,omitempty"`
@@ -161,7 +163,7 @@ func policyRuleSetJoin() string {
 }
 
 func policyRuleSetSelect() string {
-	return "coalesce(p.spec->'managed_signatures'->>'set_id','') AS rule_set_id,coalesce(s.name,'') AS rule_set_name,coalesce(s.version,'') AS rule_set_version,coalesce(s.curation,'null'::jsonb) AS rule_set_curation," + policyRuleSetRollbackExpr() + " AS rule_set_rollback"
+	return "coalesce(p.spec->'managed_signatures'->>'set_id','') AS rule_set_id,coalesce(s.name,'') AS rule_set_name,coalesce(s.version,'') AS rule_set_version,coalesce(s.curation,'null'::jsonb) AS rule_set_curation," + policyRuleSetRollbackExpr() + " AS rule_set_rollback," + policyRuleSetWatchSettingsExpr() + " AS rule_set_watch_settings," + policyRuleSetWatchLatestExpr() + " AS rule_set_watch_latest"
 }
 
 func policyRuleSetRollbackExpr() string {
@@ -204,7 +206,14 @@ func augmentPolicyRuleSetFields(item map[string]json.RawMessage, bundled signatu
 	ref := decodeRuleSetRef(text("rule_set_id"), text("rule_set_name"), text("rule_set_version"), item["rule_set_curation"])
 	notice := policyRuleSetNotice(ref, bundled)
 	rollback := decodeRuleSetRollback(item["rule_set_rollback"])
-	for _, key := range []string{"rule_set_id", "rule_set_name", "rule_set_version", "rule_set_curation", "rule_set_rollback"} {
+	watch, e := buildRuleSetWatchView(item["rule_set_watch_settings"], item["rule_set_watch_latest"], item["spec"], bundled)
+	if e != nil {
+		return e
+	}
+	if watch == nil && notice != nil && notice.SwitchAvailable {
+		watch = defaultPolicyRuleSetWatchView()
+	}
+	for _, key := range []string{"rule_set_id", "rule_set_name", "rule_set_version", "rule_set_curation", "rule_set_rollback", "rule_set_watch_settings", "rule_set_watch_latest"} {
 		delete(item, key)
 	}
 	if notice != nil {
@@ -220,6 +229,13 @@ func augmentPolicyRuleSetFields(item map[string]json.RawMessage, bundled signatu
 			return e
 		}
 		item["rule_set_rollback"] = raw
+	}
+	if watch != nil {
+		raw, e := json.Marshal(watch)
+		if e != nil {
+			return e
+		}
+		item["rule_set_watch"] = raw
 	}
 	return nil
 }
@@ -240,6 +256,10 @@ func (a *App) listPoliciesFull(w http.ResponseWriter, r *http.Request, where str
 	if e != nil {
 		return e
 	}
+	feedID, selection, e := a.officialFeedSelectionState(r.Context())
+	if e != nil {
+		return e
+	}
 	query := "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT " + policyListColumns() + "," + policyListProjection + "," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id) x"
 	var data []byte
 	if e := a.db.QueryRow(r.Context(), query, args...).Scan(&data); e != nil {
@@ -251,6 +271,9 @@ func (a *App) listPoliciesFull(w http.ResponseWriter, r *http.Request, where str
 	}
 	for _, item := range items {
 		if e := augmentPolicyRuleSetFields(item, bundled); e != nil {
+			return e
+		}
+		if e := augmentPolicyCommunityFields(item, feedID, selection); e != nil {
 			return e
 		}
 	}
@@ -274,6 +297,7 @@ type policyRuleSetPlan struct {
 
 func policyRuleSetCandidate(spec policySpec, target signatureSet) (policySpec, []policyExclusionDrop) {
 	known := signatureIDs(target.Files)
+	categories := signatureRuleCategoryIndex(target.Files)
 	next := spec
 	next.ManagedSignatures = spec.ManagedSignatures
 	next.ManagedSignatures.SetID = target.ID
@@ -297,7 +321,14 @@ func policyRuleSetCandidate(spec policySpec, target signatureSet) (policySpec, [
 			}
 			dropped = append(dropped, policyExclusionDrop{RuleID: id, PathPrefix: exception.PathPrefix, Parameters: exception.Parameters, ClientCIDRs: exception.ClientCIDRs})
 		}
-		if len(filtered.RuleIDs) > 0 {
+		for _, category := range exception.RuleCategories {
+			if _, ok := categories.byCategory[normalizeRuleCategoryKey(category)]; ok {
+				filtered.RuleCategories = append(filtered.RuleCategories, category)
+				continue
+			}
+			dropped = append(dropped, policyExclusionDrop{Category: category, PathPrefix: exception.PathPrefix, Parameters: exception.Parameters, ClientCIDRs: exception.ClientCIDRs})
+		}
+		if len(filtered.RuleIDs) > 0 || len(filtered.RuleCategories) > 0 {
 			keptScopes = append(keptScopes, filtered)
 		}
 	}
@@ -381,6 +412,8 @@ func insertBundledSignatureSetRow(ctx context.Context, tx pgx.Tx) (signatureSet,
 }
 
 // policyRuleSetPreviewHandler serves GET /api/policies/{id}/rule-set-update.
+// With community_selection=recommended it evaluates the offered community
+// selection change on the same recorded-traffic preview.
 func (a *App) policyRuleSetPreviewHandler(w http.ResponseWriter, r *http.Request, _ identity) error {
 	id, e := resourceID(r)
 	if e != nil {
@@ -390,17 +423,85 @@ func (a *App) policyRuleSetPreviewHandler(w http.ResponseWriter, r *http.Request
 	if e != nil {
 		return e
 	}
+	selection := r.URL.Query().Get("community_selection")
+	if selection != "" && selection != "recommended" {
+		return invalid("community_selection must be recommended")
+	}
 	release, e := a.acquireRuleSetPreviewWork()
 	if e != nil {
 		return e
 	}
 	defer release()
-	preview, e := a.buildPolicyRuleSetPreview(r.Context(), id, lookback, maxEvents)
+	var preview policyRuleSetPreview
+	if selection == "recommended" {
+		preview, e = a.buildPolicyCommunityPreview(r.Context(), id, selection, lookback, maxEvents)
+	} else {
+		preview, e = a.buildPolicyRuleSetPreview(r.Context(), id, lookback, maxEvents)
+	}
 	if e != nil {
 		return e
 	}
 	respond(w, 200, preview)
 	return nil
+}
+
+// communitySelectionCandidate copies one stored spec and resolves the offered
+// community selection into it, the candidate the effect preview evaluates.
+func communitySelectionCandidate(ctx context.Context, tx pgx.Tx, raw []byte, selection string) (policySpec, error) {
+	var spec policySpec
+	if e := json.Unmarshal(raw, &spec); e != nil {
+		return spec, e
+	}
+	if spec.Community == nil || spec.Community.UpdateMode != "follow" {
+		return spec, nil
+	}
+	spec.Community.Selection = selection
+	feed, e := loadOfficialFeedState(ctx, tx, selection)
+	if e != nil {
+		return spec, e
+	}
+	if feed.FeedID != 0 {
+		applyCommunityFeed(&spec, feed)
+	}
+	return spec, nil
+}
+
+// buildPolicyCommunityPreview evaluates the recorded-traffic effect of the
+// offered community selection change on one policy. It writes nothing.
+func (a *App) buildPolicyCommunityPreview(ctx context.Context, id int64, selection string, lookback, maxEvents int) (policyRuleSetPreview, error) {
+	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			slog.WarnContext(ctx, "policy community preview rollback failed", "error", err)
+		}
+	}()
+	revision, e := policyStoredRevision(ctx, tx, id)
+	if e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	plan, e := a.loadRuleSetPlan(ctx, tx, id)
+	if e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	var raw []byte
+	if e := tx.QueryRow(ctx, "SELECT spec FROM policies WHERE id=$1", id).Scan(&raw); e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	candidate, e := communitySelectionCandidate(ctx, tx, raw, selection)
+	if e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	preview := policyRuleSetPreview{PolicyID: id, Revision: revision, Current: plan.Ref, CommunitySelection: selection, IncompatibleExclusions: []policyExclusionDrop{}}
+	preview.Available = policyRuleSetRef{SetID: plan.Target.ID, Name: plan.Target.Name, Version: plan.Target.Version}
+	traffic, e := a.previewRuleSetTraffic(ctx, tx, ruleSetTrafficPreviewInput{PolicyID: id, Plan: policyRuleSetPlan{Candidate: candidate, Target: plan.Target}, Lookback: lookback, MaxEvents: maxEvents})
+	if e != nil {
+		return policyRuleSetPreview{}, e
+	}
+	preview.RecordedTraffic = &traffic
+	return preview, nil
 }
 
 func policyRuleSetPreviewFromPlan(id, revision int64, plan policyRuleSetPlan) policyRuleSetPreview {
@@ -639,8 +740,13 @@ func (a *App) policyRuleSetSwitchHandler(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			return err
 		}
-		result, err = a.applyRuleSetSwitch(ctx, tx, req, state)
-		return err
+		if result, err = a.applyRuleSetSwitch(ctx, tx, req, state); err != nil {
+			return err
+		}
+		if err = a.cancelRuleSetWatchOnManualSwitch(ctx, tx, req); err != nil {
+			return err
+		}
+		return nil
 	})
 	if e != nil {
 		return e
@@ -699,6 +805,9 @@ func (a *App) rollbackRuleSetTx(ctx context.Context, tx pgx.Tx, req ruleSetChang
 	if e = audit(ctx, tx, req.Actor.Username, "policy.rule_set_rolled_back", fmt.Sprintf("%d set=%s revision=%d", req.ID, restored.SetID, rec.FromRevision)); e != nil {
 		return result, restored, e
 	}
+	if e = policyRuleSetWatchAfterRollback(ctx, tx, req.ID, req.Actor.Username); e != nil {
+		return result, restored, e
+	}
 	return result, restored, nil
 }
 
@@ -734,6 +843,22 @@ func policyRuleSetAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/policies/{id}/rule-set-update", a.wrap(true, a.policyRuleSetPreviewHandler))
 	m.HandleFunc("POST /api/policies/{id}/rule-set/switch", a.wrap(true, a.policyRuleSetSwitchHandler))
 	m.HandleFunc("POST /api/policies/{id}/rule-set/rollback", a.wrap(true, a.policyRuleSetRollbackHandler))
+	m.HandleFunc("GET /api/policies/{id}/rule-set-watch", a.wrap(true, a.ruleSetWatchStateHandler))
+	m.HandleFunc("PUT /api/policies/{id}/rule-set-watch", a.wrap(true, a.policyRuleSetWatchHandler))
+}
+
+// cancelRuleSetWatchOnManualSwitch stops an open watch when a person or agent
+// switches the policy by hand: the watch result no longer describes the
+// policy's state.
+func (a *App) cancelRuleSetWatchOnManualSwitch(ctx context.Context, tx pgx.Tx, req ruleSetChangeRequest) error {
+	tag, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET status='cancelled',decided_at=now(),decided_by=$2,decision_reason='Policy switched manually' WHERE policy_id=$1 AND status='watching'", req.ID, req.Actor.Username)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	return audit(ctx, tx, req.Actor.Username, "policy.rule_set_watch_stopped", strconv.FormatInt(req.ID, 10))
 }
 
 // policyRuleSetTrafficBounds reads the optional preview bounds from query.

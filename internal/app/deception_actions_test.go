@@ -290,12 +290,12 @@ func TestDeceptionObserveModeDoesNotExecute(t *testing.T) {
 		t.Fatal(e)
 	}
 	policy.connectionMode = "observe"
-	// effectivePolicyRuleAction downgrades a deception action under an
+	// effectivePolicyRuleActionForSite downgrades a deception action under an
 	// observe-mode policy, exactly as it does for block.
-	if action := effectivePolicyRuleAction(policySpec{Mode: "observe"}, policyRule{Spec: spec}); action != "observe" {
+	if action := effectivePolicyRuleActionForSite(policySpec{Mode: "observe"}, policyRule{Spec: spec}, nil); action != "observe" {
 		t.Fatalf("observe policy kept deception action %q", action)
 	}
-	rule.Spec.Action = "observe"
+	rule.Action = "observe"
 	a := &App{managedSlots: make(chan struct{}, 64), access: make(chan accessEvent, 1024)}
 	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1, Name: "Managed", Hostnames: []string{"managed.test"}, Upstream: upstream.URL}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Observe", Priority: 10000, Protection: policy, Rules: []compiledRule{rule}, DeceptionActions: &compiledDeceptionActions{Settings: deceptionActionSettings{TarpitSeconds: 5}}}}}})
 	server := httptest.NewServer(http.HandlerFunc(a.Public))

@@ -182,6 +182,14 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, primary prim
 // revision's transaction on the response and keep the shadow's slot and
 // transaction alive past the request.
 func canaryShadowRequest(r *http.Request, shadow *canaryShadow, primary primaryDecision) *http.Request {
+	return shadowRequest(r, shadow.ManagedOptions, primary.declarations)
+}
+
+// shadowRequest builds the compare-only request a shadow inspection reads: a
+// clone whose body replays the buffered prefix the primary inspection read and
+// whose context carries no response-inspection handoff and the candidate
+// options' own rich-text waivers.
+func shadowRequest(r *http.Request, options managedSignatureOptions, declarations []fieldDeclaration) *http.Request {
 	var prefix []byte
 	if wrapper, ok := r.Body.(*bufferedSignatureBody); ok && wrapper != nil {
 		wrapper.mu.Lock()
@@ -190,9 +198,9 @@ func canaryShadowRequest(r *http.Request, shadow *canaryShadow, primary primaryD
 	}
 	ctx := context.WithValue(r.Context(), managedResponseKey{}, (*managedResponseState)(nil))
 	// The waiver switches are policy options: the shadow computes the waivers
-	// the pending revision's options produce over the same declarations and
-	// path, so a pending revision that changes one is compared faithfully.
-	ctx = withDeclarationWaivers(ctx, effectiveDeclarationWaivers(shadow.ManagedOptions, primary.declarations, r.URL.Path))
+	// the candidate revision's options produce over the same declarations and
+	// path, so a candidate revision that changes one is compared faithfully.
+	ctx = withDeclarationWaivers(ctx, effectiveDeclarationWaivers(options, declarations, r.URL.Path))
 	shadowReq := r.Clone(ctx)
 	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
 	shadowReq.ContentLength = int64(len(prefix))

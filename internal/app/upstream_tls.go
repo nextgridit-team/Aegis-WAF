@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,14 +27,14 @@ type upstreamTLSSettings struct {
 func upstreamTLSConfig(s upstreamTLSSettings) (*tls.Config, error) {
 	_, ipErr := netip.ParseAddr(s.ServerName)
 	if s.ServerName != "" && ipErr != nil && (len(s.ServerName) > 253 || strings.ContainsAny(s.ServerName, " /\\\r\n\t:@?#*%[]") || strings.HasPrefix(s.ServerName, ".")) {
-		return nil, invalid("upstream TLS server name must be a hostname or IP without a port")
+		return nil, refused("upstream TLS server name must be a hostname or IP without a port", refusalProblem{Code: codeInvalidValue, Field: "server_name", Received: s.ServerName, Hint: "use an upstream TLS server name that is a hostname or IP without a port"})
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: s.ServerName}
 	if s.TrustedCertsPEM == "" {
 		return cfg, nil
 	}
 	if len(s.TrustedCertsPEM) > 64<<10 {
-		return nil, invalid("trusted upstream certificates must fit 64 KiB")
+		return nil, refused("trusted upstream certificates must fit 64 KiB", refusalProblem{Code: codeTooLarge, Field: "trusted_certificates_pem", Received: len(s.TrustedCertsPEM), Limit: maxLimit(64<<10, "bytes"), Hint: "list at most 64 KiB of trusted upstream certificates"})
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil {
@@ -44,25 +45,25 @@ func upstreamTLSConfig(s upstreamTLSSettings) (*tls.Config, error) {
 	for len(strings.TrimSpace(string(rest))) > 0 {
 		rest = []byte(strings.TrimSpace(string(rest)))
 		if !strings.HasPrefix(string(rest), "-----BEGIN CERTIFICATE-----") {
-			return nil, invalid("upstream trust accepts PEM certificates only, never private keys")
+			return nil, refused("upstream trust accepts PEM certificates only, never private keys", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "provide PEM certificates only, never private keys"})
 		}
 		block, tail := pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 {
-			return nil, invalid("invalid trusted upstream certificate PEM")
+			return nil, refused("invalid trusted upstream certificate PEM", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "fix the PEM certificate block"})
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, invalid("invalid trusted upstream certificate")
+			return nil, refused("invalid trusted upstream certificate", refusalProblem{Code: codeInvalidValue, Field: "trusted_certificates_pem", Hint: "provide a parseable X.509 certificate"})
 		}
 		pool.AddCert(cert)
 		rest = tail
 		count++
 		if count > 16 {
-			return nil, invalid("at most 16 trusted upstream certificates")
+			return nil, refused("at most 16 trusted upstream certificates", refusalProblem{Code: codeTooMany, Field: "trusted_certificates_pem", Received: count, Limit: maxLimit(16, "certificates"), Hint: "trust at most 16 upstream certificates"})
 		}
 	}
 	if count == 0 {
-		return nil, invalid("provide at least one trusted upstream certificate")
+		return nil, refused("provide at least one trusted upstream certificate", refusalProblem{Code: codeMissingField, Field: "trusted_certificates_pem", Hint: "provide at least one PEM certificate or clear trusted_certificates_pem"})
 	}
 	cfg.RootCAs = pool
 	return cfg, nil
@@ -148,25 +149,99 @@ func nat64Embedded(ip netip.Addr) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
+// The wrapped IPv6 spelling ranges beyond NAT64 that embed an IPv4
+// destination. A tunnel or translating gateway that honors the spelling
+// decapsulates to the embedded address, so the egress guards judge the
+// wrapped form by it — the same wrapped channels the feed guard refuses
+// outright.
+var (
+	sixToFourPrefix    = netip.MustParsePrefix("2002::/16") // 6to4, RFC 3056
+	teredoPrefix       = netip.MustParsePrefix("2001::/32") // Teredo, RFC 4380
+	v4CompatiblePrefix = netip.MustParsePrefix("::/96")     // IPv4-compatible, RFC 4291
+)
+
+// v4TranslatedPrefix is the deprecated IPv4-translated range, which carries
+// the embedded address in the final 32 bits the way the IPv4-compatible
+// spelling does.
+var v4TranslatedPrefix = netip.MustParsePrefix("::ffff:0:0:0/96")
+
+// markerEmbedded extracts the IPv4 destination a marker-based wrapped
+// spelling carries in its interface identifier: the marker sits at bytes
+// 10-11 behind a zero pair at bytes 8-9, under any prefix, with the embedded
+// address in the final 32 bits. The interface identifier's own low bits at
+// byte 8 do not take part in the embedded reading, so they are ignored.
+// Judging by the embedded address keeps such spellings of legitimate public
+// and private endpoints dialable.
+func markerEmbedded(ip netip.Addr) (netip.Addr, bool) {
+	b := ip.As16()
+	if b[8]&0xfc != 0 || b[9] != 0 || b[10] != 0x5e || b[11] != 0xfe {
+		return netip.Addr{}, false
+	}
+	return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
+}
+
+// wrappedEmbedded reports every IPv4 destination a wrapped IPv6 spelling
+// can embed, so a caller judges the wrapped form by all of them and refuses
+// when any reading is refused: a single spelling can carry several readings
+// at once, because the marker-based spelling sits in the interface
+// identifier under any prefix, including inside the ranges below. The NAT64
+// ranges keep their own reading first and exclusively, the way nat64Embedded
+// does: a non-canonical NAT64 form's reading cannot be trusted and keeps
+// its refusal. 6to4 carries the embedded address in bits 16-47 and leaves
+// the remaining bits to the sender's host suffix, so every spelling in the
+// range has the same embedded reading. Teredo carries the client's IPv4
+// address obfuscated — each of the final 32 bits inverted — in its suffix.
+// The deprecated IPv4-compatible and IPv4-translated spellings carry the
+// address in the final 32 bits; the unspecified and loopback spellings
+// carry their own meanings and keep their own verdicts.
+func wrappedEmbedded(ip netip.Addr) []netip.Addr {
+	if embedded, ok := nat64Embedded(ip); ok {
+		return []netip.Addr{embedded}
+	}
+	var readings []netip.Addr
+	if embedded, ok := markerEmbedded(ip); ok {
+		readings = append(readings, embedded)
+	}
+	if sixToFourPrefix.Contains(ip) {
+		b := ip.As16()
+		readings = append(readings, netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
+	}
+	if teredoPrefix.Contains(ip) {
+		b := ip.As16()
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12] ^ 0xff, b[13] ^ 0xff, b[14] ^ 0xff, b[15] ^ 0xff}))
+	}
+	if v4CompatiblePrefix.Contains(ip) && !ip.IsLoopback() && !ip.IsUnspecified() {
+		b := ip.As16()
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
+	if v4TranslatedPrefix.Contains(ip) {
+		b := ip.As16()
+		readings = append(readings, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
+	}
+	return readings
+}
+
 // probeAddressRefused reports destinations no legitimate upstream uses. The
 // probe is a diagnostic for configured upstreams, which are routinely private
 // backends, so RFC1918 and unique-local addresses stay reachable — matching
 // the forwarding path's own posture. Link-local addresses (which include
 // every cloud metadata endpoint), multicast and unspecified addresses are
-// refused: they are reconnaissance targets, never upstreams. NAT64-wrapped
-// forms are refused when the embedded IPv4 destination is itself refused or
-// sits in reserved space no upstream uses — a translating NAT64 gateway can
-// otherwise reach cloud metadata through its embedded form, the same gap the
-// feed guard closes by blocking NAT64 ranges outright.
+// refused: they are reconnaissance targets, never upstreams. Wrapped forms
+// are refused when any embedded IPv4 destination is itself refused or
+// sits in reserved space no upstream uses — a translating gateway or tunnel
+// can otherwise reach cloud metadata through an embedded form, the same gap
+// the feed guard closes by blocking the wrapped ranges outright.
 func probeAddressRefused(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return true
 	}
-	if embedded, ok := nat64Embedded(ip); ok {
-		return probeAddressRefused(embedded) ||
+	for _, embedded := range wrappedEmbedded(ip) {
+		if probeAddressRefused(embedded) ||
 			netip.MustParsePrefix("240.0.0.0/4").Contains(embedded) ||
-			netip.MustParsePrefix("0.0.0.0/8").Contains(embedded)
+			netip.MustParsePrefix("0.0.0.0/8").Contains(embedded) {
+			return true
+		}
 	}
 	return false
 }
@@ -278,7 +353,11 @@ func probeUpstream(ctx context.Context, raw string, settings upstreamTLSSettings
 		}
 		return result
 	}
-	response.Body.Close()
+	if e := response.Body.Close(); e != nil {
+		// The probe already has the response it needs; a close failure does
+		// not change the result, but it is recorded for visibility.
+		slog.Warn("closing the upstream probe response body failed", "error", e)
+	}
 	result.Reachable = true
 	result.Status = response.StatusCode
 	result.Stage = "http"
@@ -305,10 +384,10 @@ func (a *App) testUpstream(w http.ResponseWriter, r *http.Request, actor identit
 		return err
 	}
 	if err := validateUpstream(input.Upstream); err != nil {
-		return invalid(err.Error())
+		return err
 	}
 	if _, err := upstreamTLSConfig(input.TLS); err != nil {
-		return err
+		return prefixedRefusal(err, "upstream_tls")
 	}
 	if input.Host != "" {
 		u, err := url.Parse("http://" + input.Host)
@@ -337,4 +416,12 @@ func decodeUpstreamTLS(raw []byte) (upstreamTLSSettings, error) {
 	return s, err
 }
 
-func marshalUpstreamTLS(value upstreamTLSSettings) []byte { raw, _ := json.Marshal(value); return raw }
+func marshalUpstreamTLS(value upstreamTLSSettings) []byte {
+	raw, e := json.Marshal(value)
+	if e != nil {
+		// upstreamTLSSettings holds only string fields; log rather than
+		// silently persisting an empty document if that ever changes.
+		slog.Warn("encoding upstream TLS settings failed", "error", e)
+	}
+	return raw
+}

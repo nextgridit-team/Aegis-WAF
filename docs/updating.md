@@ -1,17 +1,24 @@
 # Update and recover
 
-Nothing updates itself. `latest` follows every change on main as soon as it is merged and its build has passed; a version tag changes only when you choose another version. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+Nothing updates itself. The one-line install uses `latest`, the newest build: it follows every change on main as soon as it is merged and its build has passed. To update a script installation, run this one command in `~/aegis-waf`:
+
+```sh
+cd ~/aegis-waf && docker compose up -d --pull always --no-deps --wait app
+```
+
+`--version stable` installs the newest finished release instead; it changes only when a final release is published, not for release candidates, and it does not have the newest features yet — the newest finished release does not serve the dashboard over HTTPS automatically from the first start, so on Docker it installs with the dashboard on `http://localhost` for this computer only and prints the tunnel command. A version tag such as `v1.0.0` stays on that version until you choose another. `--local-only` keeps the dashboard on this computer for any release, over HTTPS when the release supports automatic HTTPS. Both update with the same one command, which pulls the newest build of the tag you installed. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
-| A version tag | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. The newest features and fixes. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. |
+| A version tag | Changes only when you choose another version. Choose a version to stay put. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version. |
 
-For a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+To use `stable` or a version tag instead of `latest`, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
 ```
 
 ## Back up first
@@ -27,26 +34,56 @@ Keep `secrets/encryption_key` and the other secret files with the dump. The [bac
 
 ## Update
 
-Use the same Compose overlays and environment overrides you used for deployment. For `latest`, pull and start again:
+Use the same Compose overlays and environment overrides you used for deployment. Run this one command in the deployment directory; it pulls the newest build of the image tag in `.env` and starts it while keeping the keys, settings and data:
 
 ```sh
-docker compose pull app
-docker compose up -d --no-deps --wait app
+docker compose up -d --pull always --no-deps --wait app
 ```
 
-For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; publishing does not restart your installation.
+For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same command. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; final releases also move `stable`. Publishing does not restart your installation.
 
-For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned until you explicitly select a different stored version.
+For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned per policy until you explicitly select or switch to a different stored version; an upgrade makes the bundled version available without changing any policy.
+
+## Go back to an earlier version
+
+Read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for the schema version first. A build with the same schema needs only the earlier image: set `AEGIS_IMAGE` in `.env` to the earlier version tag or digest, then run the update command above. A deployment pinned to a digest follows the digest steps in [record, upgrade and roll back](deployment.md#record-upgrade-and-roll-back).
+
+A build older than a schema change needs the database restored from the backup taken before the update. An older build can appear to start on a newer database because its startup schema check only looks for the versions it knows; it does not understand columns or settings added later, and saving configuration through its older API can discard them. Do not put it back in service until the backup is restored. From the deployment directory, with the backup and the original `secrets/encryption_key` present:
+
+1. Stop the application container:
+
+   ```sh
+   docker compose stop app
+   ```
+
+2. Replace the database with the backup (this drops and recreates the `aegis_waf` database, then restores the custom-format dump):
+
+   ```sh
+   docker compose exec -T db psql -U aegis_waf -d postgres -v ON_ERROR_STOP=1 \
+     -c 'DROP DATABASE aegis_waf WITH (FORCE);' \
+     -c 'CREATE DATABASE aegis_waf OWNER aegis_waf;'
+   docker compose exec -T db pg_restore -U aegis_waf -d aegis_waf --no-owner --exit-on-error < aegis-waf.dump
+   ```
+
+3. Point `AEGIS_IMAGE` in `.env` at the earlier version (or use a digest), then start it with the same command as an update:
+
+   ```sh
+   docker compose up -d --pull always --no-deps --wait app
+   ```
+
+4. Sign in and check the applications, policies, certificates and recent access records before serving traffic. The credentials and encrypted values only decrypt with the same `secrets/encryption_key` that was current when the dump was taken.
+
+The release rehearsal runs these same restore steps on its disposable stack and checks that the restored configuration and request decisions match the pre-upgrade state. For an external PostgreSQL server or a different database name, use the equivalent `DROP DATABASE`, `pg_restore` and restore guidance in [backups and recovery](deployment.md#backups-and-recovery).
 
 For database, encryption-key and storage recovery details, see [deployment and operations](deployment.md#backups-and-recovery) and [encryption at rest](encryption-at-rest.md).
 
 ## Versioned releases and signed feeds
 
-Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. A version tag starts with `v1.0.0`, stays on that version because it changes only when you choose another, and pinning its digest is the strictest form of that choice. A final release also points `stable` at the same image, so `stable` always names the newest final release. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
 
 A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and does not move `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
 
-The official community feed now requires a valid release signature. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so main serves the signed descriptor — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
+The official community feed now requires a valid release signature on both official channels. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so the channel for that release's schema serves the signed descriptor and package — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged into a channel, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed schema-5 descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
 
 ## PostgreSQL driver pgx v5.14.1 upgrade
 
@@ -85,7 +122,13 @@ Update all replicas before using workspace feeds or catalogue selections. Existi
 
 ## Policy-owned community controls
 
-Update all replicas before using `community_mitigations`. The baseline gains every available rule from the built-in community source once when this field is absent; other settings and assignments are preserved. The initial reviewed catalogue is bundled for offline availability before network sync. **The baseline enables the multipart and Brotli guards on applications already assigned that baseline, but those guards are technology-scoped: they observe until the policy's `technologies` selection (or the application's own `technologies` labels) names the application's stack, so benign uploads keep passing** — review legitimate upload requirements and list the matching technology in Policies or on the application when those guards should enforce, or disable incompatible selections. Custom policies retain their current behavior; new custom policies default community controls off. Subsequent choices/disabling survive restart. A baseline whose upgrade would exceed the 100-rule policy or 1000-assigned-rule budget keeps its existing protection; community controls start disabled with an audited capacity event instead of breaking snapshot loading. Feed-derived legacy group rules retain scopes and can be controlled from the policy switch. Feed pages no longer apply rules. Definitions remain pinned until explicit refresh/save.
+Update all replicas before using `community_mitigations`. The baseline gains every available rule from the built-in community source once when this field is absent; other settings and assignments are preserved. The initial reviewed catalogue is bundled for offline availability before network sync. **The baseline enables the multipart and Brotli guards on applications already assigned that baseline, but those guards are technology-scoped: they observe until the policy's `technologies` selection (or the application's own `technologies` labels) names the application's stack, so benign uploads keep passing** — review legitimate upload requirements and list the matching technology in Policies or on the application when those guards should enforce, or disable incompatible selections. Custom policies retain their current behavior; new custom policies default community controls off. Subsequent choices/disabling survive restart. A baseline whose upgrade would exceed the 100-rule policy or 10,000-distinct-assigned-rule budget keeps its existing protection; community controls start disabled with an audited capacity event instead of breaking snapshot loading. Feed-derived legacy group rules retain scopes and can be controlled from the policy switch. Feed pages no longer apply rules. Definitions remain pinned until explicit refresh/save.
+
+## Assigned rule instances (10,000)
+
+Policy saves and configuration loads allow up to 10,000 distinct assigned rules across the workspace; each policy still holds at most 100 rules. Applications sharing a policy share its compiled rules, so the ceiling counts each distinct rule snapshot once instead of one instance per application. Existing configurations below the limit keep working with no change. The limit is checked when a policy is saved and when a replica loads the stored configuration.
+
+**Upgrade note (downgrade check and way back).** Releases before this change refuse to load a stored configuration above 1,000 assigned rule instances with `stored policy rule capacity exceeded`. A running replica downgraded with more than 1,000 instances keeps serving its last active snapshot and answering traffic from it, but stops applying configuration changes and reports the database refresh as unavailable. Restarted with an expired or missing sealed recovery cache (24 hours), it has no active configuration, fails readiness and answers public traffic with 503 until the stored configuration fits again. Before downgrading to such a release, reduce the workspace to 1,000 assigned rule instances or fewer — unassign policies from applications or remove rules from their policies — or upgrade back to a release that allows 10,000. Releases that count instances rather than distinct rules also refuse a workspace above their own instance ceiling even when its distinct-rule count is small: for example, an older release counts 100 applications on a 100-rule policy as 10,000 instances and any more as over its limit, while this release counts them as 100 distinct rules. Reduce the assignments to the downgraded release's ceiling before switching to it. [Resource limits](resource-limits.md).
 
 ## Single shipped community feed
 
@@ -93,9 +136,17 @@ The old official starter subscription is retired once on upgrade and its dashboa
 
 ## Packaged community releases
 
-Upgrade all replicas before relying on schema 3 or schema 4 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; new binaries accept schema 3 and schema 4 releases. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
+Upgrade all replicas before relying on schema 3, schema 4 or schema 5 feeds. The two official channels are separate: `rules/community/release.json` and `community-rules.zip` are the published channel for schema 3 and 4 that v1.0 installations read, changed only when a release publishes a signed descriptor there; `rules/community/release-v5.json` and `community-rules-v5.zip` are the schema-5 channel that main builds, embeds and checks, and newer clients read. A release with schema 4 publishes to the old channel and a release with schema 5 to the new one; a candidate changes no channel.
 
-The schema-4 release (currently 100 rules, including the detection pack) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+Startup upgrades the exact official workspace URL — the old `manifest.json` or the former `release.json` address — to `rules/community/release-v5.json`; source identity, administrator name and frozen policy selections are retained, and deleted subscriptions stay deleted instead of being recreated. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; schema 5 adds the curated selection and permits rule schema 2 retirement metadata. New binaries accept schema 3, schema 4 and schema 5 releases, and each official channel accepts only the schemas it serves. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel.
+
+The schema-5 release (currently 100 rules, including the detection pack and curated selection) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or distinct-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+
+## Rule retirement metadata and recommended selection (schema 65)
+
+Schema 65 adds `rule_feeds.selection`, storing the release descriptor's curated default selection; no existing row or policy is rewritten except the one-time selection upgrade below. The curated selection also travels inside the signed package (`selection.json`) and must equal the descriptor's `selection`, so the release signature covers the default a following policy adopts. Upgrade every serving replica before publishing a schema-5 release: older binaries reject that descriptor cleanly and keep their last-good catalogue.
+
+**Upgrade note.** Following policies without a stored choice keep **All available**, the rules they had before, and so does the shipped Baseline protection policy: the update never takes community rules away from an existing policy. The curated Recommended set (42 of the 100 shipped rules: the 40 request-pattern mitigations plus the technology-scoped Brotli and multipart guards) is offered instead of applied: the dashboard Policies page and the policy reads for agents carry `community_selection_offer` with the counts of rules that would go and recommended rules in the list, the rule list on one policy read, and the recorded-traffic preview at `GET /api/policies/{id}/rule-set-update?community_selection=recommended`, and switching is the ordinary policy update with `selection: "recommended"`. Installations that already ran an earlier v1.1 build which moved following policies to Recommended keep that stored choice and show a notice with one click to **All available** (`selection: "all"`) or **Keep recommended**. The moved-policy notice rests on a durable marker recorded from the migration audit rows while they exist, so audit log cleanup never hides it and a new installation never shows it. Pinned selections, disabled switches, Observe/Off modes and assignments are unchanged, and existing complete official selections that upgrade from the pre-follow format keep the explicit All available set. Retired rules stay selectable in pinned copies and named successors are visible in the catalogue and policy editor. [Retirement and selection policy](rule-feed-retirement.md) · [Rule feeds](rule-feeds.md).
 
 ## Sensitivity and curated managed sets (schema 21)
 
@@ -121,17 +172,53 @@ Schema 32 removes the per-site assignment uniqueness constraint: policies assign
 
 Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS fingerprinting identity. The column defaults empty and requires no operator action; applications record a value only after Client TLS fingerprinting is enabled per application.
 
+## Deception robots.txt option (cache format 17)
+
+Adding `deception.robots_txt` moves the sealed recovery cache to format 17 so a restored cache keeps the compiled refresh interval; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required, no stored policy changes on upgrade or load (the option is off by default), and a stored `client_risk.weights` object without `robots_ignored` compiles with weight 4 until saved with an explicit value.
+
 ## Policy canaries and canary credentials (schema 42–43)
 
 Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-credential table; both are additive and require no operator action. Sealed recovery caches move to format 9 (format 8 added policy canaries, format 9 the per-binding canary credentials): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries and minted credentials survive the upgrade.
 
 ## Policy canary rollback (schema 60)
 
-Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 13 (the policy-rules dimension of an open canary's shadow): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison.
+Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 15 (the policy-rules dimension of an open canary's shadow, per-policy WebSocket control settings and rule set watch shadows): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison, policies keep their WebSocket control settings and open watches keep their candidate comparison.
 
 ## API contract validation (schema 44)
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## API contract enforcement (schema 70)
+
+Schema 70 adds the `api_contract_enforcement` table for optional per-application API contract enforcement; it is additive and existing applications have no row, so they keep the Observe-only behavior and require no operator action. Sealed recovery caches move to format 16 (per-application API contract enforcement settings): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Cloudflare edge blocklist (schema 71)
+
+Schema 71 adds the blocklist columns on `cloudflare_connections` and the `cloudflare_blocklist_entries` and `cloudflare_zone_rules` tables for the shared Cloudflare blocklist and allowlist; it is additive and existing connections keep no blocklist configured, so they change no traffic until an operator saves one. Sealed recovery caches move to format 18 (Cloudflare edge blocklists): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Cloudflare automatic edge blocks (schema 72)
+
+Schema 72 adds the `auto_block_mode` column on `cloudflare_connections` (default `off`) and the `cloudflare_auto_blocks` table for automatic edge blocks; it is additive and existing connections keep automatic blocks off, so they record and send nothing until an operator chooses watch or on. Sealed recovery caches move to format 19 (Cloudflare automatic edge block mode): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Application access signed identity token (schema 73)
+
+Schema 73 adds the `application_identity_signing_keys` table for the optional signed identity token; it is additive and the option is off by default, so existing applications are unchanged and require no operator action. Sealed recovery caches move to format 20 (application identity token signing keys): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Cloudflare Under Attack switch (schema 74)
+
+Schema 74 adds the `cloudflare_under_attack` table for the manual emergency Under Attack switch; it is additive and existing connections have no switch, so they change no traffic until an operator turns one on. The sealed recovery cache format is unchanged and no operator action is required.
+
+## Calm unsigned build notice on the official rule source (schema 75)
+
+Schema 75 adds the `notice` column on `rule_feeds` (default empty) for the calm sentence shown while a development build's own rule release is newer than the last signed release; it is additive and existing sources keep no notice, so no operator action is required. The sealed recovery cache format is unchanged.
+
+## Deception hidden link option (cache format 21)
+
+Adding `deception.hidden_link` moves the sealed recovery cache to format 21 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `hidden_link` routes turns it on).
+
+## Deception honeypot field option (cache format 22)
+
+Adding `deception.honeypot_field` moves the sealed recovery cache to format 22 so a restored cache keeps the compiled route list; the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL. No schema migration is required and no stored policy changes on upgrade or load (the option is off by default; only a policy that saves `honeypot_field` routes turns it on). A stored `client_risk.weights` object without `honeypot_field` compiles with weight 8 until saved with an explicit value.
 
 ## Application protection status and Observe defaults
 
@@ -141,7 +228,7 @@ The protection state is derived from the gateway's own policy selection, stackin
 
 ## Restore recovery state (schema 45)
 
-Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. Version 3 exports also carry `access_exceptions` for each application, applied on restore only when the source required access and the target already has an enabled gate. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
 
 ## Traffic-log retention default (schema 48)
 

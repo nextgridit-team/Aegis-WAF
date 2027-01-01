@@ -1,4 +1,5 @@
 import type { State, Certificate, Account, DNSCredential, Job } from "./types";
+import { UserError } from "./failure";
 import { APIError } from "./api-error";
 import {esc,date,dateTime,icon,button,badge,field,check,actions,names,authority} from "./ui";
 type Context = {
@@ -21,7 +22,7 @@ export function makeCertificateForms(c:Context){
 function uploadForm(c?: Certificate) {
   openEditor(
     c ? "Replace certificate" : "Upload a PEM certificate",
-    `<p class="form-intro">Add your certificate chain and matching private key. Keys are encrypted on the server and cannot be downloaded.</p><form id="upload-form">${field("name", "Certificate name", c?.name || "", "text", 'required maxlength="120"')}<label class="field">PEM certificate chain<textarea name="chain_pem" required spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><small>Leaf certificate first, followed by intermediate certificates.</small><label class="field">PEM private key<textarea name="private_key_pem" required spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>${actions(c ? "Replace certificate" : "Upload certificate")}</form>`,
+    `<p class="form-intro">Add your certificate chain and matching private key. Keys are encrypted on the server and cannot be downloaded.</p><form id="upload-form">${field("name", "Certificate name", c?.name || "", "text", 'required maxlength="120"')}<label class="field">PEM certificate chain<textarea name="chain_pem" class="mono" required spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><small>Leaf certificate first, followed by intermediate certificates.</small><label class="field">PEM private key<textarea name="private_key_pem" class="mono" required spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>${actions(c ? "Replace certificate" : "Upload certificate")}</form>`,
   );
   formHandler("upload-form", async (f) => {
     await api(
@@ -95,7 +96,7 @@ function accountForm(continueToIssue = false) {
     const dir =
       directory.value === "custom" ? String(f.get("custom")) : directory.value;
     if (!f.has("accept_terms") || reviewedDirectory !== dir)
-      throw new Error(
+      throw new UserError(
         "Load and accept the terms for this certificate authority first.",
       );
     const account = await api<{ id: number }>("/acme/accounts", "POST", {
@@ -157,14 +158,14 @@ async function loadTerms(formID = "account-form") {
     if (plainTerms) {
       const text = decodeURIComponent(plainTerms[1]);
       if (text.length > 20000)
-        throw new Error(
+        throw new UserError(
           "The authority's inline terms are too long to display.",
         );
       target.innerHTML = `<div class="inline-terms">${esc(text)}</div>`;
     } else {
       const u = result.terms_url ? new URL(result.terms_url) : null;
       if (u && u.protocol !== "https:")
-        throw new Error("The authority returned an unsupported terms URL.");
+        throw new UserError("The authority returned an unsupported terms URL.");
       target.innerHTML = u
         ? `<a href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">Read the authority’s terms of service ↗</a>`
         : "This authority does not publish a terms-of-service link.";
@@ -290,9 +291,9 @@ function issueForm(accountID?: number) {
     const hosts = names(f.get("domains"));
     const dns = verification.value === "dns-01";
     const apiToken = token.value.trim();
-    if (!hosts.length) throw new Error("Enter at least one domain.");
+    if (!hosts.length) throw new UserError("Enter at least one domain.");
     if (!f.has("accept_terms") || reviewedDirectory !== dir)
-      throw new Error(
+      throw new UserError(
         "Load and accept this certificate authority’s terms first.",
       );
     if (
@@ -300,9 +301,9 @@ function issueForm(accountID?: number) {
       credential.value === "new" &&
       !/^[A-Za-z0-9_-]{20,256}$/.test(apiToken)
     )
-      throw new Error("Paste a Cloudflare API token without a Bearer prefix.");
+      throw new UserError("Paste a Cloudflare API token without a Bearer prefix.");
     if (!dns && hosts.some((h) => h.startsWith("*.")))
-      throw new Error(
+      throw new UserError(
         "Wildcard certificates require Cloudflare DNS verification.",
       );
     try {
@@ -397,9 +398,10 @@ function renewalSettings(c: Certificate) {
 function certificateDetails(c: Certificate) {
   const job = newestJob(c.id);
   const busy=job && ["queued","running","retry"].includes(job.status);
+  const renewal = renewalSettings(c);
   openEditor(
     c.name,
-    `<div class="detail-status">${certStatus(c)}${badge(c.origin === "acme" ? "Automatic renewal" : "Uploaded PEM")}</div><dl class="details"><dt>Covered domains</dt><dd class="domain">${c.domains.map(esc).join("<br>")}</dd><dt>Issuer</dt><dd>${esc(c.issuer || "Waiting for issuance")}</dd><dt>Valid from</dt><dd>${esc(date(c.not_before))}</dd><dt>Expires</dt><dd>${esc(date(c.not_after))}</dd>${c.origin === "acme" ? `<dt>Planned renewal</dt><dd>${c.renewal_due_at ? `${esc(dateTime(c.renewal_due_at))} · ${renewalSourceText(c)}` : "After issuance"}</dd><dt>Verification</dt><dd>${c.challenge_type === "dns-01" ? "DNS-01 · Cloudflare" : "HTTP-01"}</dd>` : ""}<dt>Connected sites</dt><dd>${c.assigned_sites.map((s) => esc(s.name)).join(", ") || "Not connected yet"}</dd></dl>${renewalSettings(c)}${c.origin === "acme" ? `<p class="muted">Renew now requests a replacement using the saved ACME account and ${c.challenge_type === "dns-01"?"Cloudflare DNS verification":"HTTP-01 verification"}. The current certificate stays active until the replacement is issued and validated. Certificate authority issuance limits still apply.</p>` : ""}${c.pending_dns_cleanup && job?.status === "succeeded" ? `<div class="info-panel"><p>Challenge TXT cleanup is pending and will retry automatically. Check Cloudflare token permissions if it persists.</p></div>` : ""}${job ? `<details class="advanced"><summary>ACME details</summary><p>Attempt ${job.attempts} · ${esc(job.status)}</p>${job.error ? `<p class="error-text">${esc(job.error)}</p>` : ""}${job.orders.map((o) => `<small class="domain">${esc(o.status)} · ${esc(o.url)}</small>`).join("")}</details>` : ""}<div class="form-actions split-actions">${button("delete-cert", "Delete certificate", "danger", c.id)}<div>${c.origin === "upload" ? button("replace", "Replace PEM", "secondary", c.id) : ""}${c.origin === "acme" ? `<button type="button" class="secondary" data-action="renew-cert" data-id="${c.id}" ${busy?'disabled title="An issuance or renewal job is already active"':""}>Renew now</button>`:""}${c.validity === "valid" ? button("connect", `${icon("arrow")}Connect site`, "primary", c.id) : ""}${job?.status === "retry" ? button("retry", "Retry now", "primary", job.id) : ""}</div></div>`,
+    `<div class="detail-status">${certStatus(c)}${badge(c.origin === "acme" ? "Automatic renewal" : "Uploaded PEM")}</div><dl class="details"><dt>Covered domains</dt><dd class="domain">${c.domains.map(esc).join("<br>")}</dd><dt>Issuer</dt><dd>${esc(c.issuer || "Waiting for issuance")}</dd><dt>Valid from</dt><dd>${esc(date(c.not_before))}</dd><dt>Expires</dt><dd>${esc(date(c.not_after))}</dd>${c.origin === "acme" ? `<dt>Planned renewal</dt><dd>${c.renewal_due_at ? `${esc(dateTime(c.renewal_due_at))} · ${renewalSourceText(c)}` : "After issuance"}</dd><dt>Verification</dt><dd>${c.challenge_type === "dns-01" ? "DNS-01 · Cloudflare" : "HTTP-01"}</dd>` : ""}<dt>Connected applications</dt><dd>${c.assigned_sites.map((s) => esc(s.name)).join(", ") || "Not connected yet"}</dd></dl>${renewal}${c.origin === "acme" ? `<p class="muted">Renew now requests a replacement using the saved ACME account and ${c.challenge_type === "dns-01"?"Cloudflare DNS verification":"HTTP-01 verification"}. The current certificate stays active until the replacement is issued and validated. Certificate authority issuance limits still apply.</p>` : ""}${c.pending_dns_cleanup && job?.status === "succeeded" ? `<div class="info-panel"><p>Challenge TXT cleanup is pending and will retry automatically. Check Cloudflare token permissions if it persists.</p></div>` : ""}${job ? `<details class="advanced"><summary>ACME details</summary><p>Attempt ${job.attempts} · ${esc(job.status)}</p>${job.error ? `<p class="error-text">${esc(job.error)}</p>` : ""}${job.orders.map((o) => `<small class="domain">${esc(o.status)} · ${esc(o.url)}</small>`).join("")}</details>` : ""}<div class="form-actions split-actions">${button("delete-cert", "Delete certificate", "danger", c.id)}<div>${c.origin === "upload" ? button("replace", "Replace PEM", "secondary", c.id) : ""}${c.origin === "acme" ? `<button type="button" class="secondary" data-action="renew-cert" data-id="${c.id}" ${busy?'disabled title="An issuance or renewal job is already active"':""}>Renew now</button>`:""}${c.validity === "valid" ? button("connect", `${icon("arrow")}Connect application`, renewal ? "secondary" : "primary", c.id) : ""}${job?.status === "retry" ? button("retry", "Retry now", renewal ? "secondary" : "primary", job.id) : ""}</div></div>`,
   );
   if (c.origin === "acme") {
     formHandler("renewal-form", async (data) => {

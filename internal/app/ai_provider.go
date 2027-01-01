@@ -114,8 +114,39 @@ func (a *App) aiCredentials(ctx context.Context, input aiProviderInput) (aiProvi
 	}
 	return input, previous, nil
 }
+
+// aiTargetIP reports whether the AI provider dialer may connect to an
+// address. A wrapped destination — any IPv6 spelling that embeds an IPv4
+// destination — is judged by its own outer verdict and by every address it
+// embeds, through the same unwrapping the upstream probe and the
+// forwarding guard share: the dial is allowed only when the outer form
+// itself and every embedded reading pass the plain-address verdict, the
+// mirror of the other two guards, whose outer-form checks run before their
+// readings loops. Non-canonical NAT64 forms unwrap to the zero address and
+// are refused with it.
 func aiTargetIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
+	readings := wrappedEmbedded(ip)
+	if len(readings) == 0 {
+		return aiAddressAllowed(ip)
+	}
+	if !aiAddressAllowed(ip) {
+		return false
+	}
+	for _, candidate := range readings {
+		if !aiAddressAllowed(candidate) {
+			return false
+		}
+	}
+	return true
+}
+
+// aiAddressAllowed is the plain-address verdict the AI dial guard applies
+// to a destination and to every reading a wrapped spelling embeds: public
+// and private unicast destinations and loopback stay dialable, while the
+// well-known metadata literals, link-local, multicast and unspecified
+// addresses are refused.
+func aiAddressAllowed(ip netip.Addr) bool {
 	return ip.IsValid() && (ip.IsGlobalUnicast() || ip.IsLoopback()) && !ip.IsUnspecified() && !ip.IsMulticast() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && ip.String() != "100.100.100.200" && ip.String() != "fd00:ec2::254"
 }
 func discoverAIModels(ctx context.Context, base, key string) ([]string, error) {
@@ -262,19 +293,23 @@ func (a *App) saveAIProvider(w http.ResponseWriter, r *http.Request, i identity)
 			return e
 		}
 	}
-	rawModels, _ := json.Marshal(models)
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	rawModels, marshalErr := json.Marshal(models)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var revision int64
-		if e := tx.QueryRow(r.Context(), "SELECT coalesce((SELECT revision FROM ai_provider WHERE id),0)").Scan(&revision); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT coalesce((SELECT revision FROM ai_provider WHERE id),0)").Scan(&revision); e != nil {
 			return e
 		}
 		if revision != input.Revision {
 			return apiError{409, "AI provider changed; reload settings before saving"}
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO ai_provider(id,base_url,key_cipher,key_id,model,models,checked_at,revision) VALUES(true,$1,$2,$3,$4,$5,now(),$6) ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url,key_cipher=excluded.key_cipher,key_id=excluded.key_id,model=excluded.model,models=excluded.models,checked_at=excluded.checked_at,revision=excluded.revision", resolved.BaseURL, ciphertext, a.cfg.KeyID, input.Model, rawModels, revision+1); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO ai_provider(id,base_url,key_cipher,key_id,model,models,checked_at,revision) VALUES(true,$1,$2,$3,$4,$5,now(),$6) ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url,key_cipher=excluded.key_cipher,key_id=excluded.key_id,model=excluded.model,models=excluded.models,checked_at=excluded.checked_at,revision=excluded.revision", resolved.BaseURL, ciphertext, a.cfg.KeyID, input.Model, rawModels, revision+1); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "ai.provider.saved", "provider")
+		return audit(ctx, tx, i.Username, "ai.provider.saved", "provider")
 	})
 	if e != nil {
 		return e
@@ -304,15 +339,16 @@ func aiAPI(a *App, m *http.ServeMux) {
 		if e := decode(w, r, &body); e != nil {
 			return e
 		}
-		e := a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "DELETE FROM ai_provider WHERE id AND revision=$1", body.Revision)
+		ctx := r.Context()
+		e := a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "DELETE FROM ai_provider WHERE id AND revision=$1", body.Revision)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "AI provider changed or was already removed; reload settings"}
 			}
-			return audit(r.Context(), tx, i.Username, "ai.provider.removed", "provider")
+			return audit(ctx, tx, i.Username, "ai.provider.removed", "provider")
 		})
 		if e != nil {
 			return e
@@ -321,3 +357,5 @@ func aiAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(aiAPI) }

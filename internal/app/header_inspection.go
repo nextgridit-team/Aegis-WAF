@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"net/textproto"
 	"sort"
 	"strings"
 
@@ -40,11 +41,21 @@ var headerInspectionSkipped = map[string]bool{
 	"upgrade-insecure-requests": true, "traceparent": true, "tracestate": true, "baggage": true,
 }
 
+// headerInspectionSkippedCanonical is headerInspectionSkipped keyed by the
+// canonical MIME header spelling, so a request header name is tested without
+// lowercasing it into a fresh string.
+var headerInspectionSkippedCanonical = canonicalHeaderNames(headerInspectionSkipped)
+
 // headerInspected reports whether a header's value is inspected as an
 // argument.
 func headerInspected(name string) bool {
-	name = strings.ToLower(name)
-	return !headerInspectionSkipped[name] && !strings.HasPrefix(name, "sec-")
+	canonical := textproto.CanonicalMIMEHeaderKey(name)
+	return !headerInspectionSkippedCanonical[canonical] && !hasSecPrefix(canonical)
+}
+
+// hasSecPrefix reports whether a header name starts with "sec-" in any case.
+func hasSecPrefix(name string) bool {
+	return len(name) >= 4 && name[3] == '-' && strings.EqualFold(name[:4], "sec-")
 }
 
 // syntaxFree reports whether a value is only tokens of letters, digits and
@@ -83,7 +94,7 @@ type headerArgument struct {
 // when there are more than headerInspectMaxValues of them or one exceeds
 // headerInspectMaxValueBytes; the caller fails closed.
 func headerArguments(header http.Header) (out []headerArgument, limit bool) {
-	names := make([]string, 0, len(header))
+	var names []string
 	for name := range header {
 		if headerInspected(name) {
 			names = append(names, name)
@@ -135,7 +146,7 @@ func normalizeHeaderInspectionOptions(o *managedSignatureOptions) error {
 		o.HeaderInspection = "on"
 	}
 	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
-		return invalid("header inspection must be on or off")
+		return refused("header inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "header_inspection", Received: o.HeaderInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

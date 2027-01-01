@@ -41,12 +41,15 @@ func TestGeoSyncIntegration(t *testing.T) {
 	ctx := context.Background()
 	srv := httptest.NewServer(a.Management())
 	defer srv.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, srv.URL, ""}
 	c.call("GET", "/api/geolocation/status", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "geo sync integration password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "geo sync integration password"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "geo sync integration password"}, 200), &login)
 	c.csrf = login["csrf"]
 	c.call("POST", "/api/geolocation/sync", map[string]any{"detail": "city"}, 400)
 	c.call("POST", "/api/geolocation/sync", map[string]any{"detail": "city", "accept_license": true, "auto_sync": true}, 202)
@@ -56,10 +59,14 @@ func TestGeoSyncIntegration(t *testing.T) {
 	}
 	var archive bytes.Buffer
 	gz := gzip.NewWriter(&archive)
-	gz.Write(data)
-	gz.Close()
+	if _, e := gz.Write(data); e != nil {
+		t.Fatal(e)
+	}
+	if e := gz.Close(); e != nil {
+		t.Fatal(e)
+	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	a.geoHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
+	a.geoHTTP = dnsTestTransport(func(*http.Request) (*http.Response, error) {
 		close(entered)
 		<-release
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(archive.Bytes()))}, nil
@@ -68,7 +75,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 	go func() { _, e := a.syncNextGeo(ctx); completed <- e }()
 	<-entered
 	// Country job is leased to a. b may claim city, so isolate its transport too.
-	b.geoHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
+	b.geoHTTP = dnsTestTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(archive.Bytes()))}, nil
 	})
 	did, e := b.syncNextGeo(ctx)
@@ -108,7 +115,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 		}
 		Recent []any
 	}
-	json.Unmarshal(report, &parsed)
+	mustDecode(t, report, &parsed)
 	if len(parsed.Regions) != 1 || parsed.Regions[0].Code != "WA" || len(parsed.Recent) != 1 {
 		t.Fatalf("regional report %s", report)
 	}
@@ -117,7 +124,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 	c.call("PUT", "/api/geolocation/local", map[string]string{"public_ip": "216.160.83.56"}, 200)
 	c.call("POST", "/api/address-objects", map[string]any{"name": "Local client", "value": "10.0.0.0/8", "is_local": true}, 200)
 	for _, replica := range []*App{a, b} {
-		assertLocalReplica(t, replica, "10.2.3.4", true)
+		assertLocalReplica(t, replica)
 		local := accessEvent{localGeo: replica.active.Load().localGeo, regions: replica.regions.Load(), geo: replica.active.Load().geo, clientIP: netip.MustParseAddr("10.2.3.4"), peer: "10.2.3.4", at: time.Now(), method: "GET", status: 403, blocked: true, network: networkAccessResult{GeoChecked: true, Blocked: true, Decision: "geo_unknown"}}
 		local.enrich() // Logger enrichment followed by the store must remain idempotent.
 		if e = replica.storeAccessBatch(ctx, []accessEvent{local}); e != nil {
@@ -163,7 +170,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 		t.Fatalf("local live filter failed: %s %v", c.call("GET", "/api/live-traffic?exclude_local=true", nil, 200), e)
 	}
 	var filteredRegion struct{ Recent []any }
-	json.Unmarshal(c.call("GET", "/api/dashboard/regions?country=US&exclude_local=true", nil, 200), &filteredRegion)
+	mustDecode(t, c.call("GET", "/api/dashboard/regions?country=US&exclude_local=true", nil, 200), &filteredRegion)
 	if len(filteredRegion.Recent) != 1 {
 		t.Fatalf("regional local filter: %+v", filteredRegion)
 	}
@@ -171,7 +178,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 		Countries []struct{ Requests int }
 		Totals    struct{ Requests int }
 	}
-	json.Unmarshal(c.call("GET", "/api/dashboard?map_exclude_local=true", nil, 200), &filteredMap)
+	mustDecode(t, c.call("GET", "/api/dashboard?map_exclude_local=true", nil, 200), &filteredMap)
 	if len(filteredMap.Countries) != 1 || filteredMap.Countries[0].Requests != 1 || filteredMap.Totals.Requests != 3 {
 		t.Fatalf("map filter changed overview totals or failed to filter: %+v", filteredMap)
 	}
@@ -182,7 +189,7 @@ func TestGeoSyncIntegration(t *testing.T) {
 	if _, e = a.db.Exec(ctx, "UPDATE geo_sources SET status='queued',next_sync=now() WHERE kind='city'"); e != nil {
 		t.Fatal(e)
 	}
-	a.geoHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
+	a.geoHTTP = dnsTestTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 502, Body: io.NopCloser(bytes.NewReader(nil))}, nil
 	})
 	if _, e = a.syncNextGeo(ctx); e != nil {

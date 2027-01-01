@@ -1,0 +1,17 @@
+{
+  "id": "acme",
+  "title": "ACME certificate automation",
+  "summary": "ACME is the standard Aegis uses to request and renew HTTPS certificates automatically. You provide the domains and prove you control them.",
+  "detail": "Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails. ACME certificates renew automatically before they expire. Existing certificates stay active during retries.",
+  "guide": "certificates.md",
+  "labels": [
+    "ACME directory URL",
+    "Directory URL",
+    "Issuance & renewal",
+    "ACME account",
+    "Account",
+    "Challenge type",
+    "Validation method",
+    "Account email"
+  ]
+}

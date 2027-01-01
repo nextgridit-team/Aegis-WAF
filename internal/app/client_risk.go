@@ -19,7 +19,7 @@ import (
 // management routes. No tier action exists yet; the thresholds beyond log
 // are stored and displayed only.
 
-// The seven contribution signals, in a fixed order shared by the spec weights,
+// The contribution signals, in a fixed order shared by the spec weights,
 // the record counters and the evidence object. A canary trip is the
 // strongest: its value exists nowhere but planted decoy content, so it
 // outweighs every heuristic signal.
@@ -39,12 +39,19 @@ const (
 	riskSignalSessionBehaviour
 	riskSignalEndpointSequences
 	riskSignalBotReputation
+	// robots_ignored is a request for a path the application's own robots.txt
+	// disallows (#372); appended after the original signals so stored record
+	// counters keep their indices.
+	riskSignalRobotsIgnored
+	// honeypot_field is a submitted value in the installation's injected
+	// honeypot form field (#373); appended last for the same reason.
+	riskSignalHoneypotField
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
 // the same classes).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation"}
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation", "robots_ignored", "honeypot_fields"}
 
 // Fixed contribution weights of the bot intelligence classes (#366).
 const (
@@ -52,6 +59,15 @@ const (
 	botIntelSequenceWeight   = 4
 	botIntelReputationWeight = 8
 )
+
+// defaultRobotsIgnoredWeight sits between the weak single-request signals (1)
+// and a hand-picked trap hit (8): ignoring the site's own robots.txt is more
+// deliberate than a generic scanner path, weaker than a planted decoy route.
+const defaultRobotsIgnoredWeight = 4
+
+// defaultHoneypotFieldWeight matches a deception trap hit: a client that fills
+// a field no human browser renders is a strong single-event indicator.
+const defaultHoneypotFieldWeight = 8
 
 const (
 	riskRecordCap    = 100000
@@ -77,19 +93,39 @@ const (
 )
 
 // clientRiskWeights maps each signal to its point weight. A zero weight
-// disables a signal; bounds 0–100 per the design.
+// disables a signal; bounds 0–100 per the design. RobotsIgnored is a pointer
+// so a stored weights object written before the signal existed defaults to 4
+// instead of silently disabling it, while an explicit 0 stays off.
 type clientRiskWeights struct {
-	ManagedRuleHit   int `json:"managed_rule_hit"`
-	ScannerPath      int `json:"scanner_path"`
-	Upstream4xx      int `json:"upstream_4xx"`
-	ChallengeFailure int `json:"challenge_failure"`
-	RateDenial       int `json:"rate_denial"`
-	TrapPath         int `json:"trap_path"`
-	CanaryTrip       int `json:"canary_trip"`
+	ManagedRuleHit   int  `json:"managed_rule_hit"`
+	ScannerPath      int  `json:"scanner_path"`
+	Upstream4xx      int  `json:"upstream_4xx"`
+	ChallengeFailure int  `json:"challenge_failure"`
+	RateDenial       int  `json:"rate_denial"`
+	TrapPath         int  `json:"trap_path"`
+	CanaryTrip       int  `json:"canary_trip"`
+	RobotsIgnored    *int `json:"robots_ignored,omitempty"`
+	HoneypotField    *int `json:"honeypot_field,omitempty"`
 }
 
+func (w *clientRiskWeights) robotsIgnored() int {
+	if w == nil || w.RobotsIgnored == nil {
+		return defaultRobotsIgnoredWeight
+	}
+	return *w.RobotsIgnored
+}
+
+func (w *clientRiskWeights) honeypotField() int {
+	if w == nil || w.HoneypotField == nil {
+		return defaultHoneypotFieldWeight
+	}
+	return *w.HoneypotField
+}
+
+func intPointer(value int) *int { return &value }
+
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight, w.robotsIgnored(), w.honeypotField()}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
@@ -117,7 +153,7 @@ type clientRiskSettings struct {
 }
 
 func defaultClientRiskWeights() *clientRiskWeights {
-	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100}
+	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100, RobotsIgnored: intPointer(defaultRobotsIgnoredWeight), HoneypotField: intPointer(defaultHoneypotFieldWeight)}
 }
 
 func defaultClientRiskThresholds() *clientRiskThresholds {
@@ -156,7 +192,7 @@ func (s *clientRiskSettings) normalizeMode() error {
 	case "observe":
 	case "enforce":
 	default:
-		return invalid("client_risk mode must be off, observe or enforce")
+		return refused("client_risk mode must be off, observe or enforce", refusalProblem{Code: codeInvalidValue, Field: "spec.client_risk.mode", Received: s.Mode, Allowed: []string{"off", "observe", "enforce"}, Hint: "set client_risk mode to off, observe or enforce"})
 	}
 	return nil
 }
@@ -169,9 +205,19 @@ func (s *clientRiskSettings) normalizeWeights() error {
 	}
 	weights := *s.Weights
 	s.Weights = &weights
+	if s.Weights.RobotsIgnored == nil {
+		s.Weights.RobotsIgnored = intPointer(defaultRobotsIgnoredWeight)
+	} else {
+		s.Weights.RobotsIgnored = intPointer(*s.Weights.RobotsIgnored)
+	}
+	if s.Weights.HoneypotField == nil {
+		s.Weights.HoneypotField = intPointer(defaultHoneypotFieldWeight)
+	} else {
+		s.Weights.HoneypotField = intPointer(*s.Weights.HoneypotField)
+	}
 	for _, weight := range s.Weights.array() {
 		if weight < 0 || weight > 100 {
-			return invalid("client_risk weights must be between 0 and 100")
+			return refused("client_risk weights must be between 0 and 100", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.weights", Received: weight, Limit: rangeLimit(0, 100), Hint: "set each signal weight between 0 and 100"})
 		}
 	}
 	return nil
@@ -188,13 +234,13 @@ func (s *clientRiskSettings) normalizeThresholds() error {
 	s.Thresholds = &thresholds
 	for _, threshold := range s.Thresholds.array() {
 		if threshold < 1 || threshold > 100000 {
-			return invalid("client_risk thresholds must be between 1 and 100000")
+			return refused("client_risk thresholds must be between 1 and 100000", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.thresholds", Received: threshold, Limit: rangeLimit(1, 100000), Hint: "set each tier threshold between 1 and 100000"})
 		}
 	}
 	t := s.Thresholds.array()
 	for i := 1; i < len(t); i++ {
 		if t[i-1] > t[i] {
-			return invalid("client_risk thresholds must not decrease from log to long_block")
+			return refused("client_risk thresholds must not decrease from log to long_block", refusalProblem{Code: codeInvalidValue, Field: "spec.client_risk.thresholds", Received: t[i], Hint: "keep thresholds non-decreasing from log to challenge, block and long_block"})
 		}
 	}
 	return nil
@@ -206,19 +252,19 @@ func (s *clientRiskSettings) normalizeNumbers() error {
 		s.HalfLifeS = 1800
 	}
 	if s.HalfLifeS < 300 || s.HalfLifeS > 86400 {
-		return invalid("client_risk half_life_s must be between 300 and 86400")
+		return refused("client_risk half_life_s must be between 300 and 86400", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.half_life_s", Received: s.HalfLifeS, Limit: rangeLimit(300, 86400), Hint: "use 300–86400 seconds"})
 	}
 	if s.BlockMinutes == 0 {
 		s.BlockMinutes = 10
 	}
 	if s.BlockMinutes < 1 || s.BlockMinutes > 1440 {
-		return invalid("client_risk block_minutes must be between 1 and 1440")
+		return refused("client_risk block_minutes must be between 1 and 1440", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.block_minutes", Received: s.BlockMinutes, Limit: rangeLimit(1, 1440), Hint: "use 1–1440 minutes"})
 	}
 	if s.EscalationFactor == 0 {
 		s.EscalationFactor = 2
 	}
 	if s.EscalationFactor < 1 || s.EscalationFactor > 10 {
-		return invalid("client_risk escalation_factor must be between 1 and 10")
+		return refused("client_risk escalation_factor must be between 1 and 10", refusalProblem{Code: codeOutOfRange, Field: "spec.client_risk.escalation_factor", Received: s.EscalationFactor, Limit: rangeLimit(1, 10), Hint: "use 1–10"})
 	}
 	return nil
 }
@@ -287,8 +333,12 @@ type riskWrite struct {
 // no writes at all. Enforce set means the tier ladder is evaluated on
 // writes[0] after the contributions are added (stage 3).
 type riskOperation struct {
-	site             int64
-	ip               string
+	site int64
+	ip   string
+	// limitKey is the per-client limit identity (an IPv6 client counts per
+	// its /64) the shared backend's work slots key on; ip stays the exact
+	// address the record displays.
+	limitKey         string
 	halfLife         time.Duration
 	thresholds       [4]int
 	weights          [riskSignalCount]int

@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -32,7 +33,7 @@ func TestAgentSkillPackage(t *testing.T) {
 	}
 	a := &App{}
 	w := httptest.NewRecorder()
-	if e = a.downloadAgentSkill(w, httptest.NewRequest("GET", "http://management/api/agent-access/skill", nil), identity{}); e != nil {
+	if e = a.downloadAgentSkill(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://management/api/agent-access/skill", nil), identity{}); e != nil {
 		t.Fatal(e)
 	}
 	if w.Header().Get("Content-Type") != "application/zip" {

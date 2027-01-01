@@ -8,9 +8,10 @@ Stage 2 validates requests against that document **in Observe**: every mismatch 
 recorded on the request's access row, and no response is changed. Stage 1's
 observed-traffic inventory records first seen, last seen and request count for
 each endpoint, declared or undeclared (see [Observed traffic inventory](#observed-traffic-inventory)).
-
-Enforcement (blocking violations or undeclared endpoints) is a later, opt-in stage.
-An application without an imported contract is not validated.
+Optional per-application enforcement can block schema violations and undeclared
+endpoints, with endpoint-scoped exceptions (see [Enforcement](#enforcement)).
+An application without an enforcement setting behaves exactly as before, and an
+application without an imported contract is not validated.
 
 ## What is checked
 
@@ -56,7 +57,7 @@ declared or undeclared:
 The identity matches the `endpoint` recorded on a violation; the method and the
 observed path are each bounded and cleaned of control bytes and NUL. Requests the
 validator skips (answered at the gateway, bot or trap endpoints, temporary or
-network blocks, or already blocked for another reason) are not counted, so the
+network blocks, WAF bypass, or already blocked for another reason) are not counted, so the
 inventory describes the traffic the contract actually inspected.
 
 `GET /api/sites/{id}/api-contract/endpoints` returns every endpoint the current
@@ -90,6 +91,101 @@ limit, and at most 256 undeclared endpoints are retained per application — the
 most recently seen win and older undeclared rows are evicted. A declared
 endpoint is never evicted by that cap.
 
+## Enforcement
+
+Enforcement is opt-in per application and has no default change: an application
+with no stored enforcement row keeps the Observe-only behavior, and its
+validation, logging and inventory are unchanged. Two independent switches choose
+what blocks:
+
+- `schema_violations`: `observe` (default) or `block` — every schema mismatch
+  follows this switch, and so do `anomaly` and `unsupported_keyword` violations:
+  a request the validator could not judge (a bound hit or an unsupported schema
+  fault) blocks in block mode rather than passing unvalidated.
+- `undeclared_endpoints`: `observe` (default) or `block` — a request whose method
+  and path match no declared operation follows this switch.
+
+`GET /api/sites/{id}/api-contract/enforcement` returns
+`{site_id, revision, schema_violations, undeclared_endpoints, exceptions}` and
+defaults to `observe`, `observe`, `[]` at revision 0 when no row exists.
+`PUT /api/sites/{id}/api-contract/enforcement` replaces the settings, requires
+the current `revision` (409 when it differs), bumps the configuration version so
+every replica refreshes its snapshot, and audits
+`api_contract.enforcement_updated`. The route follows the application-scope
+rules for administrators and agent keys, and MCP updates are simulation-gated
+and receipt-bound (the receipt's dependency includes the contract and its
+enforcement settings).
+
+Endpoint-scoped exceptions let the operator keep selected traffic observed, or
+enforce selected traffic while the application switch stays observed. Each
+entry names:
+
+- `method`: an HTTP method token (1–32 characters, upper-cased on save) or `*`
+  for any method;
+- exactly one of `path` (exact endpoint identity: a declared path template such
+  as `/users/{userId}`, or the bounded observed path such as `/internal/keys`)
+  or `path_prefix` (a prefix of the endpoint identity); either starts with `/`
+  and fits 1024 bytes without control bytes;
+- optional `rules`: at most 32 violation rule names; omitted or empty covers
+  every violation at that endpoint;
+- `action`: `observe` (default) exempts the matching violations from blocking;
+  `block` blocks them even when the application class switch is `observe`. When
+  matching entries disagree, `observe` wins.
+
+The exception list is canonicalized (sorted and deduplicated) and holds at most
+64 entries per application.
+
+Endpoint matching and exception matching use the endpoint identity. When
+enforcement can block a request, a request path that is not already in canonical
+form (RFC 3986 dot segments removed and duplicate slashes merged) is refused
+fail-closed as an `anomaly` on `path`; the class switches and endpoint
+exceptions do not exempt it. An application that only observes keeps recording
+and forwarding the path as sent.
+
+When enforcement blocks a request, Aegis answers HTTP 403 with error code
+`api_contract_violation` (JSON for machine clients, the block page otherwise)
+and never forwards it to the upstream. The access row is still written: it has
+`blocked: true`, the `api_contract_violation` signal, the `api_contract_blocked`
+signal, `api_contract_anomaly` where applicable, and the full
+`api_contract_violations` list; observed-traffic statistics count the request.
+The same skip rules apply as in Observe: gateway-answered, bot and trap
+endpoints, temporary or network blocks, WAF bypass and already-blocked requests
+are not contract-validated. A blocking violation is answered after the method
+policy and trap checks and before managed signature inspection.
+
+Request explanations and simulation test payloads report contract enforcement as
+the `api_contract` layer (`block` with status 403, or `observe` when exempted);
+a recorded request under enforcement reports that layer unknown because the full
+request body is not retained, and simulation metadata counts sampled requests of
+an enforced application as uncaptured facts.
+
+## Agent reads
+
+Three compact per-application reads expose the contract state to agents without
+the full endpoint list:
+
+- `get_api_contract_inventory` (Read) mirrors `GET /api/sites/{id}/api-contract/summary`:
+  the current contract, declared/seen/unseen and undeclared counts, counted
+  requests, last seen time and the enforcement state (revision, both class
+  switches and exception count).
+- `get_api_contract_violations` (Read) mirrors `GET /api/sites/{id}/api-contract/violations`:
+  the top endpoints by recorded violations in a window (1–1440 minutes, default
+  60), with each endpoint's request and violation counts and at most its 8
+  highest rule/field counts; the endpoint list is bounded to 1–50 rows (default
+  10). The response holds aggregate counts and schema locations, never request
+  values or client addresses.
+- `list_undeclared_endpoints` (Read) mirrors `GET /api/sites/{id}/api-contract/undeclared`:
+  the retained undeclared endpoints ordered by request count then most recently
+  seen, bounded to 1–256 rows (default 50) with the total retained count.
+
+Each tool takes `input.site_id`; an application-scoped key sees only its own
+applications, and a single-application scope fills the id when it is omitted.
+The management routes follow the same read scope and application-scope rules.
+`POST /api/sites/{id}/api-contract` and `PUT /api/sites/{id}/api-contract/enforcement`
+through MCP follow the normal simulation gate: `simulate_rule_impact` first, then
+the exact operation with its single-use `simulation_id`, with the receipt bound
+to the key, candidate and the application's contract and enforcement state.
+
 ## Where violations are logged
 
 Violations join the existing access row in `api_contract_violations`, a JSON array
@@ -116,7 +212,8 @@ and `rule` names the failed check (for example `required`, `type`, `format`,
 `detail` is a fixed word or schema fragment, never a request value.
 
 An access row with violations carries the signal `api_contract_violation`; an
-anomaly also carries `api_contract_anomaly`. The structured list appears in
+anomaly also carries `api_contract_anomaly`, and a violation refused by
+enforcement carries `api_contract_blocked`. The structured list appears in
 `GET /api/access-logs`, `GET /api/access-logs/{id}`, the JSON export, and the
 structured security event stdout field `api_contract_violations`. Request values
 are never logged. Rules are validated on raw schema paths; secrets and field
@@ -146,7 +243,13 @@ integer is judged on its exact JSON value: a spelling such as `1.0`, `1e2` or
 range is a `type` violation even when the schema names no format; when `format`
 is `int32` or `int64` the range is reported as a `format` violation, including
 for values beyond the float64 range, where the numeric bounds are still checked
-exactly first. Unknown formats are open per OpenAPI and impose no constraint.
+exactly first. `multipleOf` is evaluated on the exact decimal value there too,
+including a saturated exponent and a fractional value beyond the float64 range.
+A number whose float64 conversion is zero while its written value is not is
+judged on its exact decimal there as well, for the bounds, `multipleOf`,
+`enum`, `const` and `uniqueItems`; serialized `number` parameters and form
+values keep their exact text, so the same judgement applies to them.
+Unknown formats are open per OpenAPI and impose no constraint.
 
 ## Unsupported keywords and fail-closed behavior
 
@@ -171,16 +274,19 @@ stops validating that request. External references are never fetched.
   passes arrays as repeated keys and `explode: false` splits comma-separated
   values. Path and header parameters use `simple` (comma-separated arrays). A
   cookie array may repeat the cookie name, and every repeated value is
-  validated.
+  validated; repeated scalar query, cookie and header values are likewise all
+  validated on their own, so a later value cannot evade the schema.
 - Parameter values are parsed into the declared schema type (`integer`, `number`,
   `boolean`, `string`); a value that cannot be parsed is a `type` violation.
 - Request bodies validate `application/json` and `*+json` as JSON, and
   `application/x-www-form-urlencoded` as a flat form object. Duplicate JSON
   object keys are rejected as `invalid_json` with detail `duplicate key`, the
   way the managed-inspection decoder rejects them, because readers that keep
-  the first value or reject duplicates can see a different body. A declared XML,
-  multipart or other media type that matches a request is recorded as an anomaly
-  because its body schema cannot be validated.
+  the first value or reject duplicates can see a different body. Duplicate form
+  object keys are rejected as `invalid_form` with detail `duplicate key` unless
+  the key names a declared array property, whose repeated keys encode its
+  items. A declared XML, multipart or other media type that matches a request
+  is recorded as an anomaly because its body schema cannot be validated.
 
 ## Bounds
 
@@ -196,6 +302,8 @@ request's validation:
 | Schema nodes compiled per contract | 8,192 |
 | Validation steps per request | 4,096 |
 | Violations stored per request | 32 (the last slot becomes the anomaly) |
+| Enforcement exceptions per application / rules per exception | 64 / 32 |
+| Enforcement exception path / method | 1,024 bytes / 32 bytes |
 | `pattern` length / `enum` values / `properties` and `required` entries / unique-array check | 512 bytes / 256 / 256 / 256 items |
 | Path-template match steps | 256 |
 
@@ -209,7 +317,11 @@ hit is visible on the row; it is never silently accepted.
 parameter location and serialization, body content type and every bound.
 `internal/app/api_contract_validation_test.go` drives the management import,
 snapshot refresh and public request path end to end (response unchanged, body
-replayed intact, stored row). `tests/api-contract/` holds a self-authored
+replayed intact, stored row). `internal/app/api_contract_enforcement_test.go`
+covers the opt-in enforcement switches, endpoint-scoped exceptions, fail-closed
+anomalies, application-scoped visibility and the held-out efficacy set with
+enforcement on (every schema-violating attack refused, every conforming
+legitimate request forwarded). `tests/api-contract/` holds a self-authored
 real-world-shaped specification and held-out-shaped cases: the efficacy test
 requires zero violations on every conforming legitimate request and the named
 violation on every schema-violating attack request.

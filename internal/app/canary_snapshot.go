@@ -78,7 +78,7 @@ func (a *App) loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error
 			return errors.New("canary pending revision holds an invalid managed-signature configuration")
 		}
 		shadow.ManagedOptions = effectiveManagedOptions(options, spec.Mode)
-		shadow.Rules, shadow.RulesReady = canaryShadowRuleSet(spec, shadow.PolicyID, shadow.PendingRevision, nil)
+		shadow.Rules, shadow.RulesReady = canaryShadowRuleSet(spec, shadow.PolicyID, shadow.PendingRevision, nil, next.compilePool())
 		if shadow.RulesReady {
 			shadow.SiteRules, shadow.RulesReady = canaryShadowSiteRules(next, spec, shadow.PolicyID, shadow.PendingRevision)
 		}
@@ -163,3 +163,5 @@ func canarySignatureSet(ctx context.Context, tx pgx.Tx, next *snapshot, id strin
 	next.managedSets[set.ID] = set
 	return set, nil
 }
+
+func init() { registerSnapshotSection(100, "canaries", (*App).loadCanaries) }

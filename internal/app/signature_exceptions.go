@@ -22,10 +22,15 @@ const maxExclusionLifetime = 30 * 24 * time.Hour
 // Path and source predicates are ANDed. Parameter targets only exempt that
 // argument from the selected rules, not the entire request or entire rule.
 type signatureException struct {
-	RuleIDs     []int    `json:"rule_ids"`
-	PathPrefix  string   `json:"path_prefix,omitempty"`
-	ClientCIDRs []string `json:"client_cidrs,omitempty"`
-	Parameters  []string `json:"parameters,omitempty"`
+	RuleIDs []int `json:"rule_ids"`
+	// RuleCategories names rule categories (the inventory's category labels)
+	// instead of, or beside, explicit rule ids. The selected set resolves them
+	// to rule ids at compile time, so the stored policy keeps the category
+	// names (#873, item 7).
+	RuleCategories []string `json:"rule_categories,omitempty"`
+	PathPrefix     string   `json:"path_prefix,omitempty"`
+	ClientCIDRs    []string `json:"client_cidrs,omitempty"`
+	Parameters     []string `json:"parameters,omitempty"`
 	// ExpiresAt bounds the exception's lifetime; the engine stops honoring
 	// it once the time passes. Tighten-only and capped agent keys must set
 	// it on every exclusion they add (#224); administrators may leave it
@@ -38,7 +43,7 @@ var exceptionParameter = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 // scopedExclusionKeys is the complete allowlist of JSON keys a scoped
 // exception accepts. Unknown keys are rejected by name so a misspelled scope
 // cannot silently widen an exclusion.
-var scopedExclusionKeys = map[string]bool{"rule_ids": true, "path_prefix": true, "parameters": true, "client_cidrs": true, "expires_at": true}
+var scopedExclusionKeys = map[string]bool{"rule_ids": true, "rule_categories": true, "path_prefix": true, "parameters": true, "client_cidrs": true, "expires_at": true}
 
 // rejectUnknownScopedExclusionKeys scans a raw policy-save request body for
 // scoped exclusion objects carrying keys outside the allowlist. It runs before
@@ -55,18 +60,20 @@ func rejectUnknownScopedExclusionKeys(body []byte) error {
 			} `json:"managed_signatures"`
 		} `json:"spec"`
 	}
-	if e := json.Unmarshal(body, &probe); e != nil {
-		return nil
-	}
-	for n, entry := range probe.Spec.ManagedSignatures.ScopedExclusions {
-		keys := make([]string, 0, len(entry))
-		for key := range entry {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if !scopedExclusionKeys[key] {
-				return invalid(fmt.Sprintf("scoped exception %d has unknown key %q; allowed keys are rule_ids, path_prefix, parameters and client_cidrs", n+1, key))
+	// A body that is not valid JSON at all is reported by the strict decode
+	// that follows this probe, so the probe only scans bodies that parse; it
+	// never rejects what the strict decode would have accepted.
+	if e := json.Unmarshal(body, &probe); e == nil {
+		for n, entry := range probe.Spec.ManagedSignatures.ScopedExclusions {
+			keys := make([]string, 0, len(entry))
+			for key := range entry {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				if !scopedExclusionKeys[key] {
+					return refused(fmt.Sprintf("scoped exception %d has unknown key %q; allowed keys are rule_ids, rule_categories, path_prefix, parameters and client_cidrs", n+1, key), refusalProblem{Code: codeUnknownField, Field: fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].%s", n, key), Received: key, Allowed: []string{"rule_ids", "rule_categories", "path_prefix", "parameters", "client_cidrs", "expires_at"}, Hint: "remove the unknown key or rename it to one of the allowed keys"})
+				}
 			}
 		}
 	}
@@ -75,33 +82,31 @@ func rejectUnknownScopedExclusionKeys(body []byte) error {
 
 func normalizeSignatureExceptions(values []signatureException) ([]signatureException, error) {
 	if len(values) > 32 {
-		return nil, invalid("at most 32 scoped signature exceptions")
+		return nil, refused("at most 32 scoped signature exceptions", refusalProblem{Code: codeTooMany, Field: "spec.managed_signatures.scoped_exclusions", Received: len(values), Limit: maxLimit(32, "exceptions"), Hint: "keep at most 32 scoped exceptions in one policy"})
 	}
 	for n := range values {
 		v := &values[n]
-		if len(v.RuleIDs) == 0 || len(v.RuleIDs) > 20 || len(v.Parameters) > 16 || len(v.ClientCIDRs) > 16 {
-			return nil, invalid("exceptions require 1–20 rule IDs, at most 16 parameters and 16 client CIDRs")
+		base := fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d]", n)
+		categories, e := normalizeExceptionRuleCategories(v.RuleCategories, base)
+		if e != nil {
+			return nil, e
 		}
-		if len(v.PathPrefix) > 1024 || (v.PathPrefix != "" && !strings.HasPrefix(v.PathPrefix, "/")) {
-			return nil, invalid("exception path prefix must start with / and fit 1024 bytes")
+		v.RuleCategories = categories
+		if problems := exceptionShapeProblems(*v, base); len(problems) > 0 {
+			return nil, refused(exceptionShapeMessage(problems), problems...)
 		}
-		if v.PathPrefix == "" && len(v.ClientCIDRs) == 0 && len(v.Parameters) == 0 {
-			return nil, invalid("scope an exception to a path, client range or parameter")
-		}
-		for _, id := range v.RuleIDs {
-			if detectionPackBand(id) {
-				continue
-			}
-			if id < 910000 || (id >= 949000 && id < 950000) || id >= 959000 {
-				return nil, invalid("scoped exceptions apply to pack detection IDs 600000–609999, request detection IDs 910000–948999 or response detection IDs 950000–958999")
+		for j, id := range v.RuleIDs {
+			field := fmt.Sprintf("%s.rule_ids[%d]", base, j)
+			if !detectionPackBand(id) && (id < 910000 || (id >= 949000 && id < 950000) || id >= 959000) {
+				return nil, refused("scoped exceptions apply to pack detection IDs 600000–609999, request detection IDs 910000–948999 or response detection IDs 950000–958999", refusalProblem{Code: codeNotInSet, Field: field, Received: id, Hint: "use a CRS request or response detection id, or a detection pack id 600000–609999"})
 			}
 			if id >= 950000 && len(v.Parameters) > 0 {
-				return nil, invalid("response exceptions use path/client scopes, not request parameters")
+				return nil, refused("response exceptions use path/client scopes, not request parameters", refusalProblem{Code: codeInvalidValue, Field: field, Received: id, Hint: "remove parameters from this exception and scope it by path or client_cidrs"})
 			}
 		}
-		for _, p := range v.Parameters {
+		for j, p := range v.Parameters {
 			if !exceptionParameter.MatchString(p) {
-				return nil, invalid("parameter names must contain 1–64 letters, digits, dots, underscores or hyphens")
+				return nil, refused("parameter names must contain 1–64 letters, digits, dots, underscores or hyphens", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("%s.parameters[%d]", base, j), Received: p, Hint: "use a parameter name of 1–64 letters, digits, dots, underscores or hyphens"})
 			}
 		}
 		// Only the upper bound is checked here: it holds for every value
@@ -111,7 +116,7 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 		// requireFutureExclusions.
 		if v.ExpiresAt != nil {
 			if v.ExpiresAt.After(time.Now().Add(maxExclusionLifetime)) {
-				return nil, invalid("scoped exception expiry must be at most 30 days out")
+				return nil, refused("scoped exception expiry must be at most 30 days out", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].expires_at", n), Received: v.ExpiresAt, Limit: maxLimit(int(maxExclusionLifetime.Seconds()), "seconds"), Hint: "set expires_at within 30 days of now"})
 			}
 		}
 		cidrs, _, e := normalizeNetworkCIDRs(v.ClientCIDRs)
@@ -123,6 +128,31 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 	return values, nil
 }
 
+// normalizeExceptionRuleCategories trims the category names, rejects empty,
+// oversized or repeated categories and keeps at most maxExceptionRuleCategories
+// entries. A category name is matched against the selected set's inventory
+// labels at compile time.
+func normalizeExceptionRuleCategories(values []string, base string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	if len(values) > maxExceptionRuleCategories {
+		return nil, refused("at most 16 rule categories per exception", refusalProblem{Code: codeTooMany, Field: base + ".rule_categories", Received: len(values), Limit: maxLimit(maxExceptionRuleCategories, "rule categories"), Hint: "name at most 16 rule categories per exception"})
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for n, raw := range values {
+		category := strings.TrimSpace(raw)
+		key := normalizeRuleCategoryKey(category)
+		if key == "" || len(category) > 80 || seen[key] {
+			return nil, refused("rule categories must be distinct names of 1–80 bytes", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("%s.rule_categories[%d]", base, n), Received: raw, Hint: "use distinct signature inventory category names of 1–80 bytes"})
+		}
+		seen[key] = true
+		out = append(out, category)
+	}
+	return out, nil
+}
+
 // requireFutureExclusions guards what a policy save carries: a scoped
 // exclusion whose end time has already passed may only be carried unchanged
 // from the stored policy — the engine stops honoring it at that point —
@@ -131,15 +161,68 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 // a stored value unloadable.
 func requireFutureExclusions(stored, next []signatureException) error {
 	now := time.Now()
-	for _, v := range next {
+	for n, v := range next {
 		if v.ExpiresAt == nil || now.Before(*v.ExpiresAt) {
 			continue
 		}
 		if !carriedExclusion(stored, v) {
-			return invalid("scoped exception expiry must be in the future")
+			return refused("scoped exception expiry must be in the future", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].expires_at", n), Received: v.ExpiresAt, Hint: "set expires_at in the future, or keep the stored entry's expiry unchanged"})
 		}
 	}
 	return nil
+}
+
+// exceptionShapeProblems lists every missing or oversized part of one scoped
+// exception so a save reports them all (#873).
+func exceptionShapeProblems(v signatureException, base string) []refusalProblem {
+	problems := exceptionCountProblems(v, base)
+	return append(problems, exceptionScopeProblems(v, base)...)
+}
+
+// exceptionCountProblems checks the per-exception list bounds.
+func exceptionCountProblems(v signatureException, base string) []refusalProblem {
+	problems := []refusalProblem{}
+	if len(v.RuleIDs) == 0 && len(v.RuleCategories) == 0 {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: base + ".rule_ids", Limit: rangeLimit(1, 20), Hint: "name 1–20 rule ids or up to 16 rule categories"})
+	} else if len(v.RuleIDs) > 20 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: base + ".rule_ids", Received: len(v.RuleIDs), Limit: maxLimit(20, "rule ids"), Hint: "name at most 20 rule ids; split the scope or use a rule category"})
+	}
+	if len(v.RuleCategories) > maxExceptionRuleCategories {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: base + ".rule_categories", Received: len(v.RuleCategories), Limit: maxLimit(maxExceptionRuleCategories, "rule categories"), Hint: "name at most 16 rule categories per exception"})
+	}
+	if len(v.Parameters) > 16 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: base + ".parameters", Received: len(v.Parameters), Limit: maxLimit(16, "parameters"), Hint: "name at most 16 parameters"})
+	}
+	if len(v.ClientCIDRs) > 16 {
+		problems = append(problems, refusalProblem{Code: codeTooMany, Field: base + ".client_cidrs", Received: len(v.ClientCIDRs), Limit: maxLimit(16, "client CIDRs"), Hint: "name at most 16 client CIDRs"})
+	}
+	return problems
+}
+
+// exceptionScopeProblems checks the exception's path prefix and that some
+// scope predicate is present.
+func exceptionScopeProblems(v signatureException, base string) []refusalProblem {
+	problems := []refusalProblem{}
+	if len(v.PathPrefix) > 1024 || (v.PathPrefix != "" && !strings.HasPrefix(v.PathPrefix, "/")) {
+		problems = append(problems, refusalProblem{Code: codeInvalidValue, Field: base + ".path_prefix", Received: v.PathPrefix, Limit: maxLimit(1024, "bytes"), Hint: "start the path prefix with / and fit 1024 bytes"})
+	}
+	if v.PathPrefix == "" && len(v.ClientCIDRs) == 0 && len(v.Parameters) == 0 {
+		problems = append(problems, refusalProblem{Code: codeMissingField, Field: base, Hint: "scope the exception to path_prefix, client_cidrs or parameters"})
+	}
+	return problems
+}
+
+// exceptionShapeMessage keeps the historical sentence for the shape checks.
+func exceptionShapeMessage(problems []refusalProblem) string {
+	p := problems[0]
+	switch {
+	case strings.HasSuffix(p.Field, ".path_prefix"):
+		return "exception path prefix must start with / and fit 1024 bytes"
+	case strings.HasSuffix(p.Field, ".rule_ids"), strings.HasSuffix(p.Field, ".rule_categories"), strings.HasSuffix(p.Field, ".parameters"), strings.HasSuffix(p.Field, ".client_cidrs"):
+		return "exceptions require 1–20 rule IDs or 16 rule categories, at most 16 parameters and 16 client CIDRs"
+	default:
+		return "scope an exception to a path, client range or parameter"
+	}
 }
 
 // carriedExclusion reports whether the stored list holds an exclusion with

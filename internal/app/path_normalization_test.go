@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -42,7 +43,7 @@ func TestMatchPathNormalizesDotSegmentsAndSlashes(t *testing.T) {
 // The raw path stays in the facts: normalization is a match-site concern, and
 // captured evidence must still show the request the client actually sent.
 func TestRawPathFactIsPreservedForCapture(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://app.test/./admin", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/./admin", nil)
 	if got := newRequestFacts(r).get("path", ""); len(got.Values) != 1 || got.Values[0] != "/./admin" {
 		t.Fatalf("raw path fact = %+v", got)
 	}
@@ -107,14 +108,14 @@ func TestRulePathSurfacesMatchNormalizedPath(t *testing.T) {
 	} {
 		c := test.build(t)
 		for _, path := range []string{"/admin", "/admin/x", "/./admin", "//admin", "/x/../admin/y"} {
-			r := httptest.NewRequest("GET", "http://app.test"+path, nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test"+path, nil)
 			if got := c.evaluate(newRequestFacts(r).get); got != "matched" {
 				t.Fatalf("%s: %s evaluated %q under %s", test.name, path, got, c.Spec.Scope.PathPrefix)
 			}
 		}
 		// Normalization does not turn the prefix into a segment boundary or a
 		// substring: a path outside the prefix still does not match.
-		r := httptest.NewRequest("GET", "http://app.test/blog", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/blog", nil)
 		if got := c.evaluate(newRequestFacts(r).get); got != "not_matched" {
 			t.Fatalf("%s: /blog evaluated %q", test.name, got)
 		}
@@ -135,7 +136,7 @@ func TestNonPrefixPathOperatorsKeepRawPath(t *testing.T) {
 		{"equals", probeRule("path", "", "equals", "/a//b"), "/a//b"},
 	} {
 		c := mustCompileRule(t, test.rule)
-		r := httptest.NewRequest("GET", "http://app.test"+test.path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test"+test.path, nil)
 		if got := c.evaluate(newRequestFacts(r).get); got != "matched" {
 			t.Fatalf("%s: %s evaluated %q", test.name, test.path, got)
 		}
@@ -149,7 +150,7 @@ func TestNonPrefixPathOperatorsKeepRawPath(t *testing.T) {
 func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
 	c := mustCompileRule(t, probeRule("path", "", "prefix", "/x/../login"))
 	for _, path := range []string{"/login", "/login/step", "/./login", "//login", "/x/../login"} {
-		r := httptest.NewRequest("GET", "http://app.test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test"+path, nil)
 		if got := c.evaluate(newRequestFacts(r).get); got != "matched" {
 			t.Fatalf("%s evaluated %q against the stored prefix /x/../login", path, got)
 		}
@@ -157,7 +158,7 @@ func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
 	// The normalized value is still only a prefix: paths outside /login do
 	// not match.
 	for _, path := range []string{"/blog", "/x/login"} {
-		r := httptest.NewRequest("GET", "http://app.test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test"+path, nil)
 		if got := c.evaluate(newRequestFacts(r).get); got != "not_matched" {
 			t.Fatalf("%s evaluated %q against the stored prefix /x/../login", path, got)
 		}
@@ -170,11 +171,11 @@ func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
 func TestPrefixValueSurvivesSealedCacheRestore(t *testing.T) {
 	compiled := mustCompileRule(t, probeRule("path", "", "prefix", "/x/../login"))
 	compiled.ID = 7
-	restored, e := restoreRules(cacheRules([]compiledRule{compiled}))
+	restored, e := restoreRules(cacheRules([]compiledRule{compiled}), newRuleCompilePool())
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://app.test/login", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/login", nil)
 	if got := restored[0].evaluate(newRequestFacts(r).get); got != "matched" {
 		t.Fatalf("restored rule evaluated %q against /login", got)
 	}
@@ -196,7 +197,7 @@ func TestBotSensitivePathProbeScoresNormalizedPath(t *testing.T) {
 	a := &App{}
 	ip := netip.MustParseAddr("198.51.100.2")
 	request := func(path string) *http.Request {
-		r := httptest.NewRequest("GET", "https://bot.test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test"+path, nil)
 		r.Header.Set("User-Agent", "Mozilla/5.0 Chrome/144")
 		r.Header.Set("Accept", "text/html")
 		r.Header.Set("Accept-Language", "en")

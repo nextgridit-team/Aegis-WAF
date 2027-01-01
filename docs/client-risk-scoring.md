@@ -172,6 +172,9 @@ already record.
 | Upstream 4xx response (400, 401, 403, 404, 405, 410; excluding 429, which the rate signal already carries; WAF-answered requests excluded — their evidence is the rule-hit signal) | 1 | access event status + `responseSource` |
 | Failed bot challenge (a challenge that expired unused or exhausted its five attempts) | 8 | `bot_challenges` outcome, `botDecision.Decision` |
 | Deception trap hit (a matched decoy route from the policy's [deception](policies.md#stacking-and-composition) traps; the answer is a decoy, not a block) | 8 | `evaluateTrapPolicy`, answered before managed inspection |
+| Hidden-link visit (a request for the installation's hidden-link trap path while the policy enables hidden link injection; the answer is the policy's decoy, not a block) | 8 (`trap_path`) | `evaluateTrapPolicy`, answered before managed inspection |
+| Robots.txt-disallowed path (`robots_ignored`: a request for a path the application's own robots.txt declares `Disallow`, when the policy opts into honoring it; the answer is the same decoy, not a block) | 4 | the robots.txt merge inside `evaluateTrapPolicy`, answered before managed inspection |
+| Honeypot form field submission (`honeypot_field`: a POST form submission carrying the installation's injected hidden field with a non-empty value; the field is removed before forwarding when the body is rewritten, and a body that passes through unchanged still records the signal when it visibly carries the filled field; the signal never blocks alone) | 8 | the honeypot submission check before managed inspection |
 | Rate-limit denial (`client_rate`, `endpoint_rate`, `fingerprint_rate`; the per-application `application_rate` signal does **not** score — it is not client-attributable) | 1 | flood budget decisions in `protectResolved` |
 | Harvested canary-credential trip (a request carrying a canary credential the policy minted as decoy content; the strongest signal — the value exists nowhere but the planted content) | 100 | `canaryMatches` on the compiled binding, `canary_trip:<id>` access-row signals |
 
@@ -180,7 +183,11 @@ signals high, weak spoofable signals low) and the epic's compounding-FP risk:
 the weak per-request signals (scanner paths, 4xx, rate denials) sit at weight
 1 so that ordinary noise — a user clicking a dead link, a misconfigured client
 — cannot reach a tier alone in any realistic window; the strong signals
-(challenge failure, rule hits, deception trap hits) carry the escalation. A
+(challenge failure, rule hits, deception trap hits) carry the escalation. The
+`robots_ignored` default of 4 sits deliberately between the weak 1-point
+signals and a hand-picked trap's 8: ignoring the site's own declaration is
+more deliberate than a generic scanner path, weaker than a planted decoy
+route. A
 blocked SQLi attempt
 contributes like a below-threshold one: the block already handled that
 request; the score records that the client did it.
@@ -192,8 +199,8 @@ signal; bounds 0–100). Zero is the only way a signal stops being recorded —
 there is no separate "record but do not score" switch (one mechanism, no
 shadow configuration).
 
-**Open decision from #197 (weak signals scoring instead of blocking) — see
-§8.**
+**Decided from #197 (weak signals scoring instead of blocking): declined —
+see §8.**
 
 ## Part 3 — Decay
 
@@ -245,17 +252,22 @@ Tier thresholds apply to the decayed score of the record §1.1 evaluates:
   (network access still wins) and after per-request rules/managed signatures
   (clear attacks still block per-request, unchanged — the score is an
   additional layer, never a replacement).
-- That ordering scopes what enforce mode scores: the tier evaluation runs
-  only for a request that would otherwise reach the upstream, so a request
-  the per-request rules blocked contributes no managed-rule hits to the
-  record — the per-request rules already answered that traffic. An
-  observe-mode preview therefore reads slightly higher than what enforce
-  accumulates for rule-blocked traffic; the two modes measure different
-  things for it. The challenge-failure signal carries across modes: it is
-  attributed once per challenge id on the response path (a reissue of a
+- That ordering scopes when enforce mode scores a request, not whether a
+  refused request is counted: when the request-time tier evaluation does not
+  run because an earlier stage refused the request, the deferred update after
+  the response still applies its request-time contributions — managed-signature
+  rule hits, scanner paths, rate denials, deception-trap/robots/honeypot signals and
+  canary trips — once per request, and the original refusal is unchanged. The
+  score only affects later requests: repeated refused attacks build the record
+  to the block tier, and the next ordinary request from that client receives
+  429 with `Retry-After`. Observe and enforce therefore give the same score for
+  the same traffic. Requests refused by a country or address-list block or by
+  the temporary-block overlay contribute nothing in either mode, so a standing
+  block never feeds itself. The challenge-failure signal carries across modes:
+  it is attributed once per challenge id on the response path (a reissue of a
   challenge that expired unused or exhausted its attempts, or the exhausting
-  verify itself), so a bot that ignores challenges escalates at the same
-  rate in both modes.
+  verify itself), so a bot that ignores challenges escalates at the same rate
+  in both modes.
 - The atomic update adds this request's contributions **before** comparing
   thresholds: a request that itself crosses a boundary is acted on, not the
   next one. Tier comparisons allow a small tolerance (1e-3 points) for the
@@ -330,6 +342,8 @@ holds. The evidence shape (also the `explain` API response):
     "challenge_failures": {"count": 0, "points": 0},
     "rate_denials": {"count": 2, "points": 2},
     "trap_paths": {"count": 0, "points": 0},
+    "robots_ignored": {"count": 0, "points": 0},
+    "honeypot_fields": {"count": 0, "points": 0},
     "canary_trips": {"count": 1, "points": 100},
     "session_behaviour": {"count": 0, "points": 0},
     "endpoint_sequences": {"count": 0, "points": 0},
@@ -390,7 +404,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the seven
+`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the nine
 single-request signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
@@ -405,13 +419,16 @@ classes come from the bot intelligence stage 2 signals (#366, see
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
  "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1,
- "trap_path":8,"canary_trip":100},
+ "trap_path":8,"canary_trip":100,"robots_ignored":4,"honeypot_field":8},
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```
 
 A policy saved earlier with only the five original weight keys could store
-`trap_path` and `canary_trip` at 0. The Policies page flags such a policy and
+`trap_path` and `canary_trip` at 0. A stored weights object without
+`robots_ignored` defaults that weight to 4 at compile and one without
+`honeypot_field` defaults it to 8 instead of disabling the signal, while an
+explicit 0 stays off. The Policies page flags such a policy and
 offers **Restore defaults** (the normal policy save with 8 and 100) or **Keep
 them off** (a remembered per-policy choice recorded by
 `POST /api/policies/{id}/client-risk-zero-weights/keep-off` without changing
@@ -425,15 +442,15 @@ live traffic handling immediately); weight/tier tuning rides the existing
 policy PUT at `enforce`. The catalogue, parity test and contract twins are
 updated in the same change as each route (stage 4).
 
-## Part 8 — Per-application options, and the #197 open decision
+## Part 8 — Per-application options, and the #197 decision
 
 Per-application = per policy, like every other protection tuning. Defaults are
 chosen so that **nothing changes for any existing application** until an
 operator turns the feature on: `client_risk` is absent from existing policy
 specs, absence means off, and stage 2 ships Observe-only anyway.
 
-**The #197 open decision — may weak single-request signals contribute to the
-score instead of blocking outright?** (e.g. a below-threshold managed
+**The #197 decision — may weak single-request signals contribute to the score
+instead of blocking outright?** (e.g. a below-threshold managed
 signature allowed through, with its weight added to the client's score, so a
 careful attacker's first probe passes but the tenth does not). Options:
 
@@ -447,15 +464,19 @@ careful attacker's first probe passes but the tenth does not). Options:
 - C. Make B the global default. (Rejected outright: it changes what
   "protected" means for every deployment.)
 
-**OWNER-LEVEL DECISION — B is the swarm's recommendation, but the choice is
-the owner's**, not delegated: it trades a first-probe pass for reduced false
-positives on benign text, which is a protection-semantics call the delegation
-principles do not cover (principle 1 argues against any default weakening;
-principle 4 has no precedent). If the owner accepts B, it ships in a stage
-after Observe data exists (stage 3 or later), off by default, with the
-accuracy program (#145) consulted on which signals are "weak" — the
-compounding-FP risk means the accuracy lane's false-positive reductions
-should land first.
+**Decided by the owner (2027-01-01): declined — option A stands.** B was the
+swarm's recommendation, but the choice was the owner's, not delegated: it
+trades a first-probe pass for reduced false positives on benign text, a
+protection-semantics call the delegation principles do not cover (principle 1
+argues against any default weakening; principle 4 has no precedent). The
+owner declined it: with the option on, some requests that are blocked today
+would pass until a client has collected enough points, and on the shared-IP
+benign replay legitimate traffic reaches the long-block tier when
+fingerprinting is off, so the option would weaken detection on one side and
+could lock out real users on the other. Nobody has asked for it so far. This
+can change: a user who needs it can open a new issue with the case and its
+measurement. Per-request blocking stays the only behaviour and the option is
+not built.
 
 ## Part 9 — Privacy
 
@@ -556,7 +577,9 @@ and small, 4 follow precedent):
 - Session cookie deferred beyond stage 2 (principle 3), fingerprint
   conventions if it ships.
 - Signal set and default weights — weak spoofable signals at 1, challenge
-  failure 8, rule hits 2; per-policy tunability (principles 1 and 4 — the
+  failure 8, rule hits 2, robots.txt-disallowed paths 4 (between weak signals
+  and a hand-picked trap), honeypot form field submissions 8 (comparable to a
+  deception trap hit); per-policy tunability (principles 1 and 4 — the
   bot-suspicion table's calibration logic).
 - Lazy exponential decay, 30-minute default half-life, 10-half-life TTL
   (principles 3 and 4 — the token bucket's lazy refill).
@@ -575,9 +598,9 @@ and small, 4 follow precedent):
 
 **Left for the owner:**
 
-- The #197 open decision (§8): weak signals contributing to the score
-  instead of blocking — recommendation B (off-by-default per-application
-  option), owner's call.
+- The #197 decision (§8): weak signals contributing to the score
+  instead of blocking — declined by the owner on 2027-01-01; per-request
+  blocking stays the only behaviour and the option is not built.
 - Whether, after stage 5's measurements, `client_risk` should default to
   Observe for new policies (a default-posture change; principles 1 and 2
   permit deciding it, but the owner asked for this epic personally and its

@@ -230,7 +230,7 @@ func (a *App) proposalScopeAllowed(ctx context.Context, who identity, mux *http.
 	if e != nil || pattern == "" {
 		return false
 	}
-	targets, ok := a.scopeTargets(ctx, request, pattern)
+	targets, ok := a.scopeTargets(ctx, request, pattern, who.ApplicationScope)
 	return ok && scopeCovers(who.ApplicationScope, targets)
 }
 
@@ -264,6 +264,8 @@ func agentProposalAPI(a *App, m *http.ServeMux) {
 		return a.rejectProposal(w, r, i, m)
 	}))
 }
+
+func init() { registerRoutes(agentProposalAPI) }
 
 const proposalColumns = `p.id,p.key_id,coalesce(k.name,''),p.status,p.method,p.path,p.operation,p.input,p.reason,p.simulation_params,p.simulation,p.diff,p.config_version,p.created_at,p.expires_at,p.decided_at,p.decided_by`
 
@@ -396,7 +398,7 @@ func (a *App) getProposal(w http.ResponseWriter, r *http.Request, i identity, mu
 func proposalSimulationJSON(s simulationSummary) ([]byte, error) {
 	stored := s
 	stored.ID = ""
-	stored.Expires = time.Time{}
+	stored.Expires = nil
 	return json.Marshal(stored)
 }
 
@@ -1069,7 +1071,7 @@ func proposalCreateSchema() map[string]any {
 		"expires_in_minutes": map[string]any{"type": "integer", "minimum": minProposalExpiryMinutes, "maximum": maxProposalExpiryMinutes},
 		"lookback_minutes":   map[string]any{"type": "integer", "minimum": 1, "maximum": 1440},
 		"max_events":         map[string]any{"type": "integer", "minimum": 1, "maximum": 500},
-		"test_payloads":      map[string]any{"type": "array", "maxItems": 20, "items": simulationTestPayloadSchema()},
+		"test_payloads":      map[string]any{"type": "array", "maxItems": maxSimulationTestPayloads, "items": simulationTestPayloadSchema()},
 	}
 	return map[string]any{"type": "object", "properties": props, "required": []string{"method", "path", "input", "reason"}, "additionalProperties": false}
 }

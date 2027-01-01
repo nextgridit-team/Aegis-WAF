@@ -33,14 +33,14 @@ type feedCandidate struct {
 // ports, redirects, private targets or proxy-environment bypasses of these checks.
 func feedURL(raw string) (*url.URL, error) {
 	if len(raw) > 2048 {
-		return nil, invalid("feed URL is too long")
+		return nil, refused("feed URL is too long", refusalProblem{Code: codeTooLarge, Field: "url", Received: len(raw), Limit: maxLimit(2048, "bytes"), Hint: "use a feed URL of at most 2048 bytes"})
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || (u.Port() != "" && u.Port() != "443") {
-		return nil, invalid("provide a public HTTPS URL without credentials, query parameters or a nonstandard port")
+		return nil, refused("provide a public HTTPS URL without credentials, query parameters or a nonstandard port", refusalProblem{Code: codeInvalidValue, Field: "url", Hint: "use an https URL with a public host and no credentials, query string, fragment or nonstandard port"})
 	}
 	if ip, e := netip.ParseAddr(u.Hostname()); e == nil && !feedPublicIP(ip) {
-		return nil, invalid("feed URL must use a public address")
+		return nil, refused("feed URL must use a public address", refusalProblem{Code: codeInvalidValue, Field: "url", Received: u.Hostname(), Hint: "use a feed URL whose host is a public address"})
 	}
 	return u, nil
 }
@@ -207,6 +207,13 @@ func (a *App) syncFeedReq(ctx context.Context, req feedSyncRequest) (summary fee
 	defer a.recordFeedSyncFailure(ctx, conn, req.id, &resultErr)
 	fetched, e := a.fetchFeedUpdate(ctx, target)
 	if e != nil {
+		if errors.Is(e, errUnsignedBuildRelease) {
+			if recordErr := a.recordFeedCalm(ctx, conn, req.id, e.Error()); recordErr != nil {
+				return summary, recordErr
+			}
+			summary.Notice = e.Error()
+			return summary, nil
+		}
 		return summary, e
 	}
 	tx, e := conn.Begin(ctx)
@@ -290,9 +297,20 @@ func (a *App) recordFeedSyncFailure(ctx context.Context, conn *pgxpool.Conn, id 
 	}
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if _, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2 WHERE id=$1", id, (*resultErr).Error()); e != nil {
+	if _, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2,notice='' WHERE id=$1", id, (*resultErr).Error()); e != nil {
 		slog.Error("failed to record feed sync failure", "feed_id", id, "error", e)
 	}
+}
+
+// recordFeedCalm notes a sync that found only this build's own unsigned
+// release. The calm notice replaces any error, the last completed signed sync
+// stays unchanged, and the ETag is kept so a later signed descriptor is
+// fetched rather than answered as unchanged.
+func (a *App) recordFeedCalm(ctx context.Context, conn *pgxpool.Conn, id int64, notice string) error {
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error='',notice=$2 WHERE id=$1", id, notice)
+	return e
 }
 
 // loadFeedSyncTarget reads the feed row a sync will operate on.
@@ -374,7 +392,7 @@ func stageFeedItems(ctx context.Context, tx pgx.Tx, id int64, doc feedDocument, 
 // commitFeedSync records the successful sync, names added or revised
 // catalogue rules in the audit trail and commits the transaction.
 func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETag string, changes catalogueChanges) error {
-	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
+	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',notice='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
 		return e
 	}
 	if e := audit(ctx, tx, req.actor, "feed.synced", strconv.FormatInt(req.id, 10)); e != nil {
@@ -385,6 +403,8 @@ func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETa
 	}
 	return tx.Commit(ctx)
 }
+
+// FeedWorker synchronizes the configured threat feeds until ctx is cancelled.
 func (a *App) FeedWorker(ctx context.Context) {
 	// Zero keeps the production cadence; tests inject a shorter interval so
 	// scheduled-sync enforcement is observed without waiting a full tick.
@@ -419,8 +439,11 @@ func (a *App) FeedWorker(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if _, e := a.syncFeed(ctx, id, "scheduler"); e != nil {
+				summary, e := a.syncFeed(ctx, id, "scheduler")
+				if e != nil {
 					slog.Error("scheduled feed sync failed", "feed_id", id, "error", e)
+				} else if summary.Notice != "" {
+					slog.Info(summary.Notice, "feed_id", id)
 				}
 			}
 		}
@@ -443,51 +466,52 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	if len(body.Name) < 1 || len(body.Name) > 120 {
-		return invalid("provide a feed name of 1–120 bytes")
+		return refused("provide a feed name of 1–120 bytes", refusalProblem{Code: codeInvalidValue, Field: "name", Limit: rangeLimit(1, 120), Hint: "give the feed a name of 1–120 bytes"})
 	}
 	if _, e := feedURL(body.URL); e != nil {
 		return e
 	}
 	var id int64
-	e := a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e := a.change(ctx, func(tx pgx.Tx) error {
 		var total int
-		if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM rule_feeds").Scan(&total); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT count(*) FROM rule_feeds").Scan(&total); e != nil {
 			return e
 		}
 		if total >= 20 {
-			return apiError{409, "at most 20 rule feeds are supported"}
+			return refusedAt(409, "at most 20 rule feeds are supported", refusalProblem{Code: codeTooMany, Limit: maxLimit(20, "rule feeds"), Hint: "delete a rule feed before adding another"})
 		}
 		if body.SiteID == 0 {
 			var exists bool
-			if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$1)", body.URL).Scan(&exists); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$1)", body.URL).Scan(&exists); e != nil {
 				return e
 			}
 			if exists {
-				return apiError{409, "this workspace source is already configured"}
+				return refusedAt(409, "this workspace source is already configured", refusalProblem{Code: codeConflict, Field: "url", Received: body.URL, Hint: "use the existing feed or a different URL"})
 			}
 		}
 
 		var exists bool
 		if body.SiteID < 0 {
-			return invalid("invalid application scope")
+			return refused("invalid application scope", refusalProblem{Code: codeInvalidValue, Field: "site_id", Received: body.SiteID, Hint: "use 0 for the workspace or an existing application id"})
 		}
-		if e := tx.QueryRow(r.Context(), "SELECT $1::bigint=0 OR EXISTS(SELECT 1 FROM sites WHERE id=$1)", body.SiteID).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT $1::bigint=0 OR EXISTS(SELECT 1 FROM sites WHERE id=$1)", body.SiteID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
-			return invalid("choose an existing application")
+			return refused("choose an existing application", refusalProblem{Code: codeNotFound, Field: "site_id", Received: body.SiteID, Hint: "list applications and use an existing site_id"})
 		}
-		if e := tx.QueryRow(r.Context(), "INSERT INTO rule_feeds(name,url,site_id) VALUES($1,$2,nullif($3::bigint,0)) RETURNING id", body.Name, body.URL, body.SiteID).Scan(&id); e != nil {
+		if e := tx.QueryRow(ctx, "INSERT INTO rule_feeds(name,url,site_id) VALUES($1,$2,nullif($3::bigint,0)) RETURNING id", body.Name, body.URL, body.SiteID).Scan(&id); e != nil {
 			return e
 		}
 		if body.SiteID == 0 && body.URL == communityFeedURL {
 			// An explicitly restored official source can be followed again. Its
 			// previous policies stay pinned until the administrator opts in.
-			if _, e := tx.Exec(r.Context(), "INSERT INTO built_in_rule_feeds(key,feed_id) VALUES('aegis-community',$1) ON CONFLICT(key) DO UPDATE SET feed_id=excluded.feed_id WHERE built_in_rule_feeds.feed_id IS NULL", id); e != nil {
+			if _, e := tx.Exec(ctx, "INSERT INTO built_in_rule_feeds(key,feed_id) VALUES('aegis-community',$1) ON CONFLICT(key) DO UPDATE SET feed_id=excluded.feed_id WHERE built_in_rule_feeds.feed_id IS NULL", id); e != nil {
 				return e
 			}
 		}
-		return audit(r.Context(), tx, i.Username, "feed.created", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "feed.created", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -501,18 +525,18 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	imported := []int64{}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var site int64
 		e := tx.QueryRow(ctx, "SELECT coalesce(site_id,0) FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&site)
 		if errors.Is(e, pgx.ErrNoRows) {
-			return apiError{404, "feed not found"}
+			return refusedAt(404, "feed not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rule feeds and use a current feed id"})
 		}
 		if e != nil {
 			return e
 		}
 		if site == 0 {
-			return invalid("workspace catalogue rules are selected directly in policy groups")
+			return refused("workspace catalogue rules are selected directly in policy groups", refusalProblem{Code: codeInvalidValue, Field: "id", Received: id, Hint: "select workspace catalogue rules in policy groups instead of importing them as drafts"})
 		}
 		rows, e := tx.Query(ctx, "SELECT entry_id,spec FROM rule_feed_items WHERE feed_id=$1 AND available AND spec IS DISTINCT FROM imported_spec ORDER BY entry_id", id)
 		if e != nil {
@@ -547,7 +571,10 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 			if e = checkRuleSite(ctx, tx, site, 0); e != nil {
 				return e
 			}
-			raw, _ := json.Marshal(item.Rule)
+			raw, marshalErr := json.Marshal(item.Rule)
+			if marshalErr != nil {
+				return marshalErr
+			}
 			var rule int64
 			if e = tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec,created_by,updated_by) VALUES($1,$2,$3,$3) RETURNING id", site, raw, i.Username).Scan(&rule); e != nil {
 				return e
@@ -570,7 +597,7 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 }
 func feedAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/rule-feeds", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,(SELECT max(c.updated_at) FROM rule_catalog c WHERE c.feed_id=f.id) AS catalogue_published_at,f.manifest_revision AS catalogue_revision,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
+		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,f.notice,(SELECT max(c.updated_at) FROM rule_catalog c WHERE c.feed_id=f.id) AS catalogue_published_at,f.manifest_revision AS catalogue_revision,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
 	}))
 	m.HandleFunc("POST /api/rule-feeds", a.wrap(true, a.createFeed))
 	m.HandleFunc("GET /api/rule-feeds/{id}/items", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -596,7 +623,11 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected, "rules_added": summary.RulesAdded, "rules_updated": summary.RulesUpdated})
+		body := map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected, "rules_added": summary.RulesAdded, "rules_updated": summary.RulesUpdated}
+		if summary.Notice != "" {
+			body["notice"] = summary.Notice
+		}
+		respond(w, 200, body)
 		return nil
 	}))
 	m.HandleFunc("POST /api/rule-feeds/{id}/import", a.wrap(true, a.importFeed))
@@ -605,18 +636,19 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		e = a.change(r.Context(), func(tx pgx.Tx) error {
-			if e := pinCommunityFollowers(r.Context(), tx, id); e != nil {
+		ctx := r.Context()
+		e = a.change(ctx, func(tx pgx.Tx) error {
+			if e := pinCommunityFollowers(ctx, tx, id); e != nil {
 				return e
 			}
-			tag, e := tx.Exec(r.Context(), "DELETE FROM rule_feeds WHERE id=$1", id)
+			tag, e := tx.Exec(ctx, "DELETE FROM rule_feeds WHERE id=$1", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
 				return apiError{404, "feed not found"}
 			}
-			return audit(r.Context(), tx, i.Username, "feed.deleted", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "feed.deleted", strconv.FormatInt(id, 10))
 		})
 		if e != nil {
 			return e
@@ -625,3 +657,5 @@ func feedAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 }
+
+func init() { registerRoutes(feedAPI) }

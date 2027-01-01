@@ -35,8 +35,25 @@ func followFixture(t *testing.T, authority testReleaseAuthority, revision int, f
 		paths = append(paths, "rules/"+name)
 		contents = append(contents, files[name])
 	}
+	ruleIDs := []string{}
+	for _, name := range names {
+		ruleIDs = append(ruleIDs, strings.TrimSuffix(name, ".json"))
+	}
+	if len(ruleIDs) > maxRulesPerSite {
+		ruleIDs = ruleIDs[:maxRulesPerSite]
+	}
+	selection := &releaseSelection{Recommended: ruleIDs, Rationale: "Fixture release selects every packaged rule."}
+	selectionRaw, e := json.Marshal(selection)
+	if e != nil {
+		t.Fatal(e)
+	}
+	paths = append(paths, selectionMemberName)
+	contents = append(contents, selectionRaw)
 	archive := testArchive(t, paths, contents, false)
 	manifest := packageDescriptor(archive, len(files))
+	manifest.SchemaVersion = 5
+	manifest.Package.Path = "community-rules-v5.zip"
+	manifest.Selection = selection
 	manifest.Revision = revision
 	// The official source only accepts signed releases, so fixtures emulate
 	// the release workflow with a local certificate authority.
@@ -45,12 +62,12 @@ func followFixture(t *testing.T, authority testReleaseAuthority, revision int, f
 	return &followRelease{raw, archive, fmt.Sprintf("release-%d", revision)}
 }
 
-func readFollowingPolicy(t *testing.T, a *App, id int64) (policySpec, int64) {
+func readFollowingPolicy(ctx context.Context, t *testing.T, a *App, id int64) (policySpec, int64) {
 	t.Helper()
 	var raw []byte
 	var revision int64
 	var spec policySpec
-	if e := a.db.QueryRow(context.Background(), "SELECT spec,revision FROM policies WHERE id=$1", id).Scan(&raw, &revision); e != nil {
+	if e := a.db.QueryRow(ctx, "SELECT spec,revision FROM policies WHERE id=$1", id).Scan(&raw, &revision); e != nil {
 		t.Fatal(e)
 	}
 	if e := json.Unmarshal(raw, &spec); e != nil {
@@ -129,12 +146,12 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	for i := range targets {
 		target := &targets[i]
 		appID := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": target.name, "hostnames": []string{target.name + ".test"}, "upstream": upstream, "enabled": true, "redirect_https": false}, 200))
-		input := policyInput{Spec: policySpecInput{Name: target.name, Mode: target.mode, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: target.enabled, Mode: target.communityMode, UpdateMode: target.update, RuleIDs: selected}}, Applications: []policyAssignment{{SiteID: appID, SourceCIDRs: []string{}}}}
+		input := policyInput{Spec: policySpecInput{Name: target.name, Mode: target.mode, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: target.enabled, Mode: target.communityMode, UpdateMode: target.update, Selection: "all", RuleIDs: selected}}, Applications: []policyAssignment{{SiteID: appID, SourceCIDRs: []string{}}}}
 		target.id = mustID(t, api.call("POST", "/api/policies", input, 200))
 		target.revision = 1
 	}
 	probe := func(replica *App, host, path string, headers map[string]string) int {
-		r := httptest.NewRequest("GET", "http://"+host+".test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+".test"+path, nil)
 		r.Header.Set("User-Agent", "browser")
 		for key, value := range headers {
 			r.Header.Set(key, value)
@@ -178,10 +195,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		}
 	})
 	deadline := time.Now().Add(45 * time.Second)
-	for {
-		if probe(a, "block", "/wp-content/upgrade/", nil) == 403 && probe(b, "block", "/wp-content/upgrade/", nil) == 403 {
-			break
-		}
+	for probe(a, "block", "/wp-content/upgrade/", nil) != 403 || probe(b, "block", "/wp-content/upgrade/", nil) != 403 {
 		if time.Now().After(deadline) {
 			var failure string
 			a.db.QueryRow(ctx, "SELECT error FROM rule_feeds WHERE id=$1", feedID).Scan(&failure)
@@ -207,7 +221,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 				t.Fatal("benign control blocked", got)
 			}
 		}
-		spec, revision := readFollowingPolicy(t, a, target.id)
+		spec, revision := readFollowingPolicy(ctx, t, a, target.id)
 		adopted := target.update == "follow" && target.enabled
 		wantCount := len(old)
 		if adopted {
@@ -239,7 +253,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
 		t.Fatal(e)
 	}
-	_, rev := readFollowingPolicy(t, a, targets[0].id)
+	_, rev := readFollowingPolicy(ctx, t, a, targets[0].id)
 	if rev != 2 {
 		t.Fatal("304 duplicated history", rev)
 	}
@@ -247,11 +261,17 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
 		t.Fatal(e)
 	}
-	rolled, _ := readFollowingPolicy(t, a, targets[0].id)
+	rolled, _ := readFollowingPolicy(ctx, t, a, targets[0].id)
 	if rolled.Community.UpdateMode != "pinned" || len(rolled.Community.Rules) != len(old) {
 		t.Fatal("rollback was not pinned")
 	}
-	// A release that cannot fit a policy is rejected as one transaction.
+	// A release with more active rules than the 100-rule limit: each following
+	// policy keeps the rules it already has first and fills the remaining room
+	// in feed order, so the release is accepted and no policy exceeds 100.
+	existingEntries := []string{}
+	for name := range all {
+		existingEntries = append(existingEntries, strings.TrimSuffix(name, ".json"))
+	}
 	for n := 0; n < 2; n++ {
 		clone := revised
 		clone.ID = fmt.Sprintf("capacity-new-%d", n)
@@ -259,24 +279,45 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		all[clone.ID+".json"], _ = json.Marshal(clone)
 	}
 	release.Store(followFixture(t, authority, manifest.Revision+3, all))
-	if _, e := a.syncFeedNow(ctx, feedID, "test"); e == nil {
-		t.Fatal("oversized automatic policy accepted")
+	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
+		t.Fatal("bounded automatic policy refused", e)
 	}
 	var stored int
 	var failure string
 	if e := a.db.QueryRow(ctx, "SELECT manifest_revision,error FROM rule_feeds WHERE id=$1", feedID).Scan(&stored, &failure); e != nil {
 		t.Fatal(e)
 	}
-	if stored != manifest.Revision+2 || failure == "" {
-		t.Fatal("failed release damaged last-good catalogue or hid failure", stored, failure)
+	if stored != manifest.Revision+3 || failure != "" {
+		t.Fatal("bounded release did not publish the catalogue", stored, failure)
 	}
-	_, rev = readFollowingPolicy(t, a, targets[1].id)
-	if rev != 2 {
-		t.Fatal("failed release changed policy history", rev)
+	added := 0
+	for _, target := range targets[1:4] {
+		spec, rev := readFollowingPolicy(ctx, t, a, target.id)
+		if rev != 3 || len(spec.Community.Rules) != 100 {
+			t.Fatalf("bounded policy %s: rules=%d revision=%d, want 100 at revision 3", target.name, len(spec.Community.Rules), rev)
+		}
+		seen := map[string]bool{}
+		for _, rule := range spec.Community.Rules {
+			seen[rule.Feed.EntryID] = true
+		}
+		for _, entry := range existingEntries {
+			if !seen[entry] {
+				t.Fatalf("bounded policy %s dropped existing rule %s", target.name, entry)
+			}
+		}
+		if seen["capacity-new-0"] {
+			added++
+		}
+		if seen["capacity-new-1"] {
+			t.Fatal("policy exceeded the 100-rule limit with a second new rule")
+		}
+	}
+	if added < 1 {
+		t.Fatal("remaining rule room was not filled in feed order")
 	}
 	api.call("DELETE", fmt.Sprintf("/api/rule-feeds/%d", feedID), nil, 200)
 	for _, target := range targets {
-		spec, _ := readFollowingPolicy(t, a, target.id)
+		spec, _ := readFollowingPolicy(ctx, t, a, target.id)
 		if spec.Community.UpdateMode != "pinned" || spec.Community.Enabled != target.enabled {
 			t.Fatal("source removal did not pin existing selection", target.name)
 		}
@@ -290,24 +331,49 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 
 func TestCommunityFollowMigration(t *testing.T) {
 	t.Parallel()
-	a, _, _, _, _ := captchaFixture(t)
+	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var baseline int64
 	if e := a.db.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&baseline); e != nil {
 		t.Fatal(e)
 	}
-	spec, _ := readFollowingPolicy(t, a, baseline)
+	spec, _ := readFollowingPolicy(ctx, t, a, baseline)
+	ids := []int64{}
+	rows, e := a.db.Query(ctx, "SELECT id FROM rule_catalog WHERE available ORDER BY id")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
+		ids = append(ids, id)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A policy holding every active official rule, used as the migrated
+	// complete-selection fixture.
+	fullPolicy := mustID(t, api.call("POST", "/api/policies", policyInput{Spec: policySpecInput{Name: "Complete official selection", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids, UpdateMode: "pinned"}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}, 200))
+	fullSpec, _ := readFollowingPolicy(ctx, t, a, fullPolicy)
+	old := fullSpec.Community.Rules
 	legacyRaw, _ := community.Files.ReadFile("manifest.json")
 	var legacy ruleManifest
-	json.Unmarshal(legacyRaw, &legacy)
-	wanted := map[string]bool{}
-	for _, r := range legacy.Rules {
-		wanted[r.ID] = true
+	if e := json.Unmarshal(legacyRaw, &legacy); e != nil {
+		t.Fatal(e)
 	}
-	old := []policyRule{}
-	for _, r := range spec.Community.Rules {
-		if wanted[r.Feed.EntryID] {
-			old = append(old, r)
+	wanted := map[string]bool{}
+	for _, entry := range legacy.Rules {
+		wanted[entry.ID] = true
+	}
+	legacySelection := []policyRule{}
+	for _, rule := range old {
+		if wanted[rule.Feed.EntryID] {
+			legacySelection = append(legacySelection, rule)
 		}
 	}
 	for _, tc := range []struct {
@@ -315,17 +381,20 @@ func TestCommunityFollowMigration(t *testing.T) {
 		rules            []policyRule
 		disabled, scoped bool
 		want             string
+		wantSelection    string
 	}{
-		{"old full feed after download", old, false, false, "follow"},
-		{"disabled full feed", old, true, false, "follow"},
-		{"custom subset", old[:1], false, false, "pinned"},
-		{"scoped full selection", old, false, true, "pinned"},
+		{"old full feed after download", old, false, false, "follow", "all"},
+		{"frozen legacy full feed", legacySelection, false, false, "follow", "all"},
+		{"disabled full feed", old, true, false, "follow", "all"},
+		{"custom subset", old[:1], false, false, "pinned", ""},
+		{"scoped full selection", old, false, true, "pinned", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := spec
 			c := *spec.Community
 			s.Community = &c
 			c.UpdateMode = ""
+			c.Selection = ""
 			c.Rules = tc.rules
 			c.Enabled = !tc.disabled
 			s.Mode = "observe"
@@ -340,17 +409,97 @@ func TestCommunityFollowMigration(t *testing.T) {
 			if e := a.change(ctx, func(tx pgx.Tx) error { return upgradeCommunityFollowing(ctx, tx) }); e != nil {
 				t.Fatal(e)
 			}
-			got, rev := readFollowingPolicy(t, a, id)
+			got, rev := readFollowingPolicy(ctx, t, a, id)
 			if got.Community.UpdateMode != tc.want || got.Community.Enabled == tc.disabled || got.Mode != "observe" || rev != 2 {
 				t.Fatal("incorrect migration", got.Community.UpdateMode, rev)
+			}
+			if got.Community.Selection != tc.wantSelection {
+				t.Fatalf("incorrect migrated selection: got %q want %q", got.Community.Selection, tc.wantSelection)
 			}
 			if e := a.initialize(ctx); e != nil {
 				t.Fatal(e)
 			}
-			_, again := readFollowingPolicy(t, a, id)
+			_, again := readFollowingPolicy(ctx, t, a, id)
 			if again != rev {
 				t.Fatal("migration repeated")
 			}
 		})
 	}
+	t.Run("baseline pre-follow policy keeps all available", func(t *testing.T) {
+		s := spec
+		c := *spec.Community
+		s.Community = &c
+		c.UpdateMode = ""
+		c.Selection = ""
+		c.Rules = old
+		s.Mode = "observe"
+		raw := retirementJSON(t, s)
+		var id int64
+		if e := a.db.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id", raw).Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := a.db.Exec(ctx, "UPDATE built_in_policies SET policy_id=$1 WHERE key='baseline-protection-observe'", id); e != nil {
+			t.Fatal(e)
+		}
+		if e := a.change(ctx, func(tx pgx.Tx) error { return upgradeCommunityFollowing(ctx, tx) }); e != nil {
+			t.Fatal(e)
+		}
+		got, rev := readFollowingPolicy(ctx, t, a, id)
+		if got.Community.UpdateMode != "follow" || got.Community.Selection != "all" || rev != 2 {
+			t.Fatalf("baseline pre-follow migration: mode=%q selection=%q rev=%d", got.Community.UpdateMode, got.Community.Selection, rev)
+		}
+	})
+	t.Run("following policy without selection migrates once", func(t *testing.T) {
+		s := spec
+		c := *spec.Community
+		s.Community = &c
+		c.UpdateMode = "follow"
+		c.Selection = ""
+		c.Rules = old
+		s.Mode = "observe"
+		raw := retirementJSON(t, s)
+		if bytes.Contains(raw, []byte(`"selection"`)) {
+			t.Fatal("fixture unexpectedly carries a stored selection")
+		}
+		var id int64
+		if e := a.db.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id", raw).Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		explicit := spec
+		ec := *spec.Community
+		explicit.Community = &ec
+		ec.UpdateMode = "follow"
+		ec.Selection = "all"
+		ec.Rules = old
+		explicitRaw := retirementJSON(t, explicit)
+		var explicitID int64
+		if e := a.db.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id", explicitRaw).Scan(&explicitID); e != nil {
+			t.Fatal(e)
+		}
+		if e := a.change(ctx, func(tx pgx.Tx) error { return upgradeFollowSelection(ctx, tx) }); e != nil {
+			t.Fatal(e)
+		}
+		got, rev := readFollowingPolicy(ctx, t, a, id)
+		if got.Community.Selection != "all" || got.Community.UpdateMode != "follow" || rev != 2 {
+			t.Fatalf("selection migration: mode=%q selection=%q rev=%d", got.Community.UpdateMode, got.Community.Selection, rev)
+		}
+		var migrated int
+		if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.feed_selection_migrated' AND resource=$1", fmt.Sprintf("%d", id)).Scan(&migrated); e != nil || migrated != 1 {
+			t.Fatalf("migration audit missing: count=%d err=%v", migrated, e)
+		}
+		kept, keptRev := readFollowingPolicy(ctx, t, a, explicitID)
+		if kept.Community.Selection != "all" || keptRev != 1 {
+			t.Fatalf("explicit all-available choice was migrated: selection=%q rev=%d", kept.Community.Selection, keptRev)
+		}
+		if e := a.change(ctx, func(tx pgx.Tx) error { return upgradeFollowSelection(ctx, tx) }); e != nil {
+			t.Fatal(e)
+		}
+		_, again := readFollowingPolicy(ctx, t, a, id)
+		if again != rev {
+			t.Fatalf("selection migration repeated: rev=%d want %d", again, rev)
+		}
+		if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.feed_selection_migrated' AND resource=$1", fmt.Sprintf("%d", id)).Scan(&migrated); e != nil || migrated != 1 {
+			t.Fatalf("repeated migration audit: count=%d err=%v", migrated, e)
+		}
+	})
 }

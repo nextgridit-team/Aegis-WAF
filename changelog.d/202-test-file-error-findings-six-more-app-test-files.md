@@ -1,0 +1,6 @@
+---
+category: Changed
+title: Unchecked error findings cleared in six more app test files
+---
+- **Six internal/app test files check their database, write, read, decode, copy, close and parse errors.** The unchecked error findings in the integration, bot, rules integration, feeds, connection limits and managed signatures integration tests now report the error at the call site: cookie jar creation, JSON unmarshals, response and stream writes, flushes, copies, response body reads and closes, database scans and execs, URL parsing, base64 decoding and certificate generation and signing are checked; three unused handler parameters are named `_`, and the `botProbe` test helper carries a narrow annotation for its explicit request fields. Test-only change; no production code changes.
+- **Evidence.** Measured with the strict profile and reporting caps disabled: at base `76e75ebf` the six changed files carried 99 findings (errcheck 66; revive 33: unhandled-error 29, unused-parameter 3, argument-limit 1); at the commit carrying this change the same six files carry none, and the whole repository drops by the same 99 findings with no other file changed. Focused package tests pass on the changed tree, and the database-gated tests among them pass against a disposable PostgreSQL.

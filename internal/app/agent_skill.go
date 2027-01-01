@@ -36,7 +36,7 @@ func agentSkillFiles() ([]agentSkillFile, error) {
 	})
 	return files, e
 }
-func (a *App) downloadAgentSkill(w http.ResponseWriter, r *http.Request, _ identity) error {
+func (a *App) downloadAgentSkill(w http.ResponseWriter, _ *http.Request, _ identity) error {
 	files, e := agentSkillFiles()
 	if e != nil {
 		return e
@@ -94,7 +94,7 @@ func (a *App) addAgentSkill(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "get_agent_skill", Description: "Read the bundled portable Aegis WAF skill start text (SKILL.md). Pass file references/permissions.md for connection setup and error handling, or file references/playbooks.md for task templates when a task needs one; the start text names them. Pass include_license true for the bundled LICENSE text. Import into a skill-capable agent, or adapt to its operator's own playbook. Documentation grants no permissions and contains no credentials or executable scripts.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, input agentSkillInput) (*mcp.CallToolResult, any, error) {
 		files, e := agentSkillFiles()
 		if e != nil {
-			return agentError("skill bundle unavailable"), nil, nil
+			return agentError("skill bundle unavailable"), nil, nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult, not as a protocol error
 		}
 		docs, e := selectAgentSkillFiles(files, input)
 		if e != nil {

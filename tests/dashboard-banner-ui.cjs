@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "dashboard-banner"} */
 /* Dashboard management-plaintext banner fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/dashboard-banner-ui.cjs */
 const { chromium } = require("playwright");
@@ -93,13 +94,10 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
     await page.locator("#dashboard-data").waitFor();
     await page
-      .getByText("Add an application to see protection status.", { exact: true })
+      .getByRole("heading", { name: "Add your first application", exact: true })
       .waitFor();
     await page
-      .getByText(
-        "No traffic in this time range. Connect an application to start seeing requests.",
-        { exact: true },
-      )
+      .getByRole("button", { name: "Request certificate", exact: true })
       .waitFor();
     assert.doesNotMatch(await page.locator("#view").innerText(), /proxy host/i);
     assert.equal(await page.getByRole("alert").count(), 0);

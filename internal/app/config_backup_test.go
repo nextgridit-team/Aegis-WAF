@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -67,14 +66,17 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	a := newTestReplica(t, cfgA)
 	serverA := httptest.NewServer(a.Management())
 	defer serverA.Close()
-	jarA, _ := cookiejar.New(nil)
+	jarA, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	clientA := &http.Client{Jar: jarA, Timeout: 10 * time.Second}
 	c := testAPI{t, clientA, serverA.URL, ""}
 	drillLogin(t, &c, cfgA, "admin", "export import drill password")
 
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(202)
-		io.WriteString(w, "application response")
+		writeTestString(t, w, "application response")
 	}))
 	defer upstream.Close()
 
@@ -117,7 +119,7 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 		t.Fatal(e)
 	}
 	probe := func(replica *App, target string) (int, string) {
-		r := httptest.NewRequest("GET", "http://drill.example.com"+target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://drill.example.com"+target, nil)
 		w := httptest.NewRecorder()
 		replica.Public(w, r)
 		return w.Code, w.Body.String()
@@ -183,7 +185,10 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	b := newTestReplica(t, cfgB)
 	serverB := httptest.NewServer(b.Management())
 	defer serverB.Close()
-	jarB, _ := cookiejar.New(nil)
+	jarB, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	clientB := &http.Client{Jar: jarB, Timeout: 10 * time.Second}
 	d := testAPI{t, clientB, serverB.URL, ""}
 	drillLogin(t, &d, cfgB, "admin", "restore drill password")
@@ -343,7 +348,10 @@ func TestConfigImportRejectsUnknownVersion(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "version guard password")
 	bundle := configBundle{BundleVersion: configBundleVersion + 1, Secrets: "excluded", SchemaVersion: 1}
@@ -367,7 +375,10 @@ func TestConfigImportTransactional(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "transactional import password")
 	good := exportSite{Name: "Transaction app", Hostnames: []string{"txn.example.com"}, Upstream: "http://127.0.0.1:8080", Enabled: true}
@@ -407,7 +418,10 @@ func TestConfigExportRequiresSession(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	r, _ := http.NewRequest("GET", server.URL+"/api/config-export", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", server.URL+"/api/config-export", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	res, e := http.DefaultClient.Do(r)
 	if e != nil {
 		t.Fatal(e)
@@ -432,7 +446,10 @@ func TestConfigImportForcesPlainHTTPForKeylessCerts(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "keyless redirect password")
 	now := time.Now()
@@ -463,7 +480,10 @@ func TestConfigImportEnforcesAuditFloor(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "audit floor password")
 	retention, audit := 200, 1
@@ -483,7 +503,10 @@ func TestConfigImportUpsertsAIProvider(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "ai upsert password")
 	bundle := configBundle{BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1, Settings: &exportSettings{AIProvider: &exportAIProvider{BaseURL: "https://api.example.com/v1", Model: "test-model"}}}
@@ -509,7 +532,10 @@ func TestConfigImportReMarshalsTrafficSettings(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "traffic re-marshal password")
 	smuggled := json.RawMessage(`{"query_keys":[],"header_keys":[],"json_body_keys":[],"sample_every":1,"max_per_minute":60,"retention_hours":24,"pr66_smuggled_key":true}`)
@@ -535,7 +561,10 @@ func TestConfigImportEnforcesAddressCaps(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "address caps password")
 	objects := make([]exportAddressObject, 1026)
@@ -603,7 +632,10 @@ func TestConfigImportForcesPlainHTTPWhenSealKeyIDMissing(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
 	drillLogin(t, &c, cfg, "admin", "keyless key id password")
 	now := time.Now()

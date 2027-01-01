@@ -2,6 +2,7 @@
 // ranked lists and the request log, with one filter for everything. Every
 // figure, status, label and advice comes from the shared summary; the bounded
 // event tail feeds the log and the moving dots.
+import type { ReadOptions } from "./data-store";
 import type { Site } from "./types";
 import type { LiveSummary, LiveFeed, LiveEvent } from "./live-types";
 import {
@@ -41,7 +42,12 @@ import { setText } from "./live-dom";
 import { esc } from "./ui";
 
 type C = {
-  api: <T>(p: string) => Promise<T>;
+  api: <T>(
+    p: string,
+    m?: string,
+    b?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   sites: () => Site[];
   handleError: (e: unknown) => Promise<void>;
 };
@@ -105,7 +111,7 @@ function shellMarkup(): string {
 <div class="live-duo">
 <section class="live-panel live-map-panel" aria-label="Where traffic comes from"><div class="live-ph"><h2>Where traffic comes from</h2><p id="live-map-summary"></p></div>
 <div class="live-map" id="live-map"><svg id="live-base" aria-hidden="true"><g id="live-land"></g><g id="live-arcs"></g></svg><canvas id="live-map-cv" aria-hidden="true"></canvas><svg id="live-map-svg" role="img" aria-label="World map of requests arriving at Aegis. The lists below hold the same figures."><g id="live-pins"></g></svg><div class="live-zoom"><button type="button" class="live-btn" id="live-zin" aria-label="Zoom in">+</button><button type="button" class="live-btn" id="live-zout" aria-label="Zoom out">−</button><button type="button" class="live-btn" id="live-fit">Fit to traffic</button></div></div>
-<p class="live-key"><span><i style="color:var(--accent)"></i>Allowed</span><span><i style="color:var(--danger)"></i>Blocked at Aegis</span><span><i style="color:var(--warning)"></i>Watched only, let through</span><span><i style="color:var(--lan)"></i>Your network</span></p>
+<p class="live-key"><span><i style="color:var(--success)"></i>Allowed</span><span><i style="color:var(--danger)"></i>Blocked at Aegis</span><span><i style="color:var(--warning)"></i>Watched only, let through</span><span><i style="color:var(--lan)"></i>Your network</span></p>
 <p class="live-foot">Approximate locations · Dots are a sample of recent requests · IP geolocation by DB-IP · Map: Natural Earth.</p></section>
 <section class="live-panel live-reach" aria-label="What it reaches"><div class="live-ph"><h2>What it reaches</h2><p>Pick an app to focus on it</p></div><div class="live-route" id="live-route"><canvas id="live-route-cv" aria-hidden="true"></canvas><div class="live-gate" id="live-gate"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 12l2 2 4-4"/></svg><b id="live-g1"></b>let in<b class="no" id="live-g2"></b>stopped</div><ul class="live-apps" id="live-apps"></ul></div><details class="live-idle" id="live-idle" hidden><summary id="live-idle-n"></summary><div id="live-idle-l"></div></details></section>
 </div>
@@ -136,6 +142,10 @@ function initialState(): State {
 }
 
 export function makeLivePage(c: C) {
+  // Every live read must reach the gateway; a cached feed would freeze the
+  // page, and live filter variants are not kept in the store.
+  const readLive = <T>(path: string): Promise<T> =>
+    c.api<T>(path, "GET", undefined, { fresh: true, remember: false });
   let active = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -381,11 +391,18 @@ export function makeLivePage(c: C) {
       let retryMs = 1000;
       try {
         const [windowBody, minuteBody, feed] = await Promise.all([
-          c.api<LiveSummary>("/live-traffic/summary?" + rangeQuery.toString()),
+          readLive<LiveSummary>(
+            "/live-traffic/summary?" + rangeQuery.toString(),
+          ),
           state.range === 1
             ? Promise.resolve(null)
-            : c.api<LiveSummary>("/live-traffic/summary?" + minuteQuery.toString()),
-          c.api<LiveFeed>("/live-traffic" + (feedQuery.toString() ? "?" + feedQuery.toString() : "")),
+            : readLive<LiveSummary>(
+                "/live-traffic/summary?" + minuteQuery.toString(),
+              ),
+          readLive<LiveFeed>(
+            "/live-traffic" +
+              (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
+          ),
         ]);
         if (!active || stamp !== generation || !root.isConnected) return;
         const minute = minuteBody || windowBody;
@@ -446,8 +463,9 @@ export function makeLivePage(c: C) {
       );
       const stamp = ++generation;
       try {
-        const feed = await c.api<LiveFeed>(
-          "/live-traffic" + (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
+        const feed = await readLive<LiveFeed>(
+          "/live-traffic" +
+            (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
         );
         if (!active || stamp !== generation || !state.paused) return;
         const events = feed.events || [];

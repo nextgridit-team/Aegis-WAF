@@ -21,18 +21,25 @@ func TestRulesIntegration(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, management.URL, ""}
 	c.call("GET", "/api/rules", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "a strong test password for rules", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "a strong test password for rules"}, 200), &login)
+	if e := json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "a strong test password for rules"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	c.csrf = login["csrf"]
 	var upstreamRequests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamRequests.Add(1)
 		w.WriteHeader(202)
-		io.Copy(w, r.Body)
+		if _, e := io.Copy(w, r.Body); e != nil {
+			t.Errorf("copy upstream body: %v", e)
+		}
 	}))
 	defer upstream.Close()
 	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Rules app", "hostnames": []string{"rules.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
@@ -59,7 +66,7 @@ func TestRulesIntegration(t *testing.T) {
 	refresh()
 	request := func(replica *App, host, target string, want int) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://"+host+target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+target, nil)
 		w := httptest.NewRecorder()
 		replica.Public(w, r)
 		if w.Code != want {
@@ -90,8 +97,10 @@ func TestRulesIntegration(t *testing.T) {
 	c.call("POST", path+"/disable", map[string]any{}, 403)
 	c.csrf = saved
 	bad := map[string]any{}
-	data, _ := json.Marshal(spec)
-	json.Unmarshal(data, &bad)
+	data := mustJSON(t, spec)
+	if e := json.Unmarshal(data, &bad); e != nil {
+		t.Fatal(e)
+	}
 	bad["execute"] = "forbidden"
 	c.call("PUT", path, bad, 400)
 	badSpec := spec
@@ -110,7 +119,9 @@ func TestRulesIntegration(t *testing.T) {
 	refresh()
 	request(b, "rules.example.test", "/.env", 403)
 	var rolledExpiry time.Time
-	a.db.QueryRow(ctx, "SELECT expires_at FROM rules WHERE id=$1", rule).Scan(&rolledExpiry)
+	if e := a.db.QueryRow(ctx, "SELECT expires_at FROM rules WHERE id=$1", rule).Scan(&rolledExpiry); e != nil {
+		t.Fatal(e)
+	}
 	if !rolledExpiry.Equal(activeExpiry) {
 		t.Fatal("rollback extended expiry")
 	}
@@ -152,13 +163,17 @@ drained:
 		Counts map[string]int `json:"counts"`
 		Sent   int            `json:"live_requests_sent"`
 	}
-	json.Unmarshal(c.call("POST", "/api/rules/replay", map[string]any{"rule": spec, "event_ids": ids}, 200), &replay)
+	if e := json.Unmarshal(c.call("POST", "/api/rules/replay", map[string]any{"rule": spec, "event_ids": ids}, 200), &replay); e != nil {
+		t.Fatal(e)
+	}
 	if replay.Counts["matched"] != len(ids) || replay.Sent != 0 || upstreamRequests.Load() != before {
 		t.Fatal(replay)
 	}
 	unknownSpec := probeRule("query", "not_captured", "equals", "x")
 	unknownSpec.Scope.SiteID = site
-	json.Unmarshal(c.call("POST", "/api/rules/replay", map[string]any{"rule": unknownSpec, "event_ids": ids}, 200), &replay)
+	if e := json.Unmarshal(c.call("POST", "/api/rules/replay", map[string]any{"rule": unknownSpec, "event_ids": ids}, 200), &replay); e != nil {
+		t.Fatal(e)
+	}
 	if replay.Counts["unknown"] != len(ids) {
 		t.Fatal(replay)
 	}
@@ -175,8 +190,12 @@ drained:
 	}
 	// A failed audit insert rolls back the rule, history and version together.
 	var oldRevision, oldVersion int64
-	a.db.QueryRow(ctx, "SELECT revision FROM rules WHERE id=$1", rule).Scan(&oldRevision)
-	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&oldVersion)
+	if e := a.db.QueryRow(ctx, "SELECT revision FROM rules WHERE id=$1", rule).Scan(&oldRevision); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&oldVersion); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := a.db.Exec(ctx, `CREATE FUNCTION fail_rule_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$; CREATE TRIGGER fail_rule_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION fail_rule_audit()`); e != nil {
 		t.Fatal(e)
 	}
@@ -185,8 +204,12 @@ drained:
 		t.Fatal(e)
 	}
 	var revision, version int64
-	a.db.QueryRow(ctx, "SELECT revision FROM rules WHERE id=$1", rule).Scan(&revision)
-	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&version)
+	if e := a.db.QueryRow(ctx, "SELECT revision FROM rules WHERE id=$1", rule).Scan(&revision); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&version); e != nil {
+		t.Fatal(e)
+	}
 	if revision != oldRevision || version != oldVersion {
 		t.Fatal("failed audit committed a rule or version change")
 	}
@@ -248,7 +271,7 @@ func TestRulesSchemaUpgrade(t *testing.T) {
 	if e = a.db.QueryRow(ctx, "SELECT renew_before_days FROM certificates WHERE name='Existing ACME'").Scan(&renewalDays); e != nil || renewalDays != nil {
 		t.Fatal("existing certificate lost automatic renewal default", renewalDays, e)
 	}
-	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 64 {
+	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 75 {
 		t.Fatal(version, e)
 	}
 }

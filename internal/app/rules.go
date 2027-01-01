@@ -23,16 +23,21 @@ const maxRulesTotal = 1000
 const maxInspectionBytes = 64 << 10
 const maxFieldBytes = 4096
 
+// RuleScope limits a custom rule to one site and an optional path prefix.
 type RuleScope struct {
 	SiteID     int64  `json:"site_id"`
 	PathPrefix string `json:"path_prefix,omitempty"`
 }
+
+// RuleCondition matches one request field value in a custom rule.
 type RuleCondition struct {
 	Field string          `json:"field"`
 	Key   string          `json:"key,omitempty"`
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value"`
 }
+
+// RuleSpec is the stored definition of one custom rule.
 type RuleSpec struct {
 	SchemaVersion int             `json:"schema_version"`
 	Name          string          `json:"name"`
@@ -48,15 +53,32 @@ type compiledCondition struct {
 	regex  *regexp.Regexp
 	prefix netip.Prefix
 }
+
+// compiledRuleBody is the application-independent compiled form of one rule
+// snapshot: its validated spec and compiled conditions. One body is compiled
+// per distinct rule snapshot and shared read-only by every compiledRule entry
+// that assigns it (see ruleCompilePool).
+type compiledRuleBody struct {
+	Spec       RuleSpec
+	Conditions []compiledCondition
+}
+
+// compiledRule is one application's assignment of a compiled rule: the shared
+// compiled body plus the application, policy, action and group the rule
+// serves under. The rare per-assignment fields are cheap; the compiled
+// conditions and regular expressions are never copied per application.
 type compiledRule struct {
+	*compiledRuleBody
 	PolicyID, PolicyRevision int64
 	GroupName, GroupPrefix   string
 	GroupMethods             []string
 	ID                       int64
-	Spec                     RuleSpec
-	Conditions               []compiledCondition
+	SiteID                   int64
+	Action                   string
 	Expires                  time.Time
 }
+
+// RuleResult records how one custom rule matched or did not match a request.
 type RuleResult struct {
 	PolicyID       int64  `json:"policy_id,omitempty"`
 	PolicyRevision int64  `json:"policy_revision,omitempty"`
@@ -65,6 +87,8 @@ type RuleResult struct {
 	Action         string `json:"action"`
 	Result         string `json:"result"`
 }
+
+// Fact is one extracted request value under a named state such as present or absent.
 type Fact struct {
 	State  string   `json:"state"`
 	Values []string `json:"values,omitempty"`
@@ -102,7 +126,7 @@ func sensitiveKey(key string) bool {
 }
 func validSelector(field, key string) error {
 	switch field {
-	case "method", "path", "client_ip":
+	case "method", "path", "client_ip", "websocket_message":
 		if key != "" {
 			return errors.New("scalar fields cannot have a key")
 		}
@@ -135,76 +159,95 @@ func validSelector(field, key string) error {
 	}
 	return nil
 }
+
+// validateRuleAction accepts the actions compileRule compiles a rule with.
+func validateRuleAction(action string) error {
+	if action != "observe" && action != "block" && !deceptionAction(action) {
+		return refused("action must be observe, block, divert, tarpit or decoy", refusalProblem{Code: codeInvalidValue, Field: "action", Received: action, Allowed: []string{"observe", "block", "divert", "tarpit", "decoy"}, Hint: "set action to observe, block, divert, tarpit or decoy"})
+	}
+	return nil
+}
 func compileRule(spec RuleSpec) (compiledRule, error) {
-	out := compiledRule{Spec: spec}
-	fail := func(s string) (compiledRule, error) { return out, errors.New(s) }
+	out := compiledRule{compiledRuleBody: &compiledRuleBody{Spec: spec}, SiteID: spec.Scope.SiteID, Action: spec.Action}
+	fail := func(s string, problem refusalProblem) (compiledRule, error) {
+		return out, refused(s, problem)
+	}
 	if spec.SchemaVersion != 1 {
-		return fail("schema_version must be 1")
+		return fail("schema_version must be 1", refusalProblem{Code: codeInvalidValue, Field: "schema_version", Received: spec.SchemaVersion, Hint: "set schema_version to 1"})
 	}
 	if strings.TrimSpace(spec.Name) == "" || len(spec.Name) > 120 {
-		return fail("name must be 1–120 bytes")
+		problem := refusalProblem{Code: codeMissingField, Field: "name", Hint: "give the rule a name of 1–120 bytes"}
+		if len(spec.Name) > 120 {
+			problem = refusalProblem{Code: codeTooLarge, Field: "name", Received: len(spec.Name), Limit: maxLimit(120, "bytes"), Hint: "shorten the rule name to at most 120 bytes"}
+		}
+		return fail("name must be 1–120 bytes", problem)
 	}
 	if spec.Scope.SiteID < 1 {
-		return fail("scope.site_id is required")
+		return fail("scope.site_id is required", refusalProblem{Code: codeMissingField, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "set scope.site_id to the application the rule belongs to"})
 	}
 	if len(spec.Scope.PathPrefix) > 1024 || (spec.Scope.PathPrefix != "" && !strings.HasPrefix(spec.Scope.PathPrefix, "/")) {
-		return fail("path_prefix must start with / and fit 1024 bytes")
+		return fail("path_prefix must start with / and fit 1024 bytes", refusalProblem{Code: codeInvalidValue, Field: "scope.path_prefix", Received: spec.Scope.PathPrefix, Limit: maxLimit(1024, "bytes"), Hint: "start scope.path_prefix with / and fit 1024 bytes"})
 	}
 	if len(spec.All) < 1 || len(spec.All) > 12 {
-		return fail("all must contain 1–12 conditions")
+		return fail("all must contain 1–12 conditions", refusalProblem{Code: codeInvalidValue, Field: "all", Received: len(spec.All), Limit: rangeLimit(1, 12), Hint: "list 1–12 conditions in all"})
 	}
 	// Deception actions (issue #246) answer the request at the gateway: a
 	// divert sends the client to the policy's alternate upstream, a tarpit
 	// holds the request under its caps, a decoy serves a generated 200. Each
 	// needs its policy-level deception settings; save-time policy validation
 	// enforces that pairing.
-	if spec.Action != "observe" && spec.Action != "block" && !deceptionAction(spec.Action) {
-		return fail("action must be observe, block, divert, tarpit or decoy")
+	if e := validateRuleAction(spec.Action); e != nil {
+		return out, e
 	}
 	if spec.TTLSeconds < 60 || spec.TTLSeconds > 86400 {
-		return fail("ttl_seconds must be between 60 and 86400")
+		return fail("ttl_seconds must be between 60 and 86400", refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: spec.TTLSeconds, Limit: rangeLimit(60, 86400), Hint: "use ttl_seconds between 60 and 86400"})
 	}
 	if len(spec.EvidenceIDs) > 20 {
-		return fail("at most 20 evidence IDs are allowed")
+		return fail("at most 20 evidence IDs are allowed", refusalProblem{Code: codeTooMany, Field: "evidence_ids", Received: len(spec.EvidenceIDs), Limit: maxLimit(20, "ids"), Hint: "list at most 20 evidence IDs"})
 	}
-	for _, id := range spec.EvidenceIDs {
+	for i, id := range spec.EvidenceIDs {
 		if len(id) < 1 || len(id) > 128 {
-			return fail("invalid evidence ID")
+			return fail("invalid evidence ID", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("evidence_ids[%d]", i), Limit: rangeLimit(1, 128), Hint: "use evidence ids of 1–128 bytes"})
 		}
 	}
-	for _, condition := range spec.All {
+	for i, condition := range spec.All {
+		prefix := fmt.Sprintf("all[%d]", i)
 		if e := validSelector(condition.Field, condition.Key); e != nil {
-			return fail(e.Error())
+			field := prefix + ".key"
+			if e.Error() == "unknown rule field" {
+				field = prefix + ".field"
+			}
+			return fail(e.Error(), refusalProblem{Code: codeInvalidValue, Field: field, Received: condition.Key, Hint: "choose a supported condition selector: " + e.Error()})
 		}
 		c := compiledCondition{RuleCondition: condition}
 		if condition.Op == "in" {
 			if e := json.Unmarshal(condition.Value, &c.values); e != nil || len(c.values) < 1 || len(c.values) > 32 {
-				return fail("in requires an array of 1–32 strings")
+				return fail("in requires an array of 1–32 strings", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Received: len(c.values), Limit: rangeLimit(1, 32), Hint: "send an array of 1–32 strings for the in operator"})
 			}
 		} else {
 			var value string
 			if e := json.Unmarshal(condition.Value, &value); e != nil {
-				return fail("operator requires a string value")
+				return fail("operator requires a string value", refusalProblem{Code: codeInvalidType, Field: prefix + ".value", Hint: "send the condition value as a JSON string"})
 			}
 			c.values = []string{value}
 		}
 		for _, v := range c.values {
 			if v == "" || len(v) > 512 || !utf8.ValidString(v) {
-				return fail("condition values must contain 1–512 UTF-8 bytes")
+				return fail("condition values must contain 1–512 UTF-8 bytes", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Received: len(v), Limit: rangeLimit(1, 512), Hint: "use condition values of 1–512 readable bytes"})
 			}
 		}
 		if condition.Field == "method" {
 			if condition.Op != "equals" && condition.Op != "in" {
-				return fail("method supports equals and in")
+				return fail("method supports equals and in", refusalProblem{Code: codeInvalidValue, Field: prefix + ".op", Received: condition.Op, Allowed: []string{"equals", "in"}, Hint: "use equals or in for a method condition"})
 			}
 			for _, v := range c.values {
 				if !methodName.MatchString(v) {
-					return fail("method values must be uppercase HTTP tokens")
+					return fail("method values must be uppercase HTTP tokens", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Received: v, Hint: "use uppercase HTTP method tokens"})
 				}
 			}
 		}
 		if condition.Field == "client_ip" && condition.Op != "cidr" {
-			return fail("client_ip requires cidr")
+			return fail("client_ip requires cidr", refusalProblem{Code: codeInvalidValue, Field: prefix + ".op", Received: condition.Op, Allowed: []string{"cidr"}, Hint: "use the cidr operator for a client_ip condition"})
 		}
 		switch condition.Op {
 		case "equals", "in", "contains", "prefix":
@@ -225,29 +268,29 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 			var e error
 			c.regex, e = regexp.Compile(c.values[0])
 			if e != nil {
-				return fail("invalid Go/RE2 regex; lookaround and backreferences are unsupported")
+				return fail("invalid Go/RE2 regex; lookaround and backreferences are unsupported", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Hint: "use a Go/RE2 regular expression without lookaround or backreferences"})
 			}
 			if c.regex.NumSubexp() > 32 {
-				return fail("regex has too many capture groups")
+				return fail("regex has too many capture groups", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Received: c.regex.NumSubexp(), Limit: maxLimit(32, "capture groups"), Hint: "use at most 32 capture groups in a regex"})
 			}
 		case "cidr":
 			if condition.Field != "client_ip" {
-				return fail("cidr requires client_ip")
+				return fail("cidr requires client_ip", refusalProblem{Code: codeInvalidValue, Field: prefix + ".field", Received: condition.Field, Allowed: []string{"client_ip"}, Hint: "use the cidr operator only with the client_ip field"})
 			}
 			var e error
 			c.prefix, e = netip.ParsePrefix(c.values[0])
 			if e != nil {
-				return fail("invalid CIDR network")
+				return fail("invalid CIDR network", refusalProblem{Code: codeInvalidValue, Field: prefix + ".value", Received: c.values[0], Hint: "use an IPv4 or IPv6 CIDR network"})
 			}
 			if c.prefix.Addr().Is4In6() {
 				if c.prefix.Bits() < 96 {
-					return fail("mapped IPv4 CIDR prefix must be at least /96")
+					return fail("mapped IPv4 CIDR prefix must be at least /96", refusalProblem{Code: codeOutOfRange, Field: prefix + ".value", Received: c.values[0], Limit: rangeLimit(96, 128), Hint: "use an unmapped IPv4 CIDR or at least a /96 prefix"})
 				}
 				c.prefix = netip.PrefixFrom(c.prefix.Addr().Unmap(), c.prefix.Bits()-96)
 			}
 			c.prefix = c.prefix.Masked()
 		default:
-			return fail("unknown operator")
+			return fail("unknown operator", refusalProblem{Code: codeInvalidValue, Field: prefix + ".op", Received: condition.Op, Allowed: []string{"equals", "in", "contains", "prefix", "regex", "cidr"}, Hint: "use equals, in, contains, prefix, regex or cidr"})
 		}
 		out.Conditions = append(out.Conditions, c)
 	}
@@ -372,7 +415,7 @@ func (f *requestFacts) readBody() {
 		f.bodyState = "invalid"
 		return
 	}
-	if _, e = decoder.Token(); e != io.EOF {
+	if _, e = decoder.Token(); !errors.Is(e, io.EOF) {
 		f.bodyState = "invalid"
 		return
 	}
@@ -566,8 +609,8 @@ func evaluateRulesWith(rules []compiledRule, get func(string, string) Fact, now 
 		}
 		result := r.evaluate(get)
 		if result != "not_matched" {
-			results = append(results, RuleResult{RuleID: r.ID, Action: r.Spec.Action, Result: result, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, Group: r.GroupName})
-			blocked = blocked || (result == "matched" && r.Spec.Action == "block")
+			results = append(results, RuleResult{RuleID: r.ID, Action: r.Action, Result: result, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, Group: r.GroupName})
+			blocked = blocked || (result == "matched" && r.Action == "block")
 		}
 	}
 	return results, blocked

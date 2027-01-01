@@ -28,17 +28,18 @@ type summaryPolicyView struct {
 }
 
 type summaryFixture struct {
-	app         *App
-	api         testAPI
-	session     *mcp.ClientSession
-	key         string
-	ctx         context.Context
-	siteID      int64
-	observeID   int64
-	blockID     int64
-	customIDs   []int64
-	ruleID      int64
-	ruleCatalog []int64
+	app              *App
+	api              testAPI
+	session          *mcp.ClientSession
+	key              string
+	ctx              context.Context
+	siteID           int64
+	observeID        int64
+	blockID          int64
+	customIDs        []int64
+	ruleID           int64
+	ruleCatalog      []int64
+	recommendedCount int
 }
 
 func readSummaryPolicies(t *testing.T, api testAPI, path string) []summaryPolicyView {
@@ -74,6 +75,13 @@ func buildSixPolicySummaryFixture(t *testing.T) summaryFixture {
 	if len(fixture.ruleCatalog) < 2 {
 		t.Fatal("bundled catalogue unavailable", len(fixture.ruleCatalog))
 	}
+	var groupRuleID int64
+	if e := a.db.QueryRow(ctx, "SELECT c.id FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND jsonb_exists(f.selection->'recommended',c.entry_id) ORDER BY c.id LIMIT 1").Scan(&groupRuleID); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND jsonb_exists(f.selection->'recommended',c.entry_id)").Scan(&fixture.recommendedCount); e != nil {
+		t.Fatal(e)
+	}
 	policies := readSummaryPolicies(t, api, "/api/policies")
 	for _, policy := range policies {
 		if policy.BuiltInKey == nil {
@@ -91,7 +99,7 @@ func buildSixPolicySummaryFixture(t *testing.T) summaryFixture {
 	}
 	fixture.siteID = mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Summary app", "hostnames": []string{"summary.test"}, "upstream": "http://127.0.0.1:9", "enabled": true, "redirect_https": false, "initial_policy_id": fixture.observeID}, 200))
 	fixture.customIDs = createCopiedPolicies(t, api, policies, fixture.blockID)
-	addGroupAndExclusions(t, api, policies, fixture.blockID, fixture.ruleCatalog[0])
+	addGroupAndExclusions(t, api, policies, fixture.blockID, groupRuleID)
 	rule := probeRule("path", "", "equals", "/.env")
 	rule.Scope.SiteID = fixture.siteID
 	fixture.ruleID = mustID(t, api.call("POST", "/api/rules", rule, 200))
@@ -188,34 +196,93 @@ func callText(ctx context.Context, t *testing.T, session *mcp.ClientSession, too
 	return text.Text
 }
 
+// buildFollowingAllSummaryFixture starts from the six-policy fixture and makes
+// every policy follow the official feed with All available and the complete
+// shipped rule package, like an installation upgraded from the previous
+// release.
+func buildFollowingAllSummaryFixture(t *testing.T) summaryFixture {
+	t.Helper()
+	f := buildSixPolicySummaryFixture(t)
+	ctx := context.Background()
+	rows, e := f.app.db.Query(ctx, "SELECT c.id FROM rule_catalog c JOIN built_in_rule_feeds b ON b.feed_id=c.feed_id WHERE b.key='aegis-community' AND c.available AND coalesce(c.metadata->>'deprecated_by','')='' ORDER BY c.id")
+	if e != nil {
+		t.Fatal(e)
+	}
+	allIDs := []int64{}
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		allIDs = append(allIDs, id)
+	}
+	rows.Close()
+	if len(allIDs) <= f.recommendedCount {
+		t.Fatalf("shipped package has %d rules, recommended %d", len(allIDs), f.recommendedCount)
+	}
+	for _, view := range readSummaryPolicies(t, f.api, "/api/policies") {
+		var spec map[string]any
+		if e := json.Unmarshal(view.Spec, &spec); e != nil {
+			t.Fatal(e)
+		}
+		community, ok := spec["community_mitigations"].(map[string]any)
+		if !ok || community == nil {
+			community = map[string]any{}
+			spec["community_mitigations"] = community
+		}
+		community["enabled"] = true
+		community["mode"] = "inherit"
+		community["update_mode"] = "follow"
+		community["selection"] = "all"
+		community["rule_ids"] = allIDs
+		spec["groups"] = []any{}
+		f.api.call("PUT", fmt.Sprintf("/api/policies/%d", view.ID), map[string]any{
+			"spec": spec, "revision": view.Revision, "applications": view.Applications}, 200)
+	}
+	return f
+}
+
 // TestRecommendedStartBudget measures the sequence the bundled skill and the
 // server instructions recommend before any work: read the skill, list the
 // permitted operations, read the application and policy summaries, and read
-// the rule schema. On a stack with 6 policies it must stay below 34 KB.
+// the rule schema. On a stack with 6 policies it must stay below 34 KB, also
+// when every following policy carries All available with the complete shipped
+// package and the Recommended offer must stay compact (counts only).
 func TestRecommendedStartBudget(t *testing.T) {
 	t.Parallel()
-	f := buildSixPolicySummaryFixture(t)
-	calls := []struct {
-		tool string
-		args map[string]any
+	scenarios := []struct {
+		name  string
+		build func(*testing.T) summaryFixture
 	}{
-		{"get_agent_skill", map[string]any{}},
-		{"list_management_operations", map[string]any{}},
-		{"list_applications", map[string]any{}},
-		{"list_policies", map[string]any{}},
-		{"get_rule_schema", map[string]any{}},
+		{"recommended installation", buildSixPolicySummaryFixture},
+		{"following policies on All available", buildFollowingAllSummaryFixture},
 	}
-	total := 0
-	for _, call := range calls {
-		text := callText(f.ctx, t, f.session, call.tool, call.args)
-		total += len(text)
-		t.Logf("%s: %d bytes", call.tool, len(text))
-	}
-	if total >= 34*1024 {
-		t.Fatalf("recommended start reads %d bytes on 6 policies; budget is %d", total, 34*1024)
-	}
-	if len(f.customIDs)+2 != 6 {
-		t.Fatalf("fixture has %d policies, want 6", len(f.customIDs)+2)
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := scenario.build(t)
+			calls := []struct {
+				tool string
+				args map[string]any
+			}{
+				{"get_agent_skill", map[string]any{}},
+				{"list_management_operations", map[string]any{}},
+				{"list_applications", map[string]any{}},
+				{"list_policies", map[string]any{}},
+				{"get_rule_schema", map[string]any{}},
+			}
+			total := 0
+			for _, call := range calls {
+				text := callText(f.ctx, t, f.session, call.tool, call.args)
+				total += len(text)
+				t.Logf("%s: %d bytes", call.tool, len(text))
+			}
+			if total >= 34*1024 {
+				t.Fatalf("recommended start reads %d bytes on 6 policies; budget is %d", total, 34*1024)
+			}
+			if len(f.customIDs)+2 != 6 {
+				t.Fatalf("fixture has %d policies, want 6", len(f.customIDs)+2)
+			}
+		})
 	}
 }
 
@@ -253,8 +320,8 @@ func TestListSummariesAndCompleteReads(t *testing.T) {
 		if row.Name != "Baseline protection" || row.Mode != "block" || row.Revision < 2 {
 			t.Fatalf("baseline summary fields: %+v", row)
 		}
-		if row.Counts.Rules != len(f.ruleCatalog)+1 || row.Counts.Exclusions != 2 || row.Counts.Groups != 1 {
-			t.Fatalf("baseline summary counts: %+v (catalogue %d)", row.Counts, len(f.ruleCatalog))
+		if row.Counts.Rules != f.recommendedCount+1 || row.Counts.Exclusions != 2 || row.Counts.Groups != 1 {
+			t.Fatalf("baseline summary counts: %+v (recommended %d)", row.Counts, f.recommendedCount)
 		}
 	}
 	if !foundBlock {

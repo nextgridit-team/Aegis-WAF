@@ -30,8 +30,11 @@ func TestRuleFeedValidation(t *testing.T) {
 	if !feedPublicIP(netip.MustParseAddr("1.1.1.1")) {
 		t.Fatal("public IP rejected")
 	}
-	req := httptest.NewRequest("GET", "https://localhost/rules", nil)
-	_, e := feedTransport().RoundTrip(req)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "https://localhost/rules", nil)
+	resp, e := feedTransport().RoundTrip(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if e == nil {
 		t.Fatal("dialer accepted private DNS result")
 	}
@@ -47,7 +50,7 @@ func TestRuleFeedValidation(t *testing.T) {
 		t.Fatal("incorrect feed remapping")
 	}
 	doc.Rules = append(doc.Rules, doc.Rules[0])
-	raw, _ = json.Marshal(doc)
+	raw = mustJSON(t, doc)
 	if _, e = parseFeed(raw, 42); e == nil {
 		t.Fatal("accepted duplicate source IDs")
 	}
@@ -62,12 +65,17 @@ func TestRuleFeedIntegration(t *testing.T) {
 	ctx := context.Background()
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	c.call("GET", "/api/rule-feeds", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "long password for feed test", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long password for feed test"}, 200), &login)
+	if e := json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long password for feed test"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	c.csrf = login["csrf"]
 	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Feed app", "hostnames": []string{"feed.test"}, "upstream": "http://127.0.0.1:8000", "enabled": true, "redirect_https": false}, 200))
 	source := map[string]any{"name": "Test feed", "url": "https://example.com/aegis.json", "site_id": site}
@@ -79,7 +87,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	spec.Scope.SiteID = 999
 	spec.Action = "block"
 	doc := feedDocument{1, []feedCandidate{{"config-probe", spec}}}
-	raw, _ := json.Marshal(doc)
+	raw := mustJSON(t, doc)
 	status := 200
 	var downloads atomic.Int64
 	var sawETag atomic.Bool
@@ -106,7 +114,9 @@ func TestRuleFeedIntegration(t *testing.T) {
 	var result struct {
 		IDs []int64 `json:"rule_ids"`
 	}
-	json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result)
+	if e := json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result); e != nil {
+		t.Fatal(e)
+	}
 	if len(result.IDs) != 1 {
 		t.Fatal(result)
 	}
@@ -118,11 +128,15 @@ func TestRuleFeedIntegration(t *testing.T) {
 		t.Fatal("unsafe feed import", e)
 	}
 	var imported RuleSpec
-	json.Unmarshal(saved, &imported)
+	if e := json.Unmarshal(saved, &imported); e != nil {
+		t.Fatal(e)
+	}
 	if imported.Action != "observe" {
 		t.Fatal("feed imported proposed blocking action")
 	}
-	json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result)
+	if e := json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result); e != nil {
+		t.Fatal(e)
+	}
 	if len(result.IDs) != 0 {
 		t.Fatal("unchanged feed duplicated drafts")
 	}
@@ -143,9 +157,11 @@ func TestRuleFeedIntegration(t *testing.T) {
 	spec.Name = "Updated configuration probe"
 	spec.All[0].Value = json.RawMessage(`"/.env.local"`)
 	doc.Rules[0].Rule = spec
-	raw, _ = json.Marshal(doc)
+	raw = mustJSON(t, doc)
 	c.call("POST", path+"/sync", map[string]any{}, 200)
-	json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result)
+	if e := json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result); e != nil {
+		t.Fatal(e)
+	}
 	if len(result.IDs) != 1 || result.IDs[0] == first {
 		t.Fatal("changed feed did not create separate draft")
 	}
@@ -155,7 +171,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	// A competing replica cannot download while another owns this source's lease.
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	a.feedHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
+	a.feedHTTP = dnsTestTransport(func(_ *http.Request) (*http.Response, error) {
 		close(entered)
 		<-release
 		return &http.Response{StatusCode: 304, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -172,7 +188,9 @@ func TestRuleFeedIntegration(t *testing.T) {
 	}
 	c.call("DELETE", path, nil, 200)
 	var count int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM rules WHERE site_id=$1", site).Scan(&count)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rules WHERE site_id=$1", site).Scan(&count); e != nil {
+		t.Fatal(e)
+	}
 	if count != 2 {
 		t.Fatal("removing source removed imported rules")
 	}

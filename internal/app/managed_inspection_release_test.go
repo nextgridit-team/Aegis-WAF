@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +33,7 @@ func managedReleaseFixture(t *testing.T, upstreamURL string, options managedSign
 
 func managedReleasePost(t *testing.T, a *App, payload string) (*httptest.ResponseRecorder, accessEvent) {
 	t.Helper()
-	request := httptest.NewRequest("POST", "http://managed.test/webhook", strings.NewReader(payload))
+	request := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/webhook", strings.NewReader(payload))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("User-Agent", "browser")
 	response := httptest.NewRecorder()

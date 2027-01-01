@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,23 @@ type managedInspection struct {
 	// body carries the bounded body prefix an earlier pass read, so a
 	// re-inspection inspects the same bytes without reading the body again.
 	body *managedInspectionBody
+	// jsonDocuments feeds the members of JSON documents carried inside the
+	// request's text values as arguments (nested_json_inspection.go); one
+	// feeder serves the whole pass, so its bound covers every carrier.
+	jsonDocuments    jsonDocumentFeeder
+	hasJSONDocuments bool
+	// fedHeaders lists the header name and value pairs this pass added to
+	// the transaction, in order, for the repeated-header-value cache
+	// (header_result_cache.go).
+	fedHeaders []fedRequestHeader
+}
+
+// fedRequestHeader is one request header name and value the pass added to the
+// transaction. The value is trimmed the way the engine trims it, so the cache
+// keys the value the rules see.
+type fedRequestHeader struct {
+	name  string
+	value string
 }
 
 // managedInspectionBody is the bounded request body prefix one inspection pass
@@ -137,7 +155,11 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	}
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { <-a.managedSlots }) }
-	pass := managedInspectionPass{reliable: len(resolved) > 0 && resolved[0], release: release, declined: map[string]bool{}, body: &managedInspectionBody{}}
+	var body *managedInspectionBody
+	if r.Body != nil && r.Body != http.NoBody {
+		body = &managedInspectionBody{}
+	}
+	pass := managedInspectionPass{reliable: len(resolved) > 0 && resolved[0], release: release, body: body}
 	var conflict []string
 	for attempt := 0; ; attempt++ {
 		result, blocked, status, conflict = a.inspectManagedPass(runtime, options, r, ip, pass)
@@ -151,6 +173,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 			release()
 			result.Inspection = "error"
 			return result, true, http.StatusServiceUnavailable
+		}
+		if pass.declined == nil {
+			pass.declined = map[string]bool{}
 		}
 		for _, name := range conflict {
 			pass.declined[name] = true
@@ -214,6 +239,7 @@ func (a *App) inspectManagedPass(runtime *managedSignatureRuntime, options manag
 		}
 		return result, true, code, nil
 	}
+	d.recordHeaderResults()
 	d.retain(prefix)
 	return result, false, 0, nil
 }
@@ -275,6 +301,9 @@ func contextValue[T any](ctx context.Context, key any) T {
 // remotePort extracts the client's TCP port for the transaction's
 // connection metadata; an unparseable remote address records no port.
 func remotePort(remote string) int {
+	if strings.IndexByte(remote, ':') < 0 {
+		return 0
+	}
 	_, port, e := net.SplitHostPort(remote)
 	if e != nil {
 		return 0
@@ -339,6 +368,15 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 		return nil, nil, true, http.StatusServiceUnavailable
 	}
 	d.feedRequestHeaders(d.transaction)
+	// A repeated header value skips the header target of the rules that did
+	// not match it the last time this engine evaluated it
+	// (header_result_cache.go).
+	d.applyHeaderResultCache(d.transaction)
+	// Cookie values the engine parsed join the walk once the header feed
+	// has read them (nested_json_inspection.go); over a bound fails closed.
+	if reject, code := d.feedCookieJSONDocuments(d.transaction); reject {
+		return nil, nil, true, code
+	}
 	if reject, code := d.inspectHeaders(d.transaction); reject {
 		return nil, nil, true, code
 	}
@@ -468,18 +506,22 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 				return true, http.StatusForbidden
 			}
 		}
-		added := make(map[string]bool, len(arguments))
-		for _, argument := range arguments {
-			tx.AddGetRequestArgument(argument.name, argument.value)
-			added[argument.name] = true
+		if len(arguments) > 0 {
+			added := make(map[string]bool, len(arguments))
+			for _, argument := range arguments {
+				tx.AddGetRequestArgument(argument.name, argument.value)
+				added[argument.name] = true
+			}
+			d.collectors = append(d.collectors, func() { collectHeaderFields(tx, added, d.result) })
 		}
-		d.collectors = append(d.collectors, func() { collectHeaderFields(tx, added, d.result) })
 	}
 	if d.options.PathInspection == "on" {
 		// Path segments that carry syntax are inspected as arguments
 		// path.<n> (path_inspection.go); over a bound fails closed.
 		added, limit := addPathArguments(tx, d.request.URL.EscapedPath())
-		d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
+		if len(added) > 0 {
+			d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
+		}
 		if limit {
 			d.result.Inspection = "path_limit"
 			if d.options.Mode == "block" {
@@ -487,25 +529,44 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 			}
 		}
 	}
-	return false, 0
+	// JSON documents carried inside the request's text values are unwrapped
+	// and their members inspected as arguments (nested_json_inspection.go);
+	// over a bound fails closed.
+	return d.feedRequestJSONDocuments(tx)
 }
 
 // feedRequestHeaders copies the request headers and framing into the
-// transaction ahead of the header phase.
+// transaction ahead of the header phase. Each added name and value is recorded
+// for the repeated-header-value cache.
 func (d *managedInspection) feedRequestHeaders(tx types.Transaction) {
+	if d.fedHeaders == nil {
+		d.fedHeaders = make([]fedRequestHeader, 0, len(d.request.Header)+3)
+	}
 	tx.SetServerName(requestHost(d.request.Host))
 	for key, values := range d.request.Header {
 		for _, value := range values {
-			tx.AddRequestHeader(key, value)
+			d.addFedHeader(tx, key, value)
 		}
 	}
-	tx.AddRequestHeader("Host", d.request.Host)
+	d.addFedHeader(tx, "Host", d.request.Host)
 	for _, encoding := range d.request.TransferEncoding {
-		tx.AddRequestHeader("Transfer-Encoding", encoding)
+		d.addFedHeader(tx, "Transfer-Encoding", encoding)
 	}
 	if d.request.Body != nil && d.request.Body != http.NoBody && d.request.ContentLength >= 0 && d.request.Header.Get("Content-Length") == "" {
-		tx.AddRequestHeader("Content-Length", strconv.FormatInt(d.request.ContentLength, 10))
+		d.addFedHeader(tx, "Content-Length", strconv.FormatInt(d.request.ContentLength, 10))
 	}
+}
+
+// addFedHeader adds one request header to the transaction and records the
+// name and value the engine stores. An empty name is ignored by the engine
+// and is not recorded.
+func (d *managedInspection) addFedHeader(tx types.Transaction, name, value string) {
+	if name == "" {
+		return
+	}
+	trimmed := strings.Trim(value, " 	")
+	tx.AddRequestHeader(name, trimmed)
+	d.fedHeaders = append(d.fedHeaders, fedRequestHeader{name: name, value: trimmed})
 }
 
 // inspectHeaders runs the header phase and applies the engine deny rules
@@ -582,6 +643,18 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	}
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
+	}
+	// JSON object keys (json_key_inspection.go) join the arguments before the
+	// body is written, so the phase-2 rules read them with the body's own
+	// values; over a bound fails closed.
+	if reject, code := d.feedJSONKeyArguments(tx, inspected); reject {
+		return prefix, nil, true, code
+	}
+	// JSON documents carried inside the body's text values are unwrapped and
+	// their members inspected the same way (nested_json_inspection.go); over
+	// a bound fails closed.
+	if reject, code := d.feedBodyJSONDocuments(tx, inspected); reject {
+		return prefix, nil, true, code
 	}
 	interruption, _, e := tx.WriteRequestBody(inspected)
 	if e != nil {
@@ -686,6 +759,46 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	return false, 0
 }
 
+// waiverModes builds the confirmation families and options for one request:
+// prose confirmation with the set-derived command and mail patterns, and the
+// other confirmation switches the managed inspection options enable.
+func (d *managedInspection) waiverModes(inspected []byte) waiverModes {
+	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
+	// The set-derived command and mail patterns ride the shared runtime
+	// ungated (every policy with this engine key sees the same set), so the
+	// prose gate main's compile-time runtime fields carried applies here,
+	// per transaction: with prose confirmation off, the sentence and mail
+	// confirmations that lean on those patterns stay off too.
+	var unixCommands map[int]*regexp.Regexp
+	var mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
+	}
+	return waiverModes{
+		prose:               proseConfirm,
+		decoded:             proseConfirm && d.options.ProseDecoded == "on",
+		unixCommands:        unixCommands,
+		mailHeaders:         mailHeaders,
+		structured:          d.options.structuredText(),
+		graphql:             d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		graphqlLiterals:     d.runtime.HasBlockingRule,
+		body:                inspected,
+		files:               d.runtime.Set.Files,
+		declarations:        requestDeclarationWaivers(d.request),
+		markup:              d.options.MarkupConfirmation == "on",
+		xmlDocuments:        d.options.XMLDocumentConfirmation == "on",
+		xmlDocumentLiterals: d.runtime.HasBlockingRule,
+		uploads:             d.options.UploadNames == "on",
+		images:              d.options.ImageConfirmation == "on",
+		templates:           d.options.TemplateConfirmation == "on",
+		odata:               d.options.odataLiteralLimit(),
+		domains:             d.options.DomainConfirmation == "on",
+		windowsCommands:     windowsCommands,
+		jsonSQL:             d.runtime.JSONSQL,
+	}
+}
+
 // decideThreshold applies the per-transaction threshold decision that
 // replaces the engine's own 949110 block for every policy now that engines
 // are shared: the engine compiles 949110 as pass unconditionally (the
@@ -699,43 +812,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	if !d.runtime.HasBlockingRule {
 		return waiverOutcome{}, false, 0
 	}
-	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
-	// The set-derived command and mail patterns ride the shared runtime
-	// ungated (every policy with this engine key sees the same set), so the
-	// prose gate main's compile-time runtime fields carried applies here,
-	// per transaction: with prose confirmation off, the sentence and mail
-	// confirmations that lean on those patterns stay off too.
-	var unixCommands map[int]*regexp.Regexp
-	var mailHeaders *regexp.Regexp
-	var windowsCommands map[int]*regexp.Regexp
-	if proseConfirm {
-		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
-	}
 	score, scoreKnown := inboundAnomalyScore(tx)
 	if scoreKnown {
 		d.result.AnomalyScore = score
 		d.result.AnomalyScoreKnown = true
 	}
-	modes := waiverModes{
-		prose:           proseConfirm,
-		decoded:         proseConfirm && d.options.ProseDecoded == "on",
-		unixCommands:    unixCommands,
-		mailHeaders:     mailHeaders,
-		structured:      d.options.structuredText(),
-		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
-		body:            inspected,
-		files:           d.runtime.Set.Files,
-		declarations:    requestDeclarationWaivers(d.request),
-		markup:          d.options.MarkupConfirmation == "on",
-		xmlDocuments:    d.options.XMLDocumentConfirmation == "on",
-		uploads:         d.options.UploadNames == "on",
-		images:          d.options.ImageConfirmation == "on",
-		templates:       d.options.TemplateConfirmation == "on",
-		odata:           d.options.odataLiteralLimit(),
-		domains:         d.options.DomainConfirmation == "on",
-		windowsCommands: windowsCommands,
-		jsonSQL:         d.runtime.JSONSQL,
-	}
+	modes := d.waiverModes(inspected)
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived
@@ -758,10 +840,18 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 
 // inspectLiterals inspects what the confirmations removed from the
 // threshold on its own: the names of confirmed uploads (issue #252), the
-// literals of OData query options (issue #297) and the string literals of
-// every GraphQL document the confirmation read (issue #863: inspected
-// whatever the threshold decided, with or without a waiver). The weight was
-// not counted, so the data those values carry must still be examined.
+// literals of OData query options (issue #297), the element text, comment
+// text and attribute values of every confirmed XML document the reader read
+// (issue #952: inspected whatever the threshold decided, with or without a
+// waiver, and whatever the xml_document_confirmation setting decided about
+// that waiver — the documents are read in both settings, because their
+// element text is decoded by no other pass), and the string literals of
+// every GraphQL document the reader read (issue #863: inspected whatever
+// the threshold decided, with or without a waiver, and whatever the
+// graphql_confirmation setting decided about that waiver — the documents
+// are read in both settings, because their escapes are decoded by no
+// other pass). The weight was not counted, so the data those values carry
+// must still be examined.
 func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if len(outcome.uploadNames) > 0 {
 		d.result.UploadNameWaived = []int{uploadNameRule}
@@ -775,7 +865,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
-	if len(outcome.documents) == 0 {
+	if len(outcome.documents) == 0 && !d.runtime.HasBlockingRule {
 		return false, 0
 	}
 	var literals []decodeCandidate
@@ -787,7 +877,23 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 			}
 		}
 	}
+	// The operations field of a multipart GraphQL upload carries the
+	// document inside JSON text (graphql_multipart_operations.go): its
+	// unwrapped literals join the same pass, without confirming anything.
+	// Like every other channel of this pass, it runs only when the set
+	// carries the inbound blocking evaluation the literal engine hangs
+	// from (compileLiteralEngines, decideThreshold), whatever the
+	// graphql_confirmation setting decided about the waiver.
+	if d.runtime.HasBlockingRule {
+		operations, fields := graphqlOperationsCandidates(d.transaction)
+		literals = append(literals, operations...)
+		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
+	}
+	// The documents loop above and the operations-field reader can both
+	// name the same argument: the list is operator-facing, so it keeps one
+	// entry per argument it read.
 	sort.Strings(d.result.GraphQLFields)
+	d.result.GraphQLFields = slices.Compact(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
 }
 

@@ -19,7 +19,10 @@ func TestForwardingDataplaneIgnoresEnvProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
 	t.Setenv("http_proxy", "http://127.0.0.1:9")
 	t.Setenv("https_proxy", "http://127.0.0.1:9")
-	target, _ := url.Parse("http://upstream.invalid./")
+	target, e := url.Parse("http://upstream.invalid./")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	transport, ok := proxy.Transport.(*http.Transport)
 	if !ok {
@@ -34,10 +37,13 @@ func TestForwardingDataplaneIgnoresEnvProxy(t *testing.T) {
 // URL literals: link-local covers every cloud metadata endpoint, and an
 // unspecified literal reaches local services on the proxy host itself.
 func TestForwardingDataplaneRefusesLinkLocalAndUnspecified(t *testing.T) {
-	target, _ := url.Parse("http://[fe80::1]/")
+	target, e := url.Parse("http://[fe80::1]/")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	// Web-profile visitors get the block page: the coarse refusal class is
 	// audited and returned as JSON on machine profiles, never as upstream
 	// detail on the visitor page.
@@ -47,16 +53,19 @@ func TestForwardingDataplaneRefusesLinkLocalAndUnspecified(t *testing.T) {
 }
 
 func TestForwardingDataplaneRefusesUnspecifiedLiteral(t *testing.T) {
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("local service"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("local service"))
 	}))
 	t.Cleanup(local.Close)
 	// Dialing the unspecified literal reaches loopback services on this host:
 	// without a guard the forwarded request is served by the local listener.
-	target, _ := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	target, e := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("unspecified literal reached a local service: %d %s", w.Code, w.Body.String())
 	}
@@ -68,14 +77,17 @@ func TestForwardingDataplaneRefusesUnspecifiedLiteral(t *testing.T) {
 // Private, unique-local and loopback upstreams are the normal WAF topology —
 // the guard must not over-block them.
 func TestForwardingDataplaneKeepsLoopbackUpstreams(t *testing.T) {
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("loopback upstream"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("loopback upstream"))
 	}))
 	t.Cleanup(local.Close)
-	target, _ := url.Parse(local.URL)
+	target, e := url.Parse(local.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "loopback upstream") {
 		t.Fatalf("loopback upstream refused: %d %s", w.Code, w.Body.String())
 	}
@@ -87,7 +99,10 @@ func TestForwardingEnvProxyOptIn(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
 	t.Setenv("http_proxy", "http://127.0.0.1:9")
 	t.Setenv("FORWARD_USE_ENV_PROXY", "1")
-	target, _ := url.Parse("http://upstream.invalid./")
+	target, e := url.Parse("http://upstream.invalid./")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	transport, ok := proxy.Transport.(*http.Transport)
 	if !ok {
@@ -102,23 +117,30 @@ func TestForwardingEnvProxyOptIn(t *testing.T) {
 // the refusal then no longer classifies the destination.
 func TestForwardingLinkLocalOptIn(t *testing.T) {
 	t.Setenv("FORWARD_ALLOW_LINK_LOCAL", "1")
-	target, _ := url.Parse("http://[fe80::1]/")
+	target, e := url.Parse("http://[fe80::1]/")
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if strings.Contains(w.Body.String(), "refused") {
 		t.Fatalf("FORWARD_ALLOW_LINK_LOCAL did not restore link-local dialing: %d %s", w.Code, w.Body.String())
 	}
 }
 
 // The forwarding guard and the upstream probe must refuse exactly the same
-// address classes: they share nat64Embedded, and drift between the two
+// address classes: they share wrappedEmbedded, and drift between the two
 // predicates would reopen whichever path lagged behind.
 func TestForwardingGuardMatchesProbe(t *testing.T) {
 	for _, raw := range []string{
 		"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1",
 		"64:ff9b::a9fe:a9fe", "64:ff9b:1:a9fe:a9:fe00::", "64:ff9b:1:a9fe:a9:fe00:808:808",
-		"64:ff9b::f000:0", "64:ff9b:1:808:108:800::",
+		"64:ff9b::f000:0", "64:ff9b:1:808:108:800::", "64:ff9b:1::5efe:808:808",
+		"2002:a9fe:a9fe::", "2002:a9fe:a9fe::1", "2001::5601:5601", "::a9fe:a9fe",
+		"::5efe:a9fe:a9fe", "::0200:5efe:a9fe:a9fe", "2001:db8::5efe:a9fe:a9fe", "fd00::5efe:a9fe:a9fe",
+		"::ffff:0:a9fe:a9fe", "2002:808:808::5efe:a9fe:a9fe", "2002:a9fe:a9fe::5efe:808:808",
+		"2001::5efe:5601:5601", "2001:0:0:0:0:5efe:5601:5601",
 	} {
 		if (forwardingAddressClass(netip.MustParseAddr(raw)) != "") != probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("forwarding guard and probe disagree on %s", raw)
@@ -126,10 +148,34 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"8.8.8.8", "192.168.100.8", "10.0.0.1", "fd00::1", "127.0.0.1", "::1",
-		"64:ff9b::808:808",
+		"64:ff9b::808:808", "2002:808:808::", "2002:c0a8:101::", "2001::f7f7:f7f7", "::808:808",
+		"::5efe:808:808", "::0200:5efe:808:808", "fd00::5efe:a00:1", "::ffff:0:808:808", "100.100.100.200",
+		"2002:808:808::5efe:c0a8:101", "2002:6464:64c8::5efe:808:808", "2002:808:808::5efe:808:808",
+		"2001:0:0:0:0:5efe:9600:1",
 	} {
 		if forwardingAddressClass(netip.MustParseAddr(raw)) != "" || probeAddressRefused(netip.MustParseAddr(raw)) {
 			t.Fatalf("allowed upstream refused by a guard: %s", raw)
+		}
+	}
+}
+
+// A wrapped refusal is named for the wrapped form generally, whatever
+// spelling produced it, and carries the embedded destination's own class.
+func TestForwardingGuardNamesWrappedRefusalClasses(t *testing.T) {
+	for _, raw := range []string{
+		"64:ff9b::a9fe:a9fe",           // NAT64 form of the metadata endpoint
+		"2002:a9fe:a9fe::",             // 6to4 form of the metadata endpoint
+		"2001::5601:5601",              // Teredo form of the metadata endpoint
+		"::a9fe:a9fe",                  // IPv4-compatible form of the metadata endpoint
+		"::5efe:a9fe:a9fe",             // marker spelling of the metadata endpoint
+		"::0200:5efe:a9fe:a9fe",        // marker spelling of the metadata endpoint, identifier bits set
+		"::ffff:0:a9fe:a9fe",           // translated spelling of the metadata endpoint
+		"2002:808:808::5efe:a9fe:a9fe", // marker reading of the metadata endpoint under a 6to4 prefix
+		"2002:a9fe:a9fe::5efe:808:808", // 6to4 spelling of the metadata endpoint with a marker suffix
+		"2001:0:0:0:0:5efe:5601:5601",  // Teredo spelling of the metadata endpoint with a marker suffix
+	} {
+		if class := forwardingAddressClass(netip.MustParseAddr(raw)); class != "wrapped_link_local" {
+			t.Fatalf("wrapped refusal class for %s: %q", raw, class)
 		}
 	}
 }
@@ -140,16 +186,19 @@ func TestForwardingGuardMatchesProbe(t *testing.T) {
 func TestForwardingRefusalAudited(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("local service"))
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestBytes(t, w, []byte("local service"))
 	}))
 	t.Cleanup(local.Close)
-	target, _ := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	target, e := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
+	if e != nil {
+		t.Fatal(e)
+	}
 	site := Site{ID: 7, Hostnames: []string{"guard.test"}, TrafficProfile: "api"}
 	for n := 0; n < 2; n++ {
 		proxy := newSiteProxy(target, site, HeaderSettings{}, a)
 		w := httptest.NewRecorder()
-		proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+		proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "upstream_refused") {
 			t.Fatalf("refusal %d not classified on the machine endpoint: %d %s", n, w.Code, w.Body.String())
 		}
@@ -181,13 +230,13 @@ func TestForwardingRefusalAuditRetriesAfterFailedWrite(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events RENAME TO audit_events_withheld"); e != nil {
 		t.Fatal("withhold audit table:", e)
 	}
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events_withheld RENAME TO audit_events"); e != nil {
 		t.Fatal("restore audit table:", e)
 	}
 	// The same refusal after recovery must be recorded, not suppressed by the
 	// claim taken for the failed attempt.
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	var count int
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil {
 		t.Fatal(e)
@@ -196,8 +245,27 @@ func TestForwardingRefusalAuditRetriesAfterFailedWrite(t *testing.T) {
 		t.Fatalf("refusal not retried after a failed write: rows=%d", count)
 	}
 	// Deduplication still holds once the event exists.
-	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	a.noteForwardingRefusal(ctx, 9, "fe80::1", "link_local")
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil || count != 1 {
 		t.Fatalf("stored refusal not deduplicated: rows=%d err=%v", count, e)
+	}
+}
+
+// The forwarding refusal audit is written even when the request context that
+// triggered the refused dial has already been cancelled: the audit record
+// keeps the request values and uses its own bounded time limit.
+func TestForwardingRefusalAuditSurvivesCancelledContext(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	const key = "9:198.51.100.9:link_local"
+	a.noteForwardingRefusal(ctx, 9, "198.51.100.9", "link_local")
+	var count int
+	if e := a.db.QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 1 {
+		t.Fatalf("cancelled context dropped the forwarding refusal audit record: rows=%d", count)
 	}
 }

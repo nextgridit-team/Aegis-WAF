@@ -7,7 +7,7 @@ func normalizeXMLMediaOptions(o *managedSignatureOptions) error {
 		o.XMLMediaTypes = "on"
 	}
 	if o.XMLMediaTypes != "on" && o.XMLMediaTypes != "off" {
-		return invalid("xml media types must be on or off")
+		return refused("xml media types must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "xml_media_types", Received: o.XMLMediaTypes, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

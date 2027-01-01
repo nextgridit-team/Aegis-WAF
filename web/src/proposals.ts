@@ -1,4 +1,7 @@
-import { esc, heading, table, badge, dateTime } from "./ui";
+import { esc, table, badge, dateTime } from "./ui";
+import { pageHeader } from "./page-header";
+import { drawSection, loadArray, sectionFailure } from "./failure";
+import { emptyState } from "./empty-state";
 
 type Change = { field: string; before?: string; after?: string };
 type TestResult = {
@@ -192,14 +195,18 @@ export function makeProposalsPage(c: C) {
   }
 
   function html(proposals: Proposal[], canManage: boolean) {
-    const headingMarkup = heading(
-      "Proposals",
-      "Changes an agent proposed for approval. Nothing applies until a person approves it.",
-    );
+    const headingMarkup = pageHeader({
+      title: "Proposals",
+      description:
+        "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+    });
     if (!proposals.length) {
       return (
         headingMarkup +
-        `<div class="simple-empty">No change proposals yet. An agent with the propose permission can stage a change for review.</div>` +
+        emptyState({
+          description:
+            "Change proposals from agents appear here for review. An agent with the propose permission can stage one.",
+        }) +
         `<div class="info-panel"><h3>Who can decide</h3><p>Approving applies the change as you: your role and application scope must allow it. Approval simulates the change again against the present configuration.</p></div>`
       );
     }
@@ -207,7 +214,9 @@ export function makeProposalsPage(c: C) {
     const decided = proposals.filter((p) => p.status !== "open");
     const pendingMarkup = open.length
       ? `<div class="section-heading"><div><h2>Waiting for a decision</h2><p>${open.length} open ${open.length === 1 ? "proposal" : "proposals"}</p></div></div>${open.map(openCard).join("")}`
-      : `<div class="simple-empty">No open proposals.</div>`;
+      : emptyState({
+          description: "No proposals are waiting for a decision.",
+        });
     const decidedMarkup = decided.length
       ? `<section class="section"><div class="section-heading"><div><h2>Recent decisions</h2></div></div>${decidedTable(decided.slice(0, 20))}</section>`
       : "";
@@ -219,10 +228,24 @@ export function makeProposalsPage(c: C) {
 
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    const proposals = await c.api<Proposal[]>("/agent-proposals");
+    const result = await loadArray("Proposals", () =>
+      c.api<Proposal[]>("/agent-proposals"),
+    );
     if (stamp !== serial || !view.isConnected) return;
-    view.innerHTML = html(proposals, c.canManage());
-    bind(view, proposals);
+    const proposals = result.ok ? result.value : [];
+    view.innerHTML = result.ok
+      ? drawSection(
+          "Proposals",
+          proposals,
+          (rows) => html(rows, c.canManage()),
+          "section",
+        )
+      : pageHeader({
+          title: "Proposals",
+          description:
+            "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+        }) + sectionFailure(result.kind, "Proposals", "section");
+    if (result.ok) bind(view, proposals);
   }
 
   function bind(view: HTMLElement, proposals: Proposal[]) {
@@ -256,9 +279,7 @@ export function makeProposalsPage(c: C) {
 
   async function approve(view: HTMLElement, id: number, fingerprint?: string) {
     try {
-      const body = fingerprint
-        ? { confirmed_fingerprint: fingerprint }
-        : {};
+      const body = fingerprint ? { confirmed_fingerprint: fingerprint } : {};
       const result = await c.api<ApprovalResult>(
         `/agent-proposals/${id}/approve`,
         "POST",
@@ -281,7 +302,9 @@ export function makeProposalsPage(c: C) {
             "The simulation result differs. Review it and approve again to apply.",
         );
       } else {
-        c.notice(result.message || "The proposal was not applied. Review it again.");
+        c.notice(
+          result.message || "The proposal was not applied. Review it again.",
+        );
       }
       await render(view);
     } catch (e) {

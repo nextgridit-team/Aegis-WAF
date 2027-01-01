@@ -26,10 +26,15 @@ type liveMetrics struct {
 	requests    map[int64]int64
 }
 type liveCounts struct {
-	Connections int64 `json:"connections"`
-	Inflight    int64 `json:"inflight"`
+	Connections               int64 `json:"connections"`
+	Inflight                  int64 `json:"inflight"`
+	ConnectionRefusals        int64 `json:"connection_refusals,omitempty"`
+	ConnectionRefusalsTotal   int64 `json:"connection_refusals_total,omitempty"`
+	ConnectionRefusalsAddress int64 `json:"connection_refusals_per_address,omitempty"`
+	ConnectionRefusalsMemory  int64 `json:"connection_refusals_memory,omitempty"`
 }
 
+// ConnectionContext stores the client connection and its TLS state in ctx for later request handling.
 func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context {
 	ctx = context.WithValue(ctx, connectionKey{}, c)
 	if provider, ok := c.(tlsStateProvider); ok {
@@ -37,6 +42,8 @@ func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context
 	}
 	return ctx
 }
+
+// ConnectionState tracks connection lifecycle metrics for the management dashboard.
 func (a *App) ConnectionState(c net.Conn, state http.ConnState) {
 	a.metrics.mu.Lock()
 	defer a.metrics.mu.Unlock()
@@ -87,15 +94,30 @@ func (m *liveMetrics) counts() map[int64]liveCounts {
 func (a *App) publishMetrics(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	data, _ := json.Marshal(a.metrics.counts())
-	system, _ := json.Marshal(a.system.sample())
+	counts := a.metrics.counts()
+	a.attachConnectionCounts(counts)
+	data, err := json.Marshal(counts)
+	if err != nil {
+		slog.Warn("encoding replica metrics failed", "error", err)
+		return
+	}
+	system, sampleErr := json.Marshal(a.system.sample())
+	if sampleErr != nil {
+		// The heartbeat still carries the replica counters and counters remain
+		// the source of truth; store an empty system sample rather than
+		// failing the insert on the NOT NULL jsonb column.
+		slog.Warn("encoding replica system metrics failed", "error", sampleErr)
+		system = []byte("{}")
+	}
 	loss := a.loss.snapshot()
 	if _, e := a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery) VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system,emitted_logs=excluded.emitted_logs,dropped_queue_full=excluded.dropped_queue_full,dropped_database_logs=excluded.dropped_database_logs,dropped_crash_recovery=excluded.dropped_crash_recovery", a.replicaID, data, loss.Total, system, a.accessSequence.Load(), loss.QueueFull, loss.DatabaseUnavailable, loss.CrashRecovery); e != nil {
 		// The heartbeat is best-effort: the next beat rewrites the row, and the
 		// in-process counters remain the source of truth until then.
 		slog.Warn("replica metrics heartbeat unavailable")
 	}
-	_, _ = a.db.Exec(c, "DELETE FROM replica_metrics WHERE at<now()-interval '1 hour'")
+	if _, e := a.db.Exec(c, "DELETE FROM replica_metrics WHERE at<now()-interval '1 hour'"); e != nil {
+		slog.Warn("replica metrics cleanup unavailable", "error", e)
+	}
 }
 func countryFor(db *maxminddb.Reader, ip netip.Addr) string {
 	if db == nil || !ip.IsValid() || ip.IsPrivate() || ip.IsLoopback() || !ip.IsGlobalUnicast() {
@@ -110,7 +132,7 @@ func countryFor(db *maxminddb.Reader, ip netip.Addr) string {
 func (a *App) loadGeo(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 	var data []byte
 	e := tx.QueryRow(ctx, "SELECT data FROM geo_database WHERE id").Scan(&data)
-	if e == pgx.ErrNoRows {
+	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
 	if e != nil {
@@ -133,8 +155,11 @@ func (a *App) updateGeo(w http.ResponseWriter, r *http.Request, i identity) erro
 	// Only this fixed vendor endpoint is used. No administrator URL or visitor IP is sent.
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://download.db-ip.com/free/dbip-country-lite-"+time.Now().UTC().Format("2006-01")+".mmdb.gz", nil)
-	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	req, e := http.NewRequestWithContext(ctx, "GET", "https://download.db-ip.com/free/dbip-country-lite-"+time.Now().UTC().Format("2006-01")+".mmdb.gz", nil)
+	if e != nil {
+		return apiError{502, "country database download failed; existing database retained"}
+	}
+	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(req)
 	if e != nil {
 		return apiError{502, "country database download failed; existing database retained"}
@@ -310,7 +335,7 @@ func loadDashboardCounters(ctx context.Context, tx pgx.Tx, params dashboardParam
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.status),'[]') FROM (SELECT status,count(*) requests` + filter + ` GROUP BY status) x`, &out.statuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC,x.site_id,x.status,x.response_source),'[]') FROM (SELECT grouped.*,s.name site_name,coalesce(s.hostnames,'{}'::text[]) hostnames FROM (SELECT site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END response_source,count(*) requests` + filter + ` GROUP BY site_id,status,CASE WHEN response_source<>'' THEN response_source WHEN blocked THEN 'waf' ELSE 'unknown' END) grouped LEFT JOIN sites s ON s.id=grouped.site_id ORDER BY grouped.requests DESC,grouped.site_id,grouped.status,grouped.response_source LIMIT 100) x`, &out.responseStatuses},
 		{`SELECT coalesce(jsonb_agg(x ORDER BY x.requests DESC),'[]') FROM (SELECT signal,count(*) requests FROM (SELECT jsonb_array_elements_text(signals) signal` + filter + `) s GROUP BY signal) x`, &out.signals},
-		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,signals,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
+		{`SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]') FROM (SELECT id,at,site_id,method,status,duration_ms,peer,country,blocked,path_class,(` + liveObservedSQL("access_logs") + `) AS observed,signals,rule_results,response_source,protection_exemptions,policy_id,policy_revision,policy_name,managed_signatures,bot,network_access,region_code,region_name,observed_country,location_source,location_reference_ip` + filter + ` ORDER BY at DESC LIMIT 20) x`, &out.recent},
 	}
 	for index, q := range queries {
 		if e := tx.QueryRow(ctx, q.sql, since, params.site, now).Scan(q.target); e != nil {
@@ -395,8 +420,10 @@ func dashboardAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/geolocation/update", a.wrap(true, a.updateGeo))
 	m.HandleFunc("POST /api/geolocation/sync", a.wrap(true, a.queueGeoSync))
 	m.HandleFunc("GET /api/geolocation/status", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { return a.list(w, r, geoStatusSQL) }))
-	m.HandleFunc("GET /api/protection-settings", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, "SELECT site_id,settings FROM protection_settings ORDER BY site_id")
-	}))
+	m.HandleFunc("GET /api/protection-settings", a.wrap(true, a.listProtectionSettings))
 	m.HandleFunc("PUT /api/protection-settings/{id}", a.wrap(true, a.saveProtection))
 }
+
+func init() { registerRoutes(dashboardAPI) }
+
+func init() { registerSnapshotSection(140, "geo", (*App).loadGeo) }

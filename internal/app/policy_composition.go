@@ -157,7 +157,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), FieldLearning: composeFieldLearning(members), BotIntelligence: composeBotIntelligence(members), DeceptionActions: composeDeceptionActions(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), Websocket: composeWebsocket(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), FieldLearning: composeFieldLearning(members), BotIntelligence: composeBotIntelligence(members), DeceptionActions: composeDeceptionActions(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -305,6 +305,8 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
 		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
 		CanaryTrip:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.CanaryTrip })),
+		RobotsIgnored:    intPointer(maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.robotsIgnored() }))),
+		HoneypotField:    intPointer(maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.honeypotField() }))),
 	}
 	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
 	out.Thresholds = &clientRiskThresholds{
@@ -337,6 +339,56 @@ func composeBotChallenge(members []scopeMember) botChallengeSettings {
 	out.ClearanceMinutes = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.ClearanceMinutes }))
 	out.RequestsPerSecond = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.RequestsPerSecond }))
 	out.Burst = minInt(memberInts(enabled, func(s policySpec) int { return s.BotChallenge.Burst }))
+	return out
+}
+
+// composeWebsocket merges WebSocket control blocks: any member enabling the
+// control enables it, the stricter mode wins, any member refusing upgrades
+// refuses them, permitted origins intersect (an empty list means same-origin
+// only, which adds no extra origins) and each numeric limit takes the smallest
+// value. With no configured block the lead's value (absent or off) carries.
+func composeWebsocket(members []scopeMember) *websocketSettings {
+	enabled := []scopeMember{}
+	for _, member := range members {
+		ws := member.Spec.Websocket
+		if ws != nil && ws.Mode != "" && ws.Mode != "off" {
+			enabled = append(enabled, member)
+		}
+	}
+	if len(enabled) == 0 {
+		return members[0].Spec.Websocket
+	}
+	out := *enabled[0].Spec.Websocket
+	out.Mode = "observe"
+	allow := true
+	for _, member := range enabled {
+		if member.Spec.Websocket.Mode == "block" {
+			out.Mode = "block"
+		}
+		allow = allow && member.Spec.Websocket.allows()
+	}
+	out.Allow = &allow
+	out.AllowedOrigins = composeWebsocketOrigins(enabled)
+	out.MaxMessageBytes = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxMessageBytes }))
+	out.MaxMessagesPerSecond = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxMessagesPerSecond }))
+	out.MaxOpenPerClient = minInt(memberInts(enabled, func(s policySpec) int { return s.Websocket.MaxOpenPerClient }))
+	return &out
+}
+
+func composeWebsocketOrigins(members []scopeMember) []string {
+	seen := map[string]int{}
+	for _, member := range members {
+		for _, origin := range member.Spec.Websocket.AllowedOrigins {
+			seen[origin]++
+		}
+	}
+	out := []string{}
+	for origin, count := range seen {
+		if count == len(members) {
+			out = append(out, origin)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 

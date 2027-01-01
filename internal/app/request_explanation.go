@@ -87,6 +87,10 @@ type requestExplanation struct {
 	Layers            []explainLayer      `json:"layers"`
 	Unknowns          []explainUnknown    `json:"unknowns"`
 	Reasons           []string            `json:"reasons,omitempty"`
+	// SuggestedException is the narrowest scoped exclusion that would allow a
+	// request blocked by managed signatures (#873, item 6), in the exact
+	// scoped_exclusion input shape.
+	SuggestedException *suggestedException `json:"suggested_exception,omitempty"`
 }
 
 // evaluationStateMode selects whether live dynamic state is evaluated from an
@@ -119,6 +123,9 @@ type requestEvaluation struct {
 	recorded   bool
 	recordedID int64
 	response   *simulationResponse
+	// websocketMessage carries one synthetic client-to-server WebSocket text
+	// message when the simulation test payload is a WebSocket message test.
+	websocketMessage *string
 }
 
 type blockCandidate struct {
@@ -148,6 +155,7 @@ type decisionBuilder struct {
 	challenge         *explainLayer
 	deception         string
 	trapHit           bool
+	trapReason        string
 }
 
 func newDecisionBuilder(ev requestEvaluation) *decisionBuilder {
@@ -231,7 +239,7 @@ func (b *decisionBuilder) addReason(reason string) {
 // bot, client risk) answer before a plain custom-rule block and the method
 // allowlist; the application sign-in gate answers before all of them, and the
 // temporary block overlay right after it.
-var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method"}
+var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method", "api_contract", "websocket", "websocket_message"}
 
 func (b *decisionBuilder) finish() requestExplanation {
 	switch {
@@ -258,7 +266,7 @@ func (b *decisionBuilder) finish() requestExplanation {
 	case b.trapHit:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "deception"
-		b.addReason("trap_path")
+		b.addReason(b.trapReason)
 	case b.networkBypass:
 		b.exp.Decision = "allow"
 		b.exp.Layer = "network_access"
@@ -267,6 +275,7 @@ func (b *decisionBuilder) finish() requestExplanation {
 		b.exp.Decision = "allow"
 	}
 	b.copyScore()
+	b.exp.SuggestedException = b.suggestException()
 	return b.exp
 }
 
@@ -336,6 +345,7 @@ func evaluateRequestDecision(ctx context.Context, ev requestEvaluation) (request
 	b.applyCustomRules()
 	b.applyMethodPolicy()
 	b.applyTrapPolicy()
+	b.applyAPIContract()
 	if err := b.applyManaged(ctx); err != nil {
 		return requestExplanation{}, err
 	}

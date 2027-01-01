@@ -68,6 +68,7 @@ var agentTightenWriteRoutes = map[string]bool{
 	"PUT /api/rules/{id}":                           true, // edit own rule (ownership checked in the handler)
 	"DELETE /api/rules/{id}":                        true, // remove own rule (ownership checked in the handler)
 	"POST /api/rules/replay":                        true, // offline evaluation
+	"POST /api/protection-check":                    true, // read-only check over maintained samples
 	"POST /api/rules/{id}/activate":                 true, // activate protection (TTL and caps checked in the handler)
 	"POST /api/rules/{id}/disable":                  true, // retire own rule (ownership checked in the handler)
 	"POST /api/rules/{id}/rollback":                 true, // roll back own rule (ownership checked in the handler)
@@ -85,9 +86,23 @@ var agentTightenWriteRoutes = map[string]bool{
 type agentRefusedError struct {
 	action  string
 	message string
+	field   string
 }
 
 func (e agentRefusedError) Error() string { return e.message }
+
+// payload is the structured 403 answer for a boundary refusal: the audit
+// action names the boundary, and the hint names how to proceed inside it.
+func (e agentRefusedError) payload() refusalResponse {
+	problem := refusalProblem{Code: codeOutOfScope, Field: "application_scope", Hint: "use an application inside this key's application_scope, or a key without that boundary"}
+	if e.field != "" {
+		problem.Field = e.field
+	}
+	if e.action == "agent.tighten_refused" {
+		problem = refusalProblem{Code: codeTightenOnly, Field: "action", Hint: "tighten-only keys may only change their own rules, bounded blocks and protection that only strengthens; use a key without tighten_only"}
+	}
+	return refusalResponse{Error: e.message, refusalProblem: problem}
+}
 
 // agentActorName is the audit actor for one key.
 func agentActorName(id int64) string { return fmt.Sprintf("agent-key:%d", id) }
@@ -99,13 +114,13 @@ func agentActorName(id int64) string { return fmt.Sprintf("agent-key:%d", id) }
 // audits and answers 403.
 func (a *App) authorizeAgentInvocation(ctx context.Context, r *http.Request, p agentPrincipal) error {
 	if p.ApplicationScope != nil {
-		targets, ok := a.scopeTargets(ctx, r, r.Pattern)
+		targets, ok := a.scopeTargets(ctx, r, r.Pattern, p.ApplicationScope)
 		if !ok || !scopeCovers(p.ApplicationScope, targets) {
-			return agentRefusedError{"agent.scope_refused", "operation is outside this key's application scope"}
+			return agentRefusedError{action: "agent.scope_refused", message: "operation is outside this key's application scope", field: "application_scope"}
 		}
 	}
 	if p.TightenOnly && r.Method != "GET" && r.Method != "HEAD" && !agentTightenWriteRoutes[r.Pattern] {
-		return agentRefusedError{"agent.tighten_refused", "tighten-only keys cannot perform this operation"}
+		return agentRefusedError{action: "agent.tighten_refused", message: "tighten-only keys cannot perform this operation", field: "action"}
 	}
 	return nil
 }
@@ -247,7 +262,7 @@ func (a *App) agentCheckActivationCaps(ctx context.Context, q rowQuerierAgent, i
 	if count+1 > i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Field: "action", Received: action, Limit: maxLimit(i.AgentCaps.MaxActiveBlocks, "active blocking rules"), Hint: "disable or let one of this key's blocking rules expire before activating another"})
 	}
 	return nil
 }
@@ -277,23 +292,30 @@ func agentReplacesOwnActiveBlock(ctx context.Context, q rowQuerierAgent, actor s
 // tightenPolicyDelta refuses policy saves that loosen protection (#224).
 // It compares the prior stored spec with the newly normalized one: managed
 // thresholds and body limits may only tighten, scoped exclusions may only
-// shrink or shorten, and every other field of the policy must be identical.
+// shrink or shorten, flood protection and rate budgets may only tighten
+// within their floors, and every other field of the policy must be identical.
 func tightenPolicyDelta(caps agentCaps, prior, next policySpec) error {
 	if e := tightenFixedPolicyDelta(prior, next); e != nil {
+		return e
+	}
+	if e := tightenRateDelta(prior, next); e != nil {
 		return e
 	}
 	return tightenManagedDelta(caps, prior.ManagedSignatures, next.ManagedSignatures)
 }
 
 // tightenFixedPolicyDelta refuses any change to the policy outside its
-// managed-signature settings. Both specs are marshaled with that block
-// cleared and compared byte for byte, so every field of policySpec —
-// including fields added later — is refused by default, and JSON encoding
-// treats an omitted list and an empty list as the same thing. Both sides
-// must already be normalized (see canonicalPolicySpec), so the encoding is
-// the same on both sides of the comparison.
+// managed-signature settings and the flood and rate-limit fields
+// tightenRateDelta classifies directionally. Both specs are marshaled with
+// those blocks cleared and compared byte for byte, so every field of
+// policySpec — including fields added later — is refused by default, and JSON
+// encoding treats an omitted list and an empty list as the same thing. Both
+// sides must already be normalized (see canonicalPolicySpec), so the encoding
+// is the same on both sides of the comparison.
 func tightenFixedPolicyDelta(prior, next policySpec) error {
 	prior.ManagedSignatures, next.ManagedSignatures = managedSignatureOptions{}, managedSignatureOptions{}
+	clearTightenRateFields(&prior)
+	clearTightenRateFields(&next)
 	priorJSON, e := json.Marshal(prior)
 	if e != nil {
 		return e
@@ -303,7 +325,7 @@ func tightenFixedPolicyDelta(prior, next policySpec) error {
 		return e
 	}
 	if !bytes.Equal(priorJSON, nextJSON) {
-		return invalid("tighten-only keys cannot change the policy outside its managed signature settings")
+		return refused("tighten-only keys cannot change the policy outside its managed signature settings", refusalProblem{Code: codeTightenOnly, Field: "spec", Hint: "change only managed_signatures fields a tighten-only key may tighten"})
 	}
 	return nil
 }
@@ -314,29 +336,34 @@ func tightenFixedPolicyDelta(prior, next policySpec) error {
 // tightenExclusionDelta, and every remaining field must be identical.
 func tightenManagedDelta(caps agentCaps, oldMS, newMS managedSignatureOptions) error {
 	if oldMS.SetID != newMS.SetID {
-		return invalid("tighten-only keys cannot switch the managed signature set")
+		return refused("tighten-only keys cannot switch the managed signature set", refusalProblem{Code: codeTightenOnly, Field: "spec.managed_signatures.set_id", Received: newMS.SetID, Hint: "keep the policy's stored set_id"})
 	}
 	for _, c := range []struct {
 		name        string
+		field       string
 		old, new    int
 		tightenMore bool
 	}{
 		// A higher paranoia level inspects more; lower anomaly-score
 		// thresholds and smaller body limits block more. A tighten-only
 		// key may move each only in the stricter direction.
-		{"paranoia level", oldMS.Paranoia, newMS.Paranoia, true},
-		{"inbound threshold", oldMS.Threshold, newMS.Threshold, false},
-		{"outbound threshold", oldMS.OutboundThreshold, newMS.OutboundThreshold, false},
-		{"body limit", oldMS.BodyLimit, newMS.BodyLimit, false},
-		{"response body limit", oldMS.ResponseBodyLimit, newMS.ResponseBodyLimit, false},
+		{"paranoia level", "paranoia_level", oldMS.Paranoia, newMS.Paranoia, true},
+		{"inbound threshold", "inbound_threshold", oldMS.Threshold, newMS.Threshold, false},
+		{"outbound threshold", "outbound_threshold", oldMS.OutboundThreshold, newMS.OutboundThreshold, false},
+		{"body limit", "body_limit_bytes", oldMS.BodyLimit, newMS.BodyLimit, false},
+		{"response body limit", "response_body_limit_bytes", oldMS.ResponseBodyLimit, newMS.ResponseBodyLimit, false},
 	} {
 		if c.new != c.old && (c.new < c.old) == c.tightenMore {
-			return invalid("tighten-only keys cannot loosen the " + c.name)
+			hint := "lower or keep " + c.field
+			if c.tightenMore {
+				hint = "raise or keep " + c.field
+			}
+			return refused("tighten-only keys cannot loosen the "+c.name, refusalProblem{Code: codeTightenOnly, Field: "spec.managed_signatures." + c.field, Received: c.new, Limit: refusalLimitForField(c.field, c.old), Hint: hint})
 		}
 	}
-	for _, id := range newMS.Exclusions {
+	for n, id := range newMS.Exclusions {
 		if !containsInt(oldMS.Exclusions, id) {
-			return invalid("tighten-only keys cannot exclude rules policy-wide; scope the exclusion to a path, parameter or client range instead")
+			return refused("tighten-only keys cannot exclude rules policy-wide; scope the exclusion to a path, parameter or client range instead", refusalProblem{Code: codeTightenOnly, Field: fmt.Sprintf("spec.managed_signatures.excluded_rule_ids[%d]", n), Received: id, Hint: "remove the policy-wide exclusion and add a scoped exclusion"})
 		}
 	}
 	if err := tightenExclusionDelta(caps, oldMS.ScopedExclusions, newMS.ScopedExclusions); err != nil {
@@ -358,7 +385,7 @@ func tightenManagedRest(oldMS, newMS managedSignatureOptions) error {
 		return e
 	}
 	if string(oldRest) != string(newRest) {
-		return invalid("tighten-only keys cannot change the managed signature modes, allowlists or inspection settings")
+		return refused("tighten-only keys cannot change the managed signature modes, allowlists or inspection settings", refusalProblem{Code: codeTightenOnly, Field: "spec.managed_signatures", Hint: "keep the stored modes, allowlists and inspection settings unchanged"})
 	}
 	return nil
 }
@@ -384,19 +411,20 @@ func tightenExclusionDelta(caps agentCaps, old, new []signatureException) error 
 		key := exclusionKey(e)
 		pool[key] = append(pool[key], e.ExpiresAt)
 	}
-	for _, e := range new {
+	for n, e := range new {
 		priorExpiry, carried := pool.takeLatest(exclusionKey(e))
+		field := fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].expires_at", n)
 		if carried {
 			if !exclusionShortened(priorExpiry, e.ExpiresAt) {
-				return invalid("tighten-only keys cannot extend a scoped exclusion; shorten it or add a new one")
+				return refused("tighten-only keys cannot extend a scoped exclusion; shorten it or add a new one", refusalProblem{Code: codeTightenOnly, Field: field, Hint: "keep the stored expiry or set an earlier one"})
 			}
 			continue
 		}
 		if e.ExpiresAt == nil {
-			return invalid("tighten-only keys must give every added scoped exclusion an expiry")
+			return refused("tighten-only keys must give every added scoped exclusion an expiry", refusalProblem{Code: codeTightenOnly, Field: field, Hint: "set expires_at inside this key's exclusion lifetime cap"})
 		}
 		if caps.MaxExclusionSeconds > 0 && time.Until(*e.ExpiresAt) > time.Duration(caps.MaxExclusionSeconds)*time.Second {
-			return invalid(fmt.Sprintf("this key may add exclusions of at most %d seconds", caps.MaxExclusionSeconds))
+			return refused(fmt.Sprintf("this key may add exclusions of at most %d seconds", caps.MaxExclusionSeconds), refusalProblem{Code: codeCapExceeded, Field: field, Received: e.ExpiresAt, Limit: maxLimit(caps.MaxExclusionSeconds, "seconds"), Hint: "set expires_at no more than the cap from now"})
 		}
 	}
 	return nil
@@ -450,6 +478,7 @@ func exclusionKey(e signatureException) string {
 	for _, id := range ruleIDs {
 		ruleText = append(ruleText, fmt.Sprintf("%d", id))
 	}
+	categoryText := uniqueSorted(exceptionRuleCategoryKeys(e))
 	parameters := append([]string{}, e.Parameters...)
 	sort.Strings(parameters)
 	cidrs := make([]string, 0, len(e.ClientCIDRs))
@@ -457,7 +486,7 @@ func exclusionKey(e signatureException) string {
 		cidrs = append(cidrs, canonicalExclusionCIDR(cidr))
 	}
 	cidrs = uniqueSorted(cidrs)
-	return strings.Join(ruleText, ",") + "|" + e.PathPrefix + "|" + strings.Join(parameters, ",") + "|" + strings.Join(cidrs, ",")
+	return strings.Join(ruleText, ",") + "|" + strings.Join(categoryText, ",") + "|" + e.PathPrefix + "|" + strings.Join(parameters, ",") + "|" + strings.Join(cidrs, ",")
 }
 
 // canonicalExclusionCIDR returns the form a policy save stores for one client
@@ -511,14 +540,18 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return payload, "", nil
 	case "get_dashboard", "list_evidence":
 		return a.agentSingleSite(ctx, p, tool, payload)
-	case "list_access_logs":
+	case "list_access_logs", "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints":
 		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
 	case "get_attack_summary", "get_changes":
 		return a.agentSummaryPayload(ctx, p, tool, payload)
+	case "get_posture":
+		return a.agentCheckPostureSite(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
 	case "explain_request":
 		return a.agentCheckExplainRequest(ctx, p, tool, payload)
+	case "check_protection":
+		return a.agentCheckProtectionCheckSite(ctx, p, tool, payload)
 	case "replay_rule", "propose_rule":
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
@@ -532,18 +565,38 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 	case "get_policy":
 		return a.agentCheckPolicyRead(ctx, p, tool, id, payload)
 	}
-	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
+	return a.agentRefuseScope(ctx, p, tool, "tool", "tool is outside this key's application scope")
 }
 
-// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation for
-// another application.
+// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation that
+// names an application outside the key's scope. all_applications resolves to
+// the key's own applications, so it never reaches another application.
 func (a *App) agentCheckTemporaryBlockPayloadSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var input temporaryBlockInput
-	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
-		return nil, "", invalid("input must name an application")
+	if e := json.Unmarshal(payload, &input); e != nil {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id, input.site_ids or input.all_applications"})
 	}
-	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
-		return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+	if input.AllApplications {
+		return payload, "", nil
+	}
+	targets := []int64{}
+	if input.SiteID >= 1 {
+		targets = append(targets, input.SiteID)
+	}
+	for _, id := range input.SiteIDs {
+		if id >= 1 {
+			targets = append(targets, id)
+		}
+	}
+	if len(targets) == 0 {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Limit: rangeLimit(1, 1<<31-1), Hint: "set input.site_id, input.site_ids or input.all_applications"})
+	}
+	if !scopeCovers(p.ApplicationScope, targets) {
+		field := "input.site_ids"
+		if input.SiteID >= 1 && len(input.SiteIDs) == 0 {
+			field = "input.site_id"
+		}
+		return a.agentRefuseScope(ctx, p, tool, field, "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -560,14 +613,15 @@ func (a *App) agentCheckTemporaryBlockSite(ctx context.Context, p agentPrincipal
 		return nil, "", e
 	}
 	if !scopeCovers(p.ApplicationScope, []int64{site}) {
-		return a.agentRefuseScope(ctx, p, tool, "temporary block is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "id", "temporary block is outside this key's application scope")
 	}
 	return payload, "", nil
 }
 
-// agentRefuseScope records and returns a scope refusal for one tool call.
-func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, message string) (json.RawMessage, string, error) {
-	refusal := agentRefusedError{"agent.scope_refused", message}
+// agentRefuseScope records and returns a scope refusal for one tool call,
+// naming the field the caller has to change.
+func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, field, message string) (json.RawMessage, string, error) {
+	refusal := agentRefusedError{action: "agent.scope_refused", message: message, field: field}
 	a.auditAgentRefusal(ctx, p, refusal, tool)
 	return nil, "", refusal
 }
@@ -577,7 +631,7 @@ func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, mess
 // anything wider is refused with guidance toward what works.
 func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	if len(p.ApplicationScope) != 1 {
-		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_read on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
+		return a.agentRefuseScope(ctx, p, tool, "site_id", "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_read on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
 	}
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }
@@ -589,12 +643,12 @@ func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string
 func (a *App) agentSummaryPayload(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var body map[string]json.RawMessage
 	if e := json.Unmarshal(payload, &body); e != nil {
-		return nil, "", invalid("input must be an object")
+		return nil, "", refused("input must be an object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass an input JSON object"})
 	}
 	if raw, ok := body["site_id"]; ok && len(raw) > 0 {
 		var site int64
 		if e := json.Unmarshal(raw, &site); e != nil || !scopeCovers(p.ApplicationScope, []int64{site}) {
-			return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+			return a.agentRefuseScope(ctx, p, tool, "input.site_id", "application is outside this key's application scope")
 		}
 	}
 	return payload, "", nil
@@ -606,17 +660,17 @@ func (a *App) agentSummaryPayload(ctx context.Context, p agentPrincipal, tool st
 func (a *App) agentNarrowAccessLogs(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var body map[string]json.RawMessage
 	if e := json.Unmarshal(payload, &body); e != nil {
-		return nil, "", invalid("input must be an object")
+		return nil, "", refused("input must be an object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass an input JSON object"})
 	}
 	if raw, ok := body["site_id"]; ok && len(raw) > 0 {
 		var site int64
 		if e := json.Unmarshal(raw, &site); e != nil || !scopeCovers(p.ApplicationScope, []int64{site}) {
-			return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+			return a.agentRefuseScope(ctx, p, tool, "input.site_id", "application is outside this key's application scope")
 		}
 		return payload, "", nil
 	}
 	if len(p.ApplicationScope) != 1 {
-		return a.agentRefuseScope(ctx, p, tool, "name one application with site_id; this key is scoped to several")
+		return a.agentRefuseScope(ctx, p, tool, "input.site_id", "name one application with site_id; this key is scoped to several")
 	}
 	body["site_id"] = json.RawMessage(strconv.FormatInt(p.ApplicationScope[0], 10))
 	narrowed, e := json.Marshal(body)
@@ -637,7 +691,7 @@ func (a *App) agentCheckAccessLogSite(ctx context.Context, p agentPrincipal, too
 		return payload, "", nil // the handler answers 404
 	}
 	if !scopeCovers(p.ApplicationScope, []int64{site}) {
-		return a.agentRefuseScope(ctx, p, tool, "request is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "id", "request is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -653,7 +707,7 @@ func (a *App) agentCheckPayloadSite(ctx context.Context, p agentPrincipal, tool 
 			Rule json.RawMessage `json:"rule"`
 		}
 		if e := json.Unmarshal(payload, &wrapped); e != nil || len(wrapped.Rule) == 0 {
-			return nil, "", invalid("input must carry a rule")
+			return nil, "", refused("input must carry a rule", refusalProblem{Code: codeMissingField, Field: "input.rule", Hint: "wrap the RuleSpec under input.rule"})
 		}
 		body = wrapped.Rule
 	}
@@ -663,10 +717,23 @@ func (a *App) agentCheckPayloadSite(ctx context.Context, p agentPrincipal, tool 
 		} `json:"scope"`
 	}
 	if e := json.Unmarshal(body, &spec); e != nil {
-		return nil, "", invalid("input must be an object")
+		return nil, "", refused("input must be an object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass an input JSON object"})
 	}
 	if !scopeCovers(p.ApplicationScope, []int64{spec.Scope.SiteID}) {
-		return a.agentRefuseScope(ctx, p, tool, "rule is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "input.scope.site_id", "rule is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckProtectionCheckSite refuses a built-in protection check naming an
+// application outside the key's application scope.
+func (a *App) agentCheckProtectionCheckSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var input protectionCheckInput
+	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
+		return nil, "", refused("input must name an application", refusalProblem{Code: codeMissingField, Field: "input.site_id", Received: input.SiteID, Hint: "pass {\"site_id\": <id>} with an application id from list_applications"})
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
+		return a.agentRefuseScope(ctx, p, tool, "input.site_id", "application is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -682,7 +749,7 @@ func (a *App) agentCheckRuleSite(ctx context.Context, p agentPrincipal, tool str
 		return payload, "", nil // the handler answers 404
 	}
 	if !scopeCovers(p.ApplicationScope, []int64{site}) {
-		return a.agentRefuseScope(ctx, p, tool, "rule is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "id", "rule is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -700,13 +767,13 @@ func (a *App) agentCheckPolicySite(ctx context.Context, p agentPrincipal, tool s
 		} `json:"applications"`
 	}
 	if e := json.Unmarshal(payload, &body); e != nil {
-		return nil, "", invalid("input must be an object")
+		return nil, "", refused("input must be an object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass an input JSON object"})
 	}
 	for _, assignment := range body.Applications {
 		sites = append(sites, assignment.SiteID)
 	}
 	if !scopeCovers(p.ApplicationScope, sites) {
-		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "input.applications", "policy is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -720,7 +787,7 @@ func (a *App) agentCheckPolicyRead(ctx context.Context, p agentPrincipal, tool s
 		return nil, "", e
 	}
 	if len(sites) > 0 && !scopeCovers(p.ApplicationScope, sites) {
-		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+		return a.agentRefuseScope(ctx, p, tool, "input.applications", "policy is outside this key's application scope")
 	}
 	return payload, "", nil
 }
@@ -738,9 +805,34 @@ func (a *App) agentOwnRule(ctx context.Context, tx pgx.Tx, i identity, ruleID in
 	}
 	if !owned {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only change their own rules")
-		return invalid("tighten-only keys may only change their own rules")
+		return refused("tighten-only keys may only change their own rules", refusalProblem{Code: codeTightenOnly, Field: "id", Received: ruleID, Hint: "edit a rule this key created, or use a key without tighten_only"})
 	}
 	return nil
+}
+
+// agentRefuseTightenOnly records and returns one tighten-only refusal
+// (#224): the audit row the key's recent-refusals list is built from, and
+// the structured refusal the caller hands back.
+func (a *App) agentRefuseTightenOnly(ctx context.Context, i identity, message string, problem refusalProblem) error {
+	a.auditTightenRefusal(ctx, i.Username, message)
+	return refused(message, problem)
+}
+
+// agentRowOwnership names one row another actor created, for agentOwnsRow.
+type agentRowOwnership struct {
+	ID        int64
+	CreatedBy string
+	Message   string
+	Hint      string
+}
+
+// agentOwnsRow refuses a tighten-only key changing a row another actor
+// created (#224). The message and hint name the surface.
+func (a *App) agentOwnsRow(ctx context.Context, i identity, row agentRowOwnership) error {
+	if !i.TightenOnly || row.CreatedBy == i.Username {
+		return nil
+	}
+	return a.agentRefuseTightenOnly(ctx, i, row.Message, refusalProblem{Code: codeTightenOnly, Field: "id", Received: row.ID, Hint: row.Hint})
 }
 
 // tightenPolicySave runs the tighten-only policy classifier for one save
@@ -775,7 +867,7 @@ func (a *App) tightenPolicySave(ctx context.Context, tx pgx.Tx, check tightenPol
 	for site := range old {
 		if !nextSites[site] {
 			a.auditTightenRefusal(ctx, check.actor, "tighten-only keys cannot remove applications from a policy")
-			return invalid("tighten-only keys cannot remove applications from a policy")
+			return refused("tighten-only keys cannot remove applications from a policy", refusalProblem{Code: codeTightenOnly, Field: "applications", Received: site, Hint: "keep every currently assigned application in the policy's applications list"})
 		}
 	}
 	return nil

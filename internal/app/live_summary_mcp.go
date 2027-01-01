@@ -55,12 +55,13 @@ func liveSummaryQueryFromInput(input json.RawMessage) (string, error) {
 	}
 	var fields map[string]any
 	if e := json.Unmarshal(input, &fields); e != nil {
-		return "", e
+		return "", refused("input must be a filter object", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "pass the filters as one JSON object"})
 	}
+	allowedList := sortedSetKeys(liveSummaryInputKeys)
 	values := url.Values{}
 	for key, value := range fields {
 		if !liveSummaryInputKeys[key] {
-			return "", fmt.Errorf("unknown filter %q", key)
+			return "", refused(fmt.Sprintf("unknown filter %q", key), refusalProblem{Code: codeUnknownField, Field: "input." + key, Allowed: allowedList, Hint: "remove the unknown filter; accepted filters: " + strings.Join(allowedList, ", ")})
 		}
 		text, e := liveSummaryInputText(key, value)
 		if e != nil {
@@ -83,26 +84,26 @@ func liveSummaryInputText(key string, value any) (string, error) {
 		return strconv.FormatBool(typed), nil
 	case float64:
 		if typed != float64(int64(typed)) {
-			return "", fmt.Errorf("filter %q must be a whole number", key)
+			return "", refused(fmt.Sprintf("filter %q must be a whole number", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a whole number"})
 		}
 		return strconv.FormatInt(int64(typed), 10), nil
 	case []any:
 		return liveSummaryInputParts(key, typed)
 	default:
-		return "", fmt.Errorf("filter %q must be a string, number or boolean", key)
+		return "", refused(fmt.Sprintf("filter %q must be a string, number or boolean", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a string, number or boolean"})
 	}
 }
 
 // liveSummaryInputParts renders the parts array, refusing any other array.
 func liveSummaryInputParts(key string, items []any) (string, error) {
 	if key != "parts" {
-		return "", fmt.Errorf("filter %q must be a string, number or boolean", key)
+		return "", refused(fmt.Sprintf("filter %q must be a string, number or boolean", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a string, number or boolean"})
 	}
 	parts := make([]string, 0, len(items))
 	for _, item := range items {
 		part, ok := item.(string)
 		if !ok {
-			return "", fmt.Errorf("filter %q must list part names", key)
+			return "", refused(fmt.Sprintf("filter %q must list part names", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide an array of part name strings"})
 		}
 		parts = append(parts, part)
 	}

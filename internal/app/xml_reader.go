@@ -44,15 +44,27 @@ type aegisXMLLimits struct {
 }
 
 // aegisXMLRead is what one read extracted: the attribute values and element
-// content in the order found, the joined element text (below), and whether
-// values past the limit were dropped. Attribute and content values are what
-// rules inspect one by one, so a body cut at the value limit keeps the prefix.
+// content in the order found, the joined element text (below), the element
+// text runs and attribute values whose raw spelling holds an XML reference
+// (below), and whether values past the limit were dropped. Attribute and
+// content values are what rules inspect one by one, so a body cut at the
+// value limit keeps the prefix.
 type aegisXMLRead struct {
 	attrs     []string
 	content   []string
 	joined    []string
+	escaped   []string
 	truncated bool
 }
+
+// Reference-spelled values. The decoder resolves a character or named
+// reference into the text a DOM reader sees, so a value produced from a
+// token whose raw bytes hold an ampersand is not a spelling the raw input
+// carries: the pass that scores the raw value cannot see it. The reader
+// keeps those runs and attribute values beside the joined text. The check
+// is conservative: a bare ampersand the lenient decoder keeps as text
+// counts too, and a CDATA section does not decode references at all — both
+// contribute a value the raw spelling already carries.
 
 // Joined element text. An application that reads a document through a DOM
 // concatenates, for each element, every descendant text run (comments and
@@ -61,7 +73,10 @@ type aegisXMLRead struct {
 // space — the same tight rule an element's own text follows — because that is
 // the shape a word cut by any markup reassembles into under such a reader. The
 // joins of nested elements are bounded below the root element's join, which
-// is always kept (within the value limit): every nested join is a part of it.
+// is always kept: every nested join is a part of it, so it is the one value
+// that carries text cut tightly across runs anywhere in the document. When
+// the input ends before the root element closes, its join is kept from the
+// runs read so far.
 const (
 	xmlJoinTrackDepth = 256     // open elements that track their joined text
 	xmlJoinMaxValues  = 64      // nested-element joins kept per document
@@ -90,7 +105,7 @@ type aegisXMLJoinedText struct {
 // body limit — returns an error with no values.
 func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
 	var raw bytes.Buffer
-	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits)
+	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits, &raw)
 	if read.truncated {
 		return read, err
 	}
@@ -107,7 +122,7 @@ func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error)
 	normalized, err := decodeAegisXML(&normalizeAegisXMLSpace{r: &raw}, aegisXMLLimits{
 		maxDepth:       limits.maxDepth,
 		cutByBodyLimit: limits.cutByBodyLimit,
-	})
+	}, nil)
 	if err != nil {
 		return aegisXMLRead{}, err
 	}
@@ -136,13 +151,15 @@ func mergeAegisXMLNormalized(read aegisXMLRead, normalized []string, limit int) 
 	return read
 }
 
-// decodeAegisXML tokenizes one document and extracts its values.
-func decodeAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
-	d := &aegisXMLDecoder{limits: limits}
+// decodeAegisXML tokenizes one document and extracts its values. raw, when
+// not nil, receives the bytes the decoder reads so the values the raw
+// spelling spells with an XML reference can be told apart.
+func decodeAegisXML(reader io.Reader, limits aegisXMLLimits, raw *bytes.Buffer) (aegisXMLRead, error) {
+	d := &aegisXMLDecoder{limits: limits, raw: raw}
 	if err := d.run(reader); err != nil {
 		return aegisXMLRead{}, err
 	}
-	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, truncated: d.truncated}
+	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, truncated: d.truncated}
 	if d.truncated {
 		return out, d.subsetErr
 	}
@@ -172,6 +189,7 @@ type aegisXMLDecoder struct {
 	attrs       []string
 	content     []string
 	joined      []string
+	escaped     []string
 	joinStack   []*aegisXMLJoinedText
 	joinText    bytes.Buffer
 	joinBytes   int
@@ -184,6 +202,9 @@ type aegisXMLDecoder struct {
 	textOutside bool
 	subsetErr   error
 	guard       *aegisXMLStartTagGuard
+	raw         *bytes.Buffer
+	tokStart    int64
+	tokEnd      int64
 }
 
 func (d *aegisXMLDecoder) run(reader io.Reader) error {
@@ -193,19 +214,23 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		d.guard = &aegisXMLStartTagGuard{r: reader}
 		reader = d.guard
 	}
-	dec := xml.NewDecoder(reader)
+	dec := xml.NewDecoder(reader) //nolint:gosec // G709: untrusted XML is the input this scanner inspects; the decoder resolves no external entities and its limits bound the pass
 	dec.Strict = false
 	// No AutoClose: HTML auto-close rejects balanced XML such as an RSS
 	// link element with text content as "unexpected end element".
 	dec.Entity = xml.HTMLEntity
+	// The scan runs to the end of the document even past the value limit:
+	// no further value is kept there — every keep asks room() first — but
+	// the top-level element's join, made of every text run of the document,
+	// is appended when the root closes. Two ends of input leave the root
+	// element open — the start-tag guard ends it inside a start tag that
+	// holds more attributes than the budget allows, and a body cut at the
+	// policy body limit ends it mid-document — and both keep that element's
+	// join from the runs read so far (closeOpenJoinedText).
 	for {
-		if d.truncated {
-			return nil
-		}
+		d.tokStart = dec.InputOffset()
 		token, err := d.nextToken(dec)
-		if d.truncated {
-			return nil
-		}
+		d.tokEnd = dec.InputOffset()
 		if aegisXMLTokenError(err, d.limits) {
 			return err
 		}
@@ -217,7 +242,21 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		}
 	}
 	d.flushText()
+	d.closeOpenJoinedText()
 	return nil
+}
+
+// tokenReference reports whether the raw bytes of the token just read hold
+// an ampersand: the decoder resolves a character or named reference there,
+// so the values it produced from this token are spellings the raw input
+// does not carry. The decoder reads one byte past a token only to find its
+// end, so the offsets bound the token's own bytes; a start-tag guard that
+// replaced a byte marks the read truncated before it matters.
+func (d *aegisXMLDecoder) tokenReference() bool {
+	if d.raw == nil || d.tokStart < 0 || d.tokEnd < d.tokStart || d.tokEnd > int64(d.raw.Len()) {
+		return false
+	}
+	return bytes.IndexByte(d.raw.Bytes()[d.tokStart:d.tokEnd], '&') >= 0
 }
 
 // nextToken reads one token from the decoder, telling the start-tag guard how
@@ -226,7 +265,7 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 // body holds more values than the limit.
 func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
 	if d.guard != nil {
-		d.guard.begin(dec.InputOffset(), d.limits.valueLimit-len(d.attrs)-len(d.content))
+		d.guard.begin(dec.InputOffset(), d.tokenRoom())
 	}
 	token, err := dec.Token()
 	if token == nil && d.guard != nil && d.guard.cut {
@@ -234,6 +273,19 @@ func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
 		return nil, nil
 	}
 	return token, err
+}
+
+// tokenRoom is the value budget the start-tag guard enforces for the token
+// the decoder is about to read. While values are still kept it is the room
+// left under the per-read bound; once the bound is passed no further value
+// is kept, but the scan continues to the root element's close, so the guard
+// then bounds the attribute list of one start tag to what a whole read may
+// keep instead of to the spent room.
+func (d *aegisXMLDecoder) tokenRoom() int {
+	if d.truncated {
+		return d.limits.valueLimit
+	}
+	return d.limits.valueLimit - len(d.attrs) - len(d.content)
 }
 
 // aegisXMLTokenError reports a decoder error that ends the read: an early end
@@ -276,6 +328,7 @@ func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 	if d.limits.maxDepth > 0 && d.depth > d.limits.maxDepth {
 		return errAegisXMLDepth
 	}
+	reference := d.tokenReference()
 	for _, attr := range tok.Attr {
 		// Namespace declarations are bindings, not attribute values: the
 		// XPath data model excludes them from the attribute axis (issue #165).
@@ -286,6 +339,9 @@ func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 			break
 		}
 		d.attrs = append(d.attrs, attr.Value)
+		if reference && attr.Value != "" {
+			d.escaped = append(d.escaped, attr.Value)
+		}
 	}
 	return nil
 }
@@ -321,8 +377,12 @@ func (d *aegisXMLDecoder) charData(tok xml.CharData) {
 	d.tokens++
 	trimmed := strings.TrimSpace(string(tok))
 	if trimmed != "" {
+		reference := d.tokenReference()
 		if d.room() {
 			d.content = append(d.content, trimmed)
+			if reference {
+				d.escaped = append(d.escaped, trimmed)
+			}
 		}
 		if d.depth <= 0 && trimmed != "\ufeff" {
 			d.textOutside = true
@@ -372,9 +432,12 @@ func (d *aegisXMLDecoder) trackJoinedText(tok xml.CharData) {
 }
 
 // closeJoinedText keeps the joined text of the element that just closed. A
-// top-level element's join is always kept within the value limit, because
-// every nested element's join is part of it; nested joins are bounded below
-// it and dropped past their bound, which the root join covers.
+// top-level element's join is always kept, past the nested-join caps and the
+// per-read value bound alike: every nested element's join is part of it, so
+// it is the one value that carries text cut tightly across runs anywhere in
+// the document, and the narrower values the bound drops are substrings of
+// it. Nested joins are bounded below it and dropped past their bound, which
+// the root join covers.
 func (d *aegisXMLDecoder) closeJoinedText() {
 	n := len(d.joinStack)
 	if n == 0 {
@@ -389,14 +452,35 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 	if joined == "" || slices.Contains(d.joined, joined) {
 		return
 	}
-	if n > 1 && (len(d.joined) >= xmlJoinMaxValues || d.joinBytes+len(joined) > xmlJoinMaxBytes) {
-		return
-	}
-	if !d.room() {
+	if n > 1 && (len(d.joined) >= xmlJoinMaxValues || d.joinBytes+len(joined) > xmlJoinMaxBytes || !d.room()) {
 		return
 	}
 	if n > 1 {
 		d.joinBytes += len(joined)
+	}
+	d.joined = append(d.joined, joined)
+}
+
+// closeOpenJoinedText keeps the joined text accumulated for the top-level
+// element when the input ended before that element closed: the start-tag
+// guard ends the input inside a start tag, and a body cut at the policy body
+// limit ends it mid-document. The element never closes, so its join — the
+// one value that carries text cut tightly across runs anywhere in the
+// document — is appended from the runs read so far, the same exemption the
+// closing top-level element's join has. Every nested element's partial join
+// is part of it and stays dropped, and text in runs after the input ended
+// stays uncovered. It reads no further input and keeps no further value.
+func (d *aegisXMLDecoder) closeOpenJoinedText() {
+	if len(d.joinStack) == 0 {
+		return
+	}
+	entry := d.joinStack[0]
+	if !entry.tight {
+		return
+	}
+	joined := strings.TrimSpace(string(d.joinText.Bytes()[entry.start:]))
+	if joined == "" || slices.Contains(d.joined, joined) {
+		return
 	}
 	d.joined = append(d.joined, joined)
 }
@@ -408,8 +492,11 @@ func (d *aegisXMLDecoder) closeJoinedText() {
 func (d *aegisXMLDecoder) flushText() {
 	joined := strings.TrimRightFunc(d.text.String(), unicode.IsSpace)
 	lead := joined[:len(joined)-len(strings.TrimLeftFunc(joined, unicode.IsSpace))]
+	// A next line (U+0085) is a line break the trimming drops like LF: a
+	// document reader keeps it at the start of the text node, so the value
+	// carrying it stays inspectable beside the trimmed one.
 	keep := joined != "" && strings.TrimSpace(joined) != "" &&
-		(d.tokens > 1 || strings.ContainsAny(lead, "\r\n"))
+		(d.tokens > 1 || strings.ContainsAny(lead, "\r\n\u0085"))
 	if keep && (len(d.content) == 0 || d.content[len(d.content)-1] != joined) && d.room() {
 		d.content = append(d.content, joined)
 	}

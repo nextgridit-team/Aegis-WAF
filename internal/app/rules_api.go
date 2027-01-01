@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -23,6 +24,13 @@ type ruleRecord struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 	Revision  int64      `json:"revision"`
 }
+
+// ruleActivationInput is one rule activation request: the action to store
+// and the lifetime it is activated for.
+type ruleActivationInput struct {
+	Action     string `json:"action"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
 type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
@@ -36,7 +44,7 @@ func readRule(ctx context.Context, q rowQuerier, id int64, lock bool) (ruleRecor
 	}
 	e := q.QueryRow(ctx, query, id).Scan(&record.ID, &data, &record.Enabled, &record.ExpiresAt, &record.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return record, apiError{404, "rule not found"}
+		return record, refusedAt(404, "rule not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rules to find a current rule id"})
 	}
 	if e != nil {
 		return record, e
@@ -54,14 +62,14 @@ func checkRuleSite(ctx context.Context, tx pgx.Tx, site, id int64) error {
 		return e
 	}
 	if !exists {
-		return invalid("scope.site_id does not identify an existing site")
+		return refused("scope.site_id does not identify an existing site", refusalProblem{Code: codeNotFound, Field: "scope.site_id", Received: site, Hint: "set scope.site_id to an existing application id from GET /api/sites"})
 	}
 	var count, total int
 	if e := tx.QueryRow(ctx, "SELECT count(*) FILTER(WHERE site_id=$1 AND id<>$2),count(*) FILTER(WHERE id<>$2) FROM rules", site, id).Scan(&count, &total); e != nil {
 		return e
 	}
 	if count >= maxRulesPerSite || total >= maxRulesTotal {
-		return apiError{409, "rule capacity reached (100 per site, 1000 total)"}
+		return refusedAt(409, "rule capacity reached (100 per site, 1000 total)", refusalProblem{Code: codeTooMany, Field: "scope.site_id", Received: site, Limit: maxLimit(maxRulesPerSite, "rules per application"), Hint: "delete a rule or use another application; at most 100 rules per application and 1000 in total"})
 	}
 	return nil
 }
@@ -71,7 +79,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 		return e
 	}
 	if _, e := compileRule(spec); e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	var id int64
 	var e error
@@ -81,9 +89,12 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 			return e
 		}
 	}
-	data, _ := json.Marshal(spec)
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	data, e := json.Marshal(spec)
+	if e != nil {
+		return e
+	}
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if e := checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e
 		}
@@ -109,7 +120,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 					return e
 				}
 				if attached {
-					return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+					return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application", refusalProblem{Code: codeConflict, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "cancel the emergency rule or keep the rule on its current application"})
 				}
 			}
 			if e := a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
@@ -129,10 +140,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 	return nil
 }
 func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) error {
-	var body struct {
-		Action     string `json:"action"`
-		TTLSeconds int    `json:"ttl_seconds"`
-	}
+	var body ruleActivationInput
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
@@ -143,8 +151,8 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 	action := ""
 	policyBound := false
 	verdict := ruleEffectiveness{Scope: ruleScopeNone, Source: ruleSourceStandalone, Policies: []ruleEffectPolicy{}}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		record, e := readRule(ctx, tx, id, true)
 		if e != nil {
 			return e
@@ -155,7 +163,10 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			// inside the same transaction as the activation.
 			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
 				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
-				return invalid("tighten-only keys must activate blocking rules for 60–3600 seconds")
+				return refused("tighten-only keys must activate blocking rules for 60–3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "activate the blocking rule with ttl_seconds between 60 and 3600"})
+			}
+			if e := a.tightenRuleActivation(ctx, tx, i, record, body); e != nil {
+				return e
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
 				return e
@@ -164,12 +175,15 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		record.Spec.Action = body.Action
 		record.Spec.TTLSeconds = body.TTLSeconds
 		if _, e = compileRule(record.Spec); e != nil {
-			return invalid(e.Error())
+			return e
 		}
 		if e = ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
-		data, _ := json.Marshal(record.Spec)
+		data, e := json.Marshal(record.Spec)
+		if e != nil {
+			return e
+		}
 		if _, e = tx.Exec(ctx, "UPDATE rules SET spec=$2,enabled=true,expires_at=now()+$3::integer*interval '1 second',revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, data, body.TTLSeconds, i.Username); e != nil {
 			return e
 		}
@@ -213,8 +227,8 @@ func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) er
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if _, e := readRule(ctx, tx, id, true); e != nil {
 			return e
 		}
@@ -244,8 +258,8 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		current, e := readRule(ctx, tx, id, true)
 		if e != nil {
 			return e
@@ -258,7 +272,7 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		var expires *time.Time
 		e = tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
 		if errors.Is(e, pgx.ErrNoRows) {
-			return apiError{409, "no previous rule revision exists"}
+			return refusedAt(409, "no previous rule revision exists", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "edit the rule to create a revision before rolling back"})
 		}
 		if e != nil {
 			return e
@@ -268,13 +282,13 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 			return e
 		}
 		if _, e = compileRule(spec); e != nil {
-			return invalid("previous revision is not valid")
+			return refused("previous revision is not valid", refusalProblem{Code: codeInvalidValue, Field: "id", Received: id, Hint: "roll back to a valid revision or edit the rule directly"})
 		}
 		if i.TightenOnly && current.Spec.Action == "block" && spec.Action != "block" {
 			// #224: rolling a blocking rule back to a weaker action is a
 			// loosening change.
 			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
-			return invalid("tighten-only keys cannot roll a blocking rule back to a weaker action")
+			return refused("tighten-only keys cannot roll a blocking rule back to a weaker action", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "roll back to a revision that keeps the blocking action"})
 		}
 		if spec.Scope.SiteID != current.Spec.Scope.SiteID {
 			attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
@@ -282,7 +296,7 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 				return e
 			}
 			if attached {
-				return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+				return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application", refusalProblem{Code: codeConflict, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "cancel the emergency rule or keep the rule on its current application"})
 			}
 		}
 		if e = checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
@@ -308,21 +322,27 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		if _, e := readRule(ctx, tx, id, true); e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
 		attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
 		if e != nil {
 			return e
 		}
 		if attached {
-			return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before deleting the rule"}
+			return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before deleting the rule", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "cancel the emergency rule before deleting this rule"})
 		}
 		tag, e := tx.Exec(ctx, "DELETE FROM rules WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
-			return apiError{404, "rule not found"}
+			return refusedAt(404, "rule not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rules to find a current rule id"})
 		}
 		return audit(ctx, tx, i.Username, "rule.deleted", strconv.FormatInt(id, 10))
 	})
@@ -417,19 +437,23 @@ func (a *App) saveTrafficSettings(w http.ResponseWriter, r *http.Request, i iden
 	if e = validateTrafficSettings(settings); e != nil {
 		return invalid(e.Error())
 	}
-	data, _ := json.Marshal(settings)
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	data, e := json.Marshal(settings)
+	if e != nil {
+		return e
+	}
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var exists bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
 			return apiError{404, "site not found"}
 		}
-		if _, e := tx.Exec(r.Context(), "INSERT INTO traffic_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, data); e != nil {
+		if _, e := tx.Exec(ctx, "INSERT INTO traffic_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, data); e != nil {
 			return e
 		}
-		return audit(r.Context(), tx, i.Username, "traffic.settings.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "traffic.settings.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -464,15 +488,15 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 	}
 	compiled, e := compileRule(body.Rule)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if len(body.EventIDs) < 1 || len(body.EventIDs) > 200 {
-		return invalid("select 1–200 event IDs")
+		return refused("select 1–200 event IDs", refusalProblem{Code: codeOutOfRange, Field: "event_ids", Received: len(body.EventIDs), Limit: rangeLimit(1, 200), Hint: "select between 1 and 200 event ids"})
 	}
 	seen := map[string]bool{}
-	for _, id := range body.EventIDs {
+	for n, id := range body.EventIDs {
 		if len(id) < 1 || len(id) > 128 {
-			return invalid("invalid event ID")
+			return refused("invalid event ID", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("event_ids[%d]", n), Limit: rangeLimit(1, 128), Hint: "use event ids of 1–128 bytes"})
 		}
 		seen[id] = true
 	}
@@ -505,7 +529,7 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 		return e
 	}
 	if len(results) != len(seen) {
-		return invalid("one or more events are expired, unavailable, or outside this site")
+		return refused("one or more events are expired, unavailable, or outside this site", refusalProblem{Code: codeNotFound, Field: "event_ids", Hint: "read GET /api/traffic-events for this application and use retained event ids"})
 	}
 	respond(w, 200, map[string]any{"counts": counts, "results": results, "live_requests_sent": 0})
 	return nil
@@ -513,6 +537,7 @@ func (a *App) replayRule(w http.ResponseWriter, r *http.Request, _ identity) err
 
 func (a *App) loadPolicies(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.rules = map[int64][]compiledRule{}
+	pool := next.compilePool()
 	next.capture = map[int64]*capturePolicy{}
 	rows, e := tx.Query(ctx, "SELECT id,site_id,spec,expires_at FROM rules WHERE enabled AND expires_at>now() ORDER BY id LIMIT 1001")
 	if e != nil {
@@ -532,13 +557,16 @@ func (a *App) loadPolicies(ctx context.Context, tx pgx.Tx, next *snapshot) error
 			rows.Close()
 			return e
 		}
-		compiled, e := compileRule(spec)
-		if e != nil || spec.Scope.SiteID != site {
+		if spec.Scope.SiteID != site {
 			rows.Close()
 			return errors.New("invalid stored rule")
 		}
-		compiled.ID = id
-		compiled.Expires = expires
+		body, e := pool.intern(spec, spec.Action)
+		if e != nil {
+			rows.Close()
+			return errors.New("invalid stored rule")
+		}
+		compiled := compiledRule{compiledRuleBody: body, ID: id, SiteID: site, Action: spec.Action, Expires: expires}
 		next.rules[site] = append(next.rules[site], compiled)
 		total++
 		if total > maxRulesTotal || len(next.rules[site]) > maxRulesPerSite {
@@ -592,7 +620,7 @@ func ruleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/rules/{id}/rollback", a.wrap(true, a.rollbackRule))
 	m.HandleFunc("GET /api/rules/{id}/history", a.wrap(true, a.listRuleHistory))
 	m.HandleFunc("POST /api/rules/replay", a.wrap(true, a.replayRule))
-	m.HandleFunc("GET /api/rules/schema", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
+	m.HandleFunc("GET /api/rules/schema", a.wrap(true, func(w http.ResponseWriter, _ *http.Request, _ identity) error {
 		respond(w, 200, json.RawMessage(ruleSchema))
 		return nil
 	}))
@@ -600,6 +628,8 @@ func ruleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/traffic-settings/{id}", a.wrap(true, a.saveTrafficSettings))
 	m.HandleFunc("GET /api/traffic-events", a.wrap(true, a.listTrafficEvents))
 }
+
+func init() { registerRoutes(ruleAPI) }
 
 // validateRuleEvidence checks that the evidence ids a rule edit names are
 // retained traffic evidence of the rule's application.
@@ -616,7 +646,7 @@ func validateRuleEvidence(ctx context.Context, tx pgx.Tx, spec RuleSpec) error {
 		seen[id] = true
 	}
 	if n != len(seen) {
-		return invalid("one or more evidence IDs are unavailable for this site")
+		return refused("one or more evidence IDs are unavailable for this site", refusalProblem{Code: codeNotFound, Field: "evidence_ids", Hint: "use evidence ids returned by GET /api/traffic-events for this application"})
 	}
 	return nil
 }
@@ -629,11 +659,68 @@ func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleS
 	}
 	if prior.Action == "block" && next.Action != "block" {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
-		return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+		return refused("tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: next.Action, Hint: "keep action block or save this rule as a key without tighten_only"})
 	}
 	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
-		return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+		return refused("tighten-only keys must keep blocking rules between 60 and 3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: next.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "keep blocking rules between 60 and 3600 seconds"})
+	}
+	return nil
+}
+
+// tightenRuleActivation refuses a tighten-only key's activation that would
+// weaken a rule protecting traffic now (#224): a weaker action than the
+// stored one always — the rule protects through its own live activation or
+// through an active emergency entry, whoever created the rule or the entry —
+// and, for a rule another actor owns, an earlier end than the rule's current
+// activation ends. An emergency entry carries its own end, so the earlier-end
+// refusal concerns only the rule's own activation, and activating a rule
+// that protects nothing now only adds protection and stays allowed, whoever
+// created it.
+func (a *App) tightenRuleActivation(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	if e := a.refuseActivationWeakening(ctx, tx, i, record, body); e != nil {
+		return e
+	}
+	if !ruleActivationLive(record, time.Now()) {
+		return nil // the rule's own activation ends nothing now; an entry's end is its own
+	}
+	return a.refuseEarlierForeignEnd(ctx, tx, i, record, body)
+}
+
+// ruleActivationLive reports whether the rule's own activation is in force.
+func ruleActivationLive(record ruleRecord, now time.Time) bool {
+	return record.Enabled && record.ExpiresAt != nil && now.Before(*record.ExpiresAt)
+}
+
+// refuseActivationWeakening refuses the weaker-action activation shape
+// whenever the rule protects traffic now: through its own live activation or
+// through an active emergency entry, whoever created the rule or the entry.
+func (a *App) refuseActivationWeakening(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, record.ID)
+	if e != nil {
+		return e
+	}
+	if (ruleActivationLive(record, time.Now()) || attached) && record.Spec.Action == "block" && body.Action != "block" {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: body.Action, Hint: "keep action block or use a key without tighten_only"})
+	}
+	return nil
+}
+
+// refuseEarlierForeignEnd refuses, for a rule another actor owns, an
+// activation that would end the rule's own live activation earlier.
+func (a *App) refuseEarlierForeignEnd(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	owned, e := ruleOwnedByActor(ctx, tx, record.ID, i.Username)
+	if e != nil {
+		return e
+	}
+	if owned {
+		return nil
+	}
+	if time.Now().Add(time.Duration(body.TTLSeconds) * time.Second).Before(*record.ExpiresAt) {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot replace another actor's rule with an earlier end", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Hint: "keep the rule's current end or add a rule of your own"})
 	}
 	return nil
 }
@@ -667,10 +754,12 @@ func (a *App) updateRuleTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSp
 		return prior, e
 	}
 	if spec.Scope.SiteID != prior.Spec.Scope.SiteID {
-		return prior, invalid("rule_updates cannot move a rule to another application; scope.site_id must stay " + strconv.FormatInt(prior.Spec.Scope.SiteID, 10))
+		return prior, refused("rule_updates cannot move a rule to another application; scope.site_id must stay "+strconv.FormatInt(prior.Spec.Scope.SiteID, 10), refusalProblem{Code: codeInvalidValue, Field: "rule_updates", Received: spec.Scope.SiteID, Hint: "keep scope.site_id on the rule's current application"})
 	}
 	if e = a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
 		return prior, e
 	}
 	return prior, recordRuleEditTx(ctx, tx, id, spec, i.Username)
 }
+
+func init() { registerSnapshotSection(40, "policies", (*App).loadPolicies) }

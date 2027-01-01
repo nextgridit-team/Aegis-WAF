@@ -276,8 +276,8 @@ func TestClientRiskZeroWeightsUpgradeLeavesPoliciesUnchanged(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM policy_revisions").Scan(&revisionsAfter); e != nil || revisionsAfter != revisionsBefore {
 		t.Fatalf("upgrade changed policy history: %d -> %d, err %v", revisionsBefore, revisionsAfter, e)
 	}
-	if e := a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 64 {
-		t.Fatalf("schema version = %d, err %v", version, e)
+	if e := a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 75 {
+		t.Fatalf("schema version = %d, err %v; want 75", version, e)
 	}
 	if row := readClientRiskNoticePolicy(t, owner, id); !row.ClientRiskNotice {
 		t.Fatal("upgrade must leave the stored zero weights flagged for the operator's choice")

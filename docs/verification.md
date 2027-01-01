@@ -77,7 +77,7 @@ The Aegis WAF branding import was rebuilt and checked with TypeScript, `go build
 
 ## Certificate-first console and real ACME verification — 2026-10-23
 
-The dashboard was redesigned with a light workspace, focused certificate inventory, guided authority/domain forms, automatic issuance status, and a prefilled Connect site handoff. Existing API authentication, CSRF, encrypted storage, and the two-container production architecture remain in use.
+The dashboard was redesigned with a light workspace, focused certificate inventory, guided authority/domain forms, automatic issuance status, and a prefilled Connect application handoff. Existing API authentication, CSRF, encrypted storage, and the two-container production architecture remain in use.
 
 The complete browser suite passed against the official Pebble image with validation enabled. Pebble resolved `app.example.test` to the second gateway replica and performed three real HTTP-01 validation requests; no always-valid bypass was configured. The browser registered the account, explicitly accepted its terms, queued issuance, observed a valid certificate through automatic polling, configured its upstream, and received trusted HTTPS responses through both replicas. The test then verified upload/coverage failures, form preservation, Escape/focus behavior, session logout, and 16 layout checks across 320, 390, 768 and 1440 px. Desktop and mobile screenshots were inspected; selected captures with synthetic local-test data are in `docs/screenshots/`.
 
@@ -115,7 +115,7 @@ Cloudflare DNS credentials and TXT record IDs are encrypted/tracked through Post
 
 Theme selection follows the system by default; the manual toggle persists in browser storage. Both authenticated and setup/login screens include the toggle. Screenshot review identified and corrected a light-only certificate inventory surface in dark mode.
 
-Pasted bootstrap codes now trim surrounding whitespace on the server and in the browser. A new integration check first failed with the previous HTTP 403 rejection, then passed after normalization. The setup code is visible to avoid password-manager substitution; administrator passwords retain their exact contents.
+Pasted setup codes now trim surrounding whitespace on the server and in the browser. A new integration check first failed with the previous HTTP 403 rejection, then passed after normalization. The setup code is visible to avoid password-manager substitution; administrator passwords retain their exact contents.
 
 The final candidate passed `go test -race -count=1 ./...` and `go vet` against disposable PostgreSQL on Nexus, strict TypeScript checks, and the browser suite with real Pebble HTTP-01 validation. Added browser assertions cover system-theme following, manual override persistence across reloads, dark inventory contrast, token write-only behavior, invalid credential input, DNS-01 selection without a port-80 checkbox, and inline Cloudflare connection preserving the certificate request. The original 24 responsive layout checks and certificate/proxy/rule flows also passed. Synthetic Cloudflare/DNS-01 integration tests passed; no live Cloudflare credentials were used by those tests.
 
@@ -123,7 +123,7 @@ The final candidate passed `go test -race -count=1 ./...` and `go vet` against d
 
 Reviewed the Cloudflare workflows documented by acme.sh, Certbot and lego. The dashboard now collects domains, email and a Cloudflare API token in one form. Let's Encrypt production and DNS-01 are the defaults; saved contact/credential metadata is reused. Staging/custom CAs, HTTP-01 and naming live under Advanced options. Account registration and encrypted credential persistence run on submit, with explicit CA terms acceptance and preserved form state on failure.
 
-`npm --prefix tests run test:onboarding` passed with intercepted APIs: first request without prerequisite setup, existing setup reuse, credential-save retry, certificate-queue retry without recreating confirmed credentials, ambiguous registration-response recovery, no side effects before terms acceptance, invalid token input before account creation, responsive form widths at 320/390/1440 pixels, and closing the form during delayed registration stopping subsequent credential/issuance steps. This test creates no public CA accounts or DNS records.
+The `python3 tests/browser_suites.py run onboarding` fixture passed with intercepted APIs: first request without prerequisite setup, existing setup reuse, credential-save retry, certificate-queue retry without recreating confirmed credentials, ambiguous registration-response recovery, no side effects before terms acceptance, invalid token input before account creation, responsive form widths at 320/390/1440 pixels, and closing the form during delayed registration stopping subsequent credential/issuance steps. This test creates no public CA accounts or DNS records.
 
 The Nexus candidate image passed strict TypeScript compilation and the full browser suite using real Pebble account registration/HTTP-01 validation, issuance and trusted HTTPS through both replicas. Existing Cloudflare configuration, dark-mode persistence, 24 responsive page checks and proxy/rule flows passed. Live Cloudflare issuance still requires the user's token and domain. No backend API/schema changes were needed for this UX update.
 
@@ -409,3 +409,9 @@ make browser-test
 ```
 
 `make browser-test` builds `aegis-waf:ui-verification` and runs `tests/acme-browser.py`; a prebuilt image can be passed directly with `python3 tests/acme-browser.py <built-image>`.
+
+## Complete browser suite before merge — 2026-12-28
+
+The complete browser suite (`tests/acme-browser.py`) is now a merge-queue check for changes that touch `web/`, `tests/browser.cjs` or `tests/acme-browser.py`. `scripts/browser-scope.py` classifies the changed files from the merge base, with renames counted under both paths, and `.github/workflows/complete-browser-suite.yml` runs that copy from the base commit in the merge queue. Pull requests and changes outside those paths report the `Complete browser suite` job as skipped, which GitHub counts as passed; a failed or cancelled run does not pass, and an unreadable or failed classification runs the suite instead of skipping it. The check is wired but not required yet: after this change lands the owner adds `Complete browser suite` to the merge queue's required checks, and until then a failed or cancelled run does not block a merge. The workflow adds no permission or secret, pins every action, keeps the existing fixture browser suites and nightly browser workflow unchanged, and is a workflow change that needs the second review.
+
+`tests/browser_scope_test.py` passes 27 tests: path-list classification and prefix boundaries, real diffs and renames in throwaway repositories, the workflow's classification step run from the base commit (including a rewritten classifier, a missing base classifier, an unreadable diff and a malformed answer all running the suite), the job condition and pinned actions, and the documentation markers. `go test ./tests -run TestBrowserScopeClassifierSelfTest`, `scripts/changelog.py check` and the documentation checks pass; the script code gate passes.

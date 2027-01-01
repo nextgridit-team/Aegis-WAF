@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "full certificate-to-proxy flow run by tests/acme-browser.py"} */
 /* Uses a dedicated test deployment. `python3 tests/acme-browser.py` provisions
    an isolated deployment and a real ACME test authority for the complete flow. */
 const { chromium } = require("playwright");
@@ -8,6 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const https = require("node:https");
 const { execFileSync } = require("node:child_process");
+const { createRouteControl } = require("./browser-routes.cjs");
 (async () => {
   const state = JSON.parse(
     fs.readFileSync(process.env.BROWSER_CREDENTIALS_FILE, "utf8"),
@@ -26,24 +28,26 @@ const { execFileSync } = require("node:child_process");
     viewport: { width: 1440, height: 1000 },
     reducedMotion: "reduce",
   });
+  const routes = createRouteControl(page);
   const exceptions = [];
   page.on("pageerror", (e) => exceptions.push(e.message));
   const dialogs = [];
   const unexpectedDialogs = [];
   page.on("dialog", (d) => {
-    const text = d.message();
-    if (
-      d.type() === "confirm" &&
-      (/^Activate HTTP 403 blocking for /.test(text) ||
-        /^This policy starts managed-signature configuration \d+/.test(text))
-    ) {
-      dialogs.push(text);
-      d.accept();
-    } else {
-      unexpectedDialogs.push(`${d.type()}: ${text}`);
-      d.dismiss();
-    }
+    unexpectedDialogs.push(`${d.type()}: ${d.message()}`);
+    d.dismiss();
   });
+  // confirmDialog answers one in-system question: it records the dialog text
+  // for the checks at the end and clicks the button that names the action.
+  const answerConfirm = async (title, action) => {
+    const modal = page.getByRole("dialog", { name: title });
+    await modal.getByRole("heading", { name: title }).waitFor();
+    const text = await modal.innerText();
+    dialogs.push(text);
+    await modal.getByRole("button", { name: action, exact: true }).click();
+    await modal.waitFor({ state: "detached" });
+    return text;
+  };
   const screenshot = async (name) =>
     page.screenshot({
       path: path.join(out, name + ".png"),
@@ -51,10 +55,102 @@ const { execFileSync } = require("node:child_process");
     });
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
-  const nav = (label) => (label === "Rule feeds" || label === "Signature sets") ? { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } } :
-    page
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: label, exact: true });
+  // Row actions sit in each row's menu; open the menu before choosing one.
+  const rowAction = async (row, name) => {
+    await row.locator("[data-row-menu]").click();
+    await row.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const continueSiteForm = async () => {
+    const form = dialog().locator("#site-form");
+    if (!(await form.count())) return;
+    if (await form.locator('[data-site-step="connection"]').isVisible()) {
+      await form.getByRole("button", { name: "Continue", exact: true }).click();
+      await form.locator('[data-site-step="protection"]').waitFor();
+    }
+  };
+  const saveApplication = async () => {
+    await continueSiteForm();
+    await dialog().getByRole("button", { name: "Save application", exact: true }).click();
+  };
+  const policyEditor = () => page.locator("#policy-form");
+  // Saving a policy may ask about a new or over-budget managed-signature
+  // configuration in an in-system dialog; answer it and let the save finish.
+  const savePolicy = async () => {
+    await policyEditor()
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    const modal = page.locator("dialog.confirm-dialog[open]");
+    const outcome = await Promise.race([
+      modal.waitFor({ state: "visible" }).then(() => "dialog"),
+      policyEditor().waitFor({ state: "detached" }).then(() => "saved"),
+    ]);
+    if (outcome === "saved") return;
+    dialogs.push(await modal.innerText());
+    await modal
+      .getByRole("button", { name: "Save anyway", exact: true })
+      .click();
+    await modal.waitFor({ state: "detached" });
+  };
+  const requestDetails = () => page.locator("#view");
+  const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
+  const openPhoneMenu = async () => {
+    const toggle = page.getByRole("button", { name: "Open menu", exact: true });
+    if (!(await toggle.count()) || !(await toggle.isVisible())) return false;
+    if ((await toggle.getAttribute("aria-expanded")) === "false")
+      await toggle.click();
+    return true;
+  };
+  const groupTabs = () => page.locator("nav.group-tabs");
+  const navTab = (group, label) => ({
+    click: async () => {
+      await mainNav().getByRole("link", { name: group, exact: true }).click();
+      await groupTabs().getByRole("link", { name: label, exact: true }).click();
+    },
+  });
+  const desktopNav = async (label) => {
+    const primaryGroups = {
+      Dashboard: "Overview",
+      Traffic: "Investigate",
+      "Address objects": "Access",
+    };
+    if (primaryGroups[label])
+      return mainNav()
+        .getByRole("link", { name: primaryGroups[label], exact: true })
+        .click();
+    const tabGroups = {
+      "Audit & requests": "Investigate",
+      Rules: "Policies",
+      "Agent access": "Access",
+      "Certificate authorities": "Certificates",
+      Proposals: "Access",
+    };
+    if (tabGroups[label]) return navTab(tabGroups[label], label).click();
+    return mainNav().getByRole("link", { name: label, exact: true }).click();
+  };
+  const nav = (label) => ({
+    click: async () => {
+      const phone = await openPhoneMenu();
+      if (label === "Rule feeds" || label === "Signature sets") {
+        if (phone)
+          await mainNav()
+            .getByRole("link", { name: "Rules", exact: true })
+            .click();
+        else await desktopNav("Rules");
+        await page
+          .getByRole("navigation", { name: "Rule workspace" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      if (phone) {
+        await mainNav()
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      await desktopNav(label);
+    },
+  });
   const certificate = (host, name) => {
     const chain = path.join(tmp, name + ".pem"),
       key = path.join(tmp, name + ".key");
@@ -126,6 +222,23 @@ const { execFileSync } = require("node:child_process");
     }
     throw last;
   };
+  const waitForFeedSync = async (row, resultText) => {
+    const success = row.getByText(resultText, { exact: true });
+    const rowError = row.locator(".error-text");
+    const actionError = page.locator('#message [role="alert"]');
+    for (let attempt = 0; attempt < 450; attempt++) {
+      if ((await success.count()) && (await success.first().isVisible())) return;
+      for (const failure of [rowError, actionError]) {
+        if ((await failure.count()) && (await failure.first().isVisible())) {
+          throw new Error(
+            `Rule feed sync failed: ${(await failure.first().innerText()).trim()}`,
+          );
+        }
+      }
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Timed out waiting for rule feed result "${resultText}"`);
+  };
   try {
     await page.goto(base);
     await page.getByRole("heading", { name: "Set up your gateway" }).waitFor();
@@ -152,7 +265,7 @@ const { execFileSync } = require("node:child_process");
     );
 
     await page
-      .getByLabel("Bootstrap secret", { exact: true })
+      .getByLabel("Setup code", { exact: true })
       .fill("  " + state.secret + "  ");
     await page.getByLabel("Username", { exact: true }).fill("browser-admin");
     await page.getByLabel("Password", { exact: true }).fill(state.password);
@@ -167,10 +280,10 @@ const { execFileSync } = require("node:child_process");
       .getByRole("heading", { name: "Dashboard", exact: true })
       .waitFor();
     await page
-      .getByText("No traffic in this time range.", { exact: false })
+      .getByRole("heading", { name: "Add your first application", exact: true })
       .waitFor();
     await page
-      .getByText("Add an application to see protection status.", { exact: true })
+      .getByRole("button", { name: "Request certificate", exact: true })
       .waitFor();
     assert.doesNotMatch(
       await page.locator("#view").innerText(),
@@ -182,7 +295,9 @@ const { execFileSync } = require("node:child_process");
       .getByRole("heading", { name: "Certificates", exact: true })
       .waitFor();
     await page
-      .getByRole("heading", { name: "Your first certificate starts here" })
+      .getByText("Certificates you request or upload appear here", {
+        exact: false,
+      })
       .waitFor();
     await page
       .getByText("Connect an application", { exact: true })
@@ -258,7 +373,7 @@ const { execFileSync } = require("node:child_process");
         .waitFor();
       await screenshot("certificates-issued-desktop");
       await row
-        .getByRole("button", { name: "Connect site", exact: true })
+        .getByRole("button", { name: "Connect application", exact: true })
         .click();
       await dialog()
         .getByRole("heading", { name: "Connect an application" })
@@ -268,6 +383,7 @@ const { execFileSync } = require("node:child_process");
         "app.example.test",
       );
       await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+      await continueSiteForm();
       await dialog()
         .getByLabel("HTTP flood protection", { exact: true })
         .selectOption("observe");
@@ -281,9 +397,7 @@ const { execFileSync } = require("node:child_process");
         .getByLabel("Anti-bot protection", { exact: true })
         .selectOption("observe");
       await screenshot("connect-proxy");
-      await dialog()
-        .getByRole("button", { name: "Save application", exact: true })
-        .click();
+      await saveApplication();
       await message("Application saved.").waitFor();
       await page.reload();
       await page
@@ -308,7 +422,7 @@ const { execFileSync } = require("node:child_process");
       const fingerprints=await Promise.all(rotationPorts.map(port=>tlsFingerprint(port,'app.example.test',root)));
       await nav('Certificates').click();
       const managedRow=page.locator('#certificate-list tbody tr').filter({hasText:'Application TLS'});
-      await managedRow.getByRole('button',{name:'Details',exact:true}).click();
+      await rowAction(managedRow,'Details');
       await dialog().getByRole('button',{name:'Renew now',exact:true}).click();
       await message('Renewal queued.').waitFor();
       for(let index=0;index<rotationPorts.length;index++){
@@ -342,21 +456,23 @@ const { execFileSync } = require("node:child_process");
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
     await manual
-      .getByRole("button", { name: "Connect site", exact: true })
+      .getByRole("button", { name: "Connect application", exact: true })
       .click();
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+    await continueSiteForm();
     await dialog()
       .getByLabel("Initial protection policy", { exact: true })
       .selectOption("0");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await message("Application saved.").waitFor();
     await nav("Certificates").click();
     manual = page
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
-    await manual.getByRole("button", { name: "Details", exact: true }).click();
+    await rowAction(manual, "Details");
+    await dialog()
+      .getByRole("heading", { name: "Manual TLS", exact: true })
+      .waitFor();
     assert.equal(await dialog().getByRole('button',{name:'Renew now',exact:true}).count(),0,'uploaded certificates must not offer ACME renewal');
     await dialog()
       .getByRole("button", { name: "Replace PEM", exact: true })
@@ -567,7 +683,7 @@ const { execFileSync } = require("node:child_process");
         .getByRole("region", { name: "Rules", exact: true })
         .locator("tbody tr")
         .filter({ hasText: "Environment file probes" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     assert.equal(
       (await httpsRequest(ports[0], "manual.example.test", null, "/.env"))
         .status,
@@ -576,14 +692,14 @@ const { execFileSync } = require("node:child_process");
     await ruleRow()
       .getByRole("button", { name: "Observe", exact: true })
       .click();
-    await ruleRow().getByText("observe", { exact: true }).waitFor();
+    await ruleRow().getByText("Observe", { exact: true }).waitFor();
     await page.waitForTimeout(2500);
     for (const port of ports)
       assert.equal(
         (await httpsRequest(port, "manual.example.test", null, "/.env")).status,
         200,
       );
-    await ruleRow().getByRole("button", { name: "Test", exact: true }).click();
+    await rowAction(ruleRow(), "Test");
     await dialog()
       .getByRole("button", { name: "Evaluate locally", exact: true })
       .click();
@@ -595,12 +711,11 @@ const { execFileSync } = require("node:child_process");
       (await dialog().getByRole("status").textContent()).includes("0 unknown"),
     );
     await page.keyboard.press("Escape");
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
+    await answerConfirm("Enforce blocking", "Enforce blocking");
     await dialog().waitFor({ state: "detached" });
     for (const port of ports)
       await eventually(async () =>
@@ -627,9 +742,7 @@ const { execFileSync } = require("node:child_process");
           200,
         ),
       );
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Rollback previous", exact: true })
       .click();
@@ -642,9 +755,7 @@ const { execFileSync } = require("node:child_process");
           403,
         ),
       );
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     await dialog()
       .getByRole("button", { name: "Edit draft", exact: true })
       .click();
@@ -652,7 +763,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("button", { name: "Save draft", exact: true })
       .click();
     await dialog().waitFor({ state: "detached" });
-    await ruleRow().getByText("draft", { exact: true }).waitFor();
+    await ruleRow().getByText("Draft", { exact: true }).waitFor();
     for (const port of ports)
       await eventually(async () =>
         assert.equal(
@@ -662,9 +773,7 @@ const { execFileSync } = require("node:child_process");
         ),
       );
     // JSON proposals remain drafts; invalid input stays editable, exports round-trip.
-    await ruleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(ruleRow(), "Details");
     const downloaded = page.waitForEvent("download");
     await dialog()
       .getByRole("button", { name: "Export JSON", exact: true })
@@ -700,15 +809,13 @@ const { execFileSync } = require("node:child_process");
       .getByRole("region", { name: "Rules", exact: true })
       .locator("tbody tr")
       .filter({ hasText: "Imported <img src=x> probe draft" })
-      .getByText("draft", { exact: true })
+      .getByText("Draft", { exact: true })
       .waitFor();
     const importedRow = page
       .getByRole("region", { name: "Rules", exact: true })
       .locator("tbody tr")
       .filter({ hasText: exported.name });
-    await importedRow
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(importedRow, "Details");
     await dialog()
       .getByRole("heading", { name: exported.name, exact: true })
       .waitFor();
@@ -727,12 +834,11 @@ const { execFileSync } = require("node:child_process");
       .getByLabel("Domains", { exact: true })
       .fill("policy.example.test");
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+    await continueSiteForm();
     await dialog()
       .getByLabel("Initial protection policy", { exact: true })
       .selectOption({ label: "Baseline protection (Observe) · observe" });
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await message("Application saved.").waitFor();
     await nav("Rules").click();
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
@@ -761,9 +867,7 @@ const { execFileSync } = require("node:child_process");
         { exact: true },
       )
       .waitFor();
-    await policyRuleRow()
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+    await rowAction(policyRuleRow(), "Details");
     const policyDialogText = await dialog().textContent();
     assert.ok(
       policyDialogText.includes(
@@ -778,6 +882,7 @@ const { execFileSync } = require("node:child_process");
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
+    await answerConfirm("Enforce blocking", "Enforce blocking");
     await dialog().waitFor({ state: "detached" });
     await message(
       "Not in use: the application uses the policy Baseline protection (Observe), which replaces standalone rule activation",
@@ -790,10 +895,10 @@ const { execFileSync } = require("node:child_process");
       );
       assert.equal(boundResponse.status(), 200);
     });
-    await nav("Activity").click();
+    await nav("Audit & requests").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
-      .getByText(/#\d+ · observe · matched/)
+      .getByText(/#\d+ · Observed · matched/)
       .first()
       .waitFor();
     // Dashboard and browser-managed protection operate on the real test proxy.
@@ -906,7 +1011,8 @@ const { execFileSync } = require("node:child_process");
     assert.equal(
       (
         await httpsRequest(ports[0], "manual.example.test", null, "/", {
-          "X-Forwarded-For": "8.8.8.8",
+          // A US address carried by the checked-in GeoIP test database.
+          "X-Forwarded-For": "216.160.83.56",
           "User-Agent": "ordinary-browser",
         })
       ).status,
@@ -954,10 +1060,11 @@ const { execFileSync } = require("node:child_process");
     await nav("Applications").click();
     const headerSite = () =>
       page.locator("#application-list tbody tr").filter({ hasText: "Manual TLS" });
-    await headerSite()
-      .getByRole("button", { name: "Edit", exact: true })
-      .click();
-    await dialog().getByText("Client identity, trusted proxies and exemptions", { exact: true }).click();
+    await rowAction(headerSite(), "Edit");
+    // The dialog opens on Connection; Continue reaches the Protection step,
+    // where the client identity settings live.
+    await continueSiteForm();
+    await dialog().getByText("Client identity, trusted proxies and bypass list", { exact: true }).click();
     assert.equal(
       await dialog()
         .getByLabel("Client IP header", { exact: true })
@@ -971,6 +1078,10 @@ const { execFileSync } = require("node:child_process");
       "8.8.8.8/32",
     );
 
+    // HTTPS and proxy header settings stay on the Connection step.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog().getByText("HTTPS security", { exact: true }).click();
     await dialog().getByLabel("Enforce HSTS", { exact: true }).check();
     await dialog().getByLabel("HSTS max age (seconds)", { exact: true }).fill("86400");
@@ -997,13 +1108,16 @@ const { execFileSync } = require("node:child_process");
     await addHeader("response", "X-Aegis-Response", "protected");
     await addHeader("response", "Server", "", "remove");
     await addHeader("request", "x-aegis-test", "duplicate");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog()
       .getByRole("alert")
       .filter({ hasText: "unique name" })
       .waitFor();
+    // The failed save stays on the Protection step; go back to the header
+    // editor on the Connection step to remove the duplicate row.
+    await dialog()
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await dialog()
       .locator('[data-header-side="request"] [data-header-row]')
       .last()
@@ -1019,9 +1133,7 @@ const { execFileSync } = require("node:child_process");
       );
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog().waitFor({ state: "detached" });
     await page.waitForTimeout(2500);
     const headerProbe = (ip = "8.8.8.8", ua = "sqlmap/test") =>
@@ -1065,9 +1177,7 @@ const { execFileSync } = require("node:child_process");
     const limited = await headerProbe("1.1.1.1", "ordinary-browser");
     assert.equal(limited.status, 429);
     assert.equal(limited.headers["x-aegis-response"], "protected");
-    await headerSite()
-      .getByRole("button", { name: "Edit", exact: true })
-      .click();
+    await rowAction(headerSite(), "Edit");
     await dialog().getByText("Proxy headers", { exact: true }).click();
     assert.equal(await dialog().getByLabel("Enforce HSTS", { exact: true }).isChecked(), true);
     assert.equal(await dialog().getByLabel("HSTS max age (seconds)", { exact: true }).inputValue(), "86400");
@@ -1076,9 +1186,7 @@ const { execFileSync } = require("node:child_process");
         exact: true,
       })
       .uncheck();
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog().waitFor({ state: "detached" });
     await page.waitForTimeout(2500);
     const noForward = await headerProbe();
@@ -1091,25 +1199,54 @@ const { execFileSync } = require("node:child_process");
       .getByText(/HTTP flood exempt/)
       .first()
       .waitFor();
-    // Legacy custom-source compatibility: real download and draft import.
+    // Legacy custom-source compatibility: real local download and draft import.
     await nav("Rule feeds").click();
-    await page
-      .getByRole("button", { name: "Add source", exact: true })
+    const addFeedSource = async (name, url) => {
+      await page
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().getByLabel("Name", { exact: true }).fill(name);
+      await dialog().getByLabel("Feed URL", { exact: true }).fill(url);
+      await dialog()
+        .getByLabel("Application", { exact: true })
+        .selectOption({ label: "Manual TLS · legacy v1" });
+      await dialog()
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().waitFor({ state: "detached" });
+    };
+    await addFeedSource(
+      "Unavailable starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/missing.json",
+    );
+    const unavailableRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Unavailable starter rules" });
+    const failedSyncStarted = Date.now();
+    await unavailableRow
+      .getByRole("button", { name: "Sync now", exact: true })
       .click();
-    await dialog().getByLabel("Name", {exact:true}).fill("Aegis starter rules");
-    await dialog().getByLabel("Feed URL", {exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");
-    await dialog()
-      .getByLabel("Application", { exact: true })
-      .selectOption({ label: "Manual TLS · legacy v1" });
-    await dialog()
-      .getByRole("button", { name: "Add source", exact: true })
-      .click();
-    await dialog().waitFor({ state: "detached" });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Sync now", exact: true }).click();
-    await page
-      .getByText("3 pending import", { exact: true })
-      .waitFor({ timeout: 45000 });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Review", exact: true }).click();
+    await assert.rejects(
+      waitForFeedSync(unavailableRow, "never"),
+      (error) => /feed server returned HTTP 404/.test(error.message),
+    );
+    assert.ok(
+      Date.now() - failedSyncStarted < 15000,
+      "a failed feed sync must end at once and name the page error",
+    );
+    await rowAction(unavailableRow, "Remove");
+    await answerConfirm("Remove rule source", "Remove source");
+    await unavailableRow.waitFor({ state: "detached" });
+    await addFeedSource(
+      "Aegis starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json",
+    );
+    const starterRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Aegis starter rules" });
+    await starterRow.getByRole("button", { name: "Sync now", exact: true }).click();
+    await waitForFeedSync(starterRow, "3 pending import");
+    await rowAction(starterRow, "Review");
     await dialog()
       .getByText("Exposed configuration probes", { exact: true })
       .waitFor();
@@ -1123,7 +1260,8 @@ const { execFileSync } = require("node:child_process");
       .waitFor();
     await screenshot("rule-feeds-live");
     await nav("Signature sets").click();
-    await page.getByRole("region",{name:"Available signature sets",exact:true}).getByRole("button",{name:"View signatures",exact:true}).click();
+    const availableSetRow = page.getByRole("region",{name:"Available signature sets",exact:true}).locator("tbody tr").first();
+    await rowAction(availableSetRow, "View signatures");
     await dialog().getByLabel("Search signatures",{exact:true}).fill("942100");
     await dialog().getByRole("region",{name:"Signature inventory",exact:true}).getByText(/SQL Injection Attack Detected/i).waitFor();
     await dialog().getByLabel("Search signatures",{exact:true}).fill("");
@@ -1158,6 +1296,7 @@ const { execFileSync } = require("node:child_process");
     await message("Address entry saved").waitFor();
     await screenshot("address-objects");
     await nav("Agent access").click();
+    await page.getByRole("heading", { name: "Agent access", exact: true }).waitFor();
     assert.equal(await page.getByRole("switch").isChecked(),false);
     const skillDownload=page.waitForEvent("download");
     await page.getByRole("link",{name:"Download agent skill",exact:true}).click();
@@ -1176,29 +1315,29 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("region",{name:"Loaded signature sets",exact:true}).getByRole("button",{name:"Apply to policy",exact:true}).click();
     await dialog().getByLabel("Policy",{exact:true}).selectOption("");
     await dialog().getByRole("button",{name:"Configure policy",exact:true}).click();
-    assert.equal(await dialog().locator('select[name="signature_mode"]').inputValue(),"observe");
-    assert.ok(await dialog().getByLabel("Signature set",{exact:true}).inputValue());
-    await dialog().getByLabel("Policy name",{exact:true}).fill("External test policy");
-    await dialog().locator('select[name="mode"]').selectOption("block",{force:true});
-    await dialog().getByLabel("Enable anti-bot signals",{exact:true}).check();
-    await dialog().locator('select[name="signature_mode"]').selectOption("observe",{force:true});
-    await dialog().getByLabel("Signature set",{exact:true}).selectOption({index:1});
+    assert.equal(await policyEditor().locator('select[name="signature_mode"]').inputValue(),"observe");
+    assert.ok(await policyEditor().getByLabel("Signature set",{exact:true}).inputValue());
+    await policyEditor().getByLabel("Policy name",{exact:true}).fill("External test policy");
+    await policyEditor().locator('select[name="mode"]').selectOption("block",{force:true});
+    await policyEditor().getByLabel("Enable anti-bot signals",{exact:true}).check();
+    await policyEditor().locator('select[name="signature_mode"]').selectOption("observe",{force:true});
+    await policyEditor().getByLabel("Signature set",{exact:true}).selectOption({index:1});
     for (const title of ["Advanced signature tuning", "Body and response inspection", "Signature exceptions"]) {
-      const summary = dialog().getByText(title,{exact:true});
+      const summary = policyEditor().getByText(title,{exact:true});
       if (!(await summary.locator("..").evaluate(el => el.open))) await summary.click();
     }
-    await dialog().getByLabel("Oversized request action",{exact:true}).selectOption("process_partial");
-    await dialog().locator('select[name="signature_response_mode"]').selectOption("observe",{force:true});
-    await dialog().getByLabel("Response inspection limit (KiB)",{exact:true}).fill("128");
-    await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).fill("6");
-    await dialog().getByLabel("Oversized response action",{exact:true}).selectOption("process_partial");
-    await dialog().getByRole("button",{name:"Add rule group",exact:true}).click();
-    await dialog().getByLabel("Group name",{exact:true}).fill("Imported signatures");
-    await dialog().getByRole("group",{name:"Group signatures",exact:true}).getByRole("checkbox").first().check();
-    await dialog().getByRole("button",{name:"Add application",exact:true}).click();
-    await dialog().getByLabel("Assignment application",{exact:true}).selectOption({label:"Manual TLS"});
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await policyEditor().getByLabel("Oversized request action",{exact:true}).selectOption("process_partial");
+    await policyEditor().locator('select[name="signature_response_mode"]').selectOption("observe",{force:true});
+    await policyEditor().getByLabel("Response inspection limit (KiB)",{exact:true}).fill("128");
+    await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).fill("6");
+    await policyEditor().getByLabel("Oversized response action",{exact:true}).selectOption("process_partial");
+    await policyEditor().getByRole("button",{name:"Add rule group",exact:true}).click();
+    await policyEditor().getByLabel("Group name",{exact:true}).fill("Imported signatures");
+    await policyEditor().getByRole("group",{name:"Group signatures",exact:true}).getByRole("checkbox").first().check();
+    await policyEditor().getByRole("button",{name:"Add application",exact:true}).click();
+    await policyEditor().getByLabel("Assignment application",{exact:true}).selectOption({label:"Manual TLS"});
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     await nav("Policies").click();
     await page.getByRole("heading",{name:"Policies",exact:true}).waitFor();
     await screenshot("policies-assigned");
@@ -1211,29 +1350,29 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("region",{name:"Loaded signature sets",exact:true}).getByRole("button",{name:"Apply to policy",exact:true}).click();
     await dialog().getByLabel("Policy",{exact:true}).selectOption({label:"External test policy"});
     await dialog().getByRole("button",{name:"Configure policy",exact:true}).click();
-    assert.equal(await dialog().getByLabel("Policy name",{exact:true}).inputValue(),"External test policy");
-    assert.equal(await dialog().getByLabel("Group name",{exact:true}).inputValue(),"Imported signatures");
-    assert.equal(await dialog().getByLabel("Oversized request action",{exact:true}).inputValue(),"process_partial");
-    assert.equal(await dialog().locator('select[name="signature_response_mode"]').inputValue(),"observe");
-    assert.equal(await dialog().getByLabel("Response inspection limit (KiB)",{exact:true}).inputValue(),"128");
-    assert.equal(await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
-    assert.equal(await dialog().getByLabel("Oversized response action",{exact:true}).inputValue(),"process_partial");
+    assert.equal(await policyEditor().getByLabel("Policy name",{exact:true}).inputValue(),"External test policy");
+    assert.equal(await policyEditor().getByLabel("Group name",{exact:true}).inputValue(),"Imported signatures");
+    assert.equal(await policyEditor().getByLabel("Oversized request action",{exact:true}).inputValue(),"process_partial");
+    assert.equal(await policyEditor().locator('select[name="signature_response_mode"]').inputValue(),"observe");
+    assert.equal(await policyEditor().getByLabel("Response inspection limit (KiB)",{exact:true}).inputValue(),"128");
+    assert.equal(await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
+    assert.equal(await policyEditor().getByLabel("Oversized response action",{exact:true}).inputValue(),"process_partial");
     for (const title of ["Advanced signature tuning", "Body and response inspection", "Signature exceptions"]) {
-      const summary = dialog().getByText(title,{exact:true});
+      const summary = policyEditor().getByText(title,{exact:true});
       if (!(await summary.locator("..").evaluate(el => el.open))) await summary.click();
     }
     await screenshot("response-inspection-policy");
-    assert.equal(await dialog().getByLabel("Assignment application",{exact:true}).locator("option:checked").textContent(),"Manual TLS");
-    await dialog().getByRole("button",{name:"Browse signatures and exclusions",exact:true}).click();
-    await dialog().getByLabel("Search signatures",{exact:true}).fill("942100");
-    await dialog().getByLabel("Exclude rule 942100",{exact:true}).check();
-    assert.equal(await dialog().getByLabel("Excluded CRS rule IDs",{exact:true}).inputValue(),"942100");
+    assert.equal(await policyEditor().getByLabel("Assignment application",{exact:true}).locator("option:checked").textContent(),"Manual TLS");
+    await policyEditor().getByRole("button",{name:"Browse signatures and exclusions",exact:true}).click();
+    await policyEditor().getByLabel("Search signatures",{exact:true}).fill("942100");
+    await policyEditor().getByLabel("Exclude rule 942100",{exact:true}).check();
+    assert.equal(await policyEditor().getByLabel("Excluded CRS rule IDs",{exact:true}).inputValue(),"942100");
     await screenshot("policy-signature-exclusions");
-    await dialog().getByLabel("Exclude rule 942100",{exact:true}).uncheck();
-    assert.equal(await dialog().getByLabel("Excluded CRS rule IDs",{exact:true}).inputValue(),"");
-    await dialog().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await policyEditor().getByLabel("Exclude rule 942100",{exact:true}).uncheck();
+    assert.equal(await policyEditor().getByLabel("Excluded CRS rule IDs",{exact:true}).inputValue(),"");
+    await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,managedAttack,managedHeaders)).status,403));
     }
@@ -1243,41 +1382,43 @@ const { execFileSync } = require("node:child_process");
     await screenshot("managed-signature-policy");
     await nav("Policies").click();
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
-    await dialog().getByLabel("Enable community mitigations",{exact:true}).check();
-    await dialog().locator('select[name="signature_mode"]').selectOption("off",{force:true});
-    await dialog().getByLabel("All available mitigations",{exact:true}).check();
-    assert.ok(await dialog().locator("[data-community-rule]:checked").count()>=2);
-    await dialog().getByLabel("All available mitigations",{exact:true}).uncheck();
-    await dialog().getByRole("checkbox",{name:/Node.js Brotli request guard/}).check();
-    assert.equal(await dialog().getByLabel("All available mitigations",{exact:true}).isChecked(),false);
-    await dialog().getByLabel("Find community mitigations",{exact:true}).fill("CVE-2026-111497");
-    assert.equal(await dialog().locator("[data-community-item]:visible").count(),1);
-    await dialog().getByLabel("Find community mitigations",{exact:true}).fill("");
-    await dialog().locator("[data-community]").scrollIntoViewIfNeeded();
+    await policyEditor().getByLabel("Enable community mitigations",{exact:true}).check();
+    await policyEditor().locator('select[name="signature_mode"]').selectOption("off",{force:true});
+    await policyEditor().getByLabel("All available mitigations",{exact:true}).check();
+    assert.ok(await policyEditor().locator("[data-community-rule]:checked").count()>=2);
+    await policyEditor().getByLabel("All available mitigations",{exact:true}).uncheck();
+    await policyEditor().getByRole("checkbox",{name:/Node.js Brotli request guard/}).check();
+    await policyEditor().getByLabel("Application technologies",{exact:true}).fill("nodejs");
+    assert.equal(await policyEditor().getByLabel("All available mitigations",{exact:true}).isChecked(),false);
+    await policyEditor().getByLabel("Find community mitigations",{exact:true}).fill("CVE-2026-111497");
+    assert.equal(await policyEditor().locator("[data-community-item]:visible").count(),1);
+    await policyEditor().getByLabel("Find community mitigations",{exact:true}).fill("");
+    await policyEditor().locator("[data-community]").scrollIntoViewIfNeeded();
     await screenshot("rule-catalogue");
-    assert.equal(await dialog().getByLabel("Assignment application",{exact:true}).locator("option:checked").textContent(),"Manual TLS");
-    assert.equal(await dialog().getByLabel("Group name",{exact:true}).inputValue(),"Imported signatures");
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    assert.equal(await policyEditor().getByLabel("Assignment application",{exact:true}).locator("option:checked").textContent(),"Manual TLS");
+    assert.equal(await policyEditor().getByLabel("Group name",{exact:true}).inputValue(),"Imported signatures");
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/",{...managedHeaders,"Content-Encoding":"br"})).status,403));
       assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/",{...managedHeaders,"Accept-Encoding":"br"})).status,200);
     }
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
-    await dialog().getByLabel("Enable community mitigations",{exact:true}).uncheck();
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await policyEditor().getByLabel("Enable community mitigations",{exact:true}).uncheck();
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/",{...managedHeaders,"Content-Encoding":"br"})).status,200));
     }
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
-    await dialog().getByLabel("Enable community mitigations",{exact:true}).check();
-    assert.equal(await dialog().locator("[data-community-rule]:checked").count(),1);
-    await dialog().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await policyEditor().getByLabel("Enable community mitigations",{exact:true}).check();
+    assert.equal(await policyEditor().locator("[data-community-rule]:checked").count(),1);
+    await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     await nav("Rule feeds").click();
     await page.getByRole("button", {name:"Use Aegis community feed",exact:true}).click();
+    await dialog().waitFor();
     assert.equal(await dialog().getByRole("button",{name:"Apply selected to policy",exact:true}).count(),0);
     await dialog().getByRole("button",{name:"Close",exact:true}).click();
     await nav("Dashboard").click();
@@ -1289,34 +1430,43 @@ const { execFileSync } = require("node:child_process");
     assert.equal(await resources.locator("tbody tr").count(),2,"missing replica resource rows");
     assert.match(await resources.innerText(), /MiB|GiB/);
     await screenshot("system-performance");
-    await page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("button",{name:"View details",exact:true}).first().click();
-    await dialog().getByRole("heading",{name:/Request #/}).waitFor();
-    await dialog().getByRole("heading",{name:"Retained request evidence",exact:true}).waitFor();
+    await page.getByRole("region",{name:"Recent requests",exact:true}).locator('tr[data-action="request-details"]').first().click();
+    await page.waitForFunction(()=>location.hash.startsWith("#requests/"));
+    await requestDetails().getByRole("heading",{name:/Request #/}).waitFor();
+    await requestDetails().getByRole("heading",{name:"Retained request evidence",exact:true}).waitFor();
+    assert.equal(await page.locator("dialog[open]").count(),0,"request details render as a routed page");
     for(const width of [320,390,768,1440]){
       await page.setViewportSize({width,height:1000});
-      assert.ok(await dialog().evaluate(el=>el.scrollWidth<=el.clientWidth+1),"request details overflow dialog");
-      await dialog().evaluate(el=>{el.scrollTop=0});
+      assert.ok(await requestDetails().evaluate(el=>el.scrollWidth<=el.clientWidth+1),"request details overflow view");
+      await page.evaluate(()=>scrollTo(0,0));
       await screenshot("request-details-"+width);
     }
-    await dialog().getByRole("button",{name:"Close",exact:true}).click();
-    await nav("Activity").click();
+    await requestDetails().getByRole("button",{name:"Back",exact:true}).click();
+    await page.waitForFunction(()=>location.hash.startsWith("#dashboard"));
+    await nav("Audit & requests").click();
     const logged=(await (await page.request.get(base+"/api/access-logs")).json()).rows;
-    for(const outcome of ["allowed","flagged","blocked"]){
-      const entry=logged.find(event=>outcome==="blocked"?event.blocked:outcome==="flagged"?!event.blocked&&(event.signals.length>0||event.rule_results.some(r=>r.result==="matched"&&r.action==="observe")):!event.blocked&&!event.signals.length&&!event.rule_results.some(r=>r.result==="matched"&&r.action==="observe"));
+    // The documented request outcomes, in the precedence the shared classifier
+    // applies: bot verification, block decision, server error, would-block
+    // (watched), matched signal, then plain allowed.
+    const outcomeOf=(event)=>event.bot?.decision==="challenge"?"Verification required":event.blocked?"Blocked":event.bot?.decision==="passed"?"Verification passed":event.status>=500?(event.response_source==="gateway_error"?"Gateway error":"Upstream error"):event.observed?"Watched only":(event.signals||[]).length>0||(event.rule_results||[]).some(r=>r.result==="matched"&&r.action==="observe")?"Flagged · allowed":"Allowed";
+    for(const outcome of ["Allowed","Flagged · allowed","Watched only","Blocked"]){
+      const entry=logged.find(event=>outcomeOf(event)===outcome);
       assert.ok(entry,"missing "+outcome+" fixture request");
-      await page.locator(`button[data-action="request-details"][data-id="${entry.id}"]`).click();
-      await dialog().getByRole("heading",{name:"Request #"+entry.id,exact:true}).waitFor();
-      await dialog().getByRole("heading",{name:outcome==="blocked"?"Blocked":outcome==="flagged"?"Flagged · allowed":"Allowed",exact:true}).waitFor();
-      await dialog().getByRole("button",{name:"Close",exact:true}).click();
+      await page.locator(`tr[data-action="request-details"][data-id="${entry.id}"]`).click();
+      await page.waitForFunction((id)=>location.hash==="#requests/"+id,entry.id);
+      await requestDetails().getByRole("heading",{name:"Request #"+entry.id,exact:true}).waitFor();
+      await requestDetails().getByRole("heading",{name:outcome,exact:true}).waitFor();
+      await requestDetails().getByRole("button",{name:"Back",exact:true}).click();
+      await page.waitForFunction(()=>location.hash.startsWith("#activity"));
     }
 
     await nav("Address objects").click();
     await page.getByRole("button",{name:"Set local network location",exact:true}).click();
     const originalReference=(await (await page.request.get(base+"/api/geolocation/local")).json()).public_ip;
     let detectionCalls=0;
-    await page.route("**/api/geolocation/local/detect",async route=>{
+    await routes.intercept("**/api/geolocation/local/detect",async route=>{
       detectionCalls++;
-      await route.fulfill(detectionCalls===1?{json:{public_ip:"8.8.8.8",source:"replica_egress",provider:"ipify"}}:{status:503,json:{error:"Public IP detection unavailable. Enter the address manually or try again."}});
+      await route.fulfill(detectionCalls===1?{json:{public_ip:"8.8.8.8",source:"replica_egress",provider:"ipify"}}:{status:503,json:{error:"Public IP detection unavailable. Enter the address manually or try again.",operator_message:true}});
     });
     await dialog().getByRole("button",{name:"Detect public IP",exact:true}).click();
     await dialog().getByText("Detected outbound IP. Review the address, then save to apply.",{exact:true}).waitFor();
@@ -1327,7 +1477,7 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByText(/Public IP detection unavailable/).waitFor();
     assert.equal(await dialog().getByLabel("Gateway public IP",{exact:true}).inputValue(),"216.160.83.56");
     assert.equal(await dialog().getByRole("button",{name:"Save local location",exact:true}).isEnabled(),true);
-    await page.unroute("**/api/geolocation/local/detect");
+    await routes.release("**/api/geolocation/local/detect");
     await screenshot("detect-gateway-public-ip");
     await dialog().getByRole("button",{name:"Save local location",exact:true}).click();
     await message("Local location saved").waitFor();
@@ -1345,10 +1495,12 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("combobox",{name:"Application",exact:true}).selectOption("");
     const namedRow=page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("row").filter({hasText:"Recorded client"}).first();
     await namedRow.waitFor();
-    await namedRow.getByRole("button",{name:"View details",exact:true}).click();
-    await dialog().getByText("Current IP objects",{exact:true}).waitFor();
-    await dialog().getByText(loggedPeer,{exact:true}).first().waitFor();
-    await dialog().getByRole("button",{name:"Close",exact:true}).click();
+    await namedRow.click();
+    await page.waitForFunction(()=>location.hash.startsWith("#requests/"));
+    await requestDetails().getByText("Current IP objects",{exact:true}).waitFor();
+    await requestDetails().getByText(loggedPeer,{exact:true}).first().waitFor();
+    await requestDetails().getByRole("button",{name:"Back",exact:true}).click();
+    await page.waitForFunction(()=>location.hash.startsWith("#dashboard"));
     const responseBreakdown=page.getByRole("region",{name:"Response status breakdown",exact:true});
     await responseBreakdown.waitFor();
     for(const column of ["Application","Response source","HTTP status","Requests","Share of selected traffic"]){await responseBreakdown.getByRole("columnheader",{name:column,exact:true}).waitFor();}
@@ -1356,7 +1508,7 @@ const { execFileSync } = require("node:child_process");
     assert.ok(await responseBreakdown.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"desktop response status columns should all fit");
     await responseBreakdown.locator("..").screenshot({path:path.join(out,"response-status-breakdown.png")});
     const liveRequests=[];
-    await page.route("**/api/live-traffic**",async route=>{
+    await routes.intercept("**/api/live-traffic**",async route=>{
       liveRequests.push(route.request().url());
       const response=await route.fetch();const data=await response.json();
       if(data.gateway_location?.country==='US')data.gateway_location.map_point={latitude:47,longitude:-122};
@@ -1369,7 +1521,14 @@ const { execFileSync } = require("node:child_process");
     await page.locator("#live-pins .live-pin").first().waitFor({timeout:10000});
     await page.locator("#live-tbody tr").first().waitFor({timeout:10000});
     assert.equal(await page.locator(".live-hub").count(),1,"the map marks Aegis");
-    assert.equal(await nav("Live traffic map").count(),0,"live page should not add a sidebar item");
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Live traffic map", exact: true })
+        .count(),
+      0,
+      "live page should not add a sidebar item",
+    );
     await page.locator(".live-app").first().click();
     await page.locator("#live-chips").filter({hasText:/App:/}).waitFor();
     assert.ok(liveRequests.some(url=>url.includes("/api/live-traffic/summary")&&url.includes("site_id=")),"filtering an application reaches the shared summary");
@@ -1387,10 +1546,10 @@ const { execFileSync } = require("node:child_process");
     await page.setViewportSize({width:1440,height:1000});
     await nav("Dashboard").click();
     await page.getByRole('checkbox',{name:'Hide LAN traffic on maps',exact:true}).waitFor();
-    await page.unroute("**/api/live-traffic**");
+    await routes.release("**/api/live-traffic**");
     // Map interaction uses synthetic regional aggregates; database enrichment is
     // independently verified with a real MMDB fixture in Go integration tests.
-    await page.route("**/api/dashboard/regions?**",async route=>{
+    await routes.intercept("**/api/dashboard/regions?**",async route=>{
       const target=new URL(route.request().url());
       await route.fulfill({json:{country:"US",region:target.searchParams.get("region")||"",minutes:15,site_id:0,regions:[{region_code:"WA",region_name:"Washington",requests:7,blocked:2}],recent:[]}});
     });
@@ -1399,17 +1558,47 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("heading",{name:"United States · regions",exact:true}).waitFor();
     await page.getByRole("button",{name:"View Washington requests",exact:true}).click();
     await page.getByRole("heading",{name:"Washington · recent requests",exact:true}).waitFor();
+    const regionRecentEmpty=page
+      .locator("[data-empty-state][data-empty-kind='filtered']")
+      .filter({hasText:"Adjust the application or time range to see requests for this region."});
+    await regionRecentEmpty.waitFor();
+    assert.equal(
+      await regionRecentEmpty
+        .getByRole("heading",{name:"No match for these filters",exact:true})
+        .count(),
+      1,
+      "empty region recent requests use the shared filtered empty state",
+    );
     await screenshot("regional-map");
     await page.getByRole("button",{name:"Back to world",exact:true}).click();
     await page.locator('[data-map-country="US"]').waitFor();
-    await page.unroute("**/api/dashboard/regions?**");
+    await routes.release("**/api/dashboard/regions?**");
+    await routes.intercept("**/api/dashboard/regions?**",async route=>{
+      await route.fulfill({json:{country:"US",region:"",minutes:15,site_id:0,regions:[],recent:[]}});
+    });
+    await page.locator('[data-map-country="US"]').click();
+    await page.getByRole("heading",{name:"United States · regions",exact:true}).waitFor();
+    const regionCountsEmpty=page
+      .locator("[data-empty-state][data-empty-kind='filtered']")
+      .filter({hasText:"Adjust the scope to see regional request records."});
+    await regionCountsEmpty.waitFor();
+    assert.equal(
+      await regionCountsEmpty
+        .getByRole("heading",{name:"No match for these filters",exact:true})
+        .count(),
+      1,
+      "empty region counts use the shared filtered empty state",
+    );
+    await page.getByRole("button",{name:"Back to world",exact:true}).click();
+    await page.locator('[data-map-country="US"]').waitFor();
+    await routes.release("**/api/dashboard/regions?**");
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       for (const label of [
         "Dashboard",
         "Certificates",
         "Applications",
-        "Activity",
+        "Audit & requests",
         "Certificate authorities",
         "Rules",
         "Rule feeds",
@@ -1426,6 +1615,11 @@ const { execFileSync } = require("node:child_process");
             exact: true,
           })
           .waitFor();
+        await page.waitForFunction(
+          () =>
+            !document.querySelector("#view .loading") &&
+            document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+        );
         assert.equal(
           await page.evaluate(
             () => document.documentElement.scrollWidth > innerWidth,
@@ -1485,20 +1679,21 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByLabel("Name",{exact:true}).fill("Baseline-protected app");
     await dialog().getByLabel("Domains",{exact:true}).fill("baseline.example.test");
     await dialog().getByLabel("Upstream URL",{exact:true}).fill(upstream);
-    await dialog().getByLabel("Initial protection policy",{exact:true}).selectOption({label:"Baseline protection · block"});
     await dialog().getByLabel("Endpoint type",{exact:true}).selectOption("streaming");
     await dialog().getByText(/Streaming inspection windows and connection limits are configured in the assigned policy/).waitFor();
+    await continueSiteForm();
+    await dialog().getByLabel("Initial protection policy",{exact:true}).selectOption({label:"Baseline protection · block"});
     await screenshot("baseline-application-policy");
-    await dialog().getByRole("button",{name:"Save application",exact:true}).click();
+    await saveApplication();
     await dialog().waitFor({state:"detached"});
     await eventually(async()=>{
       const response=await page.request.get(process.env.BROWSER_PROXY_URL+"/search?q="+encodeURIComponent("1' UNION SELECT password FROM users --"),{headers:{Host:"baseline.example.test","User-Agent":"browser",Accept:"text/html"}});
       assert.equal(response.status(),403);
     });
     // A streaming host can be changed to API, persisted, and still enforce CRS.
-    await page.locator("tbody tr").filter({hasText:"Baseline-protected app"}).getByRole("button",{name:"Edit",exact:true}).click();
+    await rowAction(page.locator("tbody tr").filter({hasText:"Baseline-protected app"}), "Edit");
     await dialog().getByLabel("Endpoint type",{exact:true}).selectOption("api");
-    await dialog().getByRole("button",{name:"Save application",exact:true}).click();
+    await saveApplication();
     await dialog().waitFor({state:"detached"});
     await page.locator("tbody tr").filter({hasText:"Baseline-protected app"}).getByText("API", {exact:true}).waitFor();
     await eventually(async()=>{
@@ -1509,7 +1704,7 @@ const { execFileSync } = require("node:child_process");
     // Notification destinations, threshold rules and acknowledgement are browser-managed.
     await nav("Alerts").click();
     await page.getByRole("heading",{name:"Alerts",exact:true}).waitFor();
-    await page.getByRole("button",{name:"Destinations",exact:true}).click();
+    await page.getByRole("link",{name:"Destinations",exact:true}).click();
     await page.getByRole("button",{name:"Add destination",exact:true}).click();
     await dialog().getByLabel("Name",{exact:true}).fill("Fixture agent receiver");
     await dialog().getByLabel("Provider",{exact:true}).selectOption("automation");
@@ -1518,9 +1713,10 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByLabel("Allow private-network destination (HTTP allowed only to private/loopback addresses)",{exact:true}).check();
     await dialog().getByRole("button",{name:"Save destination",exact:true}).click();
     await dialog().waitFor({state:"detached"});
-    await page.locator("tbody tr").filter({hasText:"Fixture agent receiver"}).getByRole("button",{name:"Send test",exact:true}).click();
+    const receiverRow = page.locator("tbody tr").filter({hasText:"Fixture agent receiver"});
+    await rowAction(receiverRow, "Send test");
     await page.getByText("Test notification delivered.",{exact:true}).waitFor();
-    await page.getByRole("button",{name:"Trigger rules",exact:true}).click();
+    await page.getByRole("link",{name:"Trigger rules",exact:true}).click();
     await page.getByRole("button",{name:"Add alert rule",exact:true}).click();
     await dialog().getByLabel("Name",{exact:true}).fill("Investigate fixture blocks");
     await dialog().getByLabel("Application",{exact:true}).selectOption({label:"Baseline-protected app"});
@@ -1529,10 +1725,11 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByRole("button",{name:"Save alert rule",exact:true}).click();
     await dialog().waitFor({state:"detached"});
     await page.request.get(process.env.BROWSER_PROXY_URL+"/search?q="+encodeURIComponent("1' UNION SELECT password FROM users --"),{headers:{Host:"baseline.example.test","User-Agent":"browser",Accept:"application/json"}});
-    await page.getByRole("button",{name:/^Inbox/}).click();
+    await page.getByRole("link",{name:/^Inbox/}).click();
     await page.getByRole("heading",{name:"Alert inbox",exact:true}).waitFor();
-    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();assert.equal(await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).count(),1)});
-    await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).click();
+    const alertRow = () => page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"});
+    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();await page.getByRole("heading",{name:"Alert inbox",exact:true}).waitFor();assert.equal(await alertRow().locator("[data-alert-ack]").count(),1)});
+    await rowAction(alertRow(), "Acknowledge");
     await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("cell",{name:/^Acknowledged/}).waitFor();
     for(const width of [390,1440]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(out,`alerts-${width}.png`)});}
     await nav("Applications").click();
@@ -1540,11 +1737,11 @@ const { execFileSync } = require("node:child_process");
     if (process.env.BROWSER_CAPTCHA_DATABASE_CONTAINER) {
       await nav("Policies").click();
       await page.locator("tbody tr").filter({hasText:"External test policy"}).getByRole("button",{name:"Edit",exact:true}).click();
-      await dialog().locator('select[name="signature_mode"]').selectOption("off",{force:true});
-      await dialog().getByText("Selective bot verification",{exact:true}).click();
-      await dialog().getByLabel("Challenge suspected bots with self-hosted CAPTCHA",{exact:true}).check();
-      await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-      await dialog().waitFor({state:"detached"});
+      await policyEditor().locator('select[name="signature_mode"]').selectOption("off",{force:true});
+      await policyEditor().getByText("Selective bot verification",{exact:true}).click();
+      await policyEditor().getByLabel("Challenge suspected bots with self-hosted CAPTCHA",{exact:true}).check();
+      await savePolicy();
+      await policyEditor().waitFor({state:"detached"});
       await page.waitForTimeout(2500);
       const captchaURL=`https://manual.example.test:${process.env.BROWSER_HTTPS_PORT}/captcha-browser`;
       const ordinary=await browser.newContext({ignoreHTTPSErrors:true,userAgent:"Mozilla/5.0 Chrome/144.0 ordinary",extraHTTPHeaders:{"X-Real-IP":"198.51.100.58"}});
@@ -1568,6 +1765,7 @@ const { execFileSync } = require("node:child_process");
       const split=row.indexOf("|");const answer=decrypt(row.slice(split+1).replace(/\s/g,""),row.slice(0,split)+":bot-answer:"+claims.i+":"+claims.s).map(d=>d+48).toString();
       await challenge.getByLabel("Enter the six digits",{exact:true}).fill(answer);
       await Promise.all([challenge.waitForURL(captchaURL),challenge.getByRole("button",{name:"Verify and continue",exact:true}).click()]);
+      await challenge.getByText("ACME verified application",{exact:true}).waitFor();
       assert.equal(await challenge.locator("body").innerText(),"ACME verified application");
       assert.ok((await suspect.cookies()).some(c=>c.name==="__Host-aegis_clearance"&&c.httpOnly&&c.secure));
       assert.equal((await challenge.goto(`https://manual.example.test:${process.env.BROWSER_ALT_HTTPS_PORT}/captcha-browser`)).status(),200);
@@ -1576,11 +1774,12 @@ const { execFileSync } = require("node:child_process");
     // Curated artifacts and sensitivity round-trip through the real management UI.
     await nav("Policies").click();
     await page.getByRole("button",{name:"Create policy",exact:true}).click();
-    assert.equal(await dialog().locator('select[name="mode"]').inputValue(),"observe");
-    assert.equal(await dialog().locator('select[name="signature_mode"]').inputValue(),"observe");
-    assert.ok(await dialog().getByLabel("Signature set",{exact:true}).inputValue());
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"2 · Standard");
-    await dialog().getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.equal(await policyEditor().locator('select[name="mode"]').inputValue(),"observe");
+    assert.equal(await policyEditor().locator('select[name="signature_mode"]').inputValue(),"observe");
+    assert.ok(await policyEditor().getByLabel("Signature set",{exact:true}).inputValue());
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"2 · Standard");
+    await policyEditor().getByRole("button",{name:"Cancel",exact:true}).click();
+    await page.waitForFunction(()=>location.hash==="#policies");
     await nav("Signature sets").click();
     await page.getByRole("button",{name:"Create curated set",exact:true}).click();
     await dialog().getByLabel("Set name",{exact:true}).fill("SQL request guard");
@@ -1598,62 +1797,62 @@ const { execFileSync } = require("node:child_process");
     const curatedSet=setList.find(s=>s.name==="SQL request guard");
     assert.deepEqual(curatedSet.curation.selected_rule_ids,[942100]);assert.equal(curatedSet.curation.source_set_id,sourceSet);
     const curatedRow=page.getByRole("region",{name:"Loaded signature sets",exact:true}).locator("tbody tr").filter({hasText:"SQL request guard"});
-    await curatedRow.getByRole("button",{name:"Review upstream",exact:true}).click();
+    await rowAction(curatedRow, "Review upstream");
     await message("No newer source is available").waitFor();
     await curatedRow.getByRole("button",{name:"Apply to policy",exact:true}).click();
     await dialog().getByLabel("Policy",{exact:true}).selectOption({label:"External test policy"});
     await dialog().getByRole("button",{name:"Configure policy",exact:true}).click();
-    assert.equal(await dialog().getByLabel("Signature set",{exact:true}).inputValue(),curatedSet.id);
-    assert.equal(await dialog().locator('select[name="signature_mode"]').inputValue(),"observe");
+    assert.equal(await policyEditor().getByLabel("Signature set",{exact:true}).inputValue(),curatedSet.id);
+    assert.equal(await policyEditor().locator('select[name="signature_mode"]').inputValue(),"observe");
     for (const title of ["Advanced signature tuning", "Body and response inspection", "Signature exceptions"]) {
-      const summary = dialog().getByText(title,{exact:true});
+      const summary = policyEditor().getByText(title,{exact:true});
       if (!(await summary.locator("..").evaluate(el => el.open))) await summary.click();
     }
-    assert.equal(await dialog().getByLabel("Oversized request action",{exact:true}).inputValue(),"process_partial");
-    assert.equal(await dialog().locator('select[name="signature_response_mode"]').inputValue(),"observe");
-    assert.equal(await dialog().getByLabel("Response inspection limit (KiB)",{exact:true}).inputValue(),"128");
-    assert.equal(await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
-    const bodyBefore=await dialog().getByLabel("Inspected body limit (KiB)",{exact:true}).inputValue();
-    const sensitivity=dialog().getByLabel("Signature sensitivity",{exact:true});
+    assert.equal(await policyEditor().getByLabel("Oversized request action",{exact:true}).inputValue(),"process_partial");
+    assert.equal(await policyEditor().locator('select[name="signature_response_mode"]').inputValue(),"observe");
+    assert.equal(await policyEditor().getByLabel("Response inspection limit (KiB)",{exact:true}).inputValue(),"128");
+    assert.equal(await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
+    const bodyBefore=await policyEditor().getByLabel("Inspected body limit (KiB)",{exact:true}).inputValue();
+    const sensitivity=policyEditor().getByLabel("Signature sensitivity",{exact:true});
     await sensitivity.focus();await sensitivity.press("End");
-    assert.equal(await dialog().getByLabel("CRS paranoia level",{exact:true}).inputValue(),"4");
-    assert.equal(await dialog().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"2");
-    assert.equal(await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"2");
-    await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).fill("6");
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"Custom");
+    assert.equal(await policyEditor().getByLabel("CRS paranoia level",{exact:true}).inputValue(),"4");
+    assert.equal(await policyEditor().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"2");
+    assert.equal(await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"2");
+    await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).fill("6");
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"Custom");
     const customSliderValue=await sensitivity.inputValue();
     // Center within the scrollable modal so its sticky heading cannot cover the slider.
     await sensitivity.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
     const sensitivityBox=await sensitivity.boundingBox();
     await sensitivity.click({position:{x:sensitivityBox.width-8,y:sensitivityBox.height/2}});
     assert.equal(await sensitivity.inputValue(),customSliderValue);
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"Custom");
-    assert.equal(await dialog().getByLabel("CRS paranoia level",{exact:true}).inputValue(),"4");
-    assert.equal(await dialog().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"2");
-    assert.equal(await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"Custom");
+    assert.equal(await policyEditor().getByLabel("CRS paranoia level",{exact:true}).inputValue(),"4");
+    assert.equal(await policyEditor().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"2");
+    assert.equal(await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"6");
     await sensitivity.focus();await sensitivity.press("Home");await sensitivity.press("ArrowRight");
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"2 · Standard");
-    assert.equal(await dialog().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"4");
-    assert.equal(await dialog().getByLabel("Inspected body limit (KiB)",{exact:true}).inputValue(),bodyBefore);
-    assert.equal(await dialog().locator('select[name="signature_mode"]').inputValue(),"observe");
-    await dialog().getByLabel("CRS inbound anomaly threshold",{exact:true}).fill("7");
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"Custom");
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"2 · Standard");
+    assert.equal(await policyEditor().getByLabel("CRS outbound anomaly threshold",{exact:true}).inputValue(),"4");
+    assert.equal(await policyEditor().getByLabel("Inspected body limit (KiB)",{exact:true}).inputValue(),bodyBefore);
+    assert.equal(await policyEditor().locator('select[name="signature_mode"]').inputValue(),"observe");
+    await policyEditor().getByLabel("CRS inbound anomaly threshold",{exact:true}).fill("7");
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"Custom");
     await screenshot("policy-sensitivity-custom");
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     await nav("Policies").click();
     await policyRow.getByRole("button",{name:"Edit",exact:true}).click();
-    assert.equal(await dialog().locator("[data-sensitivity-label]").textContent(),"Custom");
+    assert.equal(await policyEditor().locator("[data-sensitivity-label]").textContent(),"Custom");
     for (const title of ["Advanced signature tuning", "Body and response inspection", "Signature exceptions"]) {
-      const summary = dialog().getByText(title,{exact:true});
+      const summary = policyEditor().getByText(title,{exact:true});
       if (!(await summary.locator("..").evaluate(el => el.open))) await summary.click();
     }
-    assert.equal(await dialog().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"7");
+    assert.equal(await policyEditor().getByLabel("CRS inbound anomaly threshold",{exact:true}).inputValue(),"7");
     await sensitivity.focus();await sensitivity.press("Home");await sensitivity.press("ArrowRight");
     await screenshot("policy-sensitivity-standard");
-    await dialog().locator('select[name="signature_mode"]').selectOption("block",{force:true});
-    await dialog().getByRole("button",{name:"Save policy",exact:true}).click();
-    await dialog().waitFor({state:"detached"});
+    await policyEditor().locator('select[name="signature_mode"]').selectOption("block",{force:true});
+    await savePolicy();
+    await policyEditor().waitFor({state:"detached"});
     for(const port of [process.env.BROWSER_HTTPS_PORT,process.env.BROWSER_ALT_HTTPS_PORT]){
       await eventually(async()=>assert.equal((await httpsRequest(Number(port),"manual.example.test",null,managedAttack,managedHeaders)).status,403));
       assert.equal((await httpsRequest(Number(port),"manual.example.test",null,"/search?q="+encodeURIComponent("<script>alert(1)</script>"),managedHeaders)).status,200);
@@ -1663,13 +1862,11 @@ const { execFileSync } = require("node:child_process");
     const manualSite = page
       .locator("#application-list tbody tr")
       .filter({ hasText: "Manual TLS" });
-    await manualSite.getByRole("button", { name: "Edit", exact: true }).click();
+    await rowAction(manualSite, "Edit");
     await dialog()
       .getByLabel("Domains", { exact: true })
       .fill("uncovered.example.test");
-    await dialog()
-      .getByRole("button", { name: "Save application", exact: true })
-      .click();
+    await saveApplication();
     await dialog()
       .getByRole("alert")
       .filter({ hasText: "does not cover" })
@@ -1682,13 +1879,13 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("heading", { name: "Welcome back" }).waitFor();
     assert.ok(
-      dialogs.some((text) => /^Activate HTTP 403 blocking for /.test(text)),
+      dialogs.some((text) => /Activate HTTP 403 blocking for /.test(text)),
       "expected the rule activation confirmation",
     );
     assert.ok(
       dialogs.some(
         (text) =>
-          /^Activate HTTP 403 blocking for /.test(text) &&
+          /Activate HTTP 403 blocking for /.test(text) &&
           text.includes(
             "Not in use: Policy-bound app uses the policy Baseline protection (Observe).",
           ),
@@ -1697,7 +1894,7 @@ const { execFileSync } = require("node:child_process");
     );
     assert.ok(
       dialogs.some((text) =>
-        /^This policy starts managed-signature configuration \d+/.test(text),
+        /This policy starts managed-signature configuration \d+/.test(text),
       ),
       "expected the managed-signature capacity confirmation",
     );

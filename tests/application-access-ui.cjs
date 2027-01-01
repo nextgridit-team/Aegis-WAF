@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "application-access"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
@@ -34,7 +35,10 @@ const assert = require("node:assert/strict"),
       errors = [],
       writes = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("dialog", (d) => d.accept());
+    page.on("dialog", (dialog) => {
+      errors.push(`native ${dialog.type()} dialog: ${dialog.message()}`);
+      dialog.dismiss();
+    });
     const oidc = {
       name: "Microsoft Entra ID",
       type: "oidc",
@@ -195,12 +199,65 @@ const assert = require("node:assert/strict"),
     await page
       .getByLabel("Allowed groups / roles (one per line)")
       .fill("Finance.Reader\nFinance.Admin");
+    await page.getByLabel("Forward identity to the application").check();
+    await page.getByLabel("User name", { exact: true }).check();
+    await page.getByLabel("User name header name").fill("Remote-User");
+    await page.getByLabel("Subject", { exact: true }).check();
+    assert.equal(await page.locator("#access-token-fields").isVisible(), false);
+    await page.getByLabel("Send signed identity token").check();
+    assert.equal(await page.locator("#access-token-fields").isVisible(), true);
+    await page
+      .getByLabel("Identity token header name")
+      .fill("X-Aegis-Signed-Identity");
+    await page.getByLabel("Token lifetime (seconds)").fill("120");
+    const openPaths = page.getByLabel("Open paths (sign-in skipped)");
+    await openPaths.fill("prefix / GET");
+    assert.match(
+      await openPaths.evaluate(
+        (el) => /** @type {HTMLTextAreaElement} */ (el).validationMessage,
+      ),
+      /root path \/ cannot be skipped/,
+    );
+    assert.match(
+      await page.locator("#access-exception-help").innerText(),
+      /root path \/ cannot be skipped/,
+    );
+    await openPaths.fill("prefix /public GET\nprefix /webhooks POST");
     await page.getByRole("button", { name: "Save access settings" }).click();
     await page.getByText("Sign-in required", { exact: true }).waitFor();
     assert.deepEqual(applications[0].settings.allowed_groups, [
       "Finance.Reader",
       "Finance.Admin",
     ]);
+    assert.equal(applications[0].settings.identity_headers.enabled, true);
+    assert.equal(
+      applications[0].settings.identity_headers.username.header,
+      "Remote-User",
+    );
+    assert.equal(
+      applications[0].settings.identity_headers.subject.enabled,
+      true,
+    );
+    assert.equal(applications[0].settings.identity_token.enabled, true);
+    assert.equal(
+      applications[0].settings.identity_token.header,
+      "X-Aegis-Signed-Identity",
+    );
+    assert.equal(applications[0].settings.identity_token.ttl_seconds, 120);
+    assert.deepEqual(
+      applications[0].settings.exceptions.map((e) => [e.match, e.path, e.methods]),
+      [
+        ["prefix", "/public", ["GET"]],
+        ["prefix", "/webhooks", ["POST"]],
+      ],
+    );
+    await page
+      .getByText("Sign-in is skipped on open paths", { exact: true })
+      .waitFor();
+    assert.match(
+      await page.locator(".notice.warning").first().innerText(),
+      /\/public \(GET\)/,
+    );
     await page.locator('[data-access-action="provider"][data-id="1"]').click();
     assert.equal(
       await page.getByLabel("Client secret", { exact: true }).inputValue(),
@@ -252,7 +309,19 @@ const assert = require("node:assert/strict"),
       "CN=Finance,OU=Groups,DC=example,DC=test",
     ]);
     await page.getByRole("button", { name: "Revoke", exact: true }).click();
-    await page.getByText("No active application sessions.").waitFor();
+    const revokeDialog = page.getByRole("dialog", { name: "Revoke session" });
+    await revokeDialog
+      .getByRole("heading", { name: "Revoke session" })
+      .waitFor();
+    assert.match(
+      await revokeDialog.innerText(),
+      /Sign alice out of Finance\?/,
+      "the dialog names the user and application whose session is revoked",
+    );
+    await revokeDialog
+      .getByRole("button", { name: "Revoke session", exact: true })
+      .click();
+    await page.getByText("Active sign-in sessions appear here after a client signs in through an assigned provider.").waitFor();
     await page.getByRole("button", { name: "Configure access" }).click();
     await page.getByLabel("Who can sign in?").selectOption("any");
     assert.equal(await page.locator("#access-any-help").isVisible(), true);

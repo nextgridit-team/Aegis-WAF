@@ -1,6 +1,6 @@
 # Temporary per-application blocks
 
-A temporary block is a short-lived enforcement overlay for one application. Use it for live-traffic actions such as "block this source for this application for 15 minutes" without editing or freezing the application's assigned policy. It applies on top of any assigned policy and leaves the policy revision, rule groups and community mitigation selection unchanged.
+A temporary block is a short-lived enforcement overlay for one or more applications. Use it for live-traffic actions such as "block this source for these applications for 15 minutes" without editing or freezing the application's assigned policy. It applies on top of any assigned policy and leaves the policy revision, rule groups and community mitigation selection unchanged. One call may name one application with `site_id`, a list with `site_ids` (up to 100) or every application the caller may manage with `all_applications`; each resolved application gets its own block row and id with the shared conditions, reason and expiry. A key limited to certain applications reaches only those.
 
 ## Conditions and limits
 
@@ -18,14 +18,14 @@ From the dashboard, open **Policies → Temporary blocks**, choose **Create bloc
 The management API serves the same checks and permissions:
 
 - `GET /api/temporary-blocks` (optional `site_id`) lists newest rows with derived status and remaining seconds.
-- `POST /api/temporary-blocks` with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}` creates a block and audits `temporary_block.created`.
-- `POST /api/temporary-blocks/{id}/cancel` with `{}` stops it early and audits `temporary_block.cancelled`.
+- `POST /api/temporary-blocks` with `{site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}` creates one block per resolved application, audits `temporary_block.created` for each and returns the single block object or a `blocks` list.
+- `POST /api/temporary-blocks/{id}/cancel` with `{}` stops that block early and audits `temporary_block.cancelled`.
 
-MCP agents use the same routes through `management_operation` or the dedicated `block_temporary` and `cancel_temporary_block` tools, with the existing exact-candidate simulation receipt before the live call. Simulation proves the block and allow outcomes with synthetic test payloads, including on a baseline-protected application.
+MCP agents use the same routes through `management_operation` or the dedicated `block_temporary` and `cancel_temporary_block` tools, with one exact-candidate simulation receipt before the live call. Simulation proves the block and allow outcomes with synthetic test payloads, including on a baseline-protected application, and reports per-application sampled ordinary traffic in its `applications` list.
 
 ## Expiry and audit
 
-The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
+The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. A denied request records the `temporary_block` signal and counts as the Temporary block kind in the live traffic breakdown. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
 
 ## Management access stays reachable
 

@@ -68,7 +68,7 @@ func (a *App) startOIDC(w http.ResponseWriter, r *http.Request, access applicati
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "OIDC sign-in start")
 	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(700041)"); e != nil {
 		return e
 	}
@@ -88,7 +88,7 @@ func (a *App) startOIDC(w http.ResponseWriter, r *http.Request, access applicati
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	applicationCookie(w, applicationFlowCookie, browser, 600)
+	setApplicationFlowCookies(w, applicationFlowKey(state), browser)
 	http.Redirect(w, r, config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
 	return nil
 }
@@ -98,9 +98,9 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e != nil {
 		return e
 	}
-	cookie, e := r.Cookie(applicationFlowCookie)
-	if e != nil || cookie.Value == "" || len(cookie.Value) > 128 {
-		return apiError{400, "invalid sign-in callback; start again"}
+	cookie, e := applicationFlowCookieForRequest(r, applicationFlowKey(query.Get("state")))
+	if e != nil {
+		return e
 	}
 	if e := a.applicationLoginLimit(r, p.ID, ""); e != nil {
 		return e
@@ -112,7 +112,7 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e != nil {
 		return apiError{400, "sign-in request expired or already used; start again"}
 	}
-	applicationCookie(w, applicationFlowCookie, "", -1)
+	applicationCookie(w, cookie.Name, "", -1)
 	if issuerRequired && !query.Has("iss") {
 		return apiError{400, "identity provider omitted its required callback issuer"}
 	}
@@ -145,7 +145,15 @@ func (a *App) finishOIDC(w http.ResponseWriter, r *http.Request, access applicat
 	if e = verified.Claims(&claims); e != nil {
 		return apiError{401, "invalid identity claims"}
 	}
-	claimString := func(key string) string { var value string; _ = json.Unmarshal(claims[key], &value); return value }
+	claimString := func(key string) string {
+		var value string
+		if e := json.Unmarshal(claims[key], &value); e != nil {
+			// A missing or non-string optional claim is treated as absent;
+			// required identity fields fall back below or fail validation.
+			return ""
+		}
+		return value
+	}
 	// A token with several audiences must explicitly identify this client.
 	authorizedParty := claimString("azp")
 	if (len(verified.Audience) > 1 && authorizedParty == "") || (authorizedParty != "" && authorizedParty != config.ClientID) {

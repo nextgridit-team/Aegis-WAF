@@ -6,6 +6,7 @@ import "time"
 // inspection results, connection limits) onto the request's signal list and
 // enqueues the access row once the response is complete. Public defers it.
 func (f *requestFlow) recordAccessEvent() {
+	f.recordCloudflareAutoBlock(time.Now())
 	// Bot intelligence stage 2 runs first: its signals are computed once the
 	// response status is known, and the client risk update below reads them
 	// on the same request.
@@ -44,7 +45,7 @@ func (f *requestFlow) observeFieldLearning() {
 // action still records that the operator's rule matched), so a request whose
 // field carries suspicious content never teaches.
 func (f *requestFlow) requestTeachesNothing() bool {
-	return f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked ||
+	return f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked || f.contractBlocked || f.websocketBlocked ||
 		f.network.Blocked || f.botDecision.Score > 0 || len(f.managedResult.RuleIDs) > 0 || len(f.results) > 0
 }
 
@@ -52,16 +53,27 @@ func (f *requestFlow) requestTeachesNothing() bool {
 // scoring (stage 2, docs/client-risk-scoring.md) once the response is
 // complete. The update runs off the response path; its signals join the
 // access row (risk_elevated at the log tier, plus availability and capacity
-// degradation) before the event is built. In enforce mode the request-time
-// contributions were already applied by the tier evaluation, so the deferred
-// update carries the response-time contributions only: the upstream 4xx and
-// the bot-challenge failure (the same evidence the observe path reads — the
-// challenge's outcome is known only once the response is written, and the
-// weight-8 failure is what escalates a challenge-ignoring bot to the block
-// tier; riskMarkChallengeFailure attributes it once per challenge id).
+// degradation) before the event is built. In enforce mode, when the
+// request-time tier evaluation ran it applied the request-time contributions
+// already, so the deferred update carries the response-time contributions
+// only: the upstream 4xx and the bot-challenge failure (the same evidence the
+// observe path reads — the challenge's outcome is known only once the
+// response is written, and the weight-8 failure is what escalates a
+// challenge-ignoring bot to the block tier; riskMarkChallengeFailure
+// attributes it once per challenge id). When the tier evaluation did not run
+// — an earlier stage refused the request — the deferred update also carries
+// that request's request-time contributions once, as the branch below
+// records.
 func (f *requestFlow) appendClientRiskSignals() {
 	policy := f.policy
 	if policy == nil || policy.ClientRisk == nil {
+		return
+	}
+	// A request refused by a country or address-list block, or by the
+	// temporary-block overlay, contributes nothing: those are standing
+	// decisions, and scoring their refused traffic would let a standing
+	// block keep feeding the client's record in both modes.
+	if f.network.Blocked || f.temporaryBlocked {
 		return
 	}
 	switch policy.ClientRisk.Mode {
@@ -69,7 +81,15 @@ func (f *requestFlow) appendClientRiskSignals() {
 		contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
 		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
 	case "enforce":
-		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)})...)
+		counts := clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)
+		if !f.riskEvaluated {
+			// The request-time ladder did not run (an earlier stage refused
+			// or bypassed it), so the deferred update carries the
+			// request-time contributions too: the refused attack still
+			// counts once, like observe mode counts it.
+			counts = addRiskCounts(counts, clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals))
+		}
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: counts})...)
 	}
 }
 
@@ -101,9 +121,17 @@ func (f *requestFlow) appendConnectionSignals() {
 // buildAccessEvent assembles the access row for the completed request,
 // applies the capture policy's evidence settings, and observes it.
 func (f *requestFlow) buildAccessEvent() accessEvent {
-	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, contractMethod: f.contractMethod, contractPath: f.contractPath, contractDeclared: f.contractDeclared, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
+	signals := f.signals
+	if f.applicationAccessException {
+		signals = append(append([]string{}, signals...), "application_access_exception")
+	}
+	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, contractMethod: f.contractMethod, contractPath: f.contractPath, contractDeclared: f.contractDeclared, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked || f.contractBlocked || f.websocketRefused || f.websocketBlocked, bot: f.botDecision, signals: signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint, websocket: f.websocketAccessLog()}
 	f.app.prom.observeEvent(event)
 	f.app.assignAccessSequence(&event)
+	if f.app.cfg.SecurityEventUserAgent {
+		event.includeUserAgent = true
+		event.userAgent = sanitizeSecurityEventUserAgent(f.r.UserAgent())
+	}
 	if capture := f.s.capture[f.rt.site.ID]; capture != nil {
 		event.securityDisabled = capture.Settings.SecurityEventsDisabled
 		event.securitySamples = capture.Settings.SecuritySamples

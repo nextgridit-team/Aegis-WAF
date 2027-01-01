@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,7 @@ func TestForwardingBufferReuseDoesNotLeakOrTruncate(t *testing.T) {
 	proxy := newProxy(target, false)
 	for _, path := range []string{"/large", "/short", "/large", "/short"} {
 		w := httptest.NewRecorder()
-		proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://app.test"+path, nil))
+		proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test"+path, nil))
 		want := "short"
 		if path == "/large" {
 			want = payload

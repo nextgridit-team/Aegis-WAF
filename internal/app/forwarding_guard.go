@@ -24,11 +24,13 @@ func (e errForwardingAddressRefused) Error() string {
 
 // forwardingAddressClass reports why the forwarding path must not dial an
 // address, mirroring the upstream probe's guard (probeAddressRefused — both
-// share nat64Embedded, and TestForwardingGuardMatchesProbe locks the two
+// share wrappedEmbedded, and TestForwardingGuardMatchesProbe locks the two
 // predicates together). Link-local addresses — which include every cloud
 // metadata endpoint — multicast and unspecified destinations are refused;
 // private, unique-local and loopback upstreams are the normal WAF topology
-// and stay dialable. An empty class means the address is allowed.
+// and stay dialable. A wrapped form is refused with the class of the first
+// embedded reading that is refused; an empty class means the address is
+// allowed.
 func forwardingAddressClass(ip netip.Addr) string {
 	ip = ip.Unmap()
 	if !ip.IsValid() || ip.IsUnspecified() {
@@ -40,12 +42,12 @@ func forwardingAddressClass(ip netip.Addr) string {
 	if ip.IsLinkLocalUnicast() {
 		return "link_local"
 	}
-	if embedded, ok := nat64Embedded(ip); ok {
+	for _, embedded := range wrappedEmbedded(ip) {
 		if class := forwardingAddressClass(embedded); class != "" {
-			return "nat64_" + class
+			return "wrapped_" + class
 		}
 		if netip.MustParsePrefix("240.0.0.0/4").Contains(embedded) || netip.MustParsePrefix("0.0.0.0/8").Contains(embedded) {
-			return "nat64_reserved"
+			return "wrapped_reserved"
 		}
 	}
 	return ""
@@ -84,7 +86,7 @@ func forwardingProxySetting() func(*http.Request) (*url.URL, error) {
 func forwardingGuardedDialContext() func(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if !forwardingFlagEnabled("FORWARD_ALLOW_LINK_LOCAL") {
-		dialer.Control = func(network, address string, _ syscall.RawConn) error {
+		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			host, _, e := net.SplitHostPort(address)
 			if e != nil {
 				return e
@@ -112,15 +114,24 @@ func auditForwardingRefusals(dial func(ctx context.Context, network, address str
 		if e != nil {
 			var refused errForwardingAddressRefused
 			if errors.As(e, &refused) {
-				host, _, _ := net.SplitHostPort(address)
-				a.noteForwardingRefusal(site, host, refused.class)
+				host, _, splitErr := net.SplitHostPort(address)
+				if splitErr != nil {
+					// The guard parsed the address before refusing it; keep
+					// the audit event attributable if a custom dialer refuses
+					// a differently shaped address.
+					host = address
+				}
+				a.noteForwardingRefusal(ctx, site, host, refused.class)
 			}
 		}
 		return conn, e
 	}
 }
 
-func (a *App) noteForwardingRefusal(site int64, host, class string) {
+// noteForwardingRefusal records one refusal. The audit write is kept when the
+// request context is already cancelled: it keeps the request's values, drops
+// its cancellation and bounds itself on its own.
+func (a *App) noteForwardingRefusal(ctx context.Context, site int64, host, class string) {
 	if a == nil || a.db == nil {
 		return
 	}
@@ -139,9 +150,9 @@ func (a *App) noteForwardingRefusal(site int64, host, class string) {
 	}
 	a.forwardingAudit[key] = true
 	a.forwardingAuditMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key); e != nil {
+	if _, e := a.db.Exec(writeCtx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key); e != nil {
 		a.forwardingAuditMu.Lock()
 		delete(a.forwardingAudit, key)
 		a.forwardingAuditMu.Unlock()

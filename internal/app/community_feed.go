@@ -8,7 +8,28 @@ import (
 )
 
 const legacyCommunityFeedURL = "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/manifest.json"
-const communityFeedURL = "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json"
+const communityV1FeedURL = "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json"
+const communityFeedURL = "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json"
+
+// officialFeedAllowsSchema reports which descriptor schema one official
+// channel serves. The old address stays readable by v1.0 clients; the new
+// address carries only schema 5.
+func officialFeedAllowsSchema(rawURL string, schema int) bool {
+	switch rawURL {
+	case communityV1FeedURL:
+		return schema == 3 || schema == 4
+	case communityFeedURL:
+		return schema == 5
+	default:
+		return false
+	}
+}
+
+// isOfficialFeedURL reports whether a subscription URL is one of the two
+// official channels, both of which require a release signature.
+func isOfficialFeedURL(rawURL string) bool {
+	return rawURL == communityV1FeedURL || rawURL == communityFeedURL
+}
 
 func seedCommunityFeed(ctx context.Context, tx pgx.Tx) error {
 	var exists bool
@@ -74,30 +95,32 @@ func retireStarterFeed(ctx context.Context, tx pgx.Tx) error {
 	return e
 }
 
-// Preserve the source ID and pinned policy provenance while upgrading the
-// official URL. A custom URL or removed subscription is never recreated here.
+// Preserve the source ID and pinned policy provenance while upgrading either
+// older official URL. A custom URL or removed subscription is never recreated.
 func upgradeCommunityFeedSource(ctx context.Context, tx pgx.Tx) error {
-	rows, e := tx.Query(ctx, "UPDATE rule_feeds SET url=$2,etag='',error='',next_sync=now() WHERE site_id IS NULL AND url=$1 AND NOT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$2) RETURNING id", legacyCommunityFeedURL, communityFeedURL)
-	if e != nil {
-		return e
-	}
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
+	for _, oldURL := range []string{legacyCommunityFeedURL, communityV1FeedURL} {
+		rows, e := tx.Query(ctx, "UPDATE rule_feeds SET url=$2,etag='',error='',notice='',next_sync=now() WHERE site_id IS NULL AND url=$1 AND NOT EXISTS(SELECT 1 FROM rule_feeds WHERE site_id IS NULL AND url=$2) RETURNING id", oldURL, communityFeedURL)
+		if e != nil {
 			return e
 		}
-		ids = append(ids, id)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return e
-	}
-	for _, id := range ids {
-		if e = audit(ctx, tx, "system", "feed.packaged_source_upgraded", strconv.FormatInt(id, 10)); e != nil {
+		ids := []int64{}
+		for rows.Next() {
+			var id int64
+			if e = rows.Scan(&id); e != nil {
+				rows.Close()
+				return e
+			}
+			ids = append(ids, id)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
 			return e
+		}
+		for _, id := range ids {
+			if e = audit(ctx, tx, "system", "feed.packaged_source_upgraded", strconv.FormatInt(id, 10)); e != nil {
+				return e
+			}
 		}
 	}
 	return nil

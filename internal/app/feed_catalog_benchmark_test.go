@@ -12,7 +12,7 @@ import (
 // Measures this actual catalogue's bounded matcher path, including fresh fact
 // caches. It excludes TLS, upstream I/O, CRS, logging and network round trips.
 func BenchmarkCommunityCatalogue(b *testing.B) {
-	raw, e := community.Files.ReadFile("release.json")
+	raw, e := community.Files.ReadFile("release-v5.json")
 	if e != nil {
 		b.Fatal(e)
 	}
@@ -38,7 +38,7 @@ func BenchmarkCommunityCatalogue(b *testing.B) {
 	}
 	for _, method := range []string{"GET", "POST"} {
 		b.Run(method, func(b *testing.B) {
-			request := httptest.NewRequest(method, "https://example.test/api/v1/models", nil)
+			request := httptest.NewRequestWithContext(context.Background(), method, "https://example.test/api/v1/models", nil)
 			request.Header.Set("User-Agent", "Aegis benchmark browser")
 			request.Header.Set("Accept", "application/json")
 			matched := 0

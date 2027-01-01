@@ -1,3 +1,4 @@
+// Command aegis-waf runs the Aegis WAF gateway, management API and background workers.
 package main
 
 import (
@@ -11,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,16 +38,26 @@ func main() {
 		if host == "::" {
 			host = "::1"
 		}
-		scheme, ok := healthcheckScheme(os.Getenv("MANAGEMENT_TLS"))
-		if !ok {
-			os.Exit(1)
-		}
-		client := healthcheckClient(scheme == "https")
-		r, e := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/readyz")
+		scheme, e := healthcheckScheme(os.Getenv("MANAGEMENT_TLS"))
 		if e != nil {
 			os.Exit(1)
 		}
-		r.Body.Close()
+		client := healthcheckClient(scheme == "https")
+		ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		//nolint:gosec // G704: readiness probe to this host's operator-configured management address; redirects are refused
+		request, e := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+net.JoinHostPort(host, port)+"/readyz", nil)
+		if e != nil {
+			os.Exit(1)
+		}
+		//nolint:gosec // G704: readiness probe to this host's operator-configured management address; redirects are refused
+		r, e := client.Do(request)
+		if e != nil {
+			os.Exit(1)
+		}
+		if closeErr := r.Body.Close(); closeErr != nil {
+			os.Exit(1)
+		}
 		if r.StatusCode != 200 {
 			os.Exit(1)
 		}
@@ -55,7 +65,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "reset-admin-password" {
 		if e := resetAdminPassword(os.Args[2:]); e != nil {
-			slog.Error(e.Error())
+			slog.Error(e.Error()) //nolint:gosec // G706: the JSON log handler escapes the message; the error is from this host-side CLI, not a request
 			os.Exit(1)
 		}
 		return
@@ -100,24 +110,17 @@ func resetAdminPassword(args []string) error {
 	return nil
 }
 
-// healthcheckScheme picks the scheme the container health check uses to reach
-// /readyz from MANAGEMENT_TLS: auto and true both serve HTTPS, false or unset
-// serves HTTP. The second result is false for an unparseable value.
-func healthcheckScheme(flag string) (string, bool) {
-	if flag == "" {
-		return "http", true
-	}
-	if strings.EqualFold(strings.TrimSpace(flag), "auto") {
-		return "https", true
-	}
-	enabled, e := strconv.ParseBool(flag)
+// healthcheckScheme returns the HTTP scheme the built-in healthcheck uses for
+// /readyz. auto and true both serve HTTPS; false or unset serves HTTP.
+func healthcheckScheme(value string) (string, error) {
+	mode, e := app.ParseManagementTLS(value)
 	if e != nil {
-		return "", false
+		return "", e
 	}
-	if enabled {
-		return "https", true
+	if mode == app.ManagementTLSOff {
+		return "http", nil
 	}
-	return "http", true
+	return "https", nil
 }
 
 func healthcheckClient(insecureTLS bool) *http.Client {
@@ -127,7 +130,7 @@ func healthcheckClient(insecureTLS bool) *http.Client {
 	if insecureTLS {
 		// Local readiness only: no credentials or application data are sent. The
 		// certificate normally covers the management DNS name, not this local IP.
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}} //nolint:gosec // G402: local readiness probe only, no credentials or application data; the certificate names the service DNS name, not loopback
 	}
 	return client
 }
@@ -137,33 +140,35 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if e = app.PrepareStartupSecrets(context.Background(), &cfg); e != nil {
+		return e
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if limit, applied := app.ApplyContainerMemoryLimit(); applied {
+		slog.Info("runtime memory limit set from the container limit", "memory_limit_bytes", limit)
+	}
 	a, e := app.New(ctx, cfg)
 	if e != nil {
 		return e
 	}
 	defer a.Close()
-	if cfg.ManagementTLSAuto {
-		prepareCtx, cancelPrepare := context.WithTimeout(ctx, 20*time.Second)
-		if e := a.PrepareManagementAutoTLS(prepareCtx); e != nil {
-			slog.Warn("management TLS self-signed certificate unavailable at startup; management HTTPS fails until the database is reachable", "error", e)
-		}
-		cancelPrepare()
-	}
 	if cfg.ManagementPlaintextNonLoopback() {
-		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
+		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=auto or MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
 	}
 	var servers []*http.Server
 	var listeners []net.Listener
 	roles := []app.ListenerRole{app.RolePublicHTTP, app.RolePublicHTTPS, app.RoleManagement}
+	var listenConfig net.ListenConfig
 	for i, addr := range []string{cfg.HTTPAddr, cfg.HTTPSAddr, cfg.ManagementAddr} {
-		l, e := net.Listen("tcp", addr)
+		l, e := listenConfig.Listen(ctx, "tcp", addr)
 		if e != nil {
 			for _, old := range listeners {
-				old.Close()
+				if closeErr := old.Close(); closeErr != nil {
+					slog.Warn("listener close failed after bind error", "error", closeErr)
+				}
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
@@ -171,12 +176,11 @@ func run() error {
 		// protocol only on the public roles, TLS fingerprint capture on HTTPS,
 		// TLS termination above the request framing guard.
 		wrapped, s := app.NewServerListener(l, a, app.ServerListenerConfig{
-			Role:              roles[i],
-			Addr:              addr,
-			ProxyProtocol:     cfg.ProxyProtocol,
-			ManagementTLS:     cfg.ManagementTLS,
-			ManagementTLSAuto: cfg.ManagementTLSAuto,
-			MaxHeaderBytes:    1 << 20,
+			Role:           roles[i],
+			Addr:           addr,
+			ProxyProtocol:  cfg.ProxyProtocol,
+			ManagementTLS:  cfg.ManagementTLS,
+			MaxHeaderBytes: 1 << 20,
 		})
 		listeners = append(listeners, wrapped)
 		servers = append(servers, s)
@@ -201,7 +205,7 @@ func run() error {
 			}
 		}(i, s)
 	}
-	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS, "management_tls_auto", cfg.ManagementTLSAuto)
+	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS.String())
 	select {
 	case <-ctx.Done():
 	case e = <-errs:
@@ -211,7 +215,9 @@ func run() error {
 	defer done()
 	for _, s := range servers {
 		if er := s.Shutdown(drain); er != nil {
-			s.Close()
+			if closeErr := s.Close(); closeErr != nil {
+				slog.Warn("listener force-close failed", "error", closeErr)
+			}
 		}
 	}
 	cancel()

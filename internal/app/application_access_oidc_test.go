@@ -217,7 +217,7 @@ func TestApplicationCredentialBoundaries(t *testing.T) {
 	request := httptest.NewRequest("GET", "https://app.test/", nil)
 	request.Header.Set("X-Aegis-Identity-User", "spoofed")
 	request.Header.Set("Cookie", "normal=keep; "+applicationSessionCookie+"=secret; "+applicationFlowCookie+"=state")
-	stripApplicationCredentials(request)
+	stripApplicationCredentials(request, nil)
 	if request.Header.Get("X-Aegis-Identity-User") != "" || request.Header.Get("Cookie") != "normal=keep" {
 		t.Fatal("gateway identity leaked", request.Header)
 	}

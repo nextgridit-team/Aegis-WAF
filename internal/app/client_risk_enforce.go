@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -156,12 +157,12 @@ func (a *App) enforceClientRisk(r *http.Request, q clientRiskRequest) (riskEnfor
 // one, the coarse IP record when the trusted-proxy configuration resolved
 // the request's identity.
 func (a *App) riskEnforceOperation(q clientRiskRequest) riskOperation {
-	op := riskOperation{site: q.site, ip: q.clientIP.String(), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array(), enforce: true, blockMinutes: q.cfg.BlockMinutes, escalationFactor: q.cfg.EscalationFactor}
+	op := riskOperation{site: q.site, ip: q.clientIP.String(), limitKey: clientLimitKey(q.clientIP), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array(), enforce: true, blockMinutes: q.cfg.BlockMinutes, escalationFactor: q.cfg.EscalationFactor}
 	if q.fingerprint != "" {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "fingerprint", q.fingerprint), kind: "fingerprint", counts: q.counts})
 	}
 	if q.reliable {
-		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
+		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", clientLimitKey(q.clientIP)), kind: "ip", counts: q.counts})
 	}
 	return op
 }
@@ -191,8 +192,9 @@ func riskOutcomeSignals(result riskUpdateResult, cfg *clientRiskSettings) []stri
 }
 
 // clientRiskRequestCounts is the request-time contribution subset: this
-// request's managed hits, the sensitive-path probe, and the rate denials in
-// the signals. The challenge-failure and upstream-4xx contributions are
+// request's managed hits, the sensitive-path probe, the rate denials, trap
+// and robots.txt signals, and the canary trips in the signals. The
+// challenge-failure, upstream-4xx and bot intelligence contributions are
 // response-time and stay with the deferred path.
 func clientRiskRequestCounts(path string, managedRuleHits int, signals []string) [riskSignalCount]int {
 	var counts [riskSignalCount]int
@@ -204,9 +206,27 @@ func clientRiskRequestCounts(path string, managedRuleHits int, signals []string)
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":
 			counts[riskSignalRateDenials]++
+		case "trap_path":
+			counts[riskSignalTrapPaths]++
+		case "robots_ignored":
+			counts[riskSignalRobotsIgnored]++
+		case "honeypot_field":
+			counts[riskSignalHoneypotField]++
+		}
+		if strings.HasPrefix(signal, canaryTripPrefix) {
+			counts[riskSignalCanaryTrips]++
 		}
 	}
 	return counts
+}
+
+// addRiskCounts sums two contribution vectors (the request-time and
+// response-time subsets of one request's deferred update).
+func addRiskCounts(a, b [riskSignalCount]int) [riskSignalCount]int {
+	for i := range a {
+		a[i] += b[i]
+	}
+	return a
 }
 
 // clientRiskResponseCounts is the deferred response-time contribution

@@ -26,6 +26,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if e != nil {
 		return nil, options, e
 	}
+	options, e = expandScopedExclusionCategories(set, options)
+	if e != nil {
+		return nil, options, e
+	}
 	// Selected application presets expand to additional scoped exclusions
 	// here, after operator entries were checked, so preset rules missing
 	// from a curated set are skipped instead of failing the policy.
@@ -46,11 +50,13 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		request = request.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	}
 	reportable := map[int]bool{}
+	headerRules := newHeaderRuleCollector()
 	waf, e := coraza.NewWAF(experimental.WAFConfigWithRuleObserver(request, func(rule types.RuleMetadata) {
 		markManagedReportable(reportable, rule)
+		headerRules.observe(rule)
 	}))
 	if e != nil {
-		return nil, options, invalid("managed signature configuration could not compile")
+		return nil, options, refused("managed signature configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures", Hint: "check the managed signature settings and signature set files"})
 	}
 	// Set-derived confirmation patterns ride the shared runtime: their
 	// extraction depends on the set (and its mounted detection pack) alone,
@@ -60,6 +66,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 		mailHeaders = mailHeaderPattern(mountedDetectionPack(set))
 	}
 	runtime := &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPatterns(set), MailHeaders: mailHeaders, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set), WrappedMethodList: methodListWrapped(set), ParameterRuleHelpers: parameterRuleHelpers(set), JSONSQL: jsonSQLPatternForSet(set.Files)}
+	runtime.HeaderRules = headerRules.index()
+	if len(runtime.HeaderRules.byHeader) > 0 {
+		runtime.HeaderResults = newHeaderResultCache()
+	}
 	if e = attachFamilyEngines(runtime, managedCompileStages{
 		literal: func() (coraza.WAF, coraza.WAF, error) { return compileLiteralEngines(base, options, known) },
 		stream:  func() (coraza.WAF, error) { return compileStreamEngine(base, options) },
@@ -101,28 +111,28 @@ func attachFamilyEngines(runtime *managedSignatureRuntime, stages managedCompile
 // the set and returns the set's known rule ids.
 func managedExclusionKnowledge(set signatureSet, options managedSignatureOptions) (map[int]bool, error) {
 	known := signatureIDs(set.Files)
-	for _, id := range options.Exclusions {
+	for n, id := range options.Exclusions {
 		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return nil, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.excluded_rule_ids[%d]", n), id, "excluded")
 		}
 	}
-	for _, exception := range options.ScopedExclusions {
-		for _, id := range exception.RuleIDs {
+	for n, exception := range options.ScopedExclusions {
+		for j, id := range exception.RuleIDs {
 			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
+				return nil, signatureRuleRefusal(set, options, fmt.Sprintf("spec.managed_signatures.scoped_exclusions[%d].rule_ids[%d]", n, j), id, "scoped")
 			}
 		}
 	}
 	return known, nil
 }
 
-// managedBaseConfiguration builds the shared engine base. Connector bounds
-// are authoritative; one extra engine byte avoids treating an
-// exactly-at-limit body as oversize (Coraza rejects on >=). The anomaly
+// managedBaseSettings builds the SecLang settings shared by the engine base.
+// Connector bounds are authoritative; one extra engine byte avoids treating
+// an exactly-at-limit body as oversize (Coraza rejects on >=). The anomaly
 // thresholds are NOT set here: REQUEST-901-INITIALIZATION defaults them only
 // when unset, so applyManagedTuning's per-transaction values win and
 // engines are shared across thresholds.
-func managedBaseConfiguration(set signatureSet, options managedSignatureOptions) coraza.WAFConfig {
+func managedBaseSettings(options managedSignatureOptions) string {
 	responseAccess := "Off"
 	if options.ResponseMode != "off" {
 		responseAccess = "On"
@@ -143,7 +153,12 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
 `, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
-	base := coraza.NewWAFConfig().WithRootFS(engineSignatureFiles(set.Files)).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + grpcWebTextDirectives(options) + "\n")
+	return settings + rxPreFilterDirective(options)
+}
+
+// managedBaseConfiguration builds the shared engine base.
+func managedBaseConfiguration(set signatureSet, options managedSignatureOptions) coraza.WAFConfig {
+	base := coraza.NewWAFConfig().WithRootFS(engineSignatureFiles(set.Files)).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedBaseSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + grpcWebTextDirectives(options) + "\n")
 	// A detection-pack policy compiles from a derived set whose files carry
 	// the mounted pack (see mergedDetectionSet); include those rules before
 	// the CRS request rules so their anomaly-score contributions land before
@@ -193,19 +208,20 @@ func markManagedReportable(reportable map[int]bool, rule types.RuleMetadata) {
 // compileLiteralEngines compiles the decode engine that inspects decoded
 // values and the literal engine behind the confirmations: GraphQL string
 // literals, confirmed upload names (issue #252) and OData query literals
-// (issue #297). Rule exclusions are per-transaction removals now, so
-// neither engine compiles an exclusion slice.
+// (issue #297). The GraphQL literals are inspected whatever the
+// graphql_confirmation setting decided about the waiver, so the engine
+// compiles whenever the set carries the inbound blocking evaluation the
+// literal pass hangs from; the upload-name, OData and XML-document
+// channels run under that same evaluation, so their switches are subsumed
+// by it. Rule exclusions are per-transaction removals now, so neither
+// engine compiles an exclusion slice.
 func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, e error) {
-	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
-	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
-	xmlDocumentConfirm := options.XMLDocumentConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm && !xmlDocumentConfirm {
+	if options.DecodeInspection != "on" && !known[proseBlockingRule] {
 		return nil, nil, nil
 	}
 	literalWAF, e = compileDecodeWAF(base, "")
 	if e != nil {
-		return nil, nil, invalid("decode inspection configuration could not compile")
+		return nil, nil, refused("decode inspection configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.decode_inspection", Hint: "check the decode inspection setting"})
 	}
 	if options.DecodeInspection == "on" {
 		decodeWAF = literalWAF
@@ -223,7 +239,7 @@ func compileStreamEngine(base coraza.WAFConfig, options managedSignatureOptions)
 	stream := base.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf").WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	streamWAF, e := coraza.NewWAF(stream)
 	if e != nil {
-		return nil, invalid("streaming signature configuration could not compile")
+		return nil, refused("streaming signature configuration could not compile", refusalProblem{Code: codePrecondition, Field: "spec.managed_signatures.stream_window_bytes", Hint: "check the streaming window setting"})
 	}
 	return streamWAF, nil
 }

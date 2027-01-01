@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestPolicyCommunityEnableSelection(t *testing.T) {
@@ -30,8 +33,12 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 	a.db.QueryRow(ctx, "SELECT spec FROM policies WHERE id=(SELECT policy_id FROM built_in_policies WHERE key='baseline-protection')").Scan(&base)
 	var baseline policySpec
 	json.Unmarshal(base, &baseline)
-	if baseline.Community == nil || !baseline.Community.Enabled || len(baseline.Community.Rules) != len(ids) {
-		t.Fatal("baseline does not enable all shipped mitigations")
+	var recommendedCount int
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND (jsonb_exists(f.selection->'recommended',c.entry_id) OR NOT coalesce(f.selection ? 'recommended',false))").Scan(&recommendedCount); e != nil {
+		t.Fatal(e)
+	}
+	if baseline.Community == nil || !baseline.Community.Enabled || baseline.Community.Selection != "recommended" || len(baseline.Community.Rules) != recommendedCount {
+		t.Fatal("baseline does not enable the recommended shipped mitigations", baseline.Community, recommendedCount)
 	}
 	var nodeID int64
 	a.db.QueryRow(ctx, "SELECT id FROM rule_catalog WHERE entry_id='node-brotli-request-guard'").Scan(&nodeID)
@@ -49,7 +56,7 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 				key, value string
 				want       int
 			}{{"Content-Encoding", "br", node}, {"Content-Type", "multipart/form-data; boundary=test", php}, {"Accept-Encoding", "br", 200}} {
-				r := httptest.NewRequest("GET", "http://bot.test/", nil)
+				r := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/", nil)
 				r.Header.Set("User-Agent", "browser")
 				r.Header.Set(test.key, test.value)
 				w := httptest.NewRecorder()
@@ -184,39 +191,140 @@ func TestBaselineCommunityUpgradeAtCapacity(t *testing.T) {
 
 func TestCommunityAssignmentCapacity(t *testing.T) {
 	t.Parallel()
-	a, _, api, _, _ := captchaFixture(t)
+	cfg := testDB(t)
+	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
+	api, _, _, a := capacityFixtureWithConfig(t, cfg)
 	ctx := context.Background()
-	feed := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Capacity fixture", "url": "https://example.com/capacity-manifest.json"}, 201))
-	rule := probeRule("path", "", "equals", "/capacity-fixture")
-	raw, _ := json.Marshal(rule)
-	rows, e := a.db.Query(ctx, "INSERT INTO rule_catalog(feed_id,entry_id,revision,digest,spec,metadata) SELECT $1,'capacity-'||n,1,repeat('a',64),$2,'{}'::jsonb FROM generate_series(1,100) n RETURNING id", feed, raw)
+	rows, e := a.db.Query(ctx, "SELECT id FROM rule_catalog ORDER BY id")
 	if e != nil {
 		t.Fatal(e)
 	}
 	ids := []int64{}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
 		ids = append(ids, id)
 	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		t.Fatal(e)
+	}
 	rows.Close()
+	if len(ids) != 100 {
+		t.Fatalf("bundled community catalogue holds %d rules, want 100", len(ids))
+	}
 	input := policyInput{Spec: policySpecInput{Name: "Shared catalogue capacity", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids}}, Applications: []policyAssignment{}}
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
-	for n := 1; n <= 11; n++ {
-		want := 200
-		if n == 11 {
-			want = 409
+	var policyRaw []byte
+	if e := a.db.QueryRow(ctx, "SELECT spec FROM policies WHERE id=$1", policy).Scan(&policyRaw); e != nil {
+		t.Fatal(e)
+	}
+	var stored policySpec
+	if e := json.Unmarshal(policyRaw, &stored); e != nil {
+		t.Fatal(e)
+	}
+	distinctKeys := map[string]bool{}
+	for _, group := range effectivePolicyGroups(stored) {
+		for _, rule := range group.Rules {
+			key, e := ruleCompileKey(rule.Spec)
+			if e != nil {
+				t.Fatal(e)
+			}
+			distinctKeys[key] = true
 		}
+	}
+	distinctRules := len(distinctKeys)
+	assign := func(n, want int) {
 		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Capacity %d", n), "hostnames": []string{fmt.Sprintf("capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": policy}, want)
 	}
-	var count int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name LIKE 'Capacity %'").Scan(&count)
-	if count != 10 {
-		t.Fatal("capacity rejection failed to roll back site creation", count)
+	restore := func(entries int) *App {
+		t.Helper()
+		if e := a.writeSnapshotCache(a.active.Load()); e != nil {
+			t.Fatal("write recovery cache:", e)
+		}
+		restored := &App{cfg: cfg}
+		if e := restored.restoreSnapshotCache(); e != nil {
+			t.Fatal("restore recovery cache:", e)
+		}
+		if got := assignedRuleEntries(restored); got != entries {
+			t.Fatalf("restored assigned rule entries = %d, want %d", got, entries)
+		}
+		if got := distinctCompiledRuleBodies(restored); got != distinctRules {
+			t.Fatalf("restored distinct compiled rules = %d, want %d", got, distinctRules)
+		}
+		return restored
+	}
+	// Eleven applications on the 100-rule policy exceeded the old 1000 limit;
+	// they now save, load and restore from the sealed recovery cache, sharing
+	// one compiled body per distinct rule.
+	for n := 1; n <= 11; n++ {
+		assign(n, 200)
 	}
 	if e := a.refresh(ctx); e != nil {
-		t.Fatal("accepted policy assignments cannot load", e)
+		t.Fatal("accepted policy assignments cannot load:", e)
 	}
+	if got := assignedRuleEntries(a); got != 1100 {
+		t.Fatalf("loaded assigned rule entries = %d, want 1100", got)
+	}
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("loaded distinct compiled rules = %d, want %d", got, distinctRules)
+	}
+	restore(1100)
+	for n := 12; n <= 100; n++ {
+		assign(n, 200)
+	}
+	started := time.Now()
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal("100 accepted applications cannot load:", e)
+	}
+	loadTime := time.Since(started)
+	if got := assignedRuleEntries(a); got != 10000 {
+		t.Fatalf("loaded assigned rule entries = %d, want 10000", got)
+	}
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("loaded distinct compiled rules = %d, want %d", got, distinctRules)
+	}
+	restored := restore(10000)
+	info, e := os.Stat(cfg.SnapshotCacheFile)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if info.Size() > snapshotCacheLimit {
+		t.Fatalf("recovery cache is %d bytes, above the %d-byte limit", info.Size(), snapshotCacheLimit)
+	}
+	t.Logf("assigned-rule capacity: 10000 entries over %d distinct compiled rules loaded in %s; sealed recovery cache %d bytes (limit %d)", distinctRules, loadTime.Round(time.Millisecond), info.Size(), snapshotCacheLimit)
+	if restored.active.Load() == nil || !restored.cacheRestored.Load() {
+		t.Fatal("recovery cache did not restore an active configuration")
+	}
+	// Applications keep sharing the compiled rules past the old instance
+	// ceiling: the workspace bound counts distinct rules, not instances.
+	assign(101, 200)
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal("101 applications sharing the policy cannot load:", e)
+	}
+	if got := assignedRuleEntries(a); got != 10100 {
+		t.Fatalf("loaded assigned rule entries = %d, want 10100", got)
+	}
+	if got := distinctCompiledRuleBodies(a); got != distinctRules {
+		t.Fatalf("distinct compiled rules grew to %d, want %d", got, distinctRules)
+	}
+}
+
+func assignedRuleEntries(a *App) int {
+	s := a.active.Load()
+	if s == nil {
+		return 0
+	}
+	total := 0
+	for _, bindings := range s.policyBindings {
+		for n := range bindings {
+			total += len(bindings[n].Rules)
+		}
+	}
+	return total
 }
 
 func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
@@ -231,11 +339,15 @@ func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "INSERT INTO policy_assignments(site_id,policy_id,source_cidrs,priority) VALUES($1,$2,'{}',10000)", site, baseline); e != nil {
 		t.Fatal(e)
 	}
-	native := probeRule("path", "", "equals", "/capacity-fixture")
-	native.Scope.SiteID = site
 	ruleIDs := []int64{}
 	for n := 0; n < 100; n++ {
-		raw, _ := json.Marshal(native)
+		native := probeRule("path", "", "equals", fmt.Sprintf("/capacity-fixture-%d", n))
+		native.Name = fmt.Sprintf("Capacity fixture %d", n)
+		native.Scope.SiteID = site
+		raw, e := json.Marshal(native)
+		if e != nil {
+			t.Fatal(e)
+		}
 		var id int64
 		if e := a.db.QueryRow(ctx, "INSERT INTO rules(site_id,spec) VALUES($1,$2) RETURNING id", site, raw).Scan(&id); e != nil {
 			t.Fatal(e)
@@ -244,9 +356,12 @@ func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
 	}
 	input := policyInput{Spec: policySpecInput{Name: "Assigned capacity", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{{Name: "Native capacity", RuleIDs: ruleIDs}}}, Applications: []policyAssignment{}}
 	id := mustID(t, api.call("POST", "/api/policies", input, 200))
-	for n := 0; n < 10; n++ {
+	for n := 0; n < 100; n++ {
 		api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("Upgrade capacity %d", n), "hostnames": []string{fmt.Sprintf("upgrade-capacity-%d.example.test", n)}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "initial_policy_id": id}, 200)
 	}
+	// Fill the workspace to the distinct-rule ceiling; enabling the baseline's
+	// community rules adds distinct rules above it.
+	seedDistinctAssignedRules(t, a, "baseline-cap", maxDistinctAssignedRules-100)
 	if e := a.initialize(ctx); e != nil {
 		t.Fatal(e)
 	}

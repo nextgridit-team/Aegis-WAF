@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
@@ -53,7 +54,7 @@ func TestGraphQLTriggerIsolation(t *testing.T) {
 		{`{"query":"{ a { node { id } } }"}`, true, 932235, 0},
 		{`{"query":"{ viewer { login } }"}`, false, 0, 0},
 	} {
-		r := httptest.NewRequest("POST", "http://regression.test/graphql", strings.NewReader(test.body))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test/graphql", strings.NewReader(test.body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
 		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
@@ -101,7 +102,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	}
 	a := &App{managedSlots: make(chan struct{}, 64)}
 	post := func(path, body string) managedSignatureResult {
-		r := httptest.NewRequest("POST", "http://regression.test"+path, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
 		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
@@ -134,7 +135,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	}
 	// The query-string form (GET ?query=...) is the other evidence shape.
 	get := func(query string) {
-		r := httptest.NewRequest("GET", "http://regression.test/graphql?query="+url.QueryEscape(query), nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://regression.test/graphql?query="+url.QueryEscape(query), nil)
 		r.Header.Set("User-Agent", "Regression client")
 		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		if blocked {
@@ -146,7 +147,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	// Attack controls: the preset excludes only two rules from one argument
 	// on one path. Everything else must still block.
 	blockedWith := func(path, body string, wantID int) managedSignatureResult {
-		r := httptest.NewRequest("POST", "http://regression.test"+path, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
 		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)

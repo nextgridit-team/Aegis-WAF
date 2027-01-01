@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -55,13 +56,14 @@ func (a *App) saveDNSCredential(w http.ResponseWriter, r *http.Request, i identi
 			return e
 		}
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		if id == 0 {
-			if e := tx.QueryRow(r.Context(), "INSERT INTO dns_credentials(name,token_cipher,key_id) VALUES($1,$2,$3) RETURNING id", body.Name, cipher, a.cfg.KeyID).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO dns_credentials(name,token_cipher,key_id) VALUES($1,$2,$3) RETURNING id", body.Name, cipher, a.cfg.KeyID).Scan(&id); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE dns_credentials SET name=$2,token_cipher=CASE WHEN $3::bytea IS NULL THEN token_cipher ELSE $3 END,key_id=CASE WHEN $3::bytea IS NULL THEN key_id ELSE $4 END,updated_at=now() WHERE id=$1", id, body.Name, cipher, a.cfg.KeyID)
+			tag, e := tx.Exec(ctx, "UPDATE dns_credentials SET name=$2,token_cipher=CASE WHEN $3::bytea IS NULL THEN token_cipher ELSE $3 END,key_id=CASE WHEN $3::bytea IS NULL THEN key_id ELSE $4 END,updated_at=now() WHERE id=$1", id, body.Name, cipher, a.cfg.KeyID)
 			if e != nil {
 				return e
 			}
@@ -69,7 +71,7 @@ func (a *App) saveDNSCredential(w http.ResponseWriter, r *http.Request, i identi
 				return apiError{404, "DNS credential not found"}
 			}
 		}
-		return audit(r.Context(), tx, i.Username, "dns.credential.saved", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "dns.credential.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -82,22 +84,23 @@ func (a *App) deleteDNSCredential(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
 		var used bool
-		if e := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM certificates WHERE dns_credential_id=$1 UNION ALL SELECT 1 FROM dns_challenges WHERE credential_id=$1)", id).Scan(&used); e != nil {
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM certificates WHERE dns_credential_id=$1 UNION ALL SELECT 1 FROM dns_challenges WHERE credential_id=$1)", id).Scan(&used); e != nil {
 			return e
 		}
 		if used {
 			return apiError{409, "this credential is assigned to a certificate"}
 		}
-		tag, e := tx.Exec(r.Context(), "DELETE FROM dns_credentials WHERE id=$1", id)
+		tag, e := tx.Exec(ctx, "DELETE FROM dns_credentials WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
 			return apiError{404, "DNS credential not found"}
 		}
-		return audit(r.Context(), tx, i.Username, "dns.credential.deleted", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "dns.credential.deleted", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -113,6 +116,9 @@ func dnsAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/dns/credentials/{id}", a.wrap(true, a.saveDNSCredential))
 	m.HandleFunc("DELETE /api/dns/credentials/{id}", a.wrap(true, a.deleteDNSCredential))
 }
+
+func init() { registerRoutes(dnsAPI) }
+
 func certificateDomains(in []string, challenge string) ([]string, error) {
 	if len(in) < 1 || len(in) > 100 {
 		return nil, errors.New("provide 1–100 hostnames")
@@ -167,7 +173,7 @@ func newCloudflareChallenge(ctx context.Context, token string, client *http.Clie
 	}
 	provider, e := cloudflare.NewDNSProviderConfig(&cloudflare.Config{AuthToken: token, ZoneToken: token, TTL: 120, PropagationTimeout: 2 * time.Minute, PollingInterval: 2 * time.Second, HTTPClient: client})
 	if e != nil {
-		return nil, errors.New("Cloudflare provider configuration failed")
+		return nil, errors.New("cloudflare provider configuration failed")
 	}
 	return &cloudflareChallenge{provider: provider}, nil
 }
@@ -196,7 +202,9 @@ func (t challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, e
 	}
 	data, e := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	response.Body.Close()
+	if closeErr := response.Body.Close(); closeErr != nil {
+		slog.Warn("DNS API response body close failed", "error", closeErr)
+	}
 	response.Body = io.NopCloser(bytes.NewReader(data))
 	if e != nil {
 		return response, e
@@ -215,18 +223,38 @@ func (t challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		// If persistence fails after creation, immediately undo that one record.
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		req, _ := http.NewRequestWithContext(cleanup, http.MethodDelete, r.URL.String()+"/"+url.PathEscape(result.Result.ID), nil)
-		req.Header.Set("Authorization", r.Header.Get("Authorization"))
-		res, _ := dnsHTTPClient(15*time.Second, nil).Do(req)
-		if res != nil {
-			res.Body.Close()
+		undoDNSCreation(cleanup, r.URL.String()+"/"+url.PathEscape(result.Result.ID), r.Header.Get("Authorization")) //nolint:contextcheck // undo runs after the provider call context ended
+		if closeErr := response.Body.Close(); closeErr != nil {
+			slog.Warn("DNS API response body close failed", "error", closeErr)
 		}
-		response.Body.Close()
 		return nil, errors.New("DNS challenge persistence failed")
 	}
 	return response, nil
 }
-func (p *cloudflareChallenge) Present(ctx context.Context, host, token, response string, job int64) error {
+
+// undoDNSCreation deletes a record created just before persistence failed.
+// The undo is best-effort: the caller returns the persistence failure and logs
+// any undo failure here.
+func undoDNSCreation(ctx context.Context, target, authorization string) {
+	req, e := http.NewRequestWithContext(ctx, http.MethodDelete, target, nil) //nolint:gosec // G704: Cloudflare API URL of the record just created; not user input
+	if e != nil {
+		slog.Warn("DNS challenge undo request could not be built", "error", e)
+		return
+	}
+	req.Header.Set("Authorization", authorization)
+	res, e := dnsHTTPClient(15*time.Second, nil).Do(req) //nolint:gosec // G704: fixed Cloudflare API target of the record just created; not user input
+	if e != nil {
+		slog.Warn("DNS challenge undo request failed", "error", e)
+		return
+	}
+	if res == nil {
+		return
+	}
+	if closeErr := res.Body.Close(); closeErr != nil {
+		slog.Warn("DNS challenge undo response close failed", "error", closeErr)
+	}
+}
+func (p *cloudflareChallenge) Present(ctx context.Context, host, token, response string, _ int64) error {
 	if e := ctx.Err(); e != nil {
 		return e
 	}
@@ -243,7 +271,7 @@ func (p *cloudflareChallenge) CleanUp(ctx context.Context, job int64) error {
 	var result error
 	for _, v := range p.presented {
 		if e := p.provider.CleanUp(v.host, v.token, v.response); e != nil {
-			result = errors.New("Cloudflare TXT cleanup failed")
+			result = errors.New("cloudflare TXT cleanup failed")
 		}
 	}
 	return result
@@ -253,7 +281,7 @@ func waitDNSRecord(ctx context.Context, host, response string) error {
 	// Public resolvers avoid mistaking private split-DNS records for propagation.
 	for {
 		for _, server := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
-			resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, server)
 			}}
 			query, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -350,15 +378,17 @@ func (a *App) cleanupDNSRecords(ctx context.Context, job int64, oldOnly bool) er
 		req.Header.Set("Authorization", "Bearer "+string(token))
 		response, e := dnsHTTPClient(15*time.Second, a.dnsTransport).Do(req)
 		if e != nil {
-			return errors.New("Cloudflare TXT cleanup unavailable")
+			return errors.New("cloudflare TXT cleanup unavailable")
 		}
 		var result struct {
 			Success bool `json:"success"`
 		}
 		decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&result)
-		response.Body.Close()
+		if closeErr := response.Body.Close(); closeErr != nil {
+			slog.Warn("Cloudflare TXT cleanup response close failed", "error", closeErr)
+		}
 		if response.StatusCode != 404 && (response.StatusCode < 200 || response.StatusCode >= 300 || decodeErr != nil || !result.Success) {
-			return errors.New("Cloudflare TXT cleanup rejected; check token permissions")
+			return errors.New("cloudflare TXT cleanup rejected; check token permissions")
 		}
 		if _, e = a.db.Exec(ctx, "DELETE FROM dns_challenges WHERE id=$1", i.id); e != nil {
 			return e

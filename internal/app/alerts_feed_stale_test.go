@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -54,18 +53,21 @@ func TestFeedStaleAlert(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "feed-admin", "password": "feed stale alert password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "feed-admin", "password": "feed stale alert password"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "feed-admin", "password": "feed stale alert password"}, 200), &login)
 	api.csrf = login["csrf"]
 	secret := strings.Repeat("secret", 8)
 	var sends atomic.Int64
 	var bodies []string
 	var delivered sync.Mutex
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body := readTestRequestBody(t, r.Body)
 		delivered.Lock()
 		bodies = append(bodies, string(body))
 		delivered.Unlock()
@@ -94,12 +96,14 @@ func TestFeedStaleAlert(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "UPDATE rule_feeds SET last_success=now()-interval '3 days' WHERE id=$1", feed); e != nil {
 		t.Fatal(e)
 	}
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e := a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var events []alertEvent
-	json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+	mustDecode(t, api.call("GET", "/api/alerts", nil, 200), &events)
 	var match *alertEvent
 	for n := range events {
 		if events[n].RuleID == rule {
@@ -113,7 +117,9 @@ func TestFeedStaleAlert(t *testing.T) {
 		t.Fatalf("wrong stale-feed alert: %+v", match)
 	}
 	var deliveries int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries WHERE alert_id=$1", match.ID).Scan(&deliveries)
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries WHERE alert_id=$1", match.ID).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
 	if deliveries != 1 {
 		t.Fatal("stale-feed alert not queued for delivery")
 	}
@@ -134,7 +140,9 @@ func TestFeedStaleAlert(t *testing.T) {
 	if _, e := a.db.Exec(ctx, "UPDATE rule_feeds SET last_success=now(),error='sync failed: HTTP 502' WHERE id=$1", feed); e != nil {
 		t.Fatal(e)
 	}
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now(),last_emitted=NULL WHERE id=$1", rule)
+	if _, e := a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now(),last_emitted=NULL WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -169,23 +177,32 @@ func TestFeedStaleReasonHoursAccurate(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "feed-admin", "password": "feed hours password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "feed-admin", "password": "feed hours password"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "feed-admin", "password": "feed hours password"}, 200), &login)
 	api.csrf = login["csrf"]
 	feed := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Hourly CRS feed", "url": "https://feeds.example.test/rules.json"}, 201))
 	rule := mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Hourly staleness", Enabled: true, Kind: "feed_stale", Threshold: 1, WindowMinutes: 5, CooldownMinutes: 10}, 200))
 	reason := func() string {
 		t.Helper()
-		a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now(),last_emitted=NULL WHERE id=$1", rule)
-		a.db.Exec(ctx, "DELETE FROM alerts WHERE (data->>'rule_id')::bigint=$1", rule)
+		if _, e := a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now(),last_emitted=NULL WHERE id=$1", rule); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := a.db.Exec(ctx, "DELETE FROM alerts WHERE (data->>'rule_id')::bigint=$1", rule); e != nil {
+			t.Fatal(e)
+		}
 		if err := a.evaluateAlerts(ctx); err != nil {
 			t.Fatal(err)
 		}
 		var events []alertEvent
-		json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+		if e := json.Unmarshal(api.callContext(ctx, "GET", "/api/alerts", nil, 200), &events); e != nil {
+			t.Fatal(e)
+		}
 		for n := range events {
 			if events[n].RuleID == rule {
 				return events[n].Details

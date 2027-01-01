@@ -24,7 +24,9 @@ func TestBlockEventSchema(t *testing.T) {
 			event.at = time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 			event.status = 403
 			var output bytes.Buffer
-			emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event)
+			if e := emitSecurityEvent(slog.New(slog.NewJSONHandler(&output, nil)), event); e != nil {
+				t.Fatal(e)
+			}
 			var record map[string]any
 			if e := json.Unmarshal(output.Bytes(), &record); e != nil {
 				t.Fatal(e)
@@ -37,10 +39,15 @@ func TestBlockEventSchema(t *testing.T) {
 			if record["schema_version"] != float64(1) || record["action"] != "blocked" || record["event"] != "waf_block" || record["matched_payload"] != nil || record["matched_payload_source"] != "disabled" {
 				t.Fatalf("invalid block schema: %s", output.String())
 			}
-			if _, e := time.Parse(time.RFC3339Nano, record["timestamp"].(string)); e != nil {
+			timestamp, ok := record["timestamp"].(string)
+			if !ok {
+				t.Fatalf("timestamp is not a string: %s", output.String())
+			}
+			if _, e := time.Parse(time.RFC3339Nano, timestamp); e != nil {
 				t.Fatal(e)
 			}
-			if len(record["rule_triggered"].([]any)) == 0 {
+			triggers, ok := record["rule_triggered"].([]any)
+			if !ok || len(triggers) == 0 {
 				t.Fatal("block reason missing")
 			}
 			for _, key := range []string{"rule_ids", "signature_ids", "signals"} {
@@ -55,28 +62,39 @@ func TestSecuritySampleSchema(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
 	event := accessEvent{blocked: true, securitySamples: true}
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(output.String(), `"matched_payload":null`) || !strings.Contains(output.String(), `"matched_payload_source":"unavailable"`) {
 		t.Fatal(output.String())
 	}
 	facts := TrafficEvidence{Facts: map[string]Fact{"query:q": {State: "present", Values: []string{strings.Repeat("x", 4096)}}}}
-	raw, _ := json.Marshal(facts)
+	raw := mustJSON(t, facts)
 	event.evidence = &evidenceEvent{id: "evidence", data: raw}
 	output.Reset()
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	var record map[string]any
-	json.Unmarshal(output.Bytes(), &record)
-	if len(record["matched_payload"].(string)) > 2048 || record["payload_truncated"] != true || record["matched_payload_source"] != "redacted_request_context" || record["matched_payload"] != record["request_sample"] {
+	if e := json.Unmarshal(output.Bytes(), &record); e != nil {
+		t.Fatal(e)
+	}
+	payload, ok := record["matched_payload"].(string)
+	if !ok || len(payload) > 2048 || record["payload_truncated"] != true || record["matched_payload_source"] != "redacted_request_context" || record["matched_payload"] != record["request_sample"] {
 		t.Fatal(output.String())
 	}
 	output.Reset()
 	event = accessEvent{managed: managedSignatureResult{RuleIDs: []int{942100}}}
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(output.String(), `"action":"observed"`) {
 		t.Fatal("managed observe matches were not emitted")
 	}
 	output.Reset()
-	emitSecurityEvent(logger, accessEvent{status: 403, responseSource: "upstream"})
+	if e := emitSecurityEvent(logger, accessEvent{status: 403, responseSource: "upstream"}); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(output.String(), `"event":"http_access"`) || !strings.Contains(output.String(), `"action":"allowed"`) {
 		t.Fatal("upstream 403 was mislabeled as a WAF block")
 	}

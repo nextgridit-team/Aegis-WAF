@@ -22,26 +22,26 @@ func TestComponentCIDRExemptions(t *testing.T) {
 		t.Fatal(e)
 	}
 	a := &App{}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.Header.Set("User-Agent", "ordinary-browser")
 	now := time.Now()
 	for _, address := range []string{"192.168.1.5", "203.0.113.9", "2001:db8:1::42", "::ffff:192.168.1.5"} {
 		for range 10 {
-			signals, blocked, _ := a.protect(p, 1, r, netip.MustParseAddr(address), now)
+			signals, blocked, _ := a.protectResolved(p, 1, r, netip.MustParseAddr(address), now, true)
 			if blocked || len(signals) > 0 {
 				t.Fatal("flood exemption failed", address, signals)
 			}
 		}
 	}
 	external := netip.MustParseAddr("198.51.100.9")
-	if _, blocked, _ := a.protect(p, 1, r, external, now); blocked {
+	if _, blocked, _ := a.protectResolved(p, 1, r, external, now, true); blocked {
 		t.Fatal("exempt clients consumed application budget")
 	}
-	if _, blocked, status := a.protect(p, 1, r, external, now); !blocked || status != 429 {
+	if _, blocked, status := a.protectResolved(p, 1, r, external, now, true); !blocked || status != 429 {
 		t.Fatal("external client escaped flood protection")
 	}
 	r.Header.Set("User-Agent", "sqlmap")
-	if _, blocked, status := a.protect(p, 1, r, netip.MustParseAddr("192.168.1.5"), now); !blocked || status != 403 {
+	if _, blocked, status := a.protectResolved(p, 1, r, netip.MustParseAddr("192.168.1.5"), now, true); !blocked || status != 403 {
 		t.Fatal("flood exemption bypassed bot checks")
 	}
 	s.BotExemptCIDRs = []string{"198.51.100.0/24"}
@@ -50,10 +50,10 @@ func TestComponentCIDRExemptions(t *testing.T) {
 		t.Fatal(e)
 	}
 	a = &App{}
-	if _, blocked, _ := a.protect(p, 1, r, external, now); blocked {
+	if _, blocked, _ := a.protectResolved(p, 1, r, external, now, true); blocked {
 		t.Fatal("bot exemption failed")
 	}
-	if _, blocked, status := a.protect(p, 1, r, external, now); !blocked || status != 429 {
+	if _, blocked, status := a.protectResolved(p, 1, r, external, now, true); !blocked || status != 429 {
 		t.Fatal("bot exemption bypassed flood checks")
 	}
 	if len(p.exemptions(netip.MustParseAddr("192.168.1.5"))) != 1 {
@@ -72,7 +72,7 @@ func TestClientIdentityHeaderSelection(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.RemoteAddr = "10.0.0.1:1234"
 	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
 	r.Header.Set("X-Forwarded-Proto", "https")
@@ -141,7 +141,7 @@ func TestUnresolvedProxyIdentityCannotClaimExemption(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	r.RemoteAddr = "10.0.0.1:1234"
 	ip, reliable := p.resolveClientIP(r)
 	if reliable || ip.String() != "10.0.0.1" {

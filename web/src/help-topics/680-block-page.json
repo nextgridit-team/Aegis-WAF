@@ -1,0 +1,8 @@
+{
+  "id": "block-page",
+  "title": "Visitor block page",
+  "summary": "Visitors denied by a security policy see a small page carrying a request ID they can quote for support.",
+  "detail": "Add optional plain-text contact details in the page title, contact line and reference line. The page is served on the application's own listener for website traffic; API and streaming clients receive their profile's denial response instead.",
+  "guide": "applications.md",
+  "labels": ["Visitor block page"]
+}

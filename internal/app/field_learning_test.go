@@ -314,6 +314,53 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 	}
 }
 
+// TestFieldLearningSettingsRefusalsCarryStableCodes pins the refusal shape of
+// the field-learning option on the policy save path and of the site_id filter
+// on the field-learning reads: each refusal keeps its sentence and 400 status
+// beside the stable code, the field path, the received value, the range limit
+// or allowed values, and a hint.
+func TestFieldLearningSettingsRefusalsCarryStableCodes(t *testing.T) {
+	_, api, _, site := refusalFixture(t)
+	input := policyInput{Spec: policySpecInput{Name: "Field learning refusal", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
+	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
+	cases := []struct {
+		Name     string
+		Learning *fieldLearningSettings
+		Code     string
+		Field    string
+		Received any
+		Limit    *refusalLimit
+		Allowed  []string
+		Sentence string
+	}{
+		{"mode", &fieldLearningSettings{Mode: "on"}, codeInvalidValue, "spec.field_learning.mode", "on", nil, []string{"off", "observe"}, "field_learning mode must be off or observe"},
+		{"min_samples", &fieldLearningSettings{Mode: "observe", MinSamples: fieldLearningMaxMinSamples + 1}, codeOutOfRange, "spec.field_learning.min_samples", fieldLearningMaxMinSamples + 1, rangeLimit(1, fieldLearningMaxMinSamples), nil, "field_learning min_samples must be between 1 and 100000"},
+		{"min_clients", &fieldLearningSettings{Mode: "observe", MinClients: fieldLearningMaxClients + 1}, codeOutOfRange, "spec.field_learning.min_clients", fieldLearningMaxClients + 1, rangeLimit(fieldLearningMinClients, fieldLearningMaxClients), nil, "field_learning min_clients must be between 2 and 128"},
+		{"window_seconds", &fieldLearningSettings{Mode: "observe", WindowSeconds: fieldLearningMinWindowSeconds - 1}, codeOutOfRange, "spec.field_learning.window_seconds", fieldLearningMinWindowSeconds - 1, rangeLimit(fieldLearningMinWindowSeconds, fieldLearningMaxWindowSeconds), nil, "field_learning window_seconds must be between 60 and 86400"},
+	}
+	for _, c := range cases {
+		input.Spec.FieldLearning = c.Learning
+		input.Revision = 1
+		body := decodeRefusalBody(t, string(api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), input, 400)))
+		if body.Code != c.Code || body.Field != c.Field || body.Error != c.Sentence || body.Hint == "" {
+			t.Fatalf("%s refusal = %+v, want code=%s field=%s sentence=%q", c.Name, body, c.Code, c.Field, c.Sentence)
+		}
+		if fmt.Sprint(body.Received) != fmt.Sprint(c.Received) {
+			t.Fatalf("%s received = %v, want %v", c.Name, body.Received, c.Received)
+		}
+		if c.Limit != nil && (body.Limit == nil || fmt.Sprint(body.Limit.Minimum) != fmt.Sprint(c.Limit.Minimum) || fmt.Sprint(body.Limit.Maximum) != fmt.Sprint(c.Limit.Maximum)) {
+			t.Fatalf("%s limit = %+v, want %+v", c.Name, body.Limit, c.Limit)
+		}
+		if c.Allowed != nil && fmt.Sprint(body.Allowed) != fmt.Sprint(c.Allowed) {
+			t.Fatalf("%s allowed = %v, want %v", c.Name, body.Allowed, c.Allowed)
+		}
+	}
+	read := decodeRefusalBody(t, string(api.call("GET", "/api/field-learning?site_id=abc", nil, 400)))
+	if read.Code != codeInvalidValue || read.Field != "site_id" || read.Error != "site_id must be a positive integer" || read.Hint == "" {
+		t.Fatalf("site_id refusal = %+v", read)
+	}
+}
+
 // TestFieldLearningGateEndToEnd drives the poisoning gate through the real
 // request path: an allowed request teaches, a request the managed engine
 // flags in Observe mode teaches nothing, a custom rule observing a match
@@ -354,7 +401,7 @@ func TestFieldLearningGateEndToEnd(t *testing.T) {
 	}
 	update := func() {
 		input.Revision = revision
-		api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), input, 200)
+		api.callContext(ctx, "PUT", fmt.Sprintf("/api/policies/%d", policy), input, 200)
 		revision++
 		if e := a.refresh(ctx); e != nil {
 			t.Fatal(e)

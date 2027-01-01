@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +10,7 @@ import (
 )
 
 func contentTypeRequest(method, path, contentType, body string) *http.Request {
-	request := httptest.NewRequest(method, "http://managed.test"+path, strings.NewReader(body))
+	request := httptest.NewRequestWithContext(context.Background(), method, "http://managed.test"+path, strings.NewReader(body))
 	request.Host = "managed.test"
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("User-Agent", "curl/8")
@@ -24,9 +23,9 @@ func contentTypeRequest(method, path, contentType, body string) *http.Request {
 // configuration; web sites keep the CRS default families, and every site
 // accepts what browsers send on their own: CSP reports and text/plain (#286).
 func TestContentTypeProfiles(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"ok":true}`)
+		writeTestString(t, w, `{"ok":true}`)
 	}))
 	defer up.Close()
 	cases := map[string]map[string]int{
@@ -61,7 +60,10 @@ func TestContentTypeProfiles(t *testing.T) {
 		app := managedPublicFixture(t, up.URL)
 		route := app.active.Load().routes["managed.test"]
 		route.site.TrafficProfile = profile
-		target, _ := url.Parse(up.URL)
+		target, e := url.Parse(up.URL)
+		if e != nil {
+			t.Fatal(e)
+		}
 		route.proxy = newSiteProxy(target, route.site, HeaderSettings{}, nil)
 		for contentType, expected := range expectations {
 			body := map[string]string{
@@ -94,9 +96,9 @@ func TestContentTypeProfiles(t *testing.T) {
 // types extend the built-in families, replace profile defaults, keep unknown
 // types rejected and keep attack inspection on structured bodies.
 func TestContentTypeAllowlistOption(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"ok":true}`)
+		writeTestString(t, w, `{"ok":true}`)
 	}))
 	defer up.Close()
 	for _, profile := range []string{"web", "api"} {
@@ -105,7 +107,10 @@ func TestContentTypeAllowlistOption(t *testing.T) {
 		}})
 		route := app.active.Load().routes["managed.test"]
 		route.site.TrafficProfile = profile
-		target, _ := url.Parse(up.URL)
+		target, e := url.Parse(up.URL)
+		if e != nil {
+			t.Fatal(e)
+		}
 		route.proxy = newSiteProxy(target, route.site, HeaderSettings{}, nil)
 		accepted := map[string]string{
 			"application/x-protobuf":     "\x0a\x03abc\x12\x04wxyz\xff",
@@ -164,15 +169,18 @@ func TestContentTypeAllowlistOption(t *testing.T) {
 // families are not decoded into text arguments: the UTF-8, byte-range and
 // header-injection rules must not fire on raw bytes.
 func TestContentTypeRawBypass(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"ok":true}`)
+		writeTestString(t, w, `{"ok":true}`)
 	}))
 	defer up.Close()
 	defaults := managedPublicFixture(t, up.URL)
 	route := defaults.active.Load().routes["managed.test"]
 	route.site.TrafficProfile = "api"
-	target, _ := url.Parse(up.URL)
+	target, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	route.proxy = newSiteProxy(target, route.site, HeaderSettings{}, nil)
 	explicit := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", AllowedContentTypes: []string{"text/plain"}})
 	explicit.active.Load().routes["managed.test"].site.TrafficProfile = "api"
@@ -204,7 +212,7 @@ func TestContentTypeRawBypass(t *testing.T) {
 // TestContentTypeSimulation pins that simulate_rule_impact reproduces the
 // content-type verdicts of the live path.
 func TestContentTypeSimulation(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer up.Close()
 	app := managedPublicFixture(t, up.URL)
 	app.active.Load().routes["managed.test"].site.TrafficProfile = "api"

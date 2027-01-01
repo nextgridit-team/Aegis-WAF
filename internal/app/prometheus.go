@@ -42,6 +42,8 @@ func newGatewayTelemetry(a *App) *gatewayTelemetry {
 		}
 		return 0
 	}))
+	registry.MustRegister(connectionMetricGauges(a)...)
+	registry.MustRegister(inspectionReservationGauges(a)...)
 	for _, phase := range []string{"request", "response", "stream_window"} {
 		p.inspection.WithLabelValues(phase)
 	}
@@ -53,6 +55,24 @@ func newGatewayTelemetry(a *App) *gatewayTelemetry {
 	p.handler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{DisableCompression: true, MaxRequestsInFlight: 4, Timeout: 5 * time.Second})
 	return p
 }
+func connectionMetricGauges(a *App) []prometheus.Collector {
+	limiter := a.connectionAdmissionLimiter()
+	return []prometheus.Collector{
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "aegis_open_connections", Help: "Public connections currently admitted across both public listeners; refused connections are counted separately."}, func() float64 { return float64(limiter.openCount()) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "aegis_connection_limit", Help: "Configured maximum open public connections on this replica."}, func() float64 { return float64(limiter.maxTotal) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "aegis_connection_limit_per_address", Help: "Configured maximum open public connections per transport peer address; trusted proxy addresses are exempt."}, func() float64 { return float64(limiter.maxPerAddress) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "aegis_connections_refused_total", Help: "Public connections refused by connection admission since process startup, by cause: total, per_address or memory.", ConstLabels: prometheus.Labels{"reason": connectionRefusalTotal}}, func() float64 { return float64(limiter.refusalCount(connectionRefusalTotal)) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "aegis_connections_refused_total", Help: "Public connections refused by connection admission since process startup, by cause: total, per_address or memory.", ConstLabels: prometheus.Labels{"reason": connectionRefusalPerAddress}}, func() float64 { return float64(limiter.refusalCount(connectionRefusalPerAddress)) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "aegis_connections_refused_total", Help: "Public connections refused by connection admission since process startup, by cause: total, per_address or memory.", ConstLabels: prometheus.Labels{"reason": connectionRefusalMemory}}, func() float64 { return float64(limiter.refusalCount(connectionRefusalMemory)) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "aegis_connection_memory_pressure", Help: "1 while container memory pressure refuses new public connections, 0 otherwise."}, func() float64 {
+			if limiter.memoryActive() {
+				return 1
+			}
+			return 0
+		}),
+	}
+}
+
 func (p *gatewayTelemetry) observeInspection(phase string, duration time.Duration) {
 	if p != nil {
 		p.inspection.WithLabelValues(phase).Observe(duration.Seconds())
@@ -127,7 +147,7 @@ func (p *gatewayTelemetry) observeEvent(event accessEvent) {
 }
 func boundedAgentTool(name string) string {
 	switch name {
-	case "list_signature_sets", "get_dashboard", "list_applications", "list_policies", "get_policy", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "block_temporary", "cancel_temporary_block", "save_policy", "edit_policy", "list_management_operations", "management_read", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact", "get_attack_summary", "get_changes":
+	case "list_signature_sets", "get_dashboard", "get_posture", "list_applications", "list_policies", "get_policy", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "block_temporary", "cancel_temporary_block", "save_policy", "edit_policy", "list_management_operations", "management_read", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact", "get_attack_summary", "get_changes", "check_protection", "explain_request", "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints", "propose_change", "list_proposals", "get_agent_identity":
 		return name
 	}
 	return "unknown"
@@ -153,7 +173,7 @@ func (a *App) instrumentAgent(server *mcp.Server) {
 				if a.prom != nil {
 					a.prom.actions.WithLabelValues(tool, status).Inc()
 				}
-				principal, _ := ctx.Value(agentContextKey{}).(agentPrincipal)
+				principal := contextValue[agentPrincipal](ctx, agentContextKey{})
 				slog.InfoContext(ctx, "agent action completed", "schema_version", 1, "event", "mcp_action", "timestamp", time.Now().UTC(), "tool", tool, "status", status, "agent_key_id", principal.ID, "duration_ms", time.Since(start).Milliseconds())
 			}()
 			result, err = next(ctx, method, request)
@@ -171,7 +191,7 @@ func (a *App) instrumentAgent(server *mcp.Server) {
 func (a *App) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if a.prom == nil {
-		http.Error(w, "metrics unavailable", 503)
+		http.Error(w, "metrics unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	a.prom.handler.ServeHTTP(w, r)
@@ -189,7 +209,7 @@ func (a *App) metricsHandler() http.Handler {
 		if _, e := a.authenticateAgent(r, false); e != nil {
 			var api apiError
 			if errors.As(e, &api) {
-				respond(w, api.status, map[string]string{"error": api.message})
+				respondOperatorError(w, api.status, api.message)
 			} else {
 				respond(w, 503, map[string]string{"error": "metrics authorization unavailable"})
 			}

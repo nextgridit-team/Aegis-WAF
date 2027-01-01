@@ -49,6 +49,8 @@ func adminSSORoutes(a *App, m *http.ServeMux) {
 	m.HandleFunc("PUT /api/administrators/sso", a.wrap(true, a.adminSSOConfigPut))
 }
 
+func init() { registerRoutes(adminSSORoutes) }
+
 // loadAdminSSO reads the provider row. A missing row is the zero value:
 
 // managementOrigin returns the origin this management request was
@@ -114,7 +116,7 @@ func (a *App) adminSSORedirect(w http.ResponseWriter, r *http.Request, _ identit
 		return e
 	}
 	setAdminSSOFlowCookie(w, r, browser, 600)
-	http.Redirect(w, r, config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	http.Redirect(w, r, config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound) //nolint:gosec // G710: the authorization endpoint is discovery-validated to the configured issuer origin
 	return nil
 }
 

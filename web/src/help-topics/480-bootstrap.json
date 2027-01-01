@@ -1,0 +1,8 @@
+{
+  "id": "bootstrap",
+  "title": "Setup code",
+  "summary": "This is the one-time code created when Aegis was deployed. It proves you are allowed to create the first administrator account.",
+  "detail": "The install script shows it; otherwise read it from secrets/bootstrap_secret (or /config/bootstrap_secret). It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share the setup code in screenshots or support requests.",
+  "guide": "deployment.md",
+  "labels": ["Setup code"]
+}

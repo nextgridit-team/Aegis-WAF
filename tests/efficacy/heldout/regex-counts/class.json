@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules"
+}

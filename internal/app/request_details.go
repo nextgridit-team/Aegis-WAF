@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -69,12 +70,12 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(context.Background())
+	defer requestDetailsRollback(r.Context(), tx)
 	var raw, evidence []byte
 	var siteName *string
 	var domains []string
 	var evidenceExpires *time.Time
-	e = tx.QueryRow(r.Context(), `SELECT to_jsonb(l),s.name,s.hostnames,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END,least(e.expires_at,e.at+`+evidenceRetentionWindowSQL+`) FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&raw, &siteName, &domains, &evidence, &evidenceExpires)
+	e = tx.QueryRow(r.Context(), `SELECT to_jsonb(l)||jsonb_build_object('observed',`+liveObservedSQL("l")+`),s.name,s.hostnames,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END,least(e.expires_at,e.at+`+evidenceRetentionWindowSQL+`) FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&raw, &siteName, &domains, &evidence, &evidenceExpires)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return apiError{404, "request log not found"}
 	}
@@ -218,4 +219,13 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	}
 	respond(w, 200, detail)
 	return nil
+}
+
+// requestDetailsRollback aborts an unfinished read-only request-detail
+// transaction. A rollback after a commit returns ErrTxClosed, which is
+// expected and not logged.
+func requestDetailsRollback(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(context.WithoutCancel(ctx)); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("request details transaction rollback failed", "error", e)
+	}
 }

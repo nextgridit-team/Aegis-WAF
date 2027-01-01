@@ -110,7 +110,7 @@ func TestWorkspaceCatalogueIntegration(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		r := httptest.NewRequest(input.Method, input.Path, strings.NewReader(string(payload)))
+		r := httptest.NewRequestWithContext(ctx, input.Method, input.Path, strings.NewReader(string(payload)))
 		r.Header.Set("Content-Type", "application/json")
 		_, pattern := mux.Handler(r)
 		r = r.WithContext(context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: principal, Pattern: pattern, Scope: agentScopeFor(pattern), SimulationID: token, CandidateHash: digest}))

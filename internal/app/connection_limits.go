@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -38,8 +39,21 @@ func normalizeConnectionLimits(input *connectionLimitSettings) (*connectionLimit
 	if v.IdleTimeoutSeconds == 0 {
 		v.IdleTimeoutSeconds = 60
 	}
-	if v.MaxConcurrent < 1 || v.MaxConcurrent > 10000 || v.MaxPerClient < 1 || v.MaxPerClient > v.MaxConcurrent || v.MaxDurationSeconds < 1 || v.MaxDurationSeconds > 86400 || v.IdleTimeoutSeconds < 1 || v.IdleTimeoutSeconds > 3600 {
-		return nil, invalid("connection limits require 1–10000 concurrent requests, a client cap no larger than total, duration 1–86400s and idle timeout 1–3600s")
+	problems := []refusalProblem{}
+	if v.MaxConcurrent < 1 || v.MaxConcurrent > 10000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_concurrent", Received: v.MaxConcurrent, Limit: rangeLimit(1, 10000), Hint: "use 1–10000 concurrent requests"})
+	}
+	if v.MaxPerClient < 1 || v.MaxPerClient > v.MaxConcurrent {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_per_client", Received: v.MaxPerClient, Limit: rangeLimit(1, v.MaxConcurrent), Hint: "use a client cap no larger than max_concurrent"})
+	}
+	if v.MaxDurationSeconds < 1 || v.MaxDurationSeconds > 86400 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_duration_seconds", Received: v.MaxDurationSeconds, Limit: rangeLimit(1, 86400), Hint: "use 1–86400 seconds"})
+	}
+	if v.IdleTimeoutSeconds < 1 || v.IdleTimeoutSeconds > 3600 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.idle_timeout_seconds", Received: v.IdleTimeoutSeconds, Limit: rangeLimit(1, 3600), Hint: "use 1–3600 seconds"})
+	}
+	if len(problems) > 0 {
+		return nil, refused("connection limits require 1–10000 concurrent requests, a client cap no larger than total, duration 1–86400s and idle timeout 1–3600s", problems...)
 	}
 	return &v, nil
 }
@@ -55,6 +69,9 @@ type connectionLimiter struct {
 }
 
 func (l *connectionLimiter) acquire(key connectionBucketKey, client netip.Addr, settings connectionLimitSettings, enforce bool) (release func(), over bool) {
+	// The per-client cap counts the per-client limit identity, so an IPv6
+	// sender cannot multiply its share by changing address within its /64.
+	client = clientLimitAddr(client)
 	l.mu.Lock()
 	if l.buckets == nil {
 		l.buckets = map[connectionBucketKey]*connectionBucket{}
@@ -140,7 +157,7 @@ func (s *connectionRequestState) expireIdle() {
 	if s.enforce {
 		s.cancel(errConnectionIdle)
 		if s.responseStarted.Load() {
-			_ = http.NewResponseController(s.writer).SetWriteDeadline(s.expiredWriteDeadline(time.Now()))
+			setConnectionWriteDeadline(s.writer, s.expiredWriteDeadline(time.Now()))
 		}
 	}
 }
@@ -157,7 +174,7 @@ func (s *connectionRequestState) finish(w http.ResponseWriter) {
 		s.durationTimer.Stop()
 	}
 	if s.enforce {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		setConnectionWriteDeadline(w, time.Time{})
 	}
 	s.cancel(nil)
 	s.release()
@@ -197,7 +214,7 @@ func (s *connectionRequestState) writeDeadline(w http.ResponseWriter, _ int) {
 	if s.durationExceeded.Load() || s.idleExceeded.Load() {
 		deadline = s.expiredWriteDeadline(now)
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
+	setConnectionWriteDeadline(w, deadline)
 }
 func (s *connectionRequestState) disableIdle() {
 	s.mu.Lock()
@@ -228,7 +245,7 @@ func (a *App) beginConnectionLimits(r *http.Request, p *protectionPolicy, site i
 			if s.enforce {
 				s.cancel(errConnectionDuration)
 				if s.responseStarted.Load() {
-					_ = http.NewResponseController(s.writer).SetWriteDeadline(s.expiredWriteDeadline(time.Now()))
+					setConnectionWriteDeadline(s.writer, s.expiredWriteDeadline(time.Now()))
 				}
 			}
 		}
@@ -262,8 +279,8 @@ func (b *progressUpstreamBody) Read(p []byte) (int, error) {
 	return n, e
 }
 func prepareLimitedResponse(response *http.Response) {
-	s, _ := response.Request.Context().Value(connectionRequestKey{}).(*connectionRequestState)
-	if s == nil {
+	s, ok := response.Request.Context().Value(connectionRequestKey{}).(*connectionRequestState)
+	if !ok || s == nil {
 		return
 	}
 	s.progress()
@@ -283,4 +300,14 @@ func connectionFailure(ctx context.Context) (string, bool) {
 		return "upstream_duration_exceeded", true
 	}
 	return "", false
+}
+
+// setConnectionWriteDeadline applies the connection limit's write deadline.
+// Wrappers that cannot carry a deadline report http.ErrNotSupported, which is
+// expected (for example test recorders); other failures are logged so a
+// silently lost limit stays visible.
+func setConnectionWriteDeadline(w http.ResponseWriter, deadline time.Time) {
+	if e := http.NewResponseController(w).SetWriteDeadline(deadline); e != nil && !errors.Is(e, http.ErrNotSupported) {
+		slog.Warn("setting the connection write deadline failed", "error", e)
+	}
 }

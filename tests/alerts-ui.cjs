@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "alerts"} */
 const { chromium } = require("playwright");
 const alertRuleLabels = require("./alert-rule-labels.cjs");
 const assert = require("node:assert/strict"),
@@ -233,7 +234,7 @@ const assert = require("node:assert/strict"),
     await banner.waitFor({ state: "detached" });
     assert.equal(offer.dismissed, 1);
     offer.open = true;
-    await page.locator("[data-alert-refresh]").click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await banner.waitFor();
     await page
       .getByRole("button", { name: "Create alert rule", exact: true })
@@ -246,7 +247,7 @@ const assert = require("node:assert/strict"),
       .filter({ hasText: "Inspection pool exhausted" })
       .getByText("Signature inspection saturation")
       .waitFor();
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
     // A rule without a destination says plainly that nobody is notified.
     await page
       .locator("[data-alert-no-destination]")
@@ -339,7 +340,7 @@ const assert = require("node:assert/strict"),
       .waitFor();
     // The feed-stale trigger is offered with hour-scale threshold semantics:
     // inbox label, detail reason and the feeds named in the alert.
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.getByRole("link", { name: /^Inbox ·/ }).click();
     await page
       .locator("tbody tr")
       .filter({ hasText: "Stale rule feeds" })
@@ -360,7 +361,7 @@ const assert = require("node:assert/strict"),
       .getByRole("button", { name: "Close dialog" })
       .click();
     await detail.waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();
@@ -423,7 +424,7 @@ const assert = require("node:assert/strict"),
       .getByText("80% (critical 90%)")
       .waitFor();
     // A cleared storage alert shows its cleared time in the inbox and details.
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.getByRole("link", { name: /^Inbox ·/ }).click();
     await page
       .locator("tbody tr")
       .filter({ hasText: "Database volume" })
@@ -448,8 +449,12 @@ const assert = require("node:assert/strict"),
       .click();
     await storageDetail.waitFor({ state: "detached" });
     // Existing installations are offered the certificate alert rules once.
+    // The fixture changes outside the app: reload for a fresh read store.
     certificateOffer.open = true;
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.reload();
+    await page
+      .getByRole("heading", { name: "Alerts", exact: true })
+      .waitFor();
     const certBanner = page.locator("[data-alert-certificate-offer]");
     await certBanner
       .getByText("Certificate alert rules are available")
@@ -461,7 +466,7 @@ const assert = require("node:assert/strict"),
     await certBanner.waitFor({ state: "detached" });
     assert.equal(certificateOffer.dismissed, 1);
     certificateOffer.open = true;
-    await page.locator("[data-alert-refresh]").click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await certBanner.waitFor();
     await certBanner
       .getByRole("button", { name: "Create certificate rules", exact: true })
@@ -470,7 +475,7 @@ const assert = require("node:assert/strict"),
     assert.equal(certificateOffer.created, 1);
     // A new certificate rule shows the renewal-schedule option and opts into
     // following the renewal schedule by default.
-    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page.getByRole("link", { name: "Trigger rules", exact: true }).click();
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();

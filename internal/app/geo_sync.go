@@ -31,18 +31,19 @@ func (a *App) queueGeoSync(w http.ResponseWriter, r *http.Request, i identity) e
 	if input.Detail != "country" && input.Detail != "city" {
 		return invalid("choose country or city regional data")
 	}
-	if e := a.change(r.Context(), func(tx pgx.Tx) error {
+	ctx := r.Context()
+	if e := a.change(ctx, func(tx pgx.Tx) error {
 		for _, kind := range []string{"country", "city"} {
 			enabled := kind == "country" || input.Detail == "city"
 			status := "queued"
 			if !enabled {
 				status = "disabled"
 			}
-			if _, e := tx.Exec(r.Context(), `INSERT INTO geo_sources(kind,enabled,auto_sync,status,next_sync) VALUES($1,$2,$3,$4,now()) ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled,auto_sync=excluded.auto_sync,status=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN 'running' ELSE excluded.status END,next_sync=now(),owner=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN geo_sources.owner ELSE '' END,lease_until=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN geo_sources.lease_until ELSE NULL END,error=''`, kind, enabled, enabled && input.Auto, status); e != nil {
+			if _, e := tx.Exec(ctx, `INSERT INTO geo_sources(kind,enabled,auto_sync,status,next_sync) VALUES($1,$2,$3,$4,now()) ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled,auto_sync=excluded.auto_sync,status=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN 'running' ELSE excluded.status END,next_sync=now(),owner=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN geo_sources.owner ELSE '' END,lease_until=CASE WHEN excluded.enabled AND geo_sources.status='running' THEN geo_sources.lease_until ELSE NULL END,error=''`, kind, enabled, enabled && input.Auto, status); e != nil {
 				return e
 			}
 		}
-		return audit(r.Context(), tx, i.Username, "geolocation.sync_queued", input.Detail)
+		return audit(ctx, tx, i.Username, "geolocation.sync_queued", input.Detail)
 	}); e != nil {
 		return e
 	}
@@ -125,7 +126,10 @@ func (a *App) syncNextGeo(ctx context.Context) (bool, error) {
 		return true, e
 	}
 	now := time.Now().UTC()
-	sourceMonth, _ := time.Parse("2006-01", month)
+	sourceMonth, parseErr := time.Parse("2006-01", month)
+	if parseErr != nil {
+		return true, fmt.Errorf("parse geolocation source month %q: %w", month, parseErr)
+	}
 	next := sourceMonth.AddDate(0, 1, 0).Add(time.Hour)
 	if !next.After(now) {
 		next = now.Add(time.Hour)
@@ -149,6 +153,8 @@ func (a *App) syncNextGeo(ctx context.Context) (bool, error) {
 	})
 	return true, e
 }
+
+// GeoSyncWorker downloads and installs pending geolocation databases until ctx is cancelled.
 func (a *App) GeoSyncWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()

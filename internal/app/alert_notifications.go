@@ -33,7 +33,7 @@ func validateNotificationConfig(c notificationConfig) error {
 		return invalid("invalid notification URL or secret")
 	}
 	u, e := url.Parse(c.URL)
-	if e != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && c.AllowPrivate)) {
+	if e != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || (u.Scheme != "https" && (u.Scheme != "http" || !c.AllowPrivate)) {
 		return invalid("use HTTPS; HTTP requires explicit private-network access")
 	}
 	if u.Port() != "" {
@@ -89,7 +89,10 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 	case "apprise":
 		payload = map[string]string{"title": title, "body": message, "type": "warning"}
 	}
-	body, _ := json.Marshal(payload)
+	body, e := json.Marshal(payload)
+	if e != nil {
+		return fmt.Errorf("encode notification payload: %w", e)
+	}
 	if provider == "ntfy" {
 		body = []byte(message)
 		contentType = "text/plain; charset=utf-8"
@@ -112,8 +115,9 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 		case "webhook", "automation":
 			stamp := strconv.FormatInt(time.Now().Unix(), 10)
 			mac := hmac.New(sha256.New, []byte(c.Secret))
-			mac.Write([]byte(stamp + "."))
-			mac.Write(body)
+			// hash.Hash documents that Write never returns an error.
+			_, _ = mac.Write([]byte(stamp + "."))
+			_, _ = mac.Write(body)
 			request.Header.Set("X-Aegis-Timestamp", stamp)
 			request.Header.Set("X-Aegis-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 		}
@@ -150,7 +154,9 @@ func sendNotification(ctx context.Context, provider string, c notificationConfig
 		return errors.New("notification connection failed")
 	}
 	defer response.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(response.Body, 1024))
+	// Draining the body is best-effort and bounded; the status code alone
+	// decides whether the destination accepted the alert.
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1024)) //nolint:errcheck,gosec // best-effort drain; delivery is decided by StatusCode
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return errors.New("notification destination rejected delivery")
 	}

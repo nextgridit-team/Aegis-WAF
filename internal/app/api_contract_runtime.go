@@ -39,15 +39,18 @@ func loadAPIContracts(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 
 // validateAPIContract runs the application's contract validator when it has
 // one and the request is still heading for the application. Violations are
-// only recorded: no decision or response changes in stage 1/2. The matched
-// endpoint identity rides on the flow so the access logger can count observed
-// traffic for the inventory.
+// recorded on the access row; an application with enforcement enabled also
+// blocks when at least one violation is in a blocked class and not covered by
+// an endpoint-scoped exception. The matched endpoint identity rides on the
+// flow so the access logger can count observed traffic for the inventory.
 func (f *requestFlow) validateAPIContract() {
 	validator := f.s.contracts[f.rt.site.ID]
 	if validator == nil || f.skipContractValidation() {
 		return
 	}
 	observation := validator.observeRequest(f.r)
+	settings := f.s.contractEnforcement[f.rt.site.ID]
+	observation = contractEnforcedObservation(settings, observation)
 	f.violations = observation.Violations
 	f.contractMethod, f.contractPath, f.contractDeclared = observation.Method, observation.Path, observation.Declared
 	if len(f.violations) == 0 {
@@ -60,6 +63,10 @@ func (f *requestFlow) validateAPIContract() {
 			break
 		}
 	}
+	if len(contractBlockingViolations(settings, observation)) > 0 {
+		f.contractBlocked = true
+		f.signals = append(f.signals, "api_contract_blocked")
+	}
 }
 
 // skipContractValidation mirrors the earlier request-path stages: traffic that
@@ -68,3 +75,5 @@ func (f *requestFlow) validateAPIContract() {
 func (f *requestFlow) skipContractValidation() bool {
 	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.methodBlocked
 }
+
+func init() { registerSnapshotSection(180, "API contracts", appSnapshotSection(loadAPIContracts)) }

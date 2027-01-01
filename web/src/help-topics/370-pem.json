@@ -1,0 +1,15 @@
+{
+  "id": "pem",
+  "title": "PEM chains and private keys",
+  "summary": "PEM is the text format used to upload certificates and keys, including the BEGIN and END lines. A chain includes the server certificate and the intermediate certificates needed to verify it.",
+  "detail": "The private key must match the certificate, and the certificate must be valid for the assigned hostnames. Aegis validates uploads before replacing the active certificate, so failed replacements keep the previous working certificate. Never share the private key in logs, screenshots or public issues.",
+  "guide": "certificates.md",
+  "labels": [
+    "PEM certificate chain",
+    "Certificate chain (PEM)",
+    "Private key (PEM)",
+    "PEM private key",
+    "Certificate chain",
+    "Private key"
+  ]
+}

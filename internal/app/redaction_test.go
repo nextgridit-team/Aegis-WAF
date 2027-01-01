@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -19,9 +20,13 @@ func TestCustomEvidenceRedactionBeforePersistence(t *testing.T) {
 		t.Fatal(e)
 	}
 	p := &capturePolicy{Settings: settings, budget: &captureBudget{}, redactors: evidenceRedactors(settings)}
-	r := httptest.NewRequest("GET", "http://app.test/customer-123?q=person%40example.test", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/customer-123?q=person%40example.test", nil)
 	r.Header.Set("X-Customer", "customer-123")
-	event := p.capture(newRequestFacts(r), nil, time.Now())
+	now := time.Now()
+	if !p.permit(now) {
+		t.Fatal("sampling refused")
+	}
+	event := p.captureAllowed(newRequestFacts(r), nil, now)
 	if event == nil {
 		t.Fatal("missing sample")
 	}

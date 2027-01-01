@@ -2,11 +2,11 @@
 
 Plain-language explanations for settings shown in the dashboard. Click the **?** beside a setting for a short explanation, then **Read detailed explanation** for the built-in glossary. The same glossary is available at the management listener’s **/help.html** and works without Internet access. Full configuration-guide links open GitHub and require Internet access.
 
-This file and the embedded glossary are generated from [the help catalogue](../web/src/help-topics.json). Update that source and run **node web/scripts/build-help.mjs --docs**; check consistency with **node web/scripts/build-help.mjs --check**.
+This file and the embedded glossary are generated from [the help catalogue](../web/src/help-topics/). Update that source and run **node web/scripts/build-help.mjs --docs**; check consistency with **node web/scripts/build-help.mjs --check**.
 
 - [Protection policy](#policy)
 - [Off, Observe and Block](#observe-block)
-- [Managed signatures and OWASP CRS](#signatures)
+- [Detection rules and OWASP CRS](#signatures)
 - [Signature sensitivity](#sensitivity)
 - [CRS paranoia level](#paranoia)
 - [Anomaly score threshold](#anomaly-score)
@@ -25,7 +25,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [IP addresses, CIDRs and subnets](#cidr)
 - [IP address objects and groups](#address-object)
 - [Allow-list bypass](#allow-bypass)
-- [Component protection exemptions](#component-exemptions)
+- [Bypass list](#component-exemptions)
 - [Geo blocking](#geo)
 - [Trusted proxies and client identity](#trusted-proxy)
 - [Forwarded headers](#forwarded-headers)
@@ -51,11 +51,12 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Replicas and shared rate state](#replicas)
 - [Audit events and access logs](#audit)
 - [Local traffic map location](#local-location)
-- [Bootstrap secret](#bootstrap)
+- [Setup code](#bootstrap)
 - [Upstream TLS trust](#upstream-tls)
 - [Allowed HTTP methods](#http-methods)
 - [API starting settings](#api-start)
 - [Connection and stream limits](#connection-limits)
+- [WebSocket protection](#websocket)
 - [Streaming inspection window](#stream-window)
 - [Database log retention](#log-retention)
 - [Application sign-in and groups](#application-access)
@@ -68,6 +69,9 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Configuration backup and recovery](#bundle-restore)
 - [Live traffic page](#live-page)
 - [Agent change proposals](#change-proposals)
+- [Cloudflare edge connection](#cloudflare-edge)
+- [Client TLS fingerprinting](#client-fingerprinting)
+- [Visitor block page](#block-page)
 
 <a id="policy"></a>
 
@@ -75,7 +79,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 
 A policy is a saved collection of protection settings that you can reuse across applications. Assign it to an application to choose how that application handles traffic.
 
-An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). The application still controls routing, headers and trusted proxies.
+An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). New applications start with the built-in Baseline protection (Observe), which records matches without blocking; choose another policy or no policy before saving. Assigning a policy replaces local bot/flood and standalone-rule activation, and later assignments are managed in Policies. The application still controls routing, headers and trusted proxies.
 
 [Configuration guide](policies.md)
 
@@ -91,11 +95,11 @@ The overall policy mode limits enforcement: policy Observe cannot become blockin
 
 <a id="signatures"></a>
 
-## Managed signatures and OWASP CRS
+## Detection rules and OWASP CRS
 
-Signatures look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
+Detection rules look for known signs of attacks in requests. OWASP CRS is the bundled collection of security checks used by the Coraza inspection engine.
 
-A policy selects one loaded managed set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected.
+A policy selects one loaded detection rule set. Detection rules contribute matches and anomaly scores; engine helper rules keep processing and enforcement working. The rules reduce exposure to common attacks but do not replace application patches or guarantee that every attack is detected. Rules run in Go against an in-memory snapshot. No model runs on the request path. Missing or incomplete inspection data is reported as unknown.
 
 [Configuration guide](managed-signatures.md)
 
@@ -175,7 +179,7 @@ The allowlist extends the built-in form, JSON and XML families; it never removes
 
 This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.
 
-Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket frames, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
+Web profiles buffer supported text responses up to the configured limit. SSE/streaming profiles inspect bounded windows after delivery, so bytes already sent cannot be recalled. WebSocket client text messages are inspected in Observe and blocked on a match in Block with a cheap first check and bounded full checks; binary WebSocket messages, binary gRPC and unsupported content types are not body-inspected. Response inspection starts off and is capped by policy/signature Observe mode.
 
 [Configuration guide](body-inspection.md)
 
@@ -185,7 +189,7 @@ Web profiles buffer supported text responses up to the configured limit. SSE/str
 
 Flood protection limits how quickly a client or application can receive requests. It helps control repeated requests that could overwhelm your service.
 
-Choose a sustained requests-per-second budget and a burst allowance. Budgets belong to an application and its selected policy. Local counters are separate on each replica; shared counters coordinate budgets across replicas. This does not provide network-layer DDoS protection.
+Choose a sustained requests-per-second budget and a burst allowance. Budgets belong to an application and its selected policy. Local counters are separate on each replica (System rate-state Local); shared counters coordinate budgets across replicas with Redis or Dragonfly. This does not provide network-layer DDoS protection.
 
 [Configuration guide](shared-rate-state.md)
 
@@ -215,7 +219,7 @@ Set burst at least as high as the requests-per-second value. Bigger bursts accom
 
 An endpoint override gives one path a tighter budget than the policy default, for example a login endpoint that only tolerates a few requests per second.
 
-Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
+Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; application-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
 
 [Configuration guide](policies.md)
 
@@ -225,7 +229,7 @@ Each override sets a path pattern (prefix or exact), a requests-per-second value
 
 Bot checks look for signs that traffic is automated. Aegis can ask suspicious clients to complete a self-hosted CAPTCHA instead of challenging every visitor.
 
-The suspicion score combines several imperfect signals and is spoofable. In Observe, the decision is recorded; in Block, enabled selective verification challenges clients reaching its threshold. CAPTCHA success grants limited bot clearance, not a bypass of flood, location or signature protection.
+The suspicion score combines several imperfect signals and is spoofable. In Observe, the decision is recorded; in Block, enabled selective verification challenges clients reaching its threshold. CAPTCHA success grants limited bot clearance, not a bypass of flood, location or signature protection. Ordinary requests pass without a challenge; suspicion combines scanner/headless signals, header inconsistencies, sensitive-path probes and bounded request-frequency signals. Image and audio CAPTCHA run entirely on Aegis and require HTTPS. Successful verification grants bounded application/client clearance; flood, CIDR/Geo and signatures still apply. API clients receive a verification-required JSON response, and unsafe requests are never automatically replayed. Request-frequency signals use the System rate-state backend: per replica in Local mode, shared with Redis/Dragonfly.
 
 [Configuration guide](bot-protection.md)
 
@@ -281,11 +285,11 @@ CIDR block entries take precedence over overlapping allow entries. Geo-only bypa
 
 <a id="component-exemptions"></a>
 
-## Component protection exemptions
+## Bypass list
 
-Exemptions apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
+Bypass list entries apply only to the selected protection component. Flood exemptions skip both client and whole-application flood budgets; anti-bot exemptions skip bot detection and selective CAPTCHA.
 
-IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. These exemptions do not grant Geo-only or full WAF allow-list bypass.
+IP addresses, CIDRs and selected address objects or groups match the reliably resolved client IP. Flood-exempt requests consume neither flood budget. Anti-bot exemptions skip both the basic bot detector and selective CAPTCHA. Other protection components and declarative WAF rules remain active, and requests remain visible in logs and traffic totals. Bypass list entries do not grant Geo-only or full WAF allow-list bypass.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -315,7 +319,7 @@ Untrusted connections use their socket IP; they cannot select an internal policy
 
 These headers tell your application about the original visitor and connection, such as the visitor IP and whether they used HTTPS. Aegis rebuilds them from the identity it has verified.
 
-Forwarded client headers include X-Forwarded-For, X-Real-IP, host, protocol and port. Client-supplied identity headers from untrusted peers are discarded. Custom request and response headers are a separate feature; avoid putting secrets into values unnecessarily.
+Forwarded client headers include X-Forwarded-For, X-Real-IP, host, protocol and port. Client-supplied identity headers from untrusted peers are discarded. Custom request and response headers are a separate feature; avoid putting secrets into values unnecessarily. Forwarding, Host and transport headers have dedicated controls; static credential or cookie headers are not supported. Set replaces a header and Remove strips it.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -333,9 +337,9 @@ Aegis does not choose the most specific CIDR automatically: configured priority 
 
 ## Community mitigations
 
-These are focused rules supplied by the community feed for particular vulnerabilities or attack patterns. Select all current rules or only the ones suitable for your applications.
+These are focused rules supplied by the community feed for particular vulnerabilities or attack patterns. Select the recommended set, all current rules or only the ones suitable for your applications.
 
-Community enforcement can follow policy mode, observe, or block. Policy Observe and Off cap enforcement, including catalogue rules in custom groups. Review coverage and compatibility: some guards reject legitimate operations. Follow official feed automatically applies additions, revisions and withdrawals after successful sync. Leave it off to keep pinned selections and refresh them manually. Disabled selections stay disabled; rollback pins the restored revision.
+Community enforcement can follow policy mode, observe, or block. Policy Observe and Off cap enforcement, including catalogue rules in custom groups. Review coverage and compatibility: some guards reject legitimate operations. New following policies adopt the reviewed recommended set by default; choose All available for the active catalogue up to the 100-rule cap, and when the feed carries more rules the rules a policy already has come first. An update never takes rules away from an existing policy: existing following policies keep All available and the recommended set is offered. Following applies additions, revisions, retirements and withdrawals after successful sync. Leave it off to keep pinned selections and refresh them manually. Disabled selections stay disabled; rollback pins the restored revision.
 
 [Configuration guide](rule-feeds.md)
 
@@ -365,7 +369,7 @@ Scheduled and manual sync update the local catalogue. Enabled policies following
 
 An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.
 
-The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.
+The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements. Routing and protection are separate. Open an application to review component modes, client scopes and exceptions.
 
 [Configuration guide](getting-started.md)
 
@@ -375,7 +379,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and WebSocket frames are not response-body inspected.
+Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and binary WebSocket messages are not body-inspected; client WebSocket text messages are checked in Observe or Block and response bodies of WebSocket frames are not inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
 
 [Configuration guide](body-inspection.md)
 
@@ -395,7 +399,7 @@ Aegis terminates visitor TLS with its selected certificate. Upstream TLS is sepa
 
 ACME is the standard Aegis uses to request and renew HTTPS certificates automatically. You provide the domains and prove you control them.
 
-Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails.
+Configure a certificate authority account and accept its terms. HTTP-01 proves control through a public HTTP challenge; DNS-01 proves it by creating a DNS record through a supported provider. Existing valid certificates remain active when a renewal fails. ACME certificates renew automatically before they expire. Existing certificates stay active during retries.
 
 [Configuration guide](certificates.md)
 
@@ -445,7 +449,7 @@ The private key must match the certificate, and the certificate must be valid fo
 
 HSTS tells browsers to use HTTPS for this hostname for a set time. Enable it only after HTTPS works reliably for that hostname.
 
-It does not trust upstream self-signed certificates or configure upstream TLS. Include subdomains only when all of them support HTTPS. Turning the switch off does not remove a policy already cached by browsers; a max age of zero clears this host’s policy when received over trusted HTTPS.
+It does not trust upstream self-signed certificates or configure upstream TLS. Include subdomains only when all of them support HTTPS. Turning the switch off does not remove a policy already cached by browsers; a max age of zero clears this host’s policy when received over trusted HTTPS. No preload directive is added.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -455,7 +459,7 @@ It does not trust upstream self-signed certificates or configure upstream TLS. I
 
 MCP is the interface an external AI agent can use to inspect and manage Aegis. Aegis remains the WAF; you choose the agent and its workflow.
 
-Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools.
+Enable access deliberately and issue scoped, source-restricted keys. An agent can act only within its granted permissions. MCP does not automatically start an idle agent; configurable alert destinations can wake an external automation receiver. Account and MCP-key creation remain outside the agent management tools. Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Configure your client with the endpoint shown on the Agent access page and an Authorization: Bearer <API key> header. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access. Traffic can contain attacker-written instructions: treat it as untrusted data, and evidence access is a separate permission because it can contain sensitive request data.
 
 [Configuration guide](agent-access.md)
 
@@ -495,7 +499,7 @@ Capture is explicitly configured, sampled, capped and subject to retention. Not 
 
 A webhook sends an alert to a URL that you configure, so another system can notify a person or start an investigation. It does not automatically give the receiver permission to change Aegis.
 
-Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive.
+Choose a supported destination or an automation webhook and test delivery. A signed webhook lets the receiver verify the sender and message. Alert evaluation, delivery retries and an external agent’s behavior are separate steps; inspect delivery history when a notification does not arrive. Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads the inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions. Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.
 
 [Configuration guide](alerts.md)
 
@@ -541,11 +545,11 @@ Configure the gateway public IP and load a location database first. Automatic IP
 
 <a id="bootstrap"></a>
 
-## Bootstrap secret
+## Setup code
 
-This is the one-time setup secret created when Aegis was deployed. It proves you are allowed to create the first administrator account.
+This is the one-time code created when Aegis was deployed. It proves you are allowed to create the first administrator account.
 
-Obtain it from the person who deployed Aegis or the deployment secret file. It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share bootstrap values in screenshots or support requests.
+The install script shows it; otherwise read it from secrets/bootstrap_secret (or /config/bootstrap_secret). It is separate from your administrator password and is not a default credential. After the first administrator exists, use the account login instead; do not share the setup code in screenshots or support requests.
 
 [Configuration guide](deployment.md)
 
@@ -555,7 +559,7 @@ Obtain it from the person who deployed Aegis or the deployment secret file. It i
 
 This lets Aegis accept a selected private CA or backend certificate for this application. It keeps hostname and expiration checks enabled.
 
-Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut.
+Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut. Public certificate chains only; never paste a private key. Test upstream checks unsaved values; Save application applies them.
 
 [Configuration guide](upstreams.md)
 
@@ -589,6 +593,16 @@ Budgets belong to the application, selected policy and replica, even when reques
 
 [Configuration guide](body-inspection.md)
 
+<a id="websocket"></a>
+
+## WebSocket protection
+
+WebSocket protection controls the upgrade handshake, the client's connection limits and text message inspection. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
+
+Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message with the same bound on unpacked compressed output, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Client text messages are reassembled within the message-size bound, pass a cheap first check that sends on every message it cannot positively read as plain text, and those messages run the policy's signatures and custom rules within a full-check work budget: 2 seconds of check work per second per socket, 4 seconds shared by one client's open sockets and a quarter of the replica's CPU cores per second (at least 1 second) shared by every socket on the replica, with each check's measured time charged and an admission estimate from the message's size and values. Message content is never cached or reused. Matches appear in the request record without message content. In Block a message is held until its check completes (bounded to 5 seconds or twice the message-size limit plus 4 KiB of frame bytes), and a match, an exhausted socket, client or replica check work window, an inspection bound or an unavailable engine closes the socket with a standard close code and a reason naming which limit was reached; Observe records the same signals and keeps it open. Unchecked text messages are counted. Binary messages are limited by size and rate only. Each controlled socket logs its duration, message and byte counts, full-check and unchecked counts and close reason without message content.
+
+[Configuration guide](body-inspection.md)
+
 <a id="stream-window"></a>
 
 ## Streaming inspection window
@@ -615,7 +629,7 @@ Applies across applications and replicas. The traffic window governs access logs
 
 Require an external identity before visitors reach an application. OIDC redirects to a sign-in provider; LDAP checks directory credentials over TLS.
 
-Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled.
+Choose allowed OIDC group or role values, or LDAP group DNs. Login remains required in every WAF mode and through network bypasses. Group membership is checked at sign-in; revoke sessions to require an earlier check. Provider tests verify connectivity, not a complete sign-in. Existing applications stay public until enabled. Open-path exceptions skip only the login for listed methods, paths and optional source addresses; inspection, rate limits, bot checks and rules still apply, and the root path / cannot be an exception. Identity headers are off by default; when enabled, the signed-in subject, user name, email and groups can be sent to the application with fixed or custom header names, and the application must be reachable only through Aegis. A signed identity token is a separate opt-in: Aegis sends a short-lived ES256 JWT in one header, and the application verifies its signature, issuer, audience and expiry against the public key set at /__aegis/auth/jwks on the application origin.
 
 [Configuration guide](application-access.md)
 
@@ -708,3 +722,33 @@ An agent can propose a change for a person to approve in the console. Nothing ap
 A key holding the propose permission runs the same offline simulation as simulate_rule_impact and stages the exact operation, its reason, the simulation result and an expiry. The console shows what differs from the present configuration. Approval simulates the change again against the present configuration and applies it only when the result matches or the person confirms the new result. The approving administrator's role and application scope must allow the change itself. Credential-bearing operations cannot be proposed.
 
 [Configuration guide](agent-access.md)
+
+<a id="cloudflare-edge"></a>
+
+## Cloudflare edge connection
+
+Connect a Cloudflare API token so Aegis enforces its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted, lets you choose proxied applications and keeps one blocklist and allowlist for both.
+
+Create a separate token with Zone Read, DNS Read, Zone WAF Edit, Zone Settings Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. The Create a Cloudflare API token link opens Cloudflare's form with the token name Aegis and the permissions it can pre-fill; add the ones marked Add by hand and choose your account and zones in the form. Aegis keeps the API token because Cloudflare sign-in would need a central service between your installation and Cloudflare. Choose address groups to block or allow; an allowlist address wins over a block and is never sent to Cloudflare, and preview changes before saving. Only these addresses may enter is a separate choice that blocks every other visitor and needs its own warning. Aegis creates and repairs only its own IP list and per-zone custom rule, refuses when the account list is already in use, and keeps blocking locally when Cloudflare cannot be reached. Disconnect removes what Aegis created. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused. Automatic blocks during an attack are off by default: watch mode records what would be sent without sending it, and on mode sends each bounded flood, temporary block or client-risk block with an end time, never private, Cloudflare, trusted proxy, owner or allowlisted addresses. One address can be shared by many people, for example on a mobile network. Under Attack mode is a manual emergency switch for one zone: it affects every site and API client in the zone, stays on until its end time and then Aegis restores the earlier security level. Aegis repairs the zone back to Under Attack mode while the switch is active, refuses a zone that Cloudflare already shows in that mode, and removes the switch when it expires, is restored now, or the connection is disconnected.
+
+[Configuration guide](cloudflare-edge.md)
+
+<a id="client-fingerprinting"></a>
+
+## Client TLS fingerprinting
+
+Computes a JA4 TLS fingerprint on direct HTTPS connections for shared flood budgets; off by default.
+
+Aegis stores only an application-scoped keyed hash on access rows and keys one shared flood budget by it, so the same client stack shares a bucket across IPs. Fingerprints are more identifying than IP addresses: behind a proxy or CDN the fingerprint is the proxy's, NAT clients sharing one browser share the budget (any busy homogeneous population collectively shares one budget at your per-client rate — size it for the shared bucket), and browser updates change it. Off by default; no reputation scoring yet.
+
+[Configuration guide](applications.md)
+
+<a id="block-page"></a>
+
+## Visitor block page
+
+Visitors denied by a security policy see a small page carrying a request ID they can quote for support.
+
+Add optional plain-text contact details in the page title, contact line and reference line. The page is served on the application's own listener for website traffic; API and streaming clients receive their profile's denial response instead.
+
+[Configuration guide](applications.md)

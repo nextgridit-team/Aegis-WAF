@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,15 +78,54 @@ func validateAgentAddresses(ctx context.Context, tx pgx.Tx) error {
 		if e = json.Unmarshal(raw, &s); e != nil {
 			return e
 		}
-		values, e := catalog.expand(s)
+		values, e := catalog.expand(s, "allowed_addresses")
 		if e != nil {
-			return apiError{409, "address entry is used by an active agent key; update or revoke the key first"}
+			problem := refusalProblem{Code: codeConflict, Field: "allowed_addresses", Hint: "update or revoke the active agent key that selects this address entry, or keep the address entry"}
+			if missing := missingAgentAddressIDs(catalog, s); len(missing) > 0 {
+				problem.Received = missing
+			} else {
+				problem.Received = len(s.ObjectIDs) + len(s.GroupIDs)
+			}
+			return refusedAt(409, "address entry is used by an active agent key; update or revoke the key first", problem)
 		}
 		if len(values) == 0 || len(values) > 128 {
-			return invalid("agent keys require 1–128 expanded addresses")
+			return refused("agent keys require 1–128 expanded addresses", refusalProblem{Code: codeInvalidValue, Field: "allowed_addresses", Received: len(values), Limit: rangeLimit(1, 128), Hint: "select address objects or groups that expand to 1–128 entries in each active agent key"})
 		}
 	}
 	return rows.Err()
+}
+
+// missingAgentAddressIDs names the address objects and groups an active agent
+// key selects that the catalog no longer holds, so a refused address change can
+// point at the entries the key depends on.
+func missingAgentAddressIDs(catalog addressCatalog, s addressSelection) []int64 {
+	seen := map[int64]bool{}
+	missing := []int64{}
+	add := func(id int64) {
+		if !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	for _, id := range s.ObjectIDs {
+		if _, ok := catalog.objects[id]; !ok {
+			add(id)
+		}
+	}
+	for _, id := range s.GroupIDs {
+		members, ok := catalog.groups[id]
+		if !ok {
+			add(id)
+			continue
+		}
+		for _, member := range members {
+			if _, ok := catalog.objects[member]; !ok {
+				add(member)
+			}
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i] < missing[j] })
+	return missing
 }
 func agentAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/agent-access/skill", a.wrap(true, a.downloadAgentSkill))
@@ -104,11 +144,12 @@ func agentAPI(a *App, m *http.ServeMux) {
 		if e := decode(w, r, &input); e != nil {
 			return e
 		}
-		if e := a.change(r.Context(), func(tx pgx.Tx) error {
-			if _, e := tx.Exec(r.Context(), "UPDATE agent_access SET enabled=$1 WHERE id", input.Enabled); e != nil {
+		ctx := r.Context()
+		if e := a.change(ctx, func(tx pgx.Tx) error {
+			if _, e := tx.Exec(ctx, "UPDATE agent_access SET enabled=$1 WHERE id", input.Enabled); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, i.Username, "agent.access_changed", strconv.FormatBool(input.Enabled))
+			return audit(ctx, tx, i.Username, "agent.access_changed", strconv.FormatBool(input.Enabled))
 		}); e != nil {
 			return e
 		}
@@ -164,8 +205,14 @@ func agentAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		secret := "aegis_mcp_" + base64.RawURLEncoding.EncodeToString(random[:])
-		allowed, _ := json.Marshal(input.Allowed)
-		scopes, _ := json.Marshal(input.Scopes)
+		allowed, e := json.Marshal(input.Allowed)
+		if e != nil {
+			return e
+		}
+		scopes, e := json.Marshal(input.Scopes)
+		if e != nil {
+			return e
+		}
 		storedScope, e := storedScope(scope)
 		if e != nil {
 			return e
@@ -206,15 +253,16 @@ func agentAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		if e = a.change(r.Context(), func(tx pgx.Tx) error {
-			tag, e := tx.Exec(r.Context(), "UPDATE agent_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL", id)
+		ctx := r.Context()
+		if e = a.change(ctx, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, "UPDATE agent_keys SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL", id)
 			if e != nil {
 				return e
 			}
 			if tag.RowsAffected() == 0 {
 				return apiError{404, "active key not found"}
 			}
-			return audit(r.Context(), tx, i.Username, "agent.key_revoked", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "agent.key_revoked", strconv.FormatInt(id, 10))
 		}); e != nil {
 			return e
 		}
@@ -226,6 +274,8 @@ func agentAPI(a *App, m *http.ServeMux) {
 		m.Handle(method+" /mcp", handler)
 	}
 }
+
+func init() { registerRoutes(agentAPI) }
 
 func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentPrincipal, error) {
 	var p agentPrincipal
@@ -250,7 +300,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	defer tx.Rollback(r.Context())
+	defer rollbackTx(r.Context(), tx, "agent authentication")
 	if len(requireEnabled) == 0 || requireEnabled[0] {
 		var enabled bool
 		if e = tx.QueryRow(r.Context(), "SELECT enabled FROM agent_access WHERE id").Scan(&enabled); e != nil {
@@ -295,7 +345,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	values, e := catalog.expand(selection)
+	values, e := catalog.expand(selection, "allowed_addresses")
 	if e != nil {
 		return p, e
 	}
@@ -338,7 +388,7 @@ func (a *App) authorizeAgent(w http.ResponseWriter, r *http.Request) (agentPrinc
 		if ae.status == 401 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="aegis-mcp"`)
 		}
-		respond(w, ae.status, map[string]string{"error": ae.message})
+		respondOperatorError(w, ae.status, ae.message)
 	} else {
 		respond(w, 503, map[string]string{"error": "agent authorization unavailable"})
 	}
@@ -347,7 +397,12 @@ func (a *App) authorizeAgent(w http.ResponseWriter, r *http.Request) (agentPrinc
 
 func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		p, _ := r.Context().Value(agentContextKey{}).(agentPrincipal)
+		p, ok := r.Context().Value(agentContextKey{}).(agentPrincipal)
+		if !ok {
+			// The wrapper below always stores the authorized principal; a missing
+			// one gets a server with no tools rather than read access.
+			return mcp.NewServer(&mcp.Implementation{Name: "aegis-waf", Version: "1"}, &mcp.ServerOptions{})
+		}
 		return a.agentServer(p, mux)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -369,7 +424,7 @@ func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
 		}
 		defer release()
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-		r = r.WithContext(context.WithValue(r.Context(), agentContextKey{}, p))
+		r = r.WithContext(context.WithValue(ctx, agentContextKey{}, p))
 		handler.ServeHTTP(w, r)
 	})
 }
@@ -419,6 +474,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			if !ok || current.ID != principal.ID || !current.has(t.scope) {
 				return agentError("permission denied"), nil
 			}
+			acceptedArgs := propertyNames(props)
+			decoderArgs := stringSet(append(append([]string{}, acceptedArgs...), "id", "input", "simulation_id", "include_policy_snapshot"))
+			if unknown := unknownObjectFields(req.Params.Arguments, decoderArgs); len(unknown) > 0 {
+				problems := unknownFieldProblems(unknown, acceptedArgs, schemaProperties(spec.schema))
+				return agentRefusalResult(newRefusal("invalid tool arguments: "+unknownFieldMessage(unknown), problems...)), nil
+			}
 			var args struct {
 				SimulationID          string          `json:"simulation_id,omitempty"`
 				ID                    int64           `json:"id"`
@@ -428,13 +489,13 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 			decoder.DisallowUnknownFields()
 			if e := decoder.Decode(&args); e != nil {
-				return agentError("invalid tool arguments: " + decodeFailure(e)), nil
+				return agentRefusalResult(newRefusal("invalid tool arguments: "+decodeFailure(e), decodeProblem(e))), nil
 			}
 			if t.needsID && args.ID < 1 {
-				return agentError("provide a positive id"), nil
+				return agentRefusalResult(newRefusal("provide a positive id", refusalProblem{Code: codeOutOfRange, Field: "id", Received: args.ID, Limit: rangeLimit(1, 1<<62), Hint: "pass the numeric id of the object"})), nil
 			}
 			if t.body && !agentInputAccepted(args.Input, spec) {
-				return agentError("provide an input object"), nil
+				return agentRefusalResult(newRefusal("provide an input object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "pass the tool's input as a JSON object matching its input schema"})), nil
 			}
 			payload := args.Input
 			if len(payload) == 0 {
@@ -445,9 +506,10 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			// the scope and refusing out-of-scope targets.
 			payload, scopeQuery, e := a.agentToolBoundary(ctx, current, t.name, args.ID, payload)
 			if e != nil {
-				return agentError(e.Error()), nil
+				return agentRefusalError(e), nil
 			}
 			path, pattern := "/api", ""
+			pathID := args.ID
 			switch t.name {
 			case "activate_rule", "disable_rule":
 				action := strings.TrimSuffix(t.name, "_rule")
@@ -468,66 +530,80 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			case "list_applications":
 				query, err := listApplicationsQuery(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = listReadPath(t.name) + query
 			case "list_policies", "list_rules":
 				query, err := listDetailQuery(t.name, payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = listReadPath(t.name) + query
 			case "list_access_logs":
 				query, err := accessLogQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/access-logs" + query
 			case "get_attack_summary":
 				query, err := liveSummaryQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/live-traffic/summary" + query
 			case "get_changes":
 				query, err := changesQueryFromInput(payload)
 				if err != nil {
-					return agentError(err.Error()), nil
+					return agentRefusalError(err), nil
 				}
 				path = "/api/changes" + query
+			case "get_posture":
+				query, err := postureQueryFromInput(payload)
+				if err != nil {
+					return agentRefusalError(err), nil
+				}
+				path = "/api/posture" + query
+			case "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints":
+				site, toolPath, err := contractToolPath(t.name, payload)
+				if err != nil {
+					return agentRefusalError(err), nil
+				}
+				pathID, path = site, toolPath
 			case "get_request_details":
 				if args.IncludePolicySnapshot {
 					path = "/api?include_policy_snapshot=true"
 				}
 			case "explain_request":
 				path = "/api/request-explanations"
+			case "check_protection":
+				path = "/api/protection-check"
+				pattern = "POST /api/protection-check"
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)
 				if err != nil {
-					return agentError("invalid operation candidate"), nil
+					return agentRefusalError(err), nil
 				}
 				ctx = context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: current, Pattern: pattern, Scope: t.scope, SimulationID: args.SimulationID, CandidateHash: candidate})
 			}
-			r, _ := http.NewRequestWithContext(ctx, t.method, "http://internal"+path, bytes.NewReader(payload))
+			r, reqErr := http.NewRequestWithContext(ctx, t.method, "http://internal"+path, bytes.NewReader(payload))
+			if reqErr != nil {
+				return agentError("operation could not be prepared"), nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult
+			}
 			r.Header.Set("Content-Type", "application/json")
 			if scopeQuery != "" {
 				// A scoped key's dashboard and evidence reads carry the
 				// site filter the boundary chose (#224).
 				r.URL.RawQuery = scopeQuery
 			}
-			r.SetPathValue("id", strconv.FormatInt(args.ID, 10))
+			r.SetPathValue("id", strconv.FormatInt(pathID, 10))
 			output := &agentOutput{header: http.Header{}, status: 200}
 			actor := identity{Username: fmt.Sprintf("agent-key:%d", current.ID), ApplicationScope: current.ApplicationScope, TightenOnly: current.TightenOnly, AgentCaps: current.Caps}
 			if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.tool_called',$2)", actor.Username, t.name); e != nil {
-				return agentError("audit store unavailable"), nil
+				return agentError("audit store unavailable"), nil //nolint:nilerr // MCP tool failure is reported in the CallToolResult
 			}
 			if e := t.endpoint(output, r, actor); e != nil {
-				var ae apiError
-				if errors.As(e, &ae) {
-					return agentError(ae.message), nil
-				}
-				return agentError("operation failed; database unavailable or configuration invalid"), nil
+				return agentFailure(e, "operation failed; database unavailable or configuration invalid"), nil
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: output.String()}}}, nil
 		})
@@ -559,11 +635,15 @@ func (a *App) agentTools() []agentTool {
 			return a.list(w, r, "SELECT id,name,version,digest,rule_count FROM signature_sets ORDER BY id")
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
+		{"get_posture", postureToolDescription(), "read", "GET", a.posture, false, true},
 		{"get_attack_summary", "Read the live traffic summary for the last 1, 5, 15, 30 or 60 minutes (default 5): status, incidents, totals, applications, sources, timeline, top lists, grouped blocks and coverage. Input keys: minutes, site_id, country, source (lan or internet), client_ip, kind, rule_id, result (allowed, blocked or observed), q, exclude_local, parts (incidents, applications, sources, top, groups). Read this first, then open single requests with list_access_logs or get_request_details. Requires evidence permission because it includes client addresses.", "evidence", "GET", a.liveSummary, false, true},
-		{"list_applications", "Read protected applications. Returns a compact summary by default: id, name, hostnames, enabled, protection_status and policy assignments (id, name, mode, revision, source CIDRs, priority) per application, without settings, header or certificate objects. Pass {\"detail\":\"full\"} for the complete configuration list. The summary has one fixed-size row per application; the full form mirrors GET /api/sites.", "read", "GET", a.listSites, false, true},
-		{"list_policies", "Read policy definitions. Returns a summary list by default: id, name, mode, revision, built_in, applications and counts of rules, exclusions and groups, with client_risk_zero_weights_notice. Pass {\"detail\":\"full\"} for the complete definitions (the present full list: id, revision, spec, applications, built_in; large because each policy carries its rule snapshots), or read one policy with get_policy by id. The workspace holds at most 52 policies (50 custom plus 2 built-in) and summary rows carry no specs. Mirrors GET /api/policies.", "read", "GET", a.listPolicies, false, true},
-		{"get_policy", "Read one complete policy definition and its applications by id: id, revision, spec, built_in, built_in_key, applications and client_risk_zero_weights_notice. Use list_policies first to choose the id; this is the full policy read.", "read", "GET", a.getPolicy, true, false},
-		{"list_rules", "Read custom rule definitions and activation status. Returns a compact summary by default: id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason and effective_policies without the rule spec. effective reports whether the rule is applied to its application's traffic; when a policy replaces standalone activation, effective_reason is assigned_policy (or policy_mode_off) and effective_policies names the policies with their client scopes and whether each selects the rule. Pass {\"detail\":\"full\"} for the complete rule records (present full list). A workspace holds at most 1000 rules (100 per application); the summary stays bounded while the full form grows with rule size. Mirrors GET /api/rules.", "read", "GET", a.listRules, false, true},
+		{"list_applications", "Read protected applications. Returns a compact summary by default: id, name, hostnames, technologies, enabled, protection_status and policy assignments (id, name, mode, revision, source CIDRs, priority) per application, without settings, header or certificate objects. protection_status carries an untrusted_proxy notice (reason, hint, counts and window_minutes) when more than half of the newest requests carry a client address header that is not read as the visitor identity, from at most five source addresses. Pass {\"detail\":\"full\"} for the complete configuration list. Input keys: detail (summary or full) and technology (only applications carrying that label). The summary has one compact row per application; the full form mirrors GET /api/sites.", "read", "GET", a.listSites, false, true},
+		{"list_policies", "Read policy definitions. Returns a summary list by default: id, name, mode, revision, built_in, built_in_key, applications and counts of rules, exclusions and groups, with client_risk_zero_weights_notice, community_selection_notice, any compact community_selection_offer (recommended_count and rules_that_would_go_count only), created_by and updated_by. Pass {\"detail\":\"full\"} for the complete definitions (id, revision, spec, created_by, updated_by, applications, built_in, built_in_key, client_risk_zero_weights_notice, community_selection_notice and any compact community_selection_offer/rule_set_update/rule_set_rollback; large because each policy carries its rule snapshots), or read one policy with get_policy by id for the full offer fields. Policy count is bounded by hardware, not by a product cap; summary rows carry no specs. Mirrors GET /api/policies.", "read", "GET", a.listPolicies, false, true},
+		{"get_policy", "Read one complete policy definition and its applications by id: id, revision, spec, created_by, updated_by, built_in, built_in_key, applications, client_risk_zero_weights_notice, community_selection_notice and any community_selection_offer. A community_selection_offer on a following policy still on All available carries current, recommended, recommended_count, rules_that_would_go_count, rules_that_would_go (rule_id, entry_id, name) and preview.query: fetch its recorded-traffic effect with GET /api/policies/{id}/rule-set-update?community_selection=recommended, and switch with the normal policy update. Use list_policies first to choose the id; this is the full policy read.", "read", "GET", a.getPolicy, true, false},
+		{"list_rules", "Read custom rule definitions and activation status. Returns a compact summary by default: id, site_id, name, action, status, enabled, expires_at, revision, created_by, updated_by, effective, effective_scope, effective_source, effective_reason and effective_policies without the rule spec. effective reports whether the rule is applied to its application's traffic; when a policy replaces standalone activation, effective_reason is assigned_policy (or policy_mode_off) and effective_policies names the policies with their client scopes and whether each selects the rule. Pass {\"detail\":\"full\"} for the complete rule records (present full list). A workspace holds at most 1000 rules (100 per application); the summary stays bounded while the full form grows with rule size. Mirrors GET /api/rules.", "read", "GET", a.listRules, false, true},
+		{"get_api_contract_inventory", "Read one application's compact API contract inventory summary: contract id, endpoint count, actor and timestamp, declared/seen/unseen and undeclared endpoint counts, total counted requests, last seen time and the enforcement state (revision, both class switches and exception count). Input keys: site_id. The complete endpoint list with parameters and content types stays at GET /api/sites/{id}/api-contract/endpoints through management_read. Application-scoped keys see only their own applications. Requires read permission.", "read", "GET", a.apiContractSummary, false, true},
+		{"get_api_contract_violations", "Read one application's top API contract violations by endpoint over a bounded window (input keys: site_id, minutes 1–1440 default 60, limit 1–50 endpoints default 10). Each endpoint carries its request and violation counts and its top rule/field mismatches (at most 8). Requires read permission.", "read", "GET", a.apiContractViolations, false, true},
+		{"list_undeclared_endpoints", "Read one application's observed undeclared endpoints (method, path, request_count, first_seen, last_seen), ordered by request count then most recently seen, bounded to the retained undeclared set (input keys: site_id, limit 1–256 default 50). Requires read permission.", "read", "GET", a.apiContractUndeclared, false, true},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, _ *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))
 			return nil
@@ -571,15 +651,16 @@ func (a *App) agentTools() []agentTool {
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, method, min_risk_tier, country, source, kind, result, q, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. At most 200 rows per page. Start with get_attack_summary for counts and groups; use this for individual rows. after_id reads rows newer than a known row id, oldest first, for polling: pass the greatest returned id on the next call, allowing a small overlap and deduplicating by id when replicas write concurrently. The same filters, plus a bounded CSV/JSON export, are available through management_read on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
 		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
 		{"get_changes", "Read what changed since the returned cursor, in time order: configuration changes from the audit trail with actor and action, new alerts as incidents, rule and feed updates, and certificate, ACME and geolocation state changes. Input keys: cursor, minutes (1–1440, default 60, only without a cursor), limit (1–200 per kind, default 20), site_id. Take the returned cursor on the next call; delivery is at least once while rows settle, so deduplicate on type and id. A cursor older than the retained history is refused with a clear message instead of an incomplete list. Requires read permission.", "read", "GET", a.listChanges, false, true},
-		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts and parts that are unknown offline (such as live rate state). Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
+		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts, parts that are unknown offline (such as live rate state), and, for a block decided by managed signatures, the suggested scoped exception ready to simulate. Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
+		{"check_protection", "Run the built-in protection check for one application. Input: {site_id}. A maintained set of harmless attack samples and ordinary requests is evaluated offline against the application's effective policy: nothing is sent to the application, stored or changed. Returns samples counts (attacks, ordinary, caught, missed, false_alarms), the caught, missed and false-alarm findings with each decision, deciding layer, rule ids and sample path, and warnings such as an application with no policy assigned or a disabled application. Compare the counts before and after a change. Requires read permission.", "read", "POST", a.protectionCheck, false, true},
 		{"list_evidence", "Read opt-in retained traffic samples, at most the 100 newest unexpired samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
 		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. The answer reports in_effect, effective, effective_scope, effective_source, effective_reason, effective_policies and a message when an assigned policy replaces standalone activation. This changes live traffic behavior only where no assigned policy replaces the rule.", "enforce", "POST", a.activateRule, true, true},
 		{"disable_rule", "Disable a custom rule id. This removes live protection.", "enforce", "POST", a.disableRule, true, false},
-		{"block_temporary", "Place a scoped temporary block on one application for a bounded time. Input is {site_id, source_cidrs, path_prefix, ttl_seconds, reason}. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
+		{"block_temporary", "Place a scoped temporary block on one application, a list of applications (site_ids), or every application the key may manage (all_applications) for a bounded time. Input is {site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}. Each application gets its own block row and id. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
 		{"cancel_temporary_block", "Stop an active temporary block early by id. This removes that block's protection.", "enforce", "POST", a.cancelTemporaryBlock, true, false},
-		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
-		{"edit_policy", "Make one small named edit to an existing policy id without sending the whole policy. Input is {revision, edit:{kind, ...}} for add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule or remove_rule. Returns the new revision and changed spec fields. This can immediately change protection.", "enforce", "POST", a.editPolicy, true, true},
+		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. Returns the stored revision, applications, protection status, rollback revision and warnings when a saved scoped exception still meets the same rule in another policy on the same application. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
+		{"edit_policy", "Make one or a short list of small named edits to an existing policy id without sending the whole policy. Input is {revision, edit:{kind, ...}} or {revision, edits:[{kind, ...}, ...]} (1–20 edits applied together under one revision and receipt) for add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule, remove_rule, set_enforcement_mode, set_signature_mode, set_paranoia_level, set_body_limit, set_flood_limits or set_detection_pack. Returns the new revision, changed spec fields and warnings when a saved scoped exception still meets the same rule in another policy on the same application. This can immediately change protection.", "enforce", "POST", a.editPolicy, true, true},
 	}
 }

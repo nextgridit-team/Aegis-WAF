@@ -1,0 +1,13 @@
+{
+  "id": "upstream-tls",
+  "title": "Upstream TLS trust",
+  "summary": "This lets Aegis accept a selected private CA or backend certificate for this application. It keeps hostname and expiration checks enabled.",
+  "detail": "Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut. Public certificate chains only; never paste a private key. Test upstream checks unsaved values; Save application applies them.",
+  "guide": "upstreams.md",
+  "labels": [
+    "Upstream TLS",
+    "Upstream TLS server name",
+    "Trusted upstream certificates (PEM)",
+    "Trust a private upstream certificate"
+  ]
+}

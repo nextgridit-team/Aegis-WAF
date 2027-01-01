@@ -6,9 +6,16 @@ var (
 )
 
 // lockComplete reports whether text that starts with LOCK is a complete
-// LOCK TABLES or LOCK TABLE statement.
+// LOCK TABLES or LOCK TABLE statement. A quoted name behind LOCK names a
+// target of the short form.
 func lockComplete(tokens []stmtToken) bool {
-	if len(tokens) < 3 || tokens[1].kind != stmtWord {
+	if len(tokens) < 3 {
+		return false
+	}
+	if tokens[1].kind == stmtString {
+		return lockShortComplete(tokens, 1)
+	}
+	if tokens[1].kind != stmtWord {
 		return false
 	}
 	if tokens[1].isWord("tables") {
@@ -38,11 +45,26 @@ func lockTablesComplete(tokens []stmtToken, i int) bool {
 	}
 }
 
-func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+// lockNameEnd returns the index behind one lock target at i, such as t,
+// schema.t or db.schema.t, where every part may be a quoted name, or -1
+// when no name is there.
+func lockNameEnd(tokens []stmtToken, i int) int {
 	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isIdent(tokens[i+1]) {
+		i += 2
+	}
+	return i
+}
+
+func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+	end := lockNameEnd(tokens, i)
+	if end < 0 {
 		return 0, false
 	}
-	i = lockAliasEnd(tokens, i+1)
+	i = lockAliasEnd(tokens, end)
 	return lockModeEnd(tokens, i)
 }
 
@@ -98,10 +120,11 @@ func lockTableNamesEnd(tokens []stmtToken, i int) (int, bool) {
 		if hasWordAt(tokens, i, "only") {
 			i++
 		}
-		if i >= len(tokens) || !isIdent(tokens[i]) {
+		end := lockNameEnd(tokens, i)
+		if end < 0 {
 			return 0, false
 		}
-		i++
+		i = end
 		if i < len(tokens) && isPunct(tokens[i], "*") {
 			i++
 		}
@@ -126,23 +149,34 @@ func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
 	return 0, false
 }
 
+// lockShortNamed reports whether a short LOCK without its mode clause spells
+// a shape a single bare table name cannot form: a comma-separated name list,
+// the ONLY marker, a star marker or a NOWAIT tail. A bare single-name LOCK
+// with no mode word stays a documented limit.
+func lockShortNamed(tokens []stmtToken, i, end int) bool {
+	for j := i; j < end; j++ {
+		if isPunct(tokens[j], ",") || isPunct(tokens[j], "*") || hasWordAt(tokens, j, "only") {
+			return true
+		}
+	}
+	return hasWordAt(tokens, end, "nowait")
+}
+
 func lockShortComplete(tokens []stmtToken, i int) bool {
-	if hasWordAt(tokens, i, "only") {
-		i++
-	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
-		return false
-	}
-	i++
-	if !hasWordAt(tokens, i, "in") {
-		return false
-	}
-	i, ok := lockTableModeEnd(tokens, i+1)
+	end, ok := lockTableNamesEnd(tokens, i)
 	if !ok {
 		return false
 	}
-	if hasWordAt(tokens, i, "nowait") {
-		i++
+	if hasWordAt(tokens, end, "in") {
+		end, ok = lockTableModeEnd(tokens, end+1)
+		if !ok {
+			return false
+		}
+	} else if !lockShortNamed(tokens, i, end) {
+		return false
 	}
-	return statementEnds(tokens, i, nil, false)
+	if hasWordAt(tokens, end, "nowait") {
+		end++
+	}
+	return statementEnds(tokens, end, nil, false)
 }

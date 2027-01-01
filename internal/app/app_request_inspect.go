@@ -11,6 +11,7 @@ import (
 // resolves the identity facts every later stage shares: client IP, network
 // access, exemptions and the site's active rule set.
 func (f *requestFlow) resolvePolicyContext(r *http.Request) {
+	ctx := r.Context()
 	s, rt := f.s, f.rt
 	f.policy = s.protection[rt.site.ID]
 	f.clientIP, f.reliableIdentity = f.policy.resolveClientIP(r)
@@ -32,13 +33,20 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 	if f.policy != nil {
 		f.network = f.policy.network.evaluate(f.clientIP, f.reliableIdentity, func() string { return countryFor(f.s.geo, f.clientIP) })
 	}
-	f.applyClientFingerprint(f.r)
+	if edge := s.edgeBlocks[rt.site.ID]; edge != nil {
+		if decision := edge.evaluate(f.clientIP); decision.Blocked {
+			f.network = decision
+		}
+	}
+	ctx, r = f.applyClientFingerprint(ctx, r)
 	// Field learning (#326, stage 1): arm the inspection's field capture
 	// when the effective policy observes. The capture itself is bounded and
 	// the store is fed only from the deferred access closure, for allowed
 	// requests only.
 	if f.policy != nil && f.policy.FieldLearning != nil && f.policy.FieldLearning.Mode == "observe" {
-		f.r = f.r.WithContext(context.WithValue(f.r.Context(), fieldLearningKey{}, true))
+		ctx = context.WithValue(ctx, fieldLearningKey{}, true)
+		r = r.WithContext(ctx)
+		f.r = r
 	}
 }
 
@@ -46,15 +54,17 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 // request context. Fingerprinting is a per-site privacy opt-in. The stored
 // and keyed form is the site-scoped install-key HMAC; absent fingerprints
 // (plain HTTP, unparseable handshakes) leave the identity dimension off.
-func (f *requestFlow) applyClientFingerprint(r *http.Request) {
+func (f *requestFlow) applyClientFingerprint(ctx context.Context, r *http.Request) (context.Context, *http.Request) {
 	if f.policy == nil || !f.policy.ClientFingerprinting {
-		return
+		return ctx, r
 	}
 	f.fingerprint = f.app.connectionFingerprint(f.rt.site.ID, r)
 	if f.fingerprint != "" {
-		r = r.WithContext(context.WithValue(r.Context(), clientFingerprintKey{}, f.fingerprint))
+		ctx = context.WithValue(ctx, clientFingerprintKey{}, f.fingerprint)
+		r = r.WithContext(ctx)
 	}
 	f.r = r
+	return ctx, r
 }
 
 // runProtection applies the resolved protection policy to the request when
@@ -110,6 +120,7 @@ func (f *requestFlow) evaluateClientRisk() {
 		return
 	}
 	enforcement, unavailable, tierSignals := f.app.enforceClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals)})
+	f.riskEvaluated = !unavailable
 	f.signals = append(f.signals, tierSignals...)
 	switch {
 	case unavailable:
@@ -147,7 +158,7 @@ func (f *requestFlow) routeRiskChallenge(policy *protectionPolicy) {
 // per-request rules, method or managed signatures) never reaches the tier
 // evaluation — it does not contribute to the record.
 func (f *requestFlow) riskEligible() bool {
-	return !f.botEndpoint && !f.temporaryBlocked && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked
+	return !f.botEndpoint && !f.temporaryBlocked && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked && !f.contractBlocked
 }
 
 // applyBotDecision turns the bot score into a decision: observe it, block it
@@ -310,29 +321,52 @@ func (f *requestFlow) evaluateMethodPolicy() {
 // evaluateTrapPolicy records a deception trap hit: when the request's method
 // and path match one of the selected policy's trap routes, the flow marks
 // the request trap-answered and appends the trap_path signal the risk
-// scorer reads. The decoy itself is served after the enforcement stages by
-// answerTrap; clients with a WAF bypass never match traps, because the
-// bypass promises no interference.
+// scorer reads. When the policy opts into robots.txt traps and no hand-picked
+// trap matches, a path the site's own robots.txt disallows is answered with
+// the same decoy and records the distinct robots_ignored signal. The decoy
+// itself is served after the enforcement stages by answerTrap; clients with a
+// WAF bypass never match traps, because the bypass promises no interference.
 func (f *requestFlow) evaluateTrapPolicy() {
 	if f.network.BypassWAF || f.temporaryBlocked {
 		return
 	}
 	policy := f.policy
-	if policy == nil || len(policy.traps) == 0 {
+	if policy == nil {
+		return
+	}
+	if f.hiddenLinkVisit() {
+		f.recordTrapHit(policy.decoy, "trap_path")
+		return
+	}
+	if len(policy.traps) == 0 && policy.robots == nil {
 		return
 	}
 	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {
-		f.trapHit = true
-		f.trapDecoy = decoy
-		f.signals = append(f.signals, "trap_path")
+		f.recordTrapHit(decoy, "trap_path")
+		return
 	}
+	if policy.robots == nil {
+		return
+	}
+	if decoy, _, hit := matchRobotsTraps(policy, f.app.robotsRules(f.rt.site.ID), f.r.Method, f.path); hit {
+		f.recordTrapHit(decoy, "robots_ignored")
+	}
+}
+
+// recordTrapHit marks the flow trap-answered with the policy's decoy and the
+// signal naming which rule matched.
+func (f *requestFlow) recordTrapHit(decoy compiledDecoy, signal string) {
+	f.trapHit = true
+	f.trapDecoy = decoy
+	f.trapSignal = signal
+	f.signals = append(f.signals, signal)
 }
 
 // skipManagedInspection reports whether this flow never inspects managed
 // signatures: bot and trap endpoints answer themselves, and network,
 // protection or trap verdicts have already decided the request.
 func (f *requestFlow) skipManagedInspection() bool {
-	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
+	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.contractBlocked
 }
 
 // answerCompilingEngine answers a request whose engine is not ready yet
@@ -378,6 +412,7 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) (func(), bool) {
 // Public defers.
 func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) func() {
 	cleanup := managedInspectionCleanup{}
+	f.managedRuntime, f.managedOptions = managed, options
 	if options.ResponseMode != "off" {
 		ctx, cancel := context.WithCancel(r.Context())
 		cleanup.cancel = cancel
@@ -398,6 +433,9 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	// differ; the response keeps the active policy's decision.
 	if shadow := f.s.canaries[f.policyID]; shadow != nil {
 		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
+	}
+	if watch := f.s.ruleSetWatches[f.policyID]; watch != nil {
+		f.app.evaluateRuleSetWatch(watch, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
 	}
 	return cleanup.run
 }

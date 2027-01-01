@@ -1,0 +1,15 @@
+{
+  "id": "geo",
+  "title": "Geo blocking",
+  "summary": "Geo blocking uses an IP address’s approximate country to allow or block traffic. It can help narrow access, but VPNs and proxies can make a visitor appear somewhere else.",
+  "detail": "Lookups use a locally loaded database rather than a remote query for each request. CIDR block and allow decisions happen first. Choose whether selected countries are allowed or blocked, and separately decide what happens when location is unknown.",
+  "guide": "geolocation.md",
+  "labels": [
+    "Geo mode",
+    "Country list behavior",
+    "Countries",
+    "Country codes",
+    "Unknown location behavior",
+    "Network access decision"
+  ]
+}

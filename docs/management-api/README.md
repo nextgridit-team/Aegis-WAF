@@ -48,3 +48,10 @@ There is no generated single-page copy and nothing to regenerate.
 | `27-ai-provider.md` | Legacy AI provider configuration and model discovery routes |
 | `28-declarative-rules.md` | Declarative rule lifecycle, traffic capture settings and replay |
 | `29-protection-settings.md` | Application protection settings |
+| `30-refusals.md` | Refusal response shape, stable codes, field/limit detail and multi-problem reports |
+| `31-cloudflare-edge.md` | Cloudflare edge connection: token test, encrypted storage, application selection, shared blocklist and allowlist with preview, sync, automatic blocks, the emergency Under Attack switch and cleanup |
+| `31-suggestions.md` | Attack-stopping suggestions: list, dismiss and done decisions, prepared limit changes and content by type |
+| `32-api-contract-enforcement.md` | Optional per-application API contract enforcement, endpoint-scoped exceptions and audit |
+| `33-api-contract-agent-reads.md` | Compact per-application API contract reads for agents: inventory summary, top violations by endpoint and undeclared endpoints |
+| `34-protection-check.md` | Built-in protection check: maintained attack and ordinary samples evaluated against an application's effective policy |
+| `35-posture.md` | Per-application posture summary: policy, current counts and upstream health, 4-hour baseline and deltas, top rules and open alerts |

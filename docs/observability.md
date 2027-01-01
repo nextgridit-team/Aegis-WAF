@@ -31,6 +31,7 @@ For a private CA, configure the scraper's `tls_config.ca_file`. Scrape each repl
 | `aegis_requests_total` | `status`, `rule_id` | Completed public HTTP requests, counted once per request. Includes unknown-host and HTTP-01 handling; excludes TLS handshakes that fail before HTTP and management requests. |
 | `aegis_decisions_total` | `action` | Allowed, blocked or challenged decisions, independent of the HTTP status. |
 | `aegis_inspection_duration_seconds_bucket` | `phase`, `le` | Histogram for request inspection, buffered response/header inspection, or each streaming window. Includes bounded body reads/counter checks; excludes the upstream round-trip wait. |
+| `aegis_inspection_reservations_in_use` | — | Shared managed-signature inspection reservations currently held on this replica, out of 64. |
 | `aegis_mcp_actions_total` | `tool`, `status` | Dispatched tool calls completed successfully, returned an error or had a contained panic. HTTP authorization failures before tool dispatch are not tool calls. |
 | `aegis_access_logs_dropped` | — | This replica's dropped access-log count since startup. |
 | `aegis_access_logs_dropped_by_cause` | `cause` | The same loss split by coarse cause: `queue_full`, `database_unavailable`, `crash_recovery` — with a spool configured, a batch the spool refused or failed to write counts as `database_unavailable`, and events dropped while the spool was replayed (a torn tail found after a restart, or a record past the spool's age cap) count as `crash_recovery`. The fine-grained spool reasons — `spool_overflow`, `spool_expired`, `spool_corrupt`, `spool_write_failed` — are additional label values behind those coarse causes. |
@@ -47,6 +48,11 @@ For a private CA, configure the scraper's `tls_config.ca_file`. Scrape each repl
 | `aegis_database_growth_bytes_per_hour` | — | Database growth per hour measured over the last hour of stored samples; absent until enough samples exist. |
 | `aegis_database_expected_full_hours` | — | Hours until the configured volume is full at the measured growth rate; absent when free space is unreadable or growth is not upward. |
 | `aegis_configuration_version` | — | This replica's active configuration version. |
+| `aegis_open_connections` | — | Public connections currently admitted across both public listeners. |
+| `aegis_connection_limit` | — | Configured total public connection limit. |
+| `aegis_connection_limit_per_address` | — | Configured per-address public connection limit; configured trusted-proxy addresses are exempt. |
+| `aegis_connections_refused_total` | `reason` | Public connections refused by connection admission since startup, by cause: `total`, `per_address` or `memory`; refusals happen before TLS and HTTP and add no access rows. |
+| `aegis_connection_memory_pressure` | — | 1 while container memory pressure refuses new public connections, 0 otherwise. |
 
 The official Go client also exposes process/Go-runtime metrics such as CPU consumption, resident memory and garbage collection. These cover the application process, not PostgreSQL or the host's other services.
 

@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -100,12 +101,15 @@ func TestUpstreamProbeCancellationAndCapacity(t *testing.T) {
 	for range 4 {
 		a.upstreamTests <- struct{}{}
 	}
-	request := httptest.NewRequest("POST", "/api/upstreams/test", strings.NewReader(`{"upstream":"http://127.0.0.1:12345"}`))
+	request := httptest.NewRequestWithContext(context.Background(), "POST", "/api/upstreams/test", strings.NewReader(`{"upstream":"http://127.0.0.1:12345"}`))
 	request.Header.Set("Content-Type", "application/json")
 	if e := a.testUpstream(httptest.NewRecorder(), request, identity{}); e == nil {
 		t.Fatal("probe capacity ignored")
-	} else if api, ok := e.(apiError); !ok || api.status != 429 {
-		t.Fatalf("wrong capacity error: %#v", e)
+	} else {
+		var api apiError
+		if !errors.As(e, &api) || api.status != 429 {
+			t.Fatalf("wrong capacity error: %#v", e)
+		}
 	}
 }
 

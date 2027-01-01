@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"time"
@@ -60,7 +62,7 @@ func (a *App) refreshRegionCache(ctx context.Context) error {
 	var enabled bool
 	var at *time.Time
 	e := a.db.QueryRow(ctx, "SELECT s.enabled,d.updated_at FROM geo_sources s LEFT JOIN geo_region_database d ON d.id WHERE s.kind='city'").Scan(&enabled, &at)
-	if e == pgx.ErrNoRows || e == nil && (!enabled || at == nil) {
+	if errors.Is(e, pgx.ErrNoRows) || e == nil && (!enabled || at == nil) {
 		a.regions.Store(nil)
 		return nil
 	}
@@ -82,13 +84,17 @@ func (a *App) refreshRegionCache(ctx context.Context) error {
 	a.regions.Store(&regionCache{db: reader, at: *at})
 	return nil
 }
+
+// RegionCacheWorker refreshes the geolocation region cache until ctx is cancelled.
 func (a *App) RegionCacheWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for {
 		if a.initialized.Load() {
 			c, cancel := context.WithTimeout(ctx, 60*time.Second)
-			_ = a.refreshRegionCache(c)
+			if e := a.refreshRegionCache(c); e != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "region location cache refresh unavailable", "error", e)
+			}
 			cancel()
 		}
 		select {

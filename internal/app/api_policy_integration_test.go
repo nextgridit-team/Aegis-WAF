@@ -29,7 +29,7 @@ func TestAPIPolicyControlsIntegration(t *testing.T) {
 		if binding == nil || binding.Protection.connectionLimits == nil || binding.Protection.connectionLimits.MaxConcurrent != 3 || binding.Protection.connectionMode != "block" || binding.ManagedOptions.StreamWindowBytes != 4096 {
 			t.Fatal("policy settings not loaded")
 		}
-		req := httptest.NewRequest("PATCH", "http://bot.test/api/items", strings.NewReader(`{"name":"chair"}`))
+		req := httptest.NewRequestWithContext(context.Background(), "PATCH", "http://bot.test/api/items", strings.NewReader(`{"name":"chair"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "curl/8")
@@ -77,7 +77,7 @@ func TestAPIPolicyControlsIntegration(t *testing.T) {
 	json.Unmarshal(api.call("POST", "/api/agent-keys", map[string]any{"name": "API simulator", "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": []string{"read", "enforce", "configuration"}}, 201), &key)
 	input.Revision = 1
 	input.Spec.ConnectionLimits.MaxConcurrent = 4
-	raw, _ := json.Marshal(input)
+	raw := mustJSON(t, input)
 	mux := http.NewServeMux()
 	policyAPI(a, mux)
 	summary, e := a.simulateRuleImpact(ctx, agentPrincipal{ID: key.ID, Scopes: []string{"read", "enforce", "configuration"}}, mux, simulationInput{Method: "PUT", Path: fmt.Sprintf("/api/policies/%d", id), Input: raw, TestPayloads: []simulationPayload{{Host: "bot.test", Method: "PATCH", Path: "/api/items", ClientIP: "198.51.100.2", Headers: map[string]string{"User-Agent": "curl/8", "Accept": "application/json", "Content-Type": "application/json"}, Body: `{"name":"chair"}`, Expected: "allow"}}})

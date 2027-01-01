@@ -29,6 +29,7 @@ Usage:
 """
 import argparse
 import contextlib
+import hashlib
 import http.client
 import http.cookiejar
 import json
@@ -45,6 +46,8 @@ import time
 import urllib.error
 import urllib.request
 
+from upgrade_rehearsal import UpgradeDataStep, UpgradeOptions
+
 ROOT = Path(__file__).resolve().parents[1]
 CANDIDATE = "ghcr.io/nextgridit-team/aegis-waf@sha256:1c575c8b4025d5dae489daa06f6912abd521b80750da824badfdc783ae3b2f31"
 PREVIOUS = "ghcr.io/nextgridit-team/aegis-waf@sha256:0d8100e73fb8a483e213b19f085d8d245cee7c245b3924120f7041dbd5092e9c"
@@ -54,7 +57,8 @@ UPSTREAM_BODY = "rehearsal upstream"
 def run(*args, check=True, stdin=None, env=None):
     result = subprocess.run(args, text=True, capture_output=True, input=stdin, env=env)
     if check and result.returncode:
-        raise RuntimeError(f"Command failed: {' '.join(args)}\n{result.stderr}")
+        output = "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
+        raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(args)}\n{output}".rstrip())
     return result
 
 
@@ -67,7 +71,7 @@ def eventually(fn, seconds=120):
         except (AssertionError, OSError, RuntimeError, urllib.error.URLError, http.client.HTTPException) as error:
             last = error
             time.sleep(0.5)
-    raise AssertionError("timed out waiting for readiness") from last
+    raise AssertionError(f"timed out waiting for readiness: {last}") from last
 
 
 class Rehearsal:
@@ -78,6 +82,7 @@ class Rehearsal:
         self.started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self.temp = Path(tempfile.mkdtemp(prefix="aegis-rehearsal-"))
         self.projects = []
+        self.active = ""
         self.csrf = ""
         self.jar = http.cookiejar.CookieJar()
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
@@ -99,7 +104,43 @@ class Rehearsal:
         return project
 
     def compose(self, project, overlay, *args, check=True):
+        self.active = project
         return run("docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay), *args, check=check)
+
+    def ensure_image(self, reference):
+        """Fetch a missing image by its pinned reference before a step needs it."""
+        if run("docker", "image", "inspect", reference, check=False).returncode == 0:
+            return
+        print(f"pulling {reference}", flush=True)
+        run("docker", "pull", reference)
+
+    def container_logs(self, tail=30):
+        """Last log lines of every container in the step's Compose project."""
+        if not self.active:
+            return []
+        try:
+            names = run("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={self.active}",
+                        "--format", "{{.Names}}", check=False).stdout.split()
+        except (OSError, RuntimeError):
+            return []
+        lines = []
+        for name in names:
+            try:
+                result = run("docker", "logs", "--tail", str(tail), name, check=False)
+            except (OSError, RuntimeError):
+                continue
+            body = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part and part.strip())
+            if body:
+                lines.append(f"--- {name}: last {tail} log lines ---")
+                lines.extend(body.splitlines()[-tail:])
+        return lines
+
+    def report_failure(self, error):
+        """Print the failing step's cause and the container log tails."""
+        cause = str(error).strip() or type(error).__name__
+        print(f"FAILED: {cause}", file=sys.stderr, flush=True)
+        for line in self.container_logs():
+            print(line, file=sys.stderr, flush=True)
 
     def container(self, project, overlay, service):
         return self.compose(project, overlay, "ps", "-a", "-q", service).stdout.strip()
@@ -115,8 +156,14 @@ class Rehearsal:
         assert value.startswith("127.0.0.1:"), f"port not host-local: {value}"
         return int(value.rsplit(":", 1)[1])
 
-    def overlay_for(self, image, secret_dir, extra=None):
+    def _network_subnet(self, project):
+        digest = hashlib.sha256(f"{self.temp.name}/{project}".encode()).digest()
+        return f"10.{240 + digest[0] % 8}.{digest[1]}.0/24"
+
+    def overlay_for(self, image, secret_dir, extra=None, project=""):
         overlay = {
+            "networks": {"default": {"ipam": {"config": [
+                {"subnet": self._network_subnet(project or str(secret_dir))}]}}},
             "services": {
                 "app": {"image": image, "pull_policy": "never"},
                 "upstream": {
@@ -192,6 +239,7 @@ class Rehearsal:
         # pinned by digest before it inspects the image at all.
         if "@sha256:" not in self.args.image:
             raise AssertionError(f"--image is not pinned by digest: {self.args.image}")
+        self.ensure_image(self.args.image)
         info = json.loads(run("docker", "image", "inspect", self.args.image).stdout)[0]
         digest = self.args.image.rsplit("@", 1)[1]
         labels = info["Config"].get("Labels") or {}
@@ -219,7 +267,7 @@ class Rehearsal:
     def clean_install(self):
         project = self.project("install")
         secrets_dir = self.secrets_dir("install")
-        overlay = self.overlay_for(self.args.image, secrets_dir)
+        overlay = self.overlay_for(self.args.image, secrets_dir, project=project)
         env_patch = {"HTTP_PUBLISH": "127.0.0.1:0", "HTTPS_PUBLISH": "127.0.0.1:0", "MANAGEMENT_PUBLISH": "127.0.0.1:0"}
         os.environ.update(env_patch)
         self.compose(project, overlay, "config", "--quiet")
@@ -261,9 +309,13 @@ class Rehearsal:
             "-addext", "subjectAltName=DNS:rehearsal.example.com", "-addext", "basicConstraints=critical,CA:FALSE")
         cert_id = self.api(mgmt, "/api/certificates", "POST", {"name": "Rehearsal fixture",
             "chain_pem": cert.read_text(), "private_key_pem": key.read_text()})["id"]
+        # Create the fixture application without an assigned policy (0). A new
+        # application otherwise gets the built-in Observe baseline, and an
+        # assigned policy replaces standalone rule activation.
         site_id = self.api(mgmt, "/api/sites", "POST", {"name": "Rehearsal fixture",
             "hostnames": ["rehearsal.example.com"], "upstream": "http://upstream:8000",
-            "certificate_id": cert_id, "redirect_https": False, "preserve_host": True, "enabled": True})["id"]
+            "certificate_id": cert_id, "redirect_https": False, "preserve_host": True, "enabled": True,
+            "initial_policy_id": 0})["id"]
         def proxied():
             response = self.public(web, "rehearsal.example.com")
             assert response == (200, UPSTREAM_BODY.encode()), f"HTTP {response[0]}"
@@ -332,7 +384,7 @@ class Rehearsal:
             os.chmod(wrong / "encryption_key", 0o600)
             (wrong / "encryption_key").write_text(secrets.token_urlsafe(32) + "\n")
             os.chmod(wrong / "encryption_key", 0o400)
-        restore_overlay = self.overlay_for(self.args.image, wrong)
+        restore_overlay = self.overlay_for(self.args.image, wrong, project=restore)
         self.compose(restore, restore_overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db")
         restore_db = self.container(restore, restore_overlay, "db")
         with open(dump, "rb") as handle:
@@ -349,7 +401,7 @@ class Rehearsal:
         self.records["restore"] = {"wrong_key_login": wrong_login, "wrong_key_readyz": wrong_reachable}
         # Now swap in the original key and confirm continuity.
         self.compose(restore, restore_overlay, "down", "--remove-orphans")
-        restore_overlay = self.overlay_for(self.args.image, restore_secrets)
+        restore_overlay = self.overlay_for(self.args.image, restore_secrets, project=restore)
         self.compose(restore, restore_overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db", "upstream", "app")
         restore_mgmt = f"http://127.0.0.1:{self.port(restore, restore_overlay, 'app', 9090)}"
         restore_web = self.port(restore, restore_overlay, "app", 8080)
@@ -398,8 +450,9 @@ class Rehearsal:
 
     def upgrade(self):
         project = self.project("upgrade")
+        self.ensure_image(self.args.previous)
         secrets_dir = self.secrets_dir("install")  # same fixture secrets; fresh volumes
-        overlay = self.overlay_for(self.args.previous, secrets_dir)
+        overlay = self.overlay_for(self.args.previous, secrets_dir, project=project)
         self.compose(project, overlay, "up", "--no-build", "--wait", "--wait-timeout", "180", "db", "upstream", "app")
         mgmt = f"http://127.0.0.1:{self.port(project, overlay, 'app', 9090)}"
         web = self.port(project, overlay, "app", 8080)
@@ -415,7 +468,7 @@ class Rehearsal:
 
         def swap(image, label):
             nonlocal mgmt, web, overlay
-            overlay = self.overlay_for(image, secrets_dir)
+            overlay = self.overlay_for(image, secrets_dir, project=project)
             # Through the compose helper: a docker failure raises RuntimeError,
             # which main() records as a failed check instead of a traceback
             # (cleanup still runs in the finally block).
@@ -512,7 +565,7 @@ class Rehearsal:
             "pull_policy": "never",
             "environment": {"MANAGEMENT_TLS": "true"},
             "ports": ["127.0.0.1:0:9090"],
-        }})
+        }}, project=project)
         self.compose(project, self.tls_overlay, "up", "--no-build", "--no-deps", "-d", "app_tls")
         port = eventually(lambda: self.port(project, self.tls_overlay, "app_tls", 9090))
         self.tls_port = port
@@ -610,6 +663,11 @@ def first_line(text):
     return text.splitlines()[0][:300] if text else ""
 
 
+def failure_summary(error):
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    return " - ".join(lines[:2])[:300] if lines else type(error).__name__
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", default=CANDIDATE)
@@ -617,6 +675,10 @@ def main():
     parser.add_argument("--workflow-url", default="https://github.com/nextgridit-team/Aegis-WAF/actions/runs/48125519063")
     parser.add_argument("--report", default="")
     parser.add_argument("--skip-upgrade", action="store_true")
+    parser.add_argument("--skip-upgrade-data", action="store_true",
+                        help="skip the real-data upgrade rehearsal")
+    parser.add_argument("--upgrade-records", type=int, default=100000,
+                        help="access records for the upgrade rehearsal; use a smaller count for pull requests")
     parser.add_argument("--skip-restore", action="store_true")
     parser.add_argument("--skip-mcp", action="store_true")
     args = parser.parse_args()
@@ -633,8 +695,12 @@ def main():
             rehearsal.backup_restore()
         if not args.skip_upgrade:
             rehearsal.upgrade()
+        if not args.skip_upgrade_data:
+            UpgradeDataStep(rehearsal, UpgradeOptions(
+                args.image, args.previous, args.upgrade_records)).run()
     except (AssertionError, RuntimeError, OSError) as error:
-        rehearsal.check("rehearsal completed", False, first_line(str(error)))
+        rehearsal.report_failure(error)
+        rehearsal.check("rehearsal completed", False, failure_summary(error))
         report = rehearsal.finish()
         print(f"FAILED after {len(rehearsal.checks)} checks", flush=True)
         return 1

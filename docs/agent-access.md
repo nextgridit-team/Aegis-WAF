@@ -43,7 +43,7 @@ It is a starting point for your own workflow, not a built-in inference service.
 
 | Permission             | Available tools                                                                                                                                       | Effect                                                                                          |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_agent_identity` | Workspace metadata, aggregates, configuration, what changed since a cursor and the calling key's own id/name/actor; no request records or retained request samples |
+| Read (always included) | `get_dashboard`, `get_posture`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_api_contract_inventory`, `get_api_contract_violations`, `list_undeclared_endpoints`, `check_protection`, `get_agent_identity` | Workspace metadata, aggregates, configuration, API contract inventory summaries, violation counts and undeclared endpoints, the built-in protection check over maintained server-side samples, one application's posture summary (policy, current counts, upstream health, baseline, top rules and open alerts), what changed since a cursor and the calling key's own id/name/actor; no request records or retained request samples |
 | Evidence               | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | The live traffic summary and its bounded event tail, filtered/cursor-paginated request metadata and client addresses, retained request facts, offline custom-rule replay and read-only request decision explanations; missing/expired facts remain unavailable |
 | Draft                  | `propose_rule`                                                                                                                                        | Creates a disabled rule; does not update or activate existing rules                             |
 | Propose                | `propose_change`, `list_proposals`                                                                                                                    | Stages a simulated change for a person to approve or reject in the console; cannot apply changes |
@@ -52,11 +52,12 @@ It is a starting point for your own workflow, not a built-in inference service.
 | Certificates           | Certificate upload/replacement/deletion, DNS credentials, directory lookup, issuance and job retry                                                    | Handles certificate operations; stored keys/tokens are never returned; directory lookup contacts the CA, so `management_read` refuses it and only `management_operation` runs it |
 | Agent administration   | Read agent/key metadata, revoke existing keys, enable/disable agent endpoint                                                                          | Cannot create new keys or accounts, even with all scopes                                        |
 
-Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections — it edits only its own rules, activates blocks for 60–3600 seconds and saves policies that only tighten — under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime).
+Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections.
+It edits only its own rules, activates blocks for 60–3600 seconds, places temporary blocks on one application, a `site_ids` list or every application in its scope, and saves policies that only tighten, including lowering client, application and endpoint rate budgets within their floors and turning flood protection on, under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime).
 Stored private keys/tokens, administrator/bootstrap/session operations, new accounts (including ACME registration), and new MCP-key creation remain unavailable.
 Uploading certificates or supplying new DNS credentials is permitted by the certificate scope; normal APIs never read stored secrets back.
 
-`list_management_operations` discovers every permitted management route; `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry.
+`list_management_operations` lists the management routes visible to the key's scopes with the key's `boundary` (applications, tighten_only and caps) and each route's restriction tags (`restriction_index` over `restriction_help`); visibility is not executability, because application scope, target resolution, request payloads, tighten-only limits, ownership and simulation receipts can still refuse a call. `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry.
 Reading the unfiltered contract returns the entire reference and its operation index and is not part of the recommended start.
 `management_read` accepts `{method,path,input}` with `method` set to `GET` only, refuses every other method and carries the MCP read-only hint for every key; `management_operation` accepts `{method,path,input,simulation_id?}` for changes and keeps accepting `GET` for existing clients.
 Both dispatch only to an explicitly registered management route and share its scopes, application boundary, handlers and audit.
@@ -64,11 +65,26 @@ This covers every other current management operation, including history, rollbac
 Paths are relative `/api/...` paths, with optional query filters; arbitrary URLs, SQL, shell execution and recursion into MCP are unavailable.
 API route additions require explicit catalog review before exposure.
 
+### Scoped application, policy and evidence discovery
+
+A key with `application_scope` discovers its applications with `list_applications`, its policies with `list_policies` (summary rows carry `applications`) and its rules with `list_rules`; the management collection GETs `GET /api/sites`, `GET /api/policies` and `GET /api/rules` are workspace-wide and refused to a scoped key.
+`get_policy` reads a policy only when every assigned application is inside `application_scope`.
+A policy shared with an application outside the scope appears in `list_policies` when one of its assignments is in scope, but `get_policy`, policy saves and named edits refuse it; a save or edit also refuses any new assignment outside the scope, and a `tighten_only` key cannot remove an assigned application.
+The discovery response marks these cases with `application_target` and the other application restriction tags; it never checks a resource id, so an out-of-scope id is not disclosed.
+
+For per-application evidence, name an application inside the scope.
+A single-application key may omit `site_id` on `list_access_logs` and the API contract tools, and `get_dashboard` and `list_evidence` fill it automatically.
+A multi-application key must pass `site_id` to `list_access_logs`, `get_posture`, the API contract tools and other per-application reads; `get_dashboard` and `list_evidence` refuse it with guidance toward per-application routes.
+`get_attack_summary` and `get_changes` narrow to the key's applications when `site_id` is omitted and check a named one.
+`get_request_details` and `explain_request` refuse a request outside the scope.
+Management reads that accept a `site_id` filter require an in-scope value for a scoped key (for example `GET /api/access-logs?site_id=N`), while filtered reads such as `GET /api/protection-settings?site_id=N` refuse a `site_id` outside it.
+
 The list tools return summaries by default and their complete forms on request:
 
 - `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice, created_by, updated_by}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list.
-  The workspace holds at most 52 policies (50 custom plus two built-in).
+  Policy count is bounded by hardware, not by a product cap; summary rows carry no rule snapshots.
 - `list_applications` returns `{id, name, hostnames, technologies, enabled, policies, protection_status}`; `technology` selects applications carrying that label and `{"detail":"full"}` returns the complete configuration list.
+  `protection_status` carries an `untrusted_proxy` notice (`reason`, `hint`, counts and `window_minutes`) when the newest requests come from at most five source addresses and more than half of them carried a client address header that was not read as the visitor identity, so logs, country rules and flood limits see the proxy; the matching access rows carry the `client_header_untrusted` or `client_header_mismatched` signal.
   `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, created_by, updated_by, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records.
   When an application's assigned policy replaces standalone rule activation, `effective` is `false` and `effective_policies` names the policies; `activate_rule` returns the same verdict with a `message`.
   The workspace holds at most 1000 rules (100 per application).
@@ -94,8 +110,12 @@ Aegis validates normal rule/policy limits and preserves transactional audits; ke
 Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` routes (the bounded event tail and the per-application detail) — carry request records and client addresses, so they require the Evidence permission; Read keeps aggregates without request records.
 
 Tool calls use `id` for an existing resource and `input` for the corresponding management API payload.
-`propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`;
-`save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the mode, a managed threshold or one group rule — answering with the new revision and changed fields instead of the whole policy.
+`propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id | site_ids | all_applications,source_cidrs,path_prefix,ttl_seconds,reason}` (one simulation receipt, one block row per application, bounded to the key's application scope) and `cancel_temporary_block` takes an `id` (one block id);
+`save_policy` requires the current policy revision and complete intended assignments and answers with the stored id, revision, applications, their protection status and the rollback revision.
+`edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` for one change or `{revision, edits}` for 1–20 changes applied together under one revision and receipt; each edit names only a scoped exclusion, the policy or signature mode (or `set_enforcement_mode` to move both together), a managed threshold, paranoia level, body limit and action, flood limits, the detection pack or one group rule, answering with the new revision and changed fields instead of the whole policy.
+`GET /api/protection-settings` lists every application in scope with `default: true` when its settings are the built-in defaults.
+`POST /api/protection-settings/batch` takes `{site_ids, settings}` and applies the same partial settings overlay to every listed application in one simulated, all-or-nothing transaction, returning `results` with each application's normalized saved settings.
+Scoped exclusions accept `rule_categories` naming a signature inventory category (for example `APPLICATION ATTACK SQLI`), resolved to the selected set's rule ids like explicit `rule_ids`.
 Consult [the management API reference](management-api/README.md).
 SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
@@ -103,8 +123,19 @@ SDK tool descriptions expose these contracts and `get_rule_schema` supplies the 
 Its `input` is `{id}` for a recorded request or `{request:{site_id or host, method, path, client_ip, headers, body, identity}}` for a described one.
 The response names the decision, deciding layer, rule ids with names, score/threshold, matched request parts and parts that are unknown offline such as live rate state or client risk.
 It sends nothing to the application, stores and counts nothing, and applies the same Evidence permission and application limits as `get_request_details`.
-Simulation `test_results` carry the same `explanation` object for each test payload.
+A blocking managed-signature decision adds `suggested_exception` in the exact scoped-exclusion input shape, so an agent can pass it to `edit_policy`'s `add_scoped_exclusion` and simulate the fix; a recorded request's suggestion comes from its stored managed matches and retained path and targets, never raw values.
+Simulation `test_results` carry the same `explanation` object for each test payload, plus the test's optional `name` and its `expected` value next to `outcome`.
 See [request decision explanation](management-api/24-request-explanations.md).
+
+`check_protection` runs the built-in protection check for one application: its `input` is `{site_id}` and it evaluates the maintained set of harmless attack samples and ordinary requests offline against the application's effective policy, returning `samples` counts (`attacks`, `ordinary`, `caught`, `missed`, `false_alarms`) and the `caught`, `missed` and `false_alarms` findings with each `decision`, deciding `layer` and `rule_ids`.
+It sends nothing to the application, stores and counts nothing, needs no simulation receipt, requires Read permission and the application in the key's scope, and never echoes traffic.
+Compare its counts before and after a change to see whether attacks stay blocked and ordinary requests keep passing.
+See [built-in protection check](management-api/34-protection-check.md).
+
+`get_posture` returns one application's posture summary from one bounded database snapshot: its `policy` (`id`, `revision`, `mode`), the current 15-minute `requests`, `blocked`, `clients`, `upstream_5xx`, `mean_duration_ms` and `signals`, the trailing 4-hour `baseline` (`requests_per_15m`, `blocked_per_15m`, with `fallback` true and the current window's counts when history is thin), the `deltas` against that baseline, up to ten `top_rules` and the `open_alerts` count.
+Its `input` is `{site_id}`.
+It requires Read permission and the application in the key's scope, and the default answer is at most 4 KB.
+See [posture summary](management-api/35-posture.md).
 
 ## Required simulation before live protection changes
 
@@ -115,8 +146,9 @@ Draft creation and unused address creation do not require a receipt.
 
 1. Read the current definition, revision and complete intended assignments.
    Choose the exact management method, relative path and input object.
-2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 20 `test_payloads`.
-3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings and test outcomes.
+2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 100 `test_payloads`.
+3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings, test outcomes and, for a multi-application change such as a `site_ids` or `all_applications` temporary block, each entry in `applications`.
+   Assigning a policy to an application with its own saved flood limits also lists `flood_limit_effects`, saying whether the compiled policy binding that serves the assignment's clients — composed stacked scopes and higher-priority overlapping scopes included — keeps, changes or stops the application's own flood limits, and naming the policies in effect.
    Previously allowed traffic is **not** verified legitimate traffic.
    Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior.
    Evidence permission allows only still-retained, opted-in facts.
@@ -126,14 +158,22 @@ Draft creation and unused address creation do not require a receipt.
    A change to anything in that dependency requires a new simulation; an unrelated change, such as creating an unused address object or editing another application, leaves the receipt valid.
    Missing/invalid receipts fail with HTTP 428 through the management operation.
 
-Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`).
-Bodies are capped at 64 KiB.
+Synthetic payloads accept an optional `name` (up to 128 bytes, echoed in the result), `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, `websocket_message` (one client-to-server WebSocket text message, GET handshake, no `body` or `response`, optional `scheme` `http` or `https`), and `expected` (`allow`, `block`, `challenge`, `unroutable`).
+Each `test_results` entry carries `index`, `name` when sent, `outcome`, `expected`, `passed`, `rule_ids` and the `explanation`; a failed managed-signature result's `explanation.suggested_exception` names the narrowest scoped exclusion to simulate next.
+Bodies and WebSocket messages are capped at 64 KiB.
 Synthetic rate state starts empty; response-stage inspection runs only when a response is supplied.
+A `websocket_message` test evaluates the candidate policy's WebSocket control (handshake allow and origin, message-size limit) and message check (cheap first check, managed signatures, custom rules, scoped exceptions) and reports the effective mode (`off`, `observe`, `block`) in its explanation; the handshake's other request layers (temporary blocks, network protection, bot policy, custom rules on the handshake, method policy, API contract, managed request inspection, client risk) are not re-evaluated, so test those with a plain request payload.
+An `Origin` header is compared with the payload's `scheme` (`http` or `https`, default `https`) for the same-origin rule, or with an `allowed_origins` entry. Live traffic derives that scheme from TLS or a trusted proxy's `X-Forwarded-Proto`. `protection_status` on `list_applications`/`GET /api/sites` also reports `websocket:{mode,messages_checked}`.
 A key limited to certain applications samples traffic, evaluates test payloads and reports composed scopes for its own applications only; a test payload naming another application's host is not evaluable.
 Include representative valid and attack cases: a passing test harness is not a proof that a policy is safe.
 Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion.
 Removed-host tests can therefore check an intentional routing deletion.
 If all facts are unknown/no tests can be evaluated, or an expected assertion fails, no receipt is issued.
+The result then carries `receipt_withheld` with `code` `no_evaluable_evidence` or `failed_tests` and the `failed_test_indexes` that did not pass.
+`expires_at` is omitted when no receipt was issued.
+The result also reports `judged_requests` and `judged_share` (the share of sampled requests it could decide), `unknown_reasons` with counts, and a low-coverage warning when more than half the sample was unknown and no tests were sent.
+Refusals from the simulation, policy save and policy edit endpoints return a stable `code` beside the sentence, the offending `field`, the value `received`, the `limit` or allowed values and a `hint`; several problems arrive together in `problems`, and unknown tool arguments say when a field belongs inside `input`.
+A policy save or named edit that adds a scoped exception returns `warnings` when another client scope on the same application still leaves the same rule unexcluded after that scope's policies compose (rule exclusions and scoped exclusions union across the scope's enforcing policies), naming the clients that scope covers and its lead policy; policies in the same client scope as the saved one compose with it and do not warn, and an exception in one policy does not stop another client scope that leaves the rule unexcluded from applying it.
 A policy stores frozen rule snapshots, so a rule edit alone does not change what a referencing policy enforces: the rule-edit result still shows the policy's earlier outcome and its warnings name the policy and that refresh (or `rule_updates` carried inline in the policy save, which edits the rule and refreshes its snapshot as one candidate).
 
 ```json
@@ -213,6 +253,8 @@ Proposal payloads and reasons stay out of audit rows; the stored proposal keeps 
   Simulations keep their own lower limit of two concurrent runs per replica.
 - Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template.
   Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt.
+  The result's `applications` list breaks the same results down per application with `site_id`, `name`, `sampled_requests`, `sampled_clients`, `judged_requests`, `previously_allowed`, `newly_blocked`, `newly_blocked_clients`, `newly_unblocked`, `newly_unblocked_clients`, `unknown`, `tests_passed` and `tests_failed`, covering every application the simulation evaluated or the candidate changed, so a multi-application temporary block shows each application's affected ordinary traffic.
+  `sampled_clients` counts the distinct client addresses recorded on that application's sampled requests, and `newly_blocked_clients` and `newly_unblocked_clients` count the distinct clients with at least one request the candidate newly blocks or newly unblocks; one client counts once however many requests it sent.
   A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation.
   Proposal tools record `agent.proposal_created` and console decisions record `agent.proposal_approved` or `agent.proposal_rejected`; approval events and the applied operation's own audit row name both the proposing key and the approving administrator.
   Discovery and contract tools return static metadata without an audit entry.
@@ -291,11 +333,15 @@ The first release has no previous report, so that option is optional until a rep
 
 The [agent defence drills](agent-defence-drills.md) apply the same harness pattern to five time-pressured scenarios — a new CVE with no rule, a new CVE with a community rule, a live attack campaign, a false-positive storm after an agent change, and an unattended deployment — with the rerunnable drivers checked in at `tests/agent-defence-drills.py`.
 
+The [MCP-only agent management workflow suite](agent-access-workflows.md) uses the same harness classes for routine management workflows with separately constrained keys: blocked-request investigation, false-positive tuning and rollback, application creation and certificate issuance and renewal through the local Pebble test CA, plus single-application, multi-application, tighten-only and receipt/evidence boundary scenarios.
+The deterministic drivers are checked in at `tests/agent-access-workflows.py`; each scenario records its documented goal, key permissions, fixture dependencies, MCP calls, readback, expected and observed outcomes and gaps.
+
 ## Configure application identity providers
 
 OIDC and LDAP setup is fully available through the management catalog.
 Configuration permits provider creation, connectivity tests and LDAP group lookup.
 Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation.
+Optional identity header forwarding and the signed identity token for an application are part of those access settings; their values come from the signed-in session, the token is verified with the published keys at `/__aegis/auth/jwks`, and an application that relies on unsigned headers must be reachable only through Aegis.
 Read exposes redacted configuration, presets and active-session metadata.
 The dashboard adds no hidden configuration steps.
 Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads.

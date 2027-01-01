@@ -385,15 +385,27 @@ func xmlDocumentArguments(tx types.Transaction) map[string]*xmlDocument {
 		return nil
 	}
 	keyed := state.Variables().Args()
-	out := map[string]*xmlDocument{}
-	checked := map[string]bool{}
+	var out map[string]*xmlDocument
+	var checked map[string]bool
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
-		if checked[key] || strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) {
+		if strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) || checked[key] {
 			continue
+		}
+		if !xmlDocumentShaped(match.Value()) {
+			// The document must hold every raw value of the argument, so
+			// one value that is not shaped rules the argument out before
+			// its collection is read.
+			continue
+		}
+		if checked == nil {
+			checked = map[string]bool{}
 		}
 		checked[key] = true
 		if document := xmlDocumentForKey(keyed, key); document != nil {
+			if out == nil {
+				out = map[string]*xmlDocument{}
+			}
 			out[key] = document
 		}
 		if len(out) > xmlDocumentMaxDocuments {
@@ -429,10 +441,10 @@ func xmlArgumentName(name string) bool {
 
 // waiveXMLDocument removes the weight of one matched value when XML document
 // confirmation claims it. The argument must be a confirmed document and the
-// rule one whose match comes from the raw markup shape; the argument is
-// remembered so its text and attribute values are inspected on their own. A
-// value the operator declared with a content type keeps that declaration's
-// waiver first.
+// rule one whose match comes from the raw markup shape. A value the operator
+// declared with a content type keeps that declaration's waiver first. The
+// document's own values are inspected by the literal pass whatever this
+// waiver decided.
 func (w *waiverContext) waiveXMLDocument(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
 	if !w.modes.xmlDocuments || !xmlDocumentRules[id] || !xmlArgumentName(data.Variable().Name()) {
 		return false
@@ -445,23 +457,20 @@ func (w *waiverContext) waiveXMLDocument(state plugintypes.TransactionState, id 
 	}
 	w.removed += weight
 	w.xmlDocument.add(id)
-	if w.xmlDocumentKeys == nil {
-		w.xmlDocumentKeys = map[string]bool{}
-	}
-	w.xmlDocumentKeys[data.Key()] = true
 	return true
 }
 
-// xmlDocumentCandidates turns the confirmed documents whose weight was waived
-// into detector candidates: every element text run and every non-namespace
-// attribute value, inspected on its own like a GraphQL string literal. The
-// names are sorted so the batch order never depends on the argument order.
-func xmlDocumentCandidates(documents map[string]*xmlDocument, keys map[string]bool) []decodeCandidate {
-	if len(keys) == 0 {
+// xmlDocumentCandidates turns the confirmed documents into detector
+// candidates: every element text run and every non-namespace attribute
+// value, inspected on its own like a GraphQL string literal, whatever the
+// threshold decided about the waiver. The names are sorted so the batch
+// order never depends on the argument order.
+func xmlDocumentCandidates(documents map[string]*xmlDocument) []decodeCandidate {
+	if len(documents) == 0 {
 		return nil
 	}
-	ordered := make([]string, 0, len(keys))
-	for key := range keys {
+	ordered := make([]string, 0, len(documents))
+	for key := range documents {
 		ordered = append(ordered, key)
 	}
 	sort.Strings(ordered)
@@ -488,7 +497,7 @@ func normalizeXMLDocumentConfirmation(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("XML document confirmation must be on or off")
+	return value, refused("XML document confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.xml_document_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // xml document confirmation options: the option struct is taken by pointer

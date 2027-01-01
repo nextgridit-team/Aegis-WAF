@@ -1,0 +1,15 @@
+{
+  "id": "bot",
+  "title": "Bot detection and CAPTCHA",
+  "summary": "Bot checks look for signs that traffic is automated. Aegis can ask suspicious clients to complete a self-hosted CAPTCHA instead of challenging every visitor.",
+  "detail": "The suspicion score combines several imperfect signals and is spoofable. In Observe, the decision is recorded; in Block, enabled selective verification challenges clients reaching its threshold. CAPTCHA success grants limited bot clearance, not a bypass of flood, location or signature protection. Ordinary requests pass without a challenge; suspicion combines scanner/headless signals, header inconsistencies, sensitive-path probes and bounded request-frequency signals. Image and audio CAPTCHA run entirely on Aegis and require HTTPS. Successful verification grants bounded application/client clearance; flood, CIDR/Geo and signatures still apply. API clients receive a verification-required JSON response, and unsafe requests are never automatically replayed. Request-frequency signals use the System rate-state backend: per replica in Local mode, shared with Redis/Dragonfly.",
+  "guide": "bot-protection.md",
+  "labels": [
+    "Enable anti-bot signals",
+    "Selective bot verification",
+    "Challenge suspected bots with self-hosted CAPTCHA",
+    "Bot verification",
+    "Flag missing User-Agent",
+    "Flag requests without a User-Agent header"
+  ]
+}

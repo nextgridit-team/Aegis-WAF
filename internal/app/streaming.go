@@ -15,25 +15,31 @@ import (
 
 func normalizeSiteTraffic(site *Site) error {
 	if _, err := upstreamTLSConfig(site.UpstreamTLS); err != nil {
-		return err
+		return prefixedRefusal(err, "upstream_tls")
 	}
 	if site.TrafficProfile == "" {
 		site.TrafficProfile = "web"
 	}
 	if site.TrafficProfile != "web" && site.TrafficProfile != "api" && site.TrafficProfile != "streaming" {
-		return invalid("traffic_profile must be web, api or streaming")
+		return refused("traffic_profile must be web, api or streaming", refusalProblem{Code: codeInvalidValue, Field: "traffic_profile", Received: site.TrafficProfile, Allowed: []string{"web", "api", "streaming"}, Hint: "set traffic_profile to web, api or streaming"})
 	}
 	if site.StreamWindowBytes == 0 {
 		site.StreamWindowBytes = 8192
 	}
 	if site.StreamWindowBytes < 4096 || site.StreamWindowBytes > 65536 {
-		return invalid("stream_window_bytes must be 4096–65536")
+		return refused("stream_window_bytes must be 4096–65536", refusalProblem{Code: codeOutOfRange, Field: "stream_window_bytes", Received: site.StreamWindowBytes, Limit: rangeLimit(4096, 65536), Hint: "set stream_window_bytes between 4096 and 65536"})
 	}
 	return normalizeBlockPage(site)
 }
 func newSiteProxy(target *url.URL, site Site, headers HeaderSettings, a *App) *httputil.ReverseProxy {
 	proxy := newProxyWithHeaders(target, preserveHost(site.PreserveHost), headers)
-	transport := proxy.Transport.(*http.Transport)
+	transport, ok := proxy.Transport.(*http.Transport)
+	if !ok {
+		// newProxyWithHeaders always builds an HTTP transport; fail closed
+		// instead of panicking if that contract ever changes.
+		proxy.Transport = rejectedUpstreamTransport{errors.New("proxy transport is not an HTTP transport")}
+		return proxy
+	}
 	if a != nil {
 		// Refused forwarding destinations are audited with their class, like
 		// the upstream probe, deduplicated per site, host and class.

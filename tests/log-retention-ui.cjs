@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "logging"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
@@ -169,6 +170,14 @@ const assert = require("node:assert/strict"),
     const hours = () => form().getByLabel("Retention hours", { exact: true });
     const auditHours = () =>
       form().getByLabel("Audit retention hours", { exact: true });
+    // The custom hours box appears only while Custom is chosen.
+    assert.equal(await hours().isVisible(), false, "preset hides the traffic hours box");
+    assert.equal(await auditHours().isVisible(), false, "preset hides the audit hours box");
+    await form()
+      .getByLabel("Traffic log retention", { exact: true })
+      .selectOption("custom");
+    assert.equal(await hours().isVisible(), true, "Custom shows the traffic hours box");
+    assert.equal(await hours().inputValue(), "24");
     await hours().fill("49");
     assert.equal(
       await form()
@@ -176,6 +185,10 @@ const assert = require("node:assert/strict"),
         .inputValue(),
       "custom",
     );
+    await form()
+      .getByLabel("Administrative audit retention", { exact: true })
+      .selectOption("custom");
+    assert.equal(await auditHours().isVisible(), true, "Custom shows the audit hours box");
     await auditHours().fill("800");
     assert.equal(
       await form()
