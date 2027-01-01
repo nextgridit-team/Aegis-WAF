@@ -25,7 +25,7 @@ func adminTestTOTP(secret []byte, step int64) string {
 	var counter [8]byte
 	binary.BigEndian.PutUint64(counter[:], uint64(step))
 	mac := hmac.New(sha1.New, secret)
-	mac.Write(counter[:])
+	mac.Write(counter[:]) //nolint:revive // hash.Hash.Write is documented never to return an error
 	sum := mac.Sum(nil)
 	offset := sum[len(sum)-1] & 0x0f
 	value := (uint32(sum[offset]) & 0x7f) << 24
@@ -33,6 +33,26 @@ func adminTestTOTP(secret []byte, step int64) string {
 	value |= uint32(sum[offset+2]) << 8
 	value |= uint32(sum[offset+3])
 	return fmt.Sprintf("%06d", value%1000000)
+}
+
+// adminStringField returns value as a string or fails the test.
+func adminStringField(t *testing.T, value any, field string) string {
+	t.Helper()
+	out, ok := value.(string)
+	if !ok {
+		t.Fatalf("%s is not a string: %v", field, value)
+	}
+	return out
+}
+
+// adminIntField returns value as an integer or fails the test.
+func adminIntField(t *testing.T, value any, field string) int64 {
+	t.Helper()
+	out, ok := value.(float64)
+	if !ok {
+		t.Fatalf("%s is not a number: %v", field, value)
+	}
+	return int64(out)
 }
 
 func adminTestDecodeSecret(t *testing.T, secret string) []byte {
@@ -75,7 +95,10 @@ func adminFixture(t *testing.T) (Config, *App, *httptest.Server) {
 
 func adminClient(t *testing.T, server *httptest.Server) testAPI {
 	t.Helper()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	// A generous budget: recovery-code hashing and comparison are bcrypt-bound
 	// and slow further under -race on a loaded host.
 	client := &http.Client{Jar: jar, Timeout: 60 * time.Second}
@@ -123,7 +146,7 @@ func TestAdministratorRoleMatrix(t *testing.T) {
 	owner := adminClient(t, s)
 	owner.call("POST", "/api/setup", map[string]string{"username": "owner-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
 	ownerLogin := adminLogin(t, owner, "owner-admin", adminOwnerPW)
-	owner.csrf = ownerLogin["csrf"].(string)
+	owner.csrf = adminStringField(t, ownerLogin["csrf"], "csrf")
 
 	// Only owners see and manage administrators.
 	owner.call("POST", "/api/administrators", map[string]string{"username": "viewer", "password": adminViewerPW, "role": "read_only"}, 201)
@@ -138,16 +161,16 @@ func TestAdministratorRoleMatrix(t *testing.T) {
 	}
 	ids := map[string]int64{}
 	for _, row := range admins {
-		ids[row["username"].(string)] = int64(row["id"].(float64))
+		ids[adminStringField(t, row["username"], "username")] = adminIntField(t, row["id"], "id")
 		if row["username"] == "owner-admin" && row["role"] != "owner" {
 			t.Fatalf("bootstrapped administrator role = %v, want owner", row["role"])
 		}
 	}
 
 	viewer := adminClient(t, s)
-	viewer.csrf = adminLogin(t, viewer, "viewer", adminViewerPW)["csrf"].(string)
+	viewer.csrf = adminStringField(t, adminLogin(t, viewer, "viewer", adminViewerPW)["csrf"], "csrf")
 	operator := adminClient(t, s)
-	operator.csrf = adminLogin(t, operator, "operator", adminOperatorPW)["csrf"].(string)
+	operator.csrf = adminStringField(t, adminLogin(t, operator, "operator", adminOperatorPW)["csrf"], "csrf")
 
 	// Read-only keeps read access everywhere it is granted at all.
 	viewer.call("GET", "/api/policies", nil, 200)
@@ -208,7 +231,7 @@ func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
 	_ = a
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "mfa-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "mfa-admin", adminOwnerPW)["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "mfa-admin", adminOwnerPW)["csrf"], "csrf")
 
 	var enroll map[string]string
 	if e := json.Unmarshal(c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll); e != nil {
@@ -254,7 +277,7 @@ func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
 		t.Fatalf("password login for an enrolled administrator must return mfa_required and a ticket: %v", pending)
 	}
 	c2.call("GET", "/api/me", nil, 401)
-	ticket := pending["ticket"].(string)
+	ticket := adminStringField(t, pending["ticket"], "ticket")
 
 	// Wrong codes are rejected without burning the ticket.
 	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": ticket, "code": "000000"}, 401)
@@ -269,7 +292,7 @@ func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
 	if login["csrf"] == "" || login["username"] != "mfa-admin" {
 		t.Fatalf("second-factor login response: %v", login)
 	}
-	c2.csrf = login["csrf"].(string)
+	c2.csrf = adminStringField(t, login["csrf"], "csrf")
 	c2.call("GET", "/api/policies", nil, 200)
 
 	// The ticket is single-use.
@@ -278,19 +301,19 @@ func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
 	// A replayed code is refused; the next recovery code works.
 	c2.call("POST", "/api/logout", nil, 200)
 	pending = adminLogin(t, c2, "mfa-admin", adminOwnerPW)
-	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": pending["ticket"].(string), "code": fresh}, 401)
+	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": adminStringField(t, pending["ticket"], "ticket"), "code": fresh}, 401)
 	var viaRecovery map[string]any
-	if e := json.Unmarshal(c2.call("POST", "/api/login/mfa", map[string]string{"ticket": pending["ticket"].(string), "code": confirmed.RecoveryCodes[0]}, 200), &viaRecovery); e != nil {
+	if e := json.Unmarshal(c2.call("POST", "/api/login/mfa", map[string]string{"ticket": adminStringField(t, pending["ticket"], "ticket"), "code": confirmed.RecoveryCodes[0]}, 200), &viaRecovery); e != nil {
 		t.Fatal(e)
 	}
-	c2.csrf = viaRecovery["csrf"].(string)
+	c2.csrf = adminStringField(t, viaRecovery["csrf"], "csrf")
 	c2.call("GET", "/api/me", nil, 200)
 
 	// Recovery codes are single-use.
 	c2.call("POST", "/api/logout", nil, 200)
 	pending = adminLogin(t, c2, "mfa-admin", adminOwnerPW)
-	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": pending["ticket"].(string), "code": confirmed.RecoveryCodes[0]}, 401)
-	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": pending["ticket"].(string), "code": confirmed.RecoveryCodes[1]}, 200)
+	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": adminStringField(t, pending["ticket"], "ticket"), "code": confirmed.RecoveryCodes[0]}, 401)
+	c2.call("POST", "/api/login/mfa", map[string]string{"ticket": adminStringField(t, pending["ticket"], "ticket"), "code": confirmed.RecoveryCodes[1]}, 200)
 
 	// The secret and recovery codes are never returned by any read.
 	for _, body := range [][]byte{
@@ -339,21 +362,21 @@ func TestAdministratorMFADisable(t *testing.T) {
 	_ = a
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "mfa-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "mfa-admin", adminOwnerPW)["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "mfa-admin", adminOwnerPW)["csrf"], "csrf")
 	var enroll map[string]string
-	json.Unmarshal(c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll)
+	mustDecode(t, c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll)
 	secret := adminTestDecodeSecret(t, enroll["secret"])
 	var confirmed struct {
 		RecoveryCodes []string `json:"recovery_codes"`
 	}
-	json.Unmarshal(c.call("POST", "/api/mfa/confirm", map[string]string{"code": adminTestTOTP(secret, time.Now().Unix()/30)}, 200), &confirmed)
+	mustDecode(t, c.call("POST", "/api/mfa/confirm", map[string]string{"code": adminTestTOTP(secret, time.Now().Unix()/30)}, 200), &confirmed)
 
 	// Log in with a recovery code.
 	c2 := adminClient(t, s)
 	pending := adminLogin(t, c2, "mfa-admin", adminOwnerPW)
 	var login map[string]any
-	json.Unmarshal(c2.call("POST", "/api/login/mfa", map[string]string{"ticket": pending["ticket"].(string), "code": confirmed.RecoveryCodes[2]}, 200), &login)
-	c2.csrf = login["csrf"].(string)
+	mustDecode(t, c2.call("POST", "/api/login/mfa", map[string]string{"ticket": adminStringField(t, pending["ticket"], "ticket"), "code": confirmed.RecoveryCodes[2]}, 200), &login)
+	c2.csrf = adminStringField(t, login["csrf"], "csrf")
 
 	// Wrong password is refused even with a valid factor.
 	c2.call("POST", "/api/mfa/disable", map[string]string{"password": "wrong password entirely", "code": confirmed.RecoveryCodes[3]}, 400)
@@ -372,12 +395,12 @@ func TestAdministratorMFADisable(t *testing.T) {
 	if plain["mfa_required"] == true {
 		t.Fatal("MFA must be disabled after the disable flow")
 	}
-	c2.csrf = plain["csrf"].(string)
+	c2.csrf = adminStringField(t, plain["csrf"], "csrf")
 	var again struct {
 		RecoveryCodes []string `json:"recovery_codes"`
 	}
 	reSecret := mustEnrollSecret(t, c2)
-	json.Unmarshal(c2.call("POST", "/api/mfa/confirm", map[string]string{"code": adminTestTOTP(adminTestDecodeSecret(t, reSecret), time.Now().Unix()/30)}, 200), &again)
+	mustDecode(t, c2.call("POST", "/api/mfa/confirm", map[string]string{"code": adminTestTOTP(adminTestDecodeSecret(t, reSecret), time.Now().Unix()/30)}, 200), &again)
 	for _, rc := range again.RecoveryCodes {
 		if seen(rc, confirmed.RecoveryCodes) {
 			t.Fatal("re-enrollment must issue fresh recovery codes")
@@ -409,14 +432,14 @@ func TestAdministratorPasswordChange(t *testing.T) {
 	cfg, a, s := adminFixture(t)
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "pw-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "pw-admin", adminOwnerPW)["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "pw-admin", adminOwnerPW)["csrf"], "csrf")
 
 	c.call("POST", "/api/password", map[string]string{"current_password": "wrong password entirely", "new_password": adminOwnerPW + "-new"}, 400)
 	c.call("POST", "/api/password", map[string]string{"current_password": adminOwnerPW, "new_password": "short"}, 400)
 	c.call("POST", "/api/password", map[string]string{"current_password": adminOwnerPW, "new_password": adminOwnerPW + "-new"}, 200)
 
 	c.call("GET", "/api/me", nil, 401)
-	c.csrf = adminLogin(t, c, "pw-admin", adminOwnerPW+"-new")["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "pw-admin", adminOwnerPW+"-new")["csrf"], "csrf")
 	c.call("GET", "/api/me", nil, 200)
 	adminLoginBad(t, c, "pw-admin", adminOwnerPW)
 	if n := adminAuditCount(t, a, "administrator.password_changed"); n != 1 {
@@ -451,9 +474,9 @@ func TestAdministratorPasswordReset(t *testing.T) {
 	cfg, a, s := adminFixture(t)
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "reset-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "reset-admin", adminOwnerPW)["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "reset-admin", adminOwnerPW)["csrf"], "csrf")
 	var enroll map[string]string
-	json.Unmarshal(c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll)
+	mustDecode(t, c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll)
 	c.call("POST", "/api/mfa/confirm", map[string]string{"code": adminTestTOTP(adminTestDecodeSecret(t, enroll["secret"]), time.Now().Unix()/30)}, 200)
 
 	var adminID int64
@@ -480,7 +503,7 @@ func TestAdministratorPasswordReset(t *testing.T) {
 	if plain["mfa_required"] == true {
 		t.Fatal("password recovery must clear MFA enrollment")
 	}
-	c.csrf = plain["csrf"].(string)
+	c.csrf = adminStringField(t, plain["csrf"], "csrf")
 
 	// The token is single-use.
 	c2 := adminClient(t, s)
@@ -502,11 +525,11 @@ func TestAdministratorSessions(t *testing.T) {
 
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "session-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "session-admin", adminOwnerPW)["csrf"].(string)
+	c.csrf = adminStringField(t, adminLogin(t, c, "session-admin", adminOwnerPW)["csrf"], "csrf")
 
 	// A second concurrent session on the same account.
 	c2 := adminClient(t, s)
-	c2.csrf = adminLogin(t, c2, "session-admin", adminOwnerPW)["csrf"].(string)
+	c2.csrf = adminStringField(t, adminLogin(t, c2, "session-admin", adminOwnerPW)["csrf"], "csrf")
 
 	var sessions []map[string]any
 	if e := json.Unmarshal(c.call("GET", "/api/sessions", nil, 200), &sessions); e != nil {
@@ -520,7 +543,7 @@ func TestAdministratorSessions(t *testing.T) {
 		if row["ip"] == "" || row["user_agent"] == "" || row["created_at"] == "" || row["last_seen_at"] == "" {
 			t.Fatalf("session rows must carry ip, user agent, created and last seen: %v", row)
 		}
-		id := int64(row["id"].(float64))
+		id := adminIntField(t, row["id"], "id")
 		current[id] = row["current"] == true
 	}
 	if len(current) != 2 {
@@ -536,7 +559,7 @@ func TestAdministratorSessions(t *testing.T) {
 	var other int64
 	for _, row := range sessions {
 		if row["current"] != true {
-			other = int64(row["id"].(float64))
+			other = adminIntField(t, row["id"], "id")
 		}
 	}
 	c.call("DELETE", fmt.Sprintf("/api/sessions/%d", other), nil, 200)
