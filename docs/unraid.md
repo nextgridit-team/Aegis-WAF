@@ -84,11 +84,20 @@ Visitors reach Aegis directly through the published HTTP and HTTPS ports, so Aeg
 
 Back up first, as described in the next section. An update can change the database layout, and going back to an older version needs the backup.
 
-1. On the Unraid **Docker** tab, click **Update** beside `aegis-waf` when it offers a newer image. The template follows the `stable` tag, which changes when Aegis publishes a finished release.
+1. On the Unraid **Docker** tab, click **Update** beside `aegis-waf` when it offers a newer image. The template follows `latest`, so you get every new feature and security fix as soon as it has passed the tests. If you would rather have finished releases only, see [Choose finished releases](#choose-finished-releases) below.
 2. Wait for the container to start and check that you can sign in and that your applications still work.
 3. Leave the database container running. Do not move PostgreSQL to a different major version without taking a backup first.
 
 Nothing updates itself. If you have automatic updates enabled for other containers, keep Aegis and its database out of that schedule or review the backup first. More detail is in [Update and recover](updating.md).
+
+### Choose finished releases
+
+The image is set in the template's **Repository** field (turn on **Advanced View** to see it). Besides `latest` you can use:
+
+- `ghcr.io/nextgridit-team/aegis-waf:stable`, which moves only when a finished release comes out;
+- a version such as `ghcr.io/nextgridit-team/aegis-waf:v1.1.0`, which never changes by itself.
+
+Unraid needs **v1.1.0 or newer**; v1.0 does not know the template's database settings. Decide before the first start, or change only to a version that is newer than the one you run: an older version cannot open a database that a newer one has already changed.
 
 ## 7. Backup and restore
 
