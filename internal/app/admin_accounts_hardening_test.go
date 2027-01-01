@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,7 +29,11 @@ func adminMFAEnrolledTicket(t *testing.T, cfg Config, s *httptest.Server, userna
 	t.Helper()
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": username, "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, username, adminOwnerPW)["csrf"].(string)
+	csrf, ok := adminLogin(t, c, username, adminOwnerPW)["csrf"].(string)
+	if !ok {
+		t.Fatalf("login response missing csrf: %v", username)
+	}
+	c.csrf = csrf
 	var enroll map[string]string
 	if e := json.Unmarshal(c.call("POST", "/api/mfa/enroll", map[string]any{}, 200), &enroll); e != nil {
 		t.Fatal(e)
@@ -45,10 +50,11 @@ func adminMFAEnrolledTicket(t *testing.T, cfg Config, s *httptest.Server, userna
 		t.Fatalf("want 10 recovery codes, got %d", len(confirmed.RecoveryCodes))
 	}
 	pending := adminLogin(t, adminClient(t, s), username, adminOwnerPW)
-	if pending["mfa_required"] != true || pending["ticket"] == "" {
+	ticket, hasTicket := pending["ticket"].(string)
+	if pending["mfa_required"] != true || !hasTicket || ticket == "" {
 		t.Fatalf("password login must demand the second factor: %v", pending)
 	}
-	return secret, confirmCode, pending["ticket"].(string)
+	return secret, confirmCode, ticket
 }
 
 // adminRedeemMFATicket posts one second-factor redemption in its own
@@ -75,7 +81,10 @@ func adminRedeemMFATicket(base, ticket, code string) <-chan adminHTTPResult {
 			return
 		}
 		defer res.Body.Close()
-		io.Copy(io.Discard, res.Body)
+		if _, e := io.Copy(io.Discard, res.Body); e != nil {
+			ch <- adminHTTPResult{0, e}
+			return
+		}
 		ch <- adminHTTPResult{res.StatusCode, nil}
 	}()
 	return ch
@@ -106,7 +115,9 @@ func adminTryRoleChange(ctx context.Context, c testAPI, id int64) adminHTTPResul
 		return adminHTTPResult{0, e}
 	}
 	defer res.Body.Close()
-	io.Copy(io.Discard, res.Body)
+	if _, e := io.Copy(io.Discard, res.Body); e != nil {
+		return adminHTTPResult{0, e}
+	}
 	return adminHTTPResult{res.StatusCode, nil}
 }
 
@@ -177,7 +188,11 @@ func TestAdministratorRoleChangeTakesAdvisoryLock(t *testing.T) {
 	_ = a
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "lock-owner", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "lock-owner", adminOwnerPW)["csrf"].(string)
+	csrf, ok := adminLogin(t, c, "lock-owner", adminOwnerPW)["csrf"].(string)
+	if !ok {
+		t.Fatal("login response missing csrf")
+	}
+	c.csrf = csrf
 	helper := mustID(t, c.call("POST", "/api/administrators", map[string]string{"username": "lock-helper", "password": adminOperatorPW, "role": "operator"}, 201))
 
 	conn, e := pgx.Connect(context.Background(), cfg.DatabaseURL)
@@ -215,14 +230,22 @@ func TestAdministratorMutualDemotionKeepsOwner(t *testing.T) {
 	_ = cfg
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "mutual-a", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	c.csrf = adminLogin(t, c, "mutual-a", adminOwnerPW)["csrf"].(string)
+	csrf, ok := adminLogin(t, c, "mutual-a", adminOwnerPW)["csrf"].(string)
+	if !ok {
+		t.Fatal("login response missing csrf")
+	}
+	c.csrf = csrf
 	idB := mustID(t, c.call("POST", "/api/administrators", map[string]string{"username": "mutual-b", "password": adminOwnerPW, "role": "owner"}, 201))
 	var idA int64
 	if e := a.db.QueryRow(context.Background(), "SELECT id FROM administrators WHERE username=$1", "mutual-a").Scan(&idA); e != nil {
 		t.Fatal(e)
 	}
 	cb := adminClient(t, s)
-	cb.csrf = adminLogin(t, cb, "mutual-b", adminOwnerPW)["csrf"].(string)
+	cbCSRF, ok := adminLogin(t, cb, "mutual-b", adminOwnerPW)["csrf"].(string)
+	if !ok {
+		t.Fatal("login response missing csrf")
+	}
+	cb.csrf = cbCSRF
 
 	start := make(chan struct{})
 	results := make(chan adminHTTPResult, 2)
@@ -295,7 +318,11 @@ func TestAdministratorMFATicketSingleRedemption(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { lockTx.Rollback(ctx) })
+	t.Cleanup(func() {
+		if e := lockTx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback:", e)
+		}
+	})
 	if _, e = lockTx.Exec(ctx, "LOCK TABLE sessions IN ACCESS EXCLUSIVE MODE"); e != nil {
 		t.Fatal(e)
 	}
