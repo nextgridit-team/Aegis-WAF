@@ -297,7 +297,9 @@ func applyCommunityRules(rules []policyRule, feed officialFeedState, deselected 
 }
 
 // applyCommunityFeed re-selects the official set into one follower in place,
-// substituting a retired rule with its successor and dropping duplicates.
+// substituting a retired rule with its successor, dropping duplicates and
+// keeping the policy within its 100-rule budget with the rules it already has
+// first.
 func applyCommunityFeed(s *policySpec, feed officialFeedState) []retirementRecord {
 	if s.Community == nil {
 		return nil
@@ -306,12 +308,94 @@ func applyCommunityFeed(s *policySpec, feed officialFeedState) []retirementRecor
 	for _, id := range s.Community.Deselected {
 		deselected[id] = true
 	}
+	feed = boundedFeedState(s, feed, deselected)
 	kept, retired := applyCommunityRules(s.Community.Rules, feed, deselected)
 	s.Community.Rules = kept
 	for i := range s.Groups {
 		s.Groups[i].Rules, retired = applyGroupFeed(s.Groups[i].Rules, feed, deselected, retired)
 	}
 	return retired
+}
+
+// feedRuleBudget is how many rules a follow sync may adopt from the official
+// feed: the 100-rule policy limit minus the rules outside that selection
+// (group rules and rules from other sources).
+func feedRuleBudget(s *policySpec, feedID int64) int {
+	used := 0
+	for _, group := range s.Groups {
+		used += len(group.Rules)
+	}
+	for _, rule := range s.Community.Rules {
+		if rule.Feed == nil || rule.Feed.FeedID != feedID {
+			used++
+		}
+	}
+	budget := maxRulesPerSite - used
+	if budget < 0 {
+		return 0
+	}
+	return budget
+}
+
+// existingOfficialCommunityRules resolves the official rules the policy
+// already has to their current feed snapshots.
+func existingOfficialCommunityRules(s *policySpec, feed officialFeedState, deselected map[int64]bool) map[int64]bool {
+	byID := ruleIndex(feed.Rules)
+	out := map[int64]bool{}
+	for _, rule := range s.Community.Rules {
+		if rule.Feed == nil || rule.Feed.FeedID != feed.FeedID {
+			continue
+		}
+		if next, keep, _ := feedRuleReplacement(rule, feed, byID); keep && !deselected[next.RuleID] {
+			out[next.RuleID] = true
+		}
+	}
+	return out
+}
+
+// boundedFeedState limits the official selection to the policy's rule budget.
+// Rules the policy already has come first; remaining room is filled in feed
+// order.
+func boundedFeedState(s *policySpec, feed officialFeedState, deselected map[int64]bool) officialFeedState {
+	budget := feedRuleBudget(s, feed.FeedID)
+	if len(feed.Rules) <= budget {
+		return feed
+	}
+	feed.Rules = pickBoundedFeedRules(feed.Rules, existingOfficialCommunityRules(s, feed, deselected), deselected, budget)
+	return feed
+}
+
+// pickBoundedFeedRules keeps the feed's order and marks up to budget rules,
+// taking the existing ones first and filling the remaining room in order.
+func pickBoundedFeedRules(rules []policyRule, existing, deselected map[int64]bool, budget int) []policyRule {
+	ordered := make([]policyRule, 0, len(rules))
+	for _, rule := range rules {
+		if !deselected[rule.RuleID] {
+			ordered = append(ordered, rule)
+		}
+	}
+	picked := map[int64]bool{}
+	for _, rule := range ordered {
+		if len(picked) >= budget {
+			break
+		}
+		if existing[rule.RuleID] {
+			picked[rule.RuleID] = true
+		}
+	}
+	for _, rule := range ordered {
+		if len(picked) >= budget {
+			break
+		}
+		picked[rule.RuleID] = true
+	}
+	chosen := make([]policyRule, 0, len(picked))
+	for _, rule := range ordered {
+		if picked[rule.RuleID] {
+			chosen = append(chosen, rule)
+		}
+	}
+	return chosen
 }
 
 // applyGroupFeed re-selects feed-derived rules inside a legacy group in place.
@@ -529,8 +613,10 @@ func applyFollowedPolicies(ctx context.Context, tx pgx.Tx, policies []followedPo
 }
 
 // upgradeFollowSelection gives following policies created before the curated
-// default existed the recommended selection once. Presence of the field is the
-// marker, so a later administrator choice of all-available is never undone.
+// default existed the all-available selection once, so an update never takes
+// rules away from an existing policy; the recommended set is only offered.
+// Presence of the field is the marker, so a later administrator choice is
+// never undone.
 func upgradeFollowSelection(ctx context.Context, tx pgx.Tx) error {
 	rows, e := tx.Query(ctx, "SELECT id,spec FROM policies WHERE spec->'community_mitigations'->>'update_mode'='follow' AND NOT (spec->'community_mitigations' ? 'selection') ORDER BY id FOR UPDATE")
 	if e != nil {
@@ -559,8 +645,11 @@ func upgradeFollowSelection(ctx context.Context, tx pgx.Tx) error {
 		if p.spec.Community == nil {
 			continue
 		}
-		p.spec.Community.Selection = "recommended"
+		p.spec.Community.Selection = "all"
 		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_selection_migrated"); e != nil {
+			return e
+		}
+		if e = recordCommunitySelectionMoved(ctx, tx, p.id, "migration"); e != nil {
 			return e
 		}
 	}
@@ -572,7 +661,9 @@ func upgradeFollowSelection(ctx context.Context, tx pgx.Tx) error {
 
 // Adopt only a provably complete official selection. The frozen v2 manifest is
 // the last pre-follow full set, so upgrading after a download is also supported.
-// Custom selections/scopes, disabled switches and enforcement modes survive.
+// Custom selections/scopes, disabled switches and enforcement modes survive,
+// and every adopted policy keeps all available rules: an update never takes
+// rules away from an existing policy.
 func upgradeCommunityFollowing(ctx context.Context, tx pgx.Tx) error {
 	feedID, catalogue, _, e := loadOfficialCatalogueRows(ctx, tx)
 	if e != nil {
@@ -594,24 +685,6 @@ func upgradeCommunityFollowing(ctx context.Context, tx pgx.Tx) error {
 		if row.deprecatedBy == "" {
 			currentIDs[row.entry] = true
 		}
-	}
-	baseline := map[int64]bool{}
-	baselineRows, e := tx.Query(ctx, "SELECT policy_id FROM built_in_policies WHERE key IN ($1,$2) AND policy_id IS NOT NULL", baselinePolicyKey, baselineObservePolicyKey)
-	if e != nil {
-		return e
-	}
-	for baselineRows.Next() {
-		var id int64
-		if e = baselineRows.Scan(&id); e != nil {
-			baselineRows.Close()
-			return e
-		}
-		baseline[id] = true
-	}
-	e = baselineRows.Err()
-	baselineRows.Close()
-	if e != nil {
-		return e
 	}
 	rows, e := tx.Query(ctx, "SELECT id,spec FROM policies WHERE spec->'community_mitigations' IS NOT NULL AND coalesce(spec->'community_mitigations'->>'update_mode','')='' ORDER BY id FOR UPDATE")
 	if e != nil {
@@ -669,12 +742,12 @@ func upgradeCommunityFollowing(ctx context.Context, tx pgx.Tx) error {
 		if full(currentIDs) || full(legacyIDs) {
 			p.spec.Community.UpdateMode = "follow"
 			p.spec.Community.Selection = "all"
-			if baseline[p.id] {
-				p.spec.Community.Selection = "recommended"
-			}
 			queued = true
 		}
 		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_follow_migrated"); e != nil {
+			return e
+		}
+		if e = recordCommunitySelectionMoved(ctx, tx, p.id, "migration"); e != nil {
 			return e
 		}
 	}
