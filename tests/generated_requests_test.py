@@ -16,6 +16,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
@@ -33,6 +34,15 @@ CLI_SPEC.loader.exec_module(cli)
 
 PLAN_FILE = TESTS / "generated_requests_small.json"
 DECISIONS_FILE = TESTS / "generated_requests_small_decisions.json"
+
+
+def _scheme_hosts(text: str) -> list[str]:
+    """Return the hosts named after http:// or https:// in text."""
+    hosts: list[str] = []
+    for scheme in ("http://", "https://"):
+        for rest in text.split(scheme)[1:]:
+            hosts.append(rest.split("/", 1)[0].split('"', 1)[0])
+    return hosts
 
 
 def _snapshot(decision: str, tag: str = "aegis-waf:test") -> dict:
@@ -74,6 +84,7 @@ class TestGeneratedPlan(unittest.TestCase):
         self.assertEqual({entry["surrounding"] for entry in plan}, set(generated_requests.SURROUNDINGS))
         self.assertEqual({entry["encoding"] for entry in plan}, set(generated_requests.ENCODINGS))
         self.assertEqual({entry["family"] for entry in plan}, set(generated_requests.FAMILIES))
+        self.assertTrue(any("<!DOCTYPE" in str(entry["body"]) for entry in plan))
         derived = [entry for entry in plan if entry["encoding"] == "base64"]
         self.assertGreaterEqual(len(derived), 4)
 
@@ -84,6 +95,13 @@ class TestGeneratedPlan(unittest.TestCase):
         self.assertEqual(len(plan), expected)
 
     def test_requests_are_synthetic_and_well_formed(self):
+        payload_hosts = 0
+        for _, payload_id, payload in generated_requests.PAYLOADS:
+            for host in _scheme_hosts(payload.lower()):
+                self.assertEqual(host, "example.com", payload_id)
+                payload_hosts += 1
+        self.assertGreater(payload_hosts, 0)
+        rendered_hosts = 0
         for entry in generated_requests.generate(1339, "small"):
             self.assertIn(entry["method"], ("GET", "POST"))
             self.assertTrue(str(entry["path"]).startswith("/"))
@@ -93,10 +111,12 @@ class TestGeneratedPlan(unittest.TestCase):
                 self.assertNotIn("\r", value, name)
                 self.assertNotIn("\n", value, name)
             text = json.dumps(entry)
-            for scheme in ("http://", "https://"):
-                for rest in text.split(scheme)[1:]:
-                    host = rest.split("/", 1)[0].split('"', 1)[0]
-                    self.assertEqual(host, "example.com")
+            for _ in range(2):
+                text = urllib.parse.unquote(text)
+            for host in _scheme_hosts(text.lower()):
+                self.assertEqual(host, "example.com", entry["name"])
+                rendered_hosts += 1
+        self.assertGreater(rendered_hosts, 0)
 
     def test_bad_profile_is_refused(self):
         with self.assertRaises(ValueError):

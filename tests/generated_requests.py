@@ -55,6 +55,8 @@ PAYLOADS: tuple[tuple[str, str, str], ...] = (
     ("template", "tpl-dollar", "${7*7}"),
     ("benign", "benign-sentence", "the union select a great new logo"),
     ("benign", "benign-report", "quarterly report for region west"),
+    ("xxe", "xxe-doctype",
+     '<?xml version="1.0"?><!DOCTYPE r SYSTEM "https://example.com/docs/entity.dtd"><r>generated note</r>'),
 )
 FAMILIES = tuple(sorted({family for family, _, _ in PAYLOADS}))
 CARRIERS = ("query", "form", "json", "xml", "graphql", "header", "cookie", "path", "file_part")
@@ -75,6 +77,7 @@ FORCED_COMBINATIONS: tuple[tuple[str, str, str, str, str], ...] = (
     ("xss", "xss-script", "xml", "comment", "plain"),
     ("sql", "sql-or", "xml", "several_roots", "plain"),
     ("command", "cmd-subst", "xml", "nesting", "plain"),
+    ("xxe", "xxe-doctype", "xml", "alone", "plain"),
 )
 
 
@@ -168,7 +171,8 @@ def _carrier_xml(shaped: str, surrounding: str) -> Carrier:
     """Carry the shaped value as an XML body, wrapped when it is plain text."""
     headers = _base_headers()
     headers["Content-Type"] = "application/xml"
-    document = shaped if surrounding in XML_DOC_SURROUNDINGS else f"<r>{shaped}</r>"
+    complete = surrounding in XML_DOC_SURROUNDINGS or shaped.startswith(("<?xml", "<!DOCTYPE"))
+    document = shaped if complete else f"<r>{shaped}</r>"
     return Carrier("POST", "/api/feed", headers, document)
 
 
