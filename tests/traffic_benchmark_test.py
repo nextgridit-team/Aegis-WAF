@@ -517,6 +517,18 @@ class GradingAndReportTests(unittest.TestCase):
         graded = main.grade_hostile({"phases": [no_visitors], "final_replica": {}}, {})
         self.assertEqual(len(graded["hard_failures"]), 1)
 
+    def test_fixed_correct_answers_stay_a_hard_condition(self) -> None:
+        wrong = self._hostile_phase()
+        wrong["visitors"]["during"]["correct_ratio"] = 0.90
+        graded = main.grade_hostile({"phases": [wrong], "final_replica": {}}, {})
+        self.assertEqual(len(graded["hard_failures"]), 1)
+        self.assertIn("normal visitor correct share below the fixed 0.98",
+                      graded["hard_failures"][0])
+        relaxed = {"hostile": {"marks": {"normal_correct_ratio_min": 0.10}}}
+        graded = main.grade_hostile({"phases": [wrong], "final_replica": {}}, relaxed)
+        self.assertTrue(any("correct share" in item for item in graded["hard_failures"]))
+        self.assertEqual(graded["mark_failures"], [])
+
     def test_hostile_attack_activity_marks(self) -> None:
         silent = self._hostile_phase(attack={
             "requests": 0, "bytes_sent": 0, "errors": 0,
@@ -615,10 +627,84 @@ class GradingAndReportTests(unittest.TestCase):
         self.assertIn("Hard failures: none", markdown)
         self.assertEqual(written["hostile"]["phases"][0]["id"], "mixed")
 
+    def test_report_names_marks_processors_and_origin(self) -> None:
+        marks = {
+            "profile": "github-hosted",
+            "runner": {"class": "github-hosted", "workflow": "ubuntu-latest",
+                       "available_cpus": 4},
+            "capture": "five short-mode runs on one commit",
+            "date": "2027-01-02T00:00:00Z",
+            "source_revision": "a" * 40,
+            "runs": [{"id": 11}, {"id": 12}],
+            "host": {"cpu_model": "AMD EPYC 7763 64-Core Processor",
+                     "available_cpus": 4, "platform": "Linux"},
+            "inspection": {
+                "reference_rows": [{"variant": "bundled", "workload": "json_fields"}],
+                "min_per_core_requests_per_second_fraction": 0.25,
+                "max_p99_ms_multiple": 4.0,
+                "max_allocated_bytes_per_request_multiple": 1.5,
+            },
+            "hostile": {
+                "marks": {"normal_correct_ratio_min": 0.98, "peak_rss_mb_max": 512.0},
+                "phase_marks": {"mixed": {"during_p99_ms_max": 120.0}},
+            },
+        }
+        provenance = main._marks_provenance(marks)
+        meta = {"mode": "short", "image": "aegis:test", "image_id": "sha256:x",
+                "source_revision": "abc", "baseline": "traffic_benchmark_nightly_baseline.json",
+                "host": {"cpu_model": "AMD EPYC 7763 64-Core Processor",
+                         "available_cpus": 4, "platform": "Linux"},
+                "marks_profile": main._marks_profile_text(provenance),
+                "marks_origin": main._marks_origin_text(provenance)}
+        payload = {
+            "marks": marks,
+            "inspection": {"rows": [self._inspection_row()]},
+            "hostile": {"baseline": {"p50_ms": 2.0, "p99_ms": 5.0}, "normal_ceiling_ms": 10.0,
+                        "phases": [self._hostile_phase()]},
+            "grading": {"hard_failures": [], "mark_failures": []},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            main.write_reports(Path(directory), meta, payload)
+            markdown = (Path(directory) / "traffic-benchmark-report.md").read_text(encoding="utf-8")
+            written = json.loads((Path(directory) / "traffic-benchmark-report.json").read_text(encoding="utf-8"))
+        self.assertIn("- Processors: 4", markdown)
+        self.assertIn("- Pass marks: traffic_benchmark_nightly_baseline.json", markdown)
+        self.assertIn("- Marks profile: github-hosted, ubuntu-latest, 4 processors", markdown)
+        self.assertIn("- Marks origin: five short-mode runs on one commit; measured on "
+                      "AMD EPYC 7763 64-Core Processor, 4 processors, Linux; runs 11, 12; "
+                      "commit " + "a" * 40 + "; date 2027-01-02T00:00:00Z", markdown)
+        self.assertIn("## Pass marks", markdown)
+        self.assertIn("Inspection marks: max_allocated_bytes_per_request_multiple=1.5, "
+                      "max_p99_ms_multiple=4.0, "
+                      "min_per_core_requests_per_second_fraction=0.25; reference rows=1",
+                      markdown)
+        self.assertIn("| mixed | during_p99_ms_max=120.0, normal_correct_ratio_min=0.98, "
+                      "peak_rss_mb_max=512.0 |", markdown)
+        self.assertEqual(written["marks"]["runner"]["available_cpus"], 4)
+
+    def test_nightly_marks_profile_and_comparison_host_marks(self) -> None:
+        comparison = json.loads((TESTS / "traffic_benchmark_baseline.json").read_text(encoding="utf-8"))
+        nightly = json.loads((TESTS / "traffic_benchmark_nightly_baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(nightly["profile"], "github-hosted")
+        self.assertEqual(nightly["runner"]["available_cpus"], 4)
+        self.assertEqual(nightly["status"], "calibrated")
+        self.assertGreaterEqual(len(nightly["runs"]), 5)
+        self.assertEqual(len({str(run["id"]) for run in nightly["runs"]}), len(nightly["runs"]))
+        self.assertTrue(nightly["source_revision"])
+        self.assertTrue(nightly["host"]["cpu_model"])
+        self.assertEqual(set(nightly["hostile"]["phase_marks"]),
+                         set(comparison["hostile"]["phase_marks"]))
+        self.assertEqual(nightly["hostile"]["marks"]["normal_correct_ratio_min"], 0.98)
+        self.assertGreaterEqual(nightly["hostile"]["phase_marks"]["expensive_rules"]["during_p99_ms_max"], 50.0)
+        self.assertGreaterEqual(nightly["hostile"]["phase_marks"]["mixed"]["during_p99_ms_max"], 50.0)
+        self.assertEqual(comparison["host"]["available_cpus"], 32)
+        self.assertEqual(comparison["hostile"]["phase_marks"]["mixed"]["during_p99_ms_max"], 50.0)
+
     def test_workflow_runs_short_benchmark_with_pinned_actions(self) -> None:
         workflow = (TESTS.parent / ".github" / "workflows"
                     / "nightly-traffic-benchmark.yml").read_text(encoding="utf-8")
         self.assertIn("python3 tests/traffic-benchmark.py --short", workflow)
+        self.assertIn("--baseline tests/traffic_benchmark_nightly_baseline.json", workflow)
         self.assertIn("timeout-minutes: 30", workflow)
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertIn("persist-credentials: false", workflow)
