@@ -9,11 +9,13 @@ import (
 
 // formatSpecifierRunFollowerRun is one run of conversion specifiers with
 // whether every member has the percent-escape spelling that ordinary encoded
-// text can produce.
+// text can produce, and whether the last member has that spelling only when a
+// hexadecimal digit directly follows the run.
 type formatSpecifierRunFollowerRun struct {
 	name         string
 	run          string
 	escapeShaped bool
+	hexTail      bool
 }
 
 // formatSpecifierRunFollower is one character string directly behind the run.
@@ -21,6 +23,19 @@ type formatSpecifierRunFollower struct {
 	name  string
 	value string
 	word  bool
+	hex   bool
+}
+
+// formatSpecifierRunFollowerWeight reports whether a run of the given shape
+// keeps its weight when the follower sits directly behind it.
+func formatSpecifierRunFollowerWeight(run formatSpecifierRunFollowerRun, follower formatSpecifierRunFollower) bool {
+	if !run.escapeShaped {
+		return true
+	}
+	if run.hexTail {
+		return !follower.hex
+	}
+	return !follower.word
 }
 
 // formatSpecifierRunFollowerRequests returns one request per placement for a
@@ -54,39 +69,55 @@ func formatSpecifierRunFollowerRequests(t testing.TB, value string) []struct {
 // TestFormatSpecifierRunFollowers checks rule 600201 against a table of runs
 // times followers in the cookie, query, form, JSON and path placements. A run
 // whose every member has the percent-escape spelling keeps its weight only
-// when it ends at a word boundary; a run with any other member keeps its
-// weight whatever follows it.
+// when it ends at a word boundary; a run whose last member reads as an
+// incomplete percent escape only behind a hexadecimal digit keeps its weight
+// off such a digit and loses it behind one; a run with any other member keeps
+// its weight whatever follows it.
 func TestFormatSpecifierRunFollowers(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	followers := []formatSpecifierRunFollower{
-		{"nothing", "", false},
-		{"space", " ", false},
-		{"letter", "x", true},
-		{"digit", "7", true},
-		{"underscore", "_", true},
-		{"dot", ".", false},
-		{"percent sign", "%", false},
+		{"nothing", "", false, false},
+		{"space", " ", false, false},
+		{"letter", "x", true, false},
+		{"digit", "7", true, true},
+		{"underscore", "_", true, false},
+		{"dot", ".", false, false},
+		{"percent sign", "%", false, false},
+		{"hex digit", "3", true, true},
 	}
 	runs := []formatSpecifierRunFollowerRun{
-		{"escape space and letter", "%20a%20s", true},
-		{"escape run of three", "%20a%20s%20d", true},
-		{"escape write letter", "%20s%20n", true},
-		{"escape letter and run", "%3a%20a", true},
-		{"hex escape letters", "%9Fe%20a", true},
-		{"escape word letters", "%22a%20lo", true},
-		{"bare conversion run", "%n%n", false},
-		{"read conversion run", "%s%s", false},
-		{"decimal conversion run", "%d%d", false},
-		{"flag conversion run", "%08x%n", false},
-		{"indexed conversion run", "%1$s%2$n", false},
-		{"length conversion run", "%hn%hn", false},
-		{"escape and conversion", "%20x%n", false},
-		{"bare escape and conversion", "%3a%n", false},
+		{"escape space and letter", "%20a%20s", true, false},
+		{"escape run of three", "%20a%20s%20d", true, false},
+		{"escape write letter", "%20s%20n", true, false},
+		{"escape letter and run", "%3a%20a", true, false},
+		{"hex escape letters", "%9Fe%20a", true, false},
+		{"escape word letters", "%22a%20lo", true, false},
+		{"bare conversion run", "%n%n", false, false},
+		{"read conversion run", "%s%s", false, false},
+		{"decimal conversion run", "%d%d", false, false},
+		{"flag conversion run", "%08x%n", false, false},
+		{"indexed conversion run", "%1$s%2$n", false, false},
+		{"length conversion run", "%hn%hn", false, false},
+		{"escape and conversion", "%20x%n", false, false},
+		{"bare escape and conversion", "%3a%n", false, false},
+		{"escape and binary conversion", "%3a%C", true, true},
+		{"word run and binary conversion", "%3aaa%b", true, true},
+		{"word run and upper binary conversion", "%3aaa%B", true, true},
+		{"word run and wide conversion", "%3aaa%C", true, true},
+		{"word run and wide decimal conversion", "%3aaa%D", true, true},
+		{"hex letter run and binary conversion", "%9Fe%b", true, true},
+		{"hex letter run and upper binary conversion", "%9Fe%B", true, true},
+		{"hex letter run and wide conversion", "%9Fe%C", true, true},
+		{"hex letter run and wide decimal conversion", "%9Fe%D", true, true},
+		{"hex pair run and binary conversion", "%2faa%b", true, true},
+		{"hex pair run and upper binary conversion", "%2faa%B", true, true},
+		{"hex pair run and wide conversion", "%2faa%C", true, true},
+		{"hex pair run and wide decimal conversion", "%2faa%D", true, true},
 	}
 	for _, run := range runs {
 		for _, follower := range followers {
-			want := !run.escapeShaped || !follower.word
+			want := formatSpecifierRunFollowerWeight(run, follower)
 			for _, request := range formatSpecifierRunFollowerRequests(t, run.run+follower.value) {
 				result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 				got := slices.Contains(result.RuleIDs, formatSpecifierRunRule)
