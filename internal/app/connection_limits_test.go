@@ -91,7 +91,10 @@ func limitFixture(t *testing.T, upstream string, mode string, cfg connectionLimi
 }
 func limitRequest(t *testing.T, client *http.Client, url string) *http.Response {
 	t.Helper()
-	r, _ := http.NewRequest("GET", url, nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", url, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	r.Host = "managed.test"
 	r.Header.Set("User-Agent", "curl/8")
 	r.Header.Set("Accept", "text/event-stream")
@@ -226,7 +229,7 @@ func TestConnectionTimeoutBeforeHeadersIsJSON(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer up.Close()
 	a := limitFixture(t, up.URL, "block", connectionLimitSettings{Enabled: true, MaxConcurrent: 2, MaxPerClient: 1, MaxDurationSeconds: 1, IdleTimeoutSeconds: 5})
-	request := httptest.NewRequest("GET", "http://managed.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 	request.Header.Set("User-Agent", "curl/8")
 	rec := httptest.NewRecorder()
 	a.Public(rec, request)
@@ -241,7 +244,7 @@ func TestConnectionLimitsValidationAndDisabled(t *testing.T) {
 		}
 	}
 	a := &App{}
-	req := httptest.NewRequest("GET", "http://example.test/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test/", nil)
 	r, state, ok := a.beginConnectionLimits(req, &protectionPolicy{}, 1, netip.MustParseAddr("192.0.2.1"), httptest.NewRecorder())
 	if !ok || state != nil || r != req || a.connections.buckets != nil {
 		t.Fatal("disabled controls changed request")

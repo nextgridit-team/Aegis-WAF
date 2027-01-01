@@ -41,7 +41,7 @@ type dnsTestProvider struct{ client *http.Client }
 func (p dnsTestProvider) Present(host, token, response string) error {
 	digest := sha256.Sum256([]byte(response))
 	data, _ := json.Marshal(map[string]any{"type": "TXT", "name": "_acme-challenge." + host, "content": base64.RawURLEncoding.EncodeToString(digest[:])})
-	r, e := http.NewRequest("POST", "https://api.cloudflare.com/client/v4/zones/test-zone/dns_records", bytes.NewReader(data))
+	r, e := http.NewRequestWithContext(context.Background(), "POST", "https://api.cloudflare.com/client/v4/zones/test-zone/dns_records", bytes.NewReader(data))
 	if e != nil {
 		return e
 	}

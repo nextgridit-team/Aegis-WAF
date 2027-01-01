@@ -5,6 +5,7 @@
 package tests
 
 import (
+	"context"
 	"os/exec"
 	"testing"
 )
@@ -16,7 +17,7 @@ func TestTrialHarnessSelfTest(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 not available")
 	}
-	out, err := exec.Command(python, "ai_operator_trial_test.py").CombinedOutput()
+	out, err := exec.CommandContext(context.Background(), python, "ai_operator_trial_test.py").CombinedOutput()
 	if err != nil {
 		t.Fatalf("trial harness self-test failed: %v\n%s", err, out)
 	}

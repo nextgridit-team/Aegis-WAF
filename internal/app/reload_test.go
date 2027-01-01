@@ -76,7 +76,10 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 		tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"}, ForceAttemptHTTP2: h2}
 		t.Cleanup(tr.CloseIdleConnections)
 		client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
-		request, _ := http.NewRequest("GET", public.URL+"/stream", nil)
+		request, e := http.NewRequestWithContext(context.Background(), "GET", public.URL+"/stream", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
 		request.Host = "bot.test"
 		request.Header.Set("X-Real-IP", "198.51.100.1")
 		response, e := client.Do(request)
@@ -98,7 +101,7 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 		streams = append(streams, liveStream{response, tr})
 	}
 	target, _ := url.Parse(public.URL)
-	conn, e := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", target.Host, &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"})
+	conn, e := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 3 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"}}).DialContext(context.Background(), "tcp", target.Host)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -143,7 +146,7 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 			path, ip string
 			want     int
 		}{{"/stream", "198.51.100.1", 403}, {"/healthy", "198.51.100.9", 403}, {"/healthy", "198.51.100.8", 403}, {"/healthy", "198.51.100.1", 200}} {
-			r := httptest.NewRequest("GET", "http://bot.test"+test.path, nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://bot.test"+test.path, nil)
 			r.RemoteAddr = "127.0.0.1:1234"
 			r.Header.Set("X-Real-IP", test.ip)
 			w := httptest.NewRecorder()
@@ -153,9 +156,13 @@ func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
 			}
 		}
 	}
-	fresh, e := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", target.Host, &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"})
+	rawFresh, e := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 3 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true, ServerName: "bot.test"}}).DialContext(context.Background(), "tcp", target.Host)
 	if e != nil {
 		t.Fatal(e)
+	}
+	fresh, ok := rawFresh.(*tls.Conn)
+	if !ok {
+		t.Fatal("TLS dialer returned a non-TLS connection")
 	}
 	if serial := fresh.ConnectionState().PeerCertificates[0].SerialNumber.Int64(); serial != 222 {
 		t.Fatal("new TLS handshake used old certificate", serial)

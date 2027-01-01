@@ -90,7 +90,7 @@ func TestAddressObjectsIntegration(t *testing.T) {
 			if e := replica.refresh(context.Background()); e != nil {
 				t.Fatal(e)
 			}
-			r := httptest.NewRequest("GET", "http://objects.test/", nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://objects.test/", nil)
 			r.RemoteAddr = "192.0.2.1:1234"
 			r.Header.Set("X-Forwarded-For", "198.51.100.2")
 			got := replica.active.Load().protection[site].clientIP(r).String()

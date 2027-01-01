@@ -17,7 +17,7 @@ import (
 // failures can be asserted on exact malformed input.
 func rawCall(c testAPI, method, path, body string, want int) string {
 	c.t.Helper()
-	r, e := http.NewRequest(method, c.base+path, strings.NewReader(body))
+	r, e := http.NewRequestWithContext(context.Background(), method, c.base+path, strings.NewReader(body))
 	if e != nil {
 		c.t.Fatal(e)
 	}

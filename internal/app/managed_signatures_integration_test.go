@@ -102,7 +102,7 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	attack := "/search?q=" + url.QueryEscape("1' UNION SELECT password FROM users --")
 	request := func(replica *App, peer, xff string, want int, policy int64) accessEvent {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://managed.test"+attack, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test"+attack, nil)
 		r.RemoteAddr = peer + ":1234"
 		r.Header.Set("User-Agent", "browser")
 		r.Header.Set("Accept", "text/html")
@@ -207,7 +207,7 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	request(cached, "203.0.113.4", "", 403, id)
 	responseLeak.Store(true)
 	for _, replica := range []*App{a, b, cached} {
-		r := httptest.NewRequest("GET", "http://managed.test/response", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/response", nil)
 		r.RemoteAddr = "203.0.113.4:1234"
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()

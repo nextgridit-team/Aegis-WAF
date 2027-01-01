@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -81,7 +82,10 @@ func TestManagedSignaturesPreserveStreamingAndHTTP2(t *testing.T) {
 	client := public.Client()
 	client.Transport.(*http.Transport).TLSClientConfig.ServerName = "managed.test"
 	client.Timeout = 3 * time.Second
-	r, _ := http.NewRequest("GET", public.URL+"/stream", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", public.URL+"/stream", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	r.Host = "managed.test"
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")
@@ -135,7 +139,7 @@ func TestManagedSignaturesPreserveWebSocketUpgrade(t *testing.T) {
 		}
 	}()
 	for n := 0; n < 65; n++ {
-		conn, e := net.DialTimeout("tcp", target.Host, time.Second)
+		conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "tcp", target.Host)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -192,7 +196,7 @@ func TestManagedUnknownLengthObserveBody(t *testing.T) {
 	}
 	a := &App{managedSlots: make(chan struct{}, 1)}
 	payload := strings.Repeat("x", 8192)
-	r := httptest.NewRequest("POST", "http://app.test/upload", io.NopCloser(strings.NewReader(payload)))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/upload", io.NopCloser(strings.NewReader(payload)))
 	r.ContentLength = -1
 	r.TransferEncoding = []string{"chunked"}
 	r.Header.Set("User-Agent", "browser")

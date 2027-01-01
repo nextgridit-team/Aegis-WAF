@@ -47,7 +47,7 @@ func compositionPolicy(name, mode string, rules []int64, site int64, cidrs []str
 }
 
 func compositionRequest(a *App, path, remote string) int {
-	r := httptest.NewRequest("GET", "https://stack.test"+path, nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "https://stack.test"+path, nil)
 	r.RemoteAddr = remote
 	w := httptest.NewRecorder()
 	a.Public(w, r)

@@ -74,7 +74,7 @@ func TestSealedSnapshotCache(t *testing.T) {
 	if field := restored.policyBindings[1][0].Protection.honeypotField; field == nil || len(field.Routes) != 1 || field.Routes[0].Pattern != "/contact" || !field.Routes[0].Exact {
 		t.Fatalf("restored honeypot field routes lost: %+v", field)
 	}
-	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequest("GET", "http://cached.test/.env", nil)), now)
+	results, _ := evaluateRules(restored.rules[1], newRequestFacts(httptest.NewRequestWithContext(context.Background(), "GET", "http://cached.test/.env", nil)), now)
 	if len(results) != 0 {
 		t.Fatal("restoring cache extended rule expiry")
 	}
@@ -233,17 +233,17 @@ func TestSnapshotCacheStartupBeforeDatabaseInitialization(t *testing.T) {
 		t.Fatal("cache did not restore before database initialization")
 	}
 	w := httptest.NewRecorder()
-	b.Public(w, httptest.NewRequest("GET", "http://offline.test/", nil))
+	b.Public(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://offline.test/", nil))
 	if w.Code != 202 {
 		t.Fatal("cached proxy unavailable", w.Code)
 	}
 	w = httptest.NewRecorder()
-	b.Management().ServeHTTP(w, httptest.NewRequest("GET", "/readyz", nil))
+	b.Management().ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	if w.Code != 200 {
 		t.Fatal("cached replica unready", w.Code)
 	}
 	w = httptest.NewRecorder()
-	request := httptest.NewRequest("GET", "/api/sites", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "/api/sites", nil)
 	request.AddCookie(&http.Cookie{Name: "aegis_waf_session", Value: "cannot-be-verified-offline"})
 	b.Management().ServeHTTP(w, request)
 	if w.Code != 503 {
@@ -265,7 +265,7 @@ func TestSnapshotCacheStartupBeforeDatabaseInitialization(t *testing.T) {
 		t.Fatal("database recovery not reflected")
 	}
 	raw := httptest.NewRecorder()
-	c.Management().ServeHTTP(raw, httptest.NewRequest("GET", "/readyz", nil))
+	c.Management().ServeHTTP(raw, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	var ready map[string]bool
 	json.Unmarshal(raw.Body.Bytes(), &ready)
 	if !ready["ready"] {

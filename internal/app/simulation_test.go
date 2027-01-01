@@ -92,7 +92,7 @@ func TestSimulationIntegration(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		r := httptest.NewRequest(in.Method, in.Path, strings.NewReader(string(in.Input)))
+		r := httptest.NewRequestWithContext(ctx, in.Method, in.Path, strings.NewReader(string(in.Input)))
 		r.Header.Set("Content-Type", "application/json")
 		_, pattern := mux.Handler(r)
 		r = r.WithContext(context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: p, Pattern: pattern, Scope: agentScopeFor(pattern), SimulationID: receipt, CandidateHash: digest}))

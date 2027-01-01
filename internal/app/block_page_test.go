@@ -38,7 +38,7 @@ func botBlockProtection() ProtectionSettings {
 }
 
 func deniedRequest(a *App, accept string) (*httptest.ResponseRecorder, accessEvent) {
-	r := httptest.NewRequest("GET", "http://blocked.test/login", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://blocked.test/login", nil)
 	r.Header.Set("User-Agent", "sqlmap/1")
 	if accept != "" {
 		r.Header.Set("Accept", accept)
@@ -49,7 +49,7 @@ func deniedRequest(a *App, accept string) (*httptest.ResponseRecorder, accessEve
 }
 
 func allowedRequest(a *App) (*httptest.ResponseRecorder, accessEvent) {
-	r := httptest.NewRequest("GET", "http://blocked.test/allowed", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://blocked.test/allowed", nil)
 	r.Header.Set("User-Agent", "curl/8")
 	w := httptest.NewRecorder()
 	a.Public(w, r)
@@ -210,7 +210,7 @@ func TestFloodDenialStatusPreserved(t *testing.T) {
 
 func TestEarlyUnroutedResponseCarriesRequestID(t *testing.T) {
 	a := blockTestApp(t, Site{ID: 13, Hostnames: []string{"blocked.test"}}, botBlockProtection(), blockTestTarget(t))
-	r := httptest.NewRequest("GET", "http://unknown.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://unknown.test/", nil)
 	r.Header.Set("User-Agent", "curl/8")
 	w := httptest.NewRecorder()
 	a.Public(w, r)
@@ -255,14 +255,14 @@ func TestBlockPageRequestIDPersistenceIntegration(t *testing.T) {
 	go func() { defer close(logDone); a.logWorker(logCtx) }()
 	defer func() { cancelLogs(); <-logDone }()
 	first := httptest.NewRecorder()
-	r1 := httptest.NewRequest("GET", "http://blocked.example.com/", nil)
+	r1 := httptest.NewRequestWithContext(context.Background(), "GET", "http://blocked.example.com/", nil)
 	r1.Header.Set("User-Agent", "curl/8")
 	a.Public(first, r1)
 	if first.Code != http.StatusBadGateway {
 		t.Fatalf("first request status %d, want 502", first.Code)
 	}
 	second := httptest.NewRecorder()
-	r2 := httptest.NewRequest("GET", "http://blocked.example.com/login", nil)
+	r2 := httptest.NewRequestWithContext(context.Background(), "GET", "http://blocked.example.com/login", nil)
 	r2.Header.Set("User-Agent", "curl/8")
 	a.Public(second, r2)
 	if second.Code != http.StatusTooManyRequests {

@@ -29,7 +29,7 @@ func TestUpstreamTimeMeasuredOnForwardingPath(t *testing.T) {
 	u, _ := url.Parse(up.URL)
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	w := httptest.NewRecorder()
 	a.Public(w, r)
@@ -61,7 +61,7 @@ func TestUpstreamTimeAbsentWhenNotForwarded(t *testing.T) {
 	u, _ := url.Parse(up.URL)
 	a := &App{access: make(chan accessEvent, 10)}
 	a.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1, RedirectHTTPS: true}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	w := httptest.NewRecorder()
 	a.Public(w, r)
 	if w.Code != http.StatusPermanentRedirect {
@@ -200,13 +200,13 @@ func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
 		// A fresh valid sibling rides the same CopyFrom batch as the
 		// garbage-path event; a class that still poisons the batch drops
 		// this sibling's row with it.
-		sib := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+		sib := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 		sib.RemoteAddr = "192.0.2.10:1234"
 		sw := httptest.NewRecorder()
 		aPub.Public(sw, sib)
 		sibling := <-aPub.access
 
-		r := httptest.NewRequest("GET", "http://app.example.com"+tc.path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com"+tc.path, nil)
 		r.RemoteAddr = "192.0.2.10:1234"
 		w := httptest.NewRecorder()
 		aPub.Public(w, r)
@@ -253,7 +253,7 @@ func TestBatchStrictOnUnsanitizedPathClass(t *testing.T) {
 	u, _ := url.Parse(up.URL)
 	aPub := &App{access: make(chan accessEvent, 10)}
 	aPub.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
-	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	aPub.Public(httptest.NewRecorder(), r)
 	sibling := <-aPub.access

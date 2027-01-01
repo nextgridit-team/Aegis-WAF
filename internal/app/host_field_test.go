@@ -53,14 +53,14 @@ func TestHostWithNULStoresThroughBatch(t *testing.T) {
 	aPub := &App{access: make(chan accessEvent, 10)}
 	aPub.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
 
-	sibling := httptest.NewRequest("GET", "http://app.example.com/", nil)
+	sibling := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/", nil)
 	sibling.RemoteAddr = "192.0.2.10:1234"
 	aPub.Public(httptest.NewRecorder(), sibling)
 	valid := <-aPub.access
 
 	// The wire layers reject such a Host, so build the request directly: the
 	// fixture stands in for a future path that forgets to.
-	hostile := httptest.NewRequest("GET", "http://app.example.com/", nil)
+	hostile := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/", nil)
 	hostile.Host = "exa\x00mple.\xffcom"
 	hostile.RemoteAddr = "192.0.2.10:1234"
 	aPub.Public(httptest.NewRecorder(), hostile)

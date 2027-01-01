@@ -67,7 +67,7 @@ func TestPolicyIntegration(t *testing.T) {
 	refresh()
 	request := func(replica *App, method, path, peer, xff string, want int, policy int64) {
 		t.Helper()
-		r := httptest.NewRequest(method, "http://policy.test"+path, nil)
+		r := httptest.NewRequestWithContext(context.Background(), method, "http://policy.test"+path, nil)
 		r.RemoteAddr = peer + ":1234"
 		if xff != "" {
 			r.Header.Set("X-Forwarded-For", xff)
