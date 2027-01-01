@@ -334,9 +334,8 @@ func (a *App) extendEmergencyRuleTx(ctx context.Context, tx pgx.Tx, i identity, 
 		return expires, e
 	}
 	if i.TightenOnly {
-		if createdBy != i.Username {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only extend their own emergency rules")
-			return expires, refused("tighten-only keys may only extend their own emergency rules", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "extend an emergency rule this key created"})
+		if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only extend their own emergency rules", Hint: "extend an emergency rule this key created"}); e != nil {
+			return expires, e
 		}
 		if e := a.emergencyRuleAgentTTLPolicy(ctx, i, ttl); e != nil {
 			return expires, e
@@ -392,8 +391,7 @@ func (a *App) makePermanentEmergencyRule(w http.ResponseWriter, r *http.Request,
 			return e
 		}
 		if i.TightenOnly {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot make an emergency rule permanent")
-			return refused("tighten-only keys cannot make an emergency rule permanent", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "keep the emergency rule on a bounded lifetime"})
+			return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot make an emergency rule permanent", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "keep the emergency rule on a bounded lifetime"})
 		}
 		if permanent {
 			return refusedAt(409, "emergency rule is already permanent", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "the emergency rule is already permanent"})
@@ -434,9 +432,8 @@ func (a *App) cancelEmergencyRule(w http.ResponseWriter, r *http.Request, i iden
 		if e != nil {
 			return e
 		}
-		if i.TightenOnly && createdBy != i.Username {
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only cancel their own emergency rules")
-			return refused("tighten-only keys may only cancel their own emergency rules", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "cancel an emergency rule this key created"})
+		if e := a.agentOwnsRow(ctx, i, agentRowOwnership{ID: id, CreatedBy: createdBy, Message: "tighten-only keys may only cancel their own emergency rules", Hint: "cancel an emergency rule this key created"}); e != nil {
+			return e
 		}
 		if !emergencyRuleActive(cancelledAt, permanent, expires, time.Now()) {
 			return refusedAt(409, "emergency rule is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active emergency rule can be cancelled"})
