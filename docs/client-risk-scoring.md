@@ -620,7 +620,7 @@ and small, 4 follow precedent):
   behavior: `internal/app/rate_state.go:212-284`,
   `docs/shared-rate-state.md`.
 - Below-threshold managed-signature matches recorded per request:
-  `internal/app/managed_inspection.go` (`collectManagedMatches`), anomaly
+  `internal/app/managed_response.go` (`collectManagedMatches`), anomaly
   threshold evaluation and matched-rule reading in
   `internal/app/prose_confirmation.go:102-160` (`proseDecision`).
 - Access-event fields and signals: `internal/app/app.go:80` (`accessEvent`),
