@@ -57,7 +57,11 @@ func adminMFAEnrolledTicket(t *testing.T, cfg Config, s *httptest.Server, userna
 func adminRedeemMFATicket(base, ticket, code string) <-chan adminHTTPResult {
 	ch := make(chan adminHTTPResult, 1)
 	go func() {
-		b, _ := json.Marshal(map[string]string{"ticket": ticket, "code": code})
+		b, e := json.Marshal(map[string]string{"ticket": ticket, "code": code})
+		if e != nil {
+			ch <- adminHTTPResult{0, e}
+			return
+		}
 		r, e := http.NewRequestWithContext(context.Background(), "POST", base+"/api/login/mfa", bytes.NewReader(b))
 		if e != nil {
 			ch <- adminHTTPResult{0, e}

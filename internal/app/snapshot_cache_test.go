@@ -100,7 +100,7 @@ func TestSealedSnapshotCache(t *testing.T) {
 				t.Fatal(e)
 			}
 			legacy.Format = 2 // The previous format did not carry authentication requirements.
-			raw, _ = json.Marshal(legacy)
+			raw = mustJSON(t, legacy)
 			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
 			if e != nil {
 				t.Fatal(e)

@@ -60,7 +60,7 @@ func TestSecuritySampleSchema(t *testing.T) {
 		t.Fatal(output.String())
 	}
 	facts := TrafficEvidence{Facts: map[string]Fact{"query:q": {State: "present", Values: []string{strings.Repeat("x", 4096)}}}}
-	raw, _ := json.Marshal(facts)
+	raw := mustJSON(t, facts)
 	event.evidence = &evidenceEvent{id: "evidence", data: raw}
 	output.Reset()
 	emitSecurityEvent(logger, event)

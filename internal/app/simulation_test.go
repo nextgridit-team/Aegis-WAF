@@ -169,7 +169,7 @@ func TestSimulationIntegration(t *testing.T) {
 	}
 	// Retained opted-in facts provide an offline match, with no forwarding.
 	evidence := TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{factKey("path", ""): {State: "present", Values: []string{"/private/key"}}}}
-	raw, _ := json.Marshal(evidence)
+	raw := mustJSON(t, evidence)
 	if _, e := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('simulation-test',now(),$1,now()+interval '1 hour',$2)", site, raw); e != nil {
 		t.Fatal(e)
 	}

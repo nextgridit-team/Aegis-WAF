@@ -235,7 +235,7 @@ func TestCommunityRuleBudgetRefusesGrowth(t *testing.T) {
 	api.call("POST", fmt.Sprintf("/api/rule-feeds/%d/sync", first), map[string]any{}, 200)
 	second := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Budget exceeding", "url": "https://example.com/other/release.json"}, 201))
 	other, otherArchive := growthCatalogue(t, 1, 1)
-	otherRaw, _ := json.Marshal(other)
+	otherRaw := mustJSON(t, other)
 	a.feedHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		body := otherRaw
 		if strings.HasSuffix(r.URL.Path, "/growth.zip") {
@@ -281,7 +281,7 @@ func TestSiteFeedStagedRulesCapped(t *testing.T) {
 			spec.Name = "Probe " + prefix
 			rules = append(rules, feedCandidate{fmt.Sprintf("%s-%d", prefix, i), spec})
 		}
-		raw, _ := json.Marshal(feedDocument{1, rules})
+		raw := mustJSON(t, feedDocument{1, rules})
 		return raw
 	}
 	serve := func(raw []byte) {

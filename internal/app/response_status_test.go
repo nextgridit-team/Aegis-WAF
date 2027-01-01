@@ -74,8 +74,8 @@ func TestAddressDisplaySpecificity(t *testing.T) {
 		ip   string
 		want []string
 	}{{"10.1.2.3", []string{"Monitor", "Probe"}}, {"10.1.2.4", []string{"Office"}}, {"10.3.4.5:1234", []string{"Internal"}}, {"::ffff:10.1.2.4", []string{"Office"}}, {"2001:db8::1", []string{"IPv6 office"}}, {"198.51.100.1", []string{}}, {"invalid", []string{}}} {
-		got, _ := json.Marshal(names.match(test.ip))
-		want, _ := json.Marshal(test.want)
+		got := mustJSON(t, names.match(test.ip))
+		want := mustJSON(t, test.want)
 		if string(got) != string(want) {
 			t.Fatalf("%s %s want %s", test.ip, got, want)
 		}

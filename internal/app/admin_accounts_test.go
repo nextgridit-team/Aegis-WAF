@@ -426,7 +426,7 @@ func TestAdministratorPasswordChange(t *testing.T) {
 
 func adminLoginBad(t *testing.T, c testAPI, username, password string) {
 	t.Helper()
-	b, _ := json.Marshal(map[string]string{"username": username, "password": password})
+	b := mustJSON(t, map[string]string{"username": username, "password": password})
 	r, e := http.NewRequestWithContext(context.Background(), "POST", c.base+"/api/login", strings.NewReader(string(b)))
 	if e != nil {
 		t.Fatal(e)
