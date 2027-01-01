@@ -127,6 +127,7 @@ type liveSummaryData struct {
 	blockedPeerThrough   liveSummaryBlockedPeerThrough
 	sharedPrivate        string
 	sharedPrivatePeers   []string
+	privateRefusals      []liveSummaryPrivateRefusalRow
 	names                addressNames
 	siteNames            []liveSummarySiteName
 	usuals               map[int64][]usualBucket

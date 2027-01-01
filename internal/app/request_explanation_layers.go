@@ -42,6 +42,7 @@ func (b *decisionBuilder) applyNetwork() bool {
 	if network.Decision == "" {
 		return false
 	}
+	b.applyPrivateCountryRemedy(network)
 	if network.Blocked {
 		b.addLayer(explainLayer{Layer: "network_access", Outcome: "block", Mode: network.Mode, Reason: network.Decision})
 		b.addMatched(explainMatch{Field: "client_ip"})

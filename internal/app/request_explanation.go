@@ -87,6 +87,9 @@ type requestExplanation struct {
 	Layers            []explainLayer      `json:"layers"`
 	Unknowns          []explainUnknown    `json:"unknowns"`
 	Reasons           []string            `json:"reasons,omitempty"`
+	// Remedy names the one change that lets a refused client in, when the
+	// explanation knows one (a private address refused by a country rule).
+	Remedy *explainRemedy `json:"remedy,omitempty"`
 	// SuggestedException is the narrowest scoped exclusion that would allow a
 	// request blocked by managed signatures (#873, item 6), in the exact
 	// scoped_exclusion input shape.

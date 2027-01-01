@@ -12,6 +12,8 @@ The Live page uses the same local City data for its world map circles and gatewa
 
 In a policy, evaluation order is verified client identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF protections. Blocks win CIDR overlaps. Allow behavior is a per-policy choice: **Geo only** or **all WAF protections**. Unreliable forwarded identities cannot use allow entries. Unknown-country behavior is explicit Allow/Block. Policy Off disables these controls; Observe records would-block decisions without rejecting. Geo requires a downloaded Country database before enabling. CIDR hits skip Geo enforcement lookups; optional regional log enrichment still occurs asynchronously.
 
+Private addresses have no country and count as an unknown location, so Unknown location behavior **Block** refuses them (`geo_block`) unless the policy's allow entries cover their network. The policy editor warns when a country rule would refuse private addresses that no allow entry covers, and the Live page names a refused network with one confirmed click to add it to the policy's allow entries, showing first whether those entries skip only Geo or every WAF protection.
+
 ## Apply Geo blocking to an application
 
 1. Download the Country database under **Dashboard → Database sync & regions** if it is not already available. Review and accept the dataset license.

@@ -536,10 +536,7 @@ func liveSummaryIncidentOf(data *liveSummaryData, entry *liveSummaryIncidentAgg,
 	item := liveSummaryIncident{
 		Kind: entry.kind, KindName: liveBlockKindName(entry.kind), Level: entry.level,
 		LAN: entry.lan, Count: entry.total, PerMinute: entry.perMinute, FirstSeen: entry.first, LastSeen: entry.last,
-		Advice: liveAdviceForKind(entry.kind),
-	}
-	if entry.lan {
-		item.Advice = liveLANAdvice()
+		Advice: liveIncidentAdvice(liveIncidentAdviceInput{kind: entry.kind, lan: entry.lan}),
 	}
 	item.Applications, item.ApplicationsOmitted = liveSummaryIncidentApps(data, entry.apps)
 	sources := liveIncidentSourcesInput{counts: entry.sources, total: entry.total, lan: entry.lan}
