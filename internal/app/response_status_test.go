@@ -15,11 +15,12 @@ import (
 
 func TestResponseProvenance(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/403" {
+		switch r.URL.Path {
+		case "/403":
 			w.WriteHeader(403)
-		} else if r.URL.Path == "/502" {
+		case "/502":
 			w.WriteHeader(502)
-		} else {
+		default:
 			w.WriteHeader(200)
 		}
 	}))

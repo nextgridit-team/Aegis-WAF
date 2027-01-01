@@ -79,13 +79,23 @@ func TestLocalPublicIPValidation(t *testing.T) {
 	}
 }
 
-func assertLocalReplica(t *testing.T, a *App, ip string, want bool) {
+func assertLocalReplica(t *testing.T, a *App) {
 	t.Helper()
 	if err := a.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.active.Load().localGeo.matches(netip.MustParseAddr(ip)); got != want {
-		t.Fatalf("local match=%v want=%v", got, want)
+	if !a.active.Load().localGeo.matches(netip.MustParseAddr("10.2.3.4")) {
+		t.Fatal("local location did not match 10.2.3.4")
+	}
+}
+
+func assertNotLocalReplica(t *testing.T, a *App) {
+	t.Helper()
+	if err := a.refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.active.Load().localGeo.matches(netip.MustParseAddr("10.2.3.4")) {
+		t.Fatal("local location matched 10.2.3.4 unexpectedly")
 	}
 }
 

@@ -55,7 +55,7 @@ func TestUpstreamProbeNoRedirectAndHTTPFailure(t *testing.T) {
 	var followed bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { followed = true }))
 	defer target.Close()
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 302) }))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
 	defer up.Close()
 	result := probeUpstream(context.Background(), up.URL, upstreamTLSSettings{}, "")
 	if !result.Reachable || result.Status != 302 || followed {

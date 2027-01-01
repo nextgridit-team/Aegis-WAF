@@ -88,7 +88,7 @@ func TestClientFingerprintIdentity(t *testing.T) {
 	server, base := fingerprintTLSServer(t, a)
 	t.Cleanup(server.Close)
 	clients := map[string]*http.Client{}
-	get := func(host, forwardedFor string) *http.Response {
+	get := func(host, forwardedFor string) int {
 		t.Helper()
 		client, ok := clients[host]
 		if !ok {
@@ -106,27 +106,27 @@ func TestClientFingerprintIdentity(t *testing.T) {
 			t.Fatal(e)
 		}
 		res.Body.Close()
-		return res
+		return res.StatusCode
 	}
 
 	// Opt-in site: the hashed fingerprint lands on the access row. All three
 	// budget-probing requests fire back-to-back with no polling in between,
 	// so the fingerprint bucket (rate 1/s, burst 1) cannot refill between
 	// them.
-	if res := get("fp.example.com", "198.51.100.10"); res.StatusCode != 202 {
-		t.Fatalf("first fingerprinted request: got %d want 202", res.StatusCode)
+	if status := get("fp.example.com", "198.51.100.10"); status != 202 {
+		t.Fatalf("first fingerprinted request: got %d want 202", status)
 	}
 	// A second request from a different resolved client IP but the same TLS
 	// stack: the per-client budget is fresh, so only the shared
 	// fingerprint-keyed budget can deny it.
-	if res := get("fp.example.com", "198.51.100.11"); res.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("fingerprint budget: got %d want 429", res.StatusCode)
+	if status := get("fp.example.com", "198.51.100.11"); status != http.StatusTooManyRequests {
+		t.Fatalf("fingerprint budget: got %d want 429", status)
 	}
 	// The same client stack on a fresh connection keeps the same identity and
 	// the same shared budget.
 	clients["fp.example.com"].CloseIdleConnections()
-	if res := get("fp.example.com", "198.51.100.12"); res.StatusCode != http.StatusTooManyRequests {
-		t.Fatalf("fresh connection: got %d want 429 (the fingerprint budget persists across IPs)", res.StatusCode)
+	if status := get("fp.example.com", "198.51.100.12"); status != http.StatusTooManyRequests {
+		t.Fatalf("fresh connection: got %d want 429 (the fingerprint budget persists across IPs)", status)
 	}
 	rows := latestRows(t, c, optedIn, 3)
 	allowed, denied, fresh := rows[2], rows[1], rows[0]
@@ -146,11 +146,11 @@ func TestClientFingerprintIdentity(t *testing.T) {
 
 	// Control site without the opt-in: same traffic shape, no fingerprint
 	// stored and no shared-identity denial.
-	if res := get("fp2.example.com", "198.51.100.20"); res.StatusCode != 202 {
-		t.Fatalf("first control request: got %d want 202", res.StatusCode)
+	if status := get("fp2.example.com", "198.51.100.20"); status != 202 {
+		t.Fatalf("first control request: got %d want 202", status)
 	}
-	if res := get("fp2.example.com", "198.51.100.21"); res.StatusCode != 202 {
-		t.Fatalf("control request from another IP: got %d want 202 (no fingerprint budget without the opt-in)", res.StatusCode)
+	if status := get("fp2.example.com", "198.51.100.21"); status != 202 {
+		t.Fatalf("control request from another IP: got %d want 202 (no fingerprint budget without the opt-in)", status)
 	}
 	control := latestRows(t, c, defaultOff, 2)
 	for n, row := range control {
