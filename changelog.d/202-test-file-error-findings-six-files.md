@@ -1,0 +1,6 @@
+---
+category: Changed
+title: Unchecked error findings cleared in six more app test files
+---
+- **Six internal/app test files check their database, write, read, decode, parse and type-assertion errors.** The unchecked error findings in the administrator accounts, DNS, AI provider, saved searches, endpoint costs and region sync tests now report the error at the call site: cookie jar creation, JSON unmarshals, response writes, request decodes, database scans, URL parsing, gzip writes and closes, PEM and public key marshals, and map type assertions are checked; response writes go through the shared test write helper, response bodies through the shared decode helper, and seventeen unused handler and callback parameters are named `_`. One hash write in the TOTP helper carries a narrow annotation that `hash.Hash.Write` never returns an error. Test-only change; no production code changes.
+- **Evidence.** Measured with the strict profile and reporting caps disabled: at base `9e2b6658` the six changed files carried 133 findings (errcheck 82; revive 51: unhandled-error 34, unused-parameter 17); at the commit carrying this change the same six files carry none, and the whole repository drops by the same 133 findings with no other file changed. Focused package tests pass on the changed tree, and the database-gated tests among them pass against a disposable PostgreSQL.

@@ -300,6 +300,9 @@ func (a *App) initialize(ctx context.Context) error {
 	if e = a.initializeTx(ctx, tx); e != nil {
 		return e
 	}
+	if e = backfillCommunitySelectionMoved(ctx, tx); e != nil {
+		return e
+	}
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
