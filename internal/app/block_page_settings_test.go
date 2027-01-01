@@ -104,11 +104,11 @@ func TestBlockPageSiteSettingsRoundTripIntegration(t *testing.T) {
 	if s := a.active.Load(); s == nil || s.routes["settings.example.com"] == nil {
 		t.Fatal("created site missing from the active snapshot")
 	}
-	r := httptest.NewRequest("GET", "http://settings.example.com/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://settings.example.com/", nil)
 	r.Header.Set("User-Agent", "curl/8")
 	w := httptest.NewRecorder()
 	a.Public(w, r)
-	r = httptest.NewRequest("GET", "http://settings.example.com/", nil)
+	r = httptest.NewRequestWithContext(context.Background(), "GET", "http://settings.example.com/", nil)
 	r.Header.Set("User-Agent", "curl/8")
 	w = httptest.NewRecorder()
 	a.Public(w, r)

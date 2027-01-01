@@ -311,7 +311,7 @@ func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
 
 func ownerCallAdministrators(t *testing.T, c testAPI) []byte {
 	t.Helper()
-	r, e := http.NewRequest("GET", c.base+"/api/administrators", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", c.base+"/api/administrators", nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -426,8 +426,8 @@ func TestAdministratorPasswordChange(t *testing.T) {
 
 func adminLoginBad(t *testing.T, c testAPI, username, password string) {
 	t.Helper()
-	b, _ := json.Marshal(map[string]string{"username": username, "password": password})
-	r, e := http.NewRequest("POST", c.base+"/api/login", strings.NewReader(string(b)))
+	b := mustJSON(t, map[string]string{"username": username, "password": password})
+	r, e := http.NewRequestWithContext(context.Background(), "POST", c.base+"/api/login", strings.NewReader(string(b)))
 	if e != nil {
 		t.Fatal(e)
 	}

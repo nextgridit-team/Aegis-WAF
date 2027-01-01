@@ -40,8 +40,11 @@ type dnsTestProvider struct{ client *http.Client }
 
 func (p dnsTestProvider) Present(host, token, response string) error {
 	digest := sha256.Sum256([]byte(response))
-	data, _ := json.Marshal(map[string]any{"type": "TXT", "name": "_acme-challenge." + host, "content": base64.RawURLEncoding.EncodeToString(digest[:])})
-	r, e := http.NewRequest("POST", "https://api.cloudflare.com/client/v4/zones/test-zone/dns_records", bytes.NewReader(data))
+	data, e := json.Marshal(map[string]any{"type": "TXT", "name": "_acme-challenge." + host, "content": base64.RawURLEncoding.EncodeToString(digest[:])})
+	if e != nil {
+		return e
+	}
+	r, e := http.NewRequestWithContext(context.Background(), "POST", "https://api.cloudflare.com/client/v4/zones/test-zone/dns_records", bytes.NewReader(data))
 	if e != nil {
 		return e
 	}
@@ -258,7 +261,14 @@ func TestDNSHTTPClientRefusesRedirects(t *testing.T) {
 		http.Redirect(w, r, target.URL+"/api", http.StatusFound)
 	}))
 	defer redirector.Close()
-	_, e := dnsHTTPClient(2*time.Second, nil).Get(redirector.URL)
+	req, e := http.NewRequestWithContext(context.Background(), "GET", redirector.URL, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resp, e := dnsHTTPClient(2*time.Second, nil).Do(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if e == nil {
 		t.Fatal("dns api redirect was followed")
 	}

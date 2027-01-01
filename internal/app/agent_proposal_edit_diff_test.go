@@ -18,7 +18,7 @@ func TestAgentProposalPolicyEditDiff(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA), 200))
 	view := proposalPolicyView(t, f.owner, policyID)
 	input, e := json.Marshal(map[string]any{
 		"revision": view.Revision,

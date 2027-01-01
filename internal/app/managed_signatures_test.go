@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"net/http"
@@ -47,7 +48,7 @@ func TestManagedRequestSignatures(t *testing.T) {
 			{name: "form attack", method: "POST", path: "/search", content: "application/x-www-form-urlencoded", body: "q=" + url.QueryEscape(`<script>alert(1)</script>`), attack: true},
 		} {
 			t.Run(mode+"/"+test.name, func(t *testing.T) {
-				r := httptest.NewRequest(test.method, "http://app.test"+test.path, strings.NewReader(test.body))
+				r := httptest.NewRequestWithContext(context.Background(), test.method, "http://app.test"+test.path, strings.NewReader(test.body))
 				r.Header.Set("User-Agent", "browser")
 				r.Header.Set("Accept", "text/html")
 				if test.content != "" {
@@ -77,7 +78,7 @@ func TestManagedRequestSignatures(t *testing.T) {
 		}
 		// Partial Observe preserves all bytes. Strict Block rejects oversized bodies.
 		payload := strings.Repeat("x", 8192)
-		r := httptest.NewRequest("POST", "http://app.test/upload", strings.NewReader(payload))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/upload", strings.NewReader(payload))
 		r.Header.Set("User-Agent", "browser")
 		r.Header.Set("Accept", "text/html")
 		r.Header.Set("Content-Type", "application/octet-stream")
@@ -110,14 +111,14 @@ func TestManagedBusyAndTargetedExclusions(t *testing.T) {
 	}
 	a := &App{managedSlots: make(chan struct{}, 1)}
 	a.managedSlots <- struct{}{}
-	r := httptest.NewRequest("GET", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/", nil)
 	result, blocked, _ := a.inspectManaged(observer, observerOptions, r, netip.MustParseAddr("203.0.113.4"))
 	if blocked || result.Inspection != "busy" {
 		t.Fatal("Observe rejected saturated inspection")
 	}
 	<-a.managedSlots
 	makeRequest := func() *http.Request {
-		r := httptest.NewRequest("GET", "http://app.test/search?q="+url.QueryEscape("1' UNION SELECT password FROM users --"), nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/search?q="+url.QueryEscape("1' UNION SELECT password FROM users --"), nil)
 		r.Header.Set("User-Agent", "browser")
 		r.Header.Set("Accept", "text/html")
 		return r

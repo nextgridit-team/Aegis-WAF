@@ -768,6 +768,7 @@ class UpgradeDataStep:
         wayback = self._old_image_attempt(project, previous)
         restore = self._restore_backup(project, previous, dump, before)
         self._publish(check, wayback, restore)
+        UpdateProtectionStep(self.harness, self.options.previous, self.options.candidate).execute()
 
     def _capture_before(self, project: str, overlay: Path, web: int,
                         client: ManagementClient) -> BeforeFacts:
@@ -1432,6 +1433,46 @@ class UpgradeDataStep:
     def _count_access_rows_before(self, after_rows: dict[str, int]) -> int:
         """Return how many rows at or below the old maximum id remain."""
         return int(after_rows.get("preserved_count", 0))
+
+
+class UpdateProtectionStep:
+    """Run the short form of the four-policy update protection comparison."""
+
+    def __init__(self, harness: object, previous: str, candidate: str) -> None:
+        self.harness = harness
+        self.previous = previous
+        self.candidate = candidate
+
+    def execute(self) -> None:
+        """Run the small blocked-feed comparison and record its checks."""
+        import update_protection
+
+        out_dir = Path(self.harness.temp) / "update-protection"
+        result = update_protection.run_comparison(update_protection.ComparisonOptions(
+            previous_image=self.previous, candidate_image=self.candidate, out_dir=out_dir,
+            feed_mode="blocked", profile="small", use_gotestwaf=False))
+        summary = update_protection.protection_summary(result)
+        report = {"options": {"previous": self.previous, "candidate": self.candidate,
+                              "profile": "small", "feed_mode": "blocked"},
+                  "summary": summary}
+        if isinstance(self.harness.records, dict):
+            self.harness.records["update_protection"] = report
+        self.harness.require(
+            "update protection: every request recorded before and after",
+            summary["complete"], "request names differ between sides")
+        self.harness.require(
+            "update protection: refused attacks stay refused",
+            not summary["lost_attack_names"],
+            f"{len(summary['lost_attack_names'])} refused attacks pass after the update")
+        pinned_failure = ("pinned policy rule count changed"
+                          if not summary["pinned_count_unchanged"]
+                          else "pinned policy rule set changed")
+        self.harness.require(
+            "update protection: pinned policies keep their rule set",
+            summary["pinned_unchanged"], pinned_failure)
+        self.harness.require(
+            "update protection: following policies use the recommended selection",
+            summary["follow_selection_recommended"], "follow policy selection not migrated")
 
 
 _LOCK_TABLES = ("('access_logs','traffic_evidence','alerts','audit_events','policies',"

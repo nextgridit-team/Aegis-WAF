@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ func TestFullAccessQueueNeverBlocksAction(t *testing.T) {
 		a.active.Store(snapshot)
 		done := make(chan int, 1)
 		go func() {
-			r := httptest.NewRequest("GET", "http://queue.test/", nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://queue.test/", nil)
 			r.Header.Set("User-Agent", "sqlmap")
 			w := httptest.NewRecorder()
 			a.Public(w, r)
@@ -60,7 +61,7 @@ func TestEvidenceDoesNotReadAheadAndEnrichesAfterAction(t *testing.T) {
 	settings.JSONBodyKeys = []string{"/name"}
 	p := &capturePolicy{Settings: settings, budget: &captureBudget{}}
 	a := &App{captureSlots: make(chan struct{}, 1)}
-	r := httptest.NewRequest("POST", "http://app.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/", nil)
 	r.Header.Set("Content-Type", "application/json")
 	r.Body = unreadableLogBody{}
 	facts := newRequestFacts(r)
@@ -80,7 +81,7 @@ func TestEvidenceDoesNotReadAheadAndEnrichesAfterAction(t *testing.T) {
 	if event.evidence == nil || len(a.captureSlots) != 0 {
 		t.Fatal("background evidence preparation/release failed")
 	}
-	r = httptest.NewRequest("POST", "http://app.test/", strings.NewReader(`{"name":"sample"}`))
+	r = httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/", strings.NewReader(`{"name":"sample"}`))
 	r.Header.Set("Content-Type", "application/json")
 	facts = newRequestFacts(r)
 	work = a.deferEvidence(p, facts, nil, time.Now(), 1)

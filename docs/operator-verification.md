@@ -15,7 +15,8 @@ cannot drift apart:
 | Artifact                        | Purpose                                                                                                                          |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/release-rehearsal.py`    | Installs the image by digest and drives provenance, protection, backup/restore, upgrade/rollback, real-data upgrade, metrics and the agent boundary |
-| `tests/upgrade_rehearsal.py`    | Fills a v1.0 installation through its API, upgrades it to the candidate, compares objects and request decisions, tests an interrupted first start, the old image and the documented restore |
+| `tests/upgrade_rehearsal.py`    | Fills a v1.0 installation through its API, upgrades it to the candidate, compares objects and request decisions, tests an interrupted first start, the old image and the documented restore; runs the short form of `tests/update_protection.py` |
+| `tests/update_protection.py`    | Compares the four stored policy shapes across the documented update on the recorded and generated request sets, with the missing rule for each lost refusal |
 | `tests/rehearsal-mcp/main.go`   | Drives the MCP agent surface with real bearer keys (`read`, `scoped`, `receipt`)                                                 |
 | `tests/ai-operator-release-trial.py` | Runs the six operator tasks with a real model through the bundled skill and MCP tools, compares with the previous release |
 | `docs/operator-verification.md` | This procedure: the steps, the expected results and the known ceilings                                                           |

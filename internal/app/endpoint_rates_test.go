@@ -25,7 +25,7 @@ func endpointPolicy(t *testing.T, rates ...endpointRateRule) *protectionPolicy {
 }
 
 func endpointRequest(path string) *http.Request {
-	return httptest.NewRequest("GET", "http://example.test"+path, nil)
+	return httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test"+path, nil)
 }
 
 func hasSignal(signals []string, want string) bool {
@@ -56,7 +56,7 @@ func TestEndpointRateLimitEnforced(t *testing.T) {
 	a := &App{}
 	now := time.Now()
 	ip := netip.MustParseAddr("203.0.113.4")
-	signals, blocked, _ := a.protectResolved(policy, 1, endpointRequest("/login"), ip, now, true)
+	_, blocked, _ := a.protectResolved(policy, 1, endpointRequest("/login"), ip, now, true)
 	if blocked {
 		t.Fatal("first request within burst was refused")
 	}
@@ -235,7 +235,7 @@ func TestEndpointRatePublicEnforced(t *testing.T) {
 	a := &App{access: make(chan accessEvent, 16)}
 	a.active.Store(&snapshot{routes: map[string]*route{"example.test": {site: Site{ID: 1, Hostnames: []string{"example.test"}, TrafficProfile: "web"}, proxy: newProxy(target, false)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Endpoint", Priority: 10000, Protection: policy}}}})
 	for n := 0; n < 2; n++ {
-		r := httptest.NewRequest("GET", "http://example.test/login", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test/login", nil)
 		r.Header.Set("User-Agent", "curl/8")
 		w := httptest.NewRecorder()
 		a.Public(w, r)
@@ -271,7 +271,7 @@ func TestEndpointRateStrictKeysIntegration(t *testing.T) {
 	}
 	c.csrf = login["csrf"]
 	raw := `{"spec":{"name":"Endpoint rates","mode":"block","flood_enabled":true,"requests_per_second":20,"burst":60,"site_requests_per_second":1000,"site_burst":2000,"endpoint_rates":[{"path_pattern":"/login","requests_per_second":1,"burst":1,"scope":"per-client","rat":1}]},"applications":[]}`
-	request, e := http.NewRequest("POST", srv.URL+"/api/policies", strings.NewReader(raw))
+	request, e := http.NewRequestWithContext(context.Background(), "POST", srv.URL+"/api/policies", strings.NewReader(raw))
 	if e != nil {
 		t.Fatal(e)
 	}

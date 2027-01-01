@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,7 +57,10 @@ func TestStreamingWindowDetectionAndPreservation(t *testing.T) {
 			public := httptest.NewServer(http.HandlerFunc(a.Public))
 			defer public.Close()
 			client := &http.Client{Timeout: 3 * time.Second}
-			request, _ := http.NewRequest("GET", public.URL+"/stream", nil)
+			request, e := http.NewRequestWithContext(context.Background(), "GET", public.URL+"/stream", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
 			request.Host = "managed.test"
 			request.Header.Set("User-Agent", "browser")
 			request.Header.Set("Accept", "text/event-stream")
@@ -121,7 +125,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 	a := &App{managedSlots: make(chan struct{}, 1)}
 	result := managedSignatureResult{}
 	blocked := false
-	request := httptest.NewRequest("GET", "http://managed.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 	response := &http.Response{StatusCode: 200, Proto: "HTTP/1.1", Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Request: request}
 	s := &managedResponseState{app: a, runtime: runtime, options: options, result: &result, blocked: &blocked, clientIP: netip.MustParseAddr("198.51.100.1")}
 	body := &streamSignatureBody{original: io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("x"), 256<<10))), state: s, response: response, limit: 4096, window: make([]byte, 0, 4096)}
@@ -132,7 +136,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 		if cap(body.window) > 4096 || len(body.window) > 4096 {
 			t.Fatal("unbounded window")
 		}
-		if e == io.EOF {
+		if errors.Is(e, io.EOF) {
 			break
 		}
 		if e != nil {

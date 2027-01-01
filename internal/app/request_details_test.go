@@ -44,8 +44,8 @@ func TestRequestDetailsAllOutcomesAndRetention(t *testing.T) {
 		}
 	}
 	set, _ := bundledSignatureSet()
-	result, _ := json.Marshal([]RuleResult{{RuleID: rule, Action: "observe", Result: "matched", PolicyID: policy, PolicyRevision: 1, Group: "Admin routes"}})
-	managed, _ := json.Marshal(managedSignatureResult{SetID: set.ID, Version: set.Version, Mode: "block", RuleIDs: []int{942100}, Inspection: "complete"})
+	result := mustJSON(t, []RuleResult{{RuleID: rule, Action: "observe", Result: "matched", PolicyID: policy, PolicyRevision: 1, Group: "Admin routes"}})
+	managed := mustJSON(t, managedSignatureResult{SetID: set.ID, Version: set.Version, Mode: "block", RuleIDs: []int{942100}, Inspection: "complete"})
 	ids := []int64{}
 	for n, kind := range []string{"allowed", "flagged", "blocked", "expired"} {
 		evidence := ""

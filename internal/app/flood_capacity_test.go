@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func TestFloodCapacityAdmitsNewClients(t *testing.T) {
 	for n := 0; n < 100000; n++ {
 		a.flood.allow(rateKey{site: 1, ip: fmt.Sprintf("198.18.%d.%d", n>>8, n&0xff)}, 1, 1, now)
 	}
-	request := httptest.NewRequest("GET", "http://spray.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://spray.test/", nil)
 	signals, blocked, status := a.protectResolved(policy, 1, request, netip.MustParseAddr("203.0.113.9"), now, true)
 	if blocked {
 		t.Fatal("capacity rejection indistinguishable from rate exceeded:", status)
@@ -46,7 +47,7 @@ func TestFloodCapacityAdmitsNewClients(t *testing.T) {
 	// until idle eviction frees space). A request its own budget refuses
 	// draws nothing from the site-total bucket, so the capacity signal rides
 	// only on requests the client's own budgets admit.
-	violation := httptest.NewRequest("GET", "http://spray.test/", nil)
+	violation := httptest.NewRequestWithContext(context.Background(), "GET", "http://spray.test/", nil)
 	violationSignals, violationBlocked, violationStatus := a.protectResolved(policy, 1, violation, netip.MustParseAddr("198.18.0.1"), now, true)
 	if !violationBlocked || violationStatus != http.StatusTooManyRequests {
 		t.Fatal("rate violation not denied:", violationBlocked, violationStatus)
@@ -75,7 +76,7 @@ func TestBotRateCapacitySignalled(t *testing.T) {
 	for n := 0; n < 100000; n++ {
 		a.botRates.allow(rateKey{site: 1, ip: fmt.Sprintf("198.19.%d.%d", n>>8, n&0xff)}, 25, 50, now)
 	}
-	request := httptest.NewRequest("GET", "http://spray.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://spray.test/", nil)
 	result := a.botScore(policy, 1, request, netip.MustParseAddr("203.0.113.9"), now)
 	if !slices.Contains(result.Reasons, "bot_rate_capacity_exceeded") {
 		t.Fatal("bot capacity event not surfaced as a reason:", result.Reasons)

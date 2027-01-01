@@ -38,6 +38,12 @@ assert _HARNESS_SPEC is not None and _HARNESS_SPEC.loader is not None
 harness = importlib.util.module_from_spec(_HARNESS_SPEC)
 _HARNESS_SPEC.loader.exec_module(harness)
 
+_DRIVER = Path(__file__).resolve().parent / "authentik_login_driver.py"
+_DRIVER_SPEC = importlib.util.spec_from_file_location("authentik_login_driver", _DRIVER)
+assert _DRIVER_SPEC is not None and _DRIVER_SPEC.loader is not None
+driver = importlib.util.module_from_spec(_DRIVER_SPEC)
+_DRIVER_SPEC.loader.exec_module(driver)
+
 PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 CRON = re.compile(r"^(\d+) (\d+) \* \* \*$")
 VERSION = re.compile(r"^\d{4}\.\d+\.\d+$")
@@ -408,6 +414,79 @@ class AuthentikHarnessSelfTests(unittest.TestCase):
                 lib.check_image_present("aegis-waf:test")
         self.assertIn("is not present", str(caught.exception))
         self.assertIn("Cannot connect to the Docker daemon", str(caught.exception))
+
+
+class DefaultsAPI:
+    """Authentik list-endpoint double whose flow defaults can appear late."""
+
+    def __init__(self, late_flow: str = "", late_reads: int = 0,
+                 scopes: tuple[str, ...] = ("openid", "profile", "email"),
+                 certificates: tuple[str, ...] = ("signing-pk",)) -> None:
+        """Configure the defaults present and the flow absent for a number of reads."""
+        self.late_flow = late_flow
+        self.late_reads = late_reads
+        self.scopes = scopes
+        self.certificates = certificates
+        self.flow_reads: dict[str, int] = {}
+        self.paths: list[str] = []
+
+    def items(self, path: str) -> list[dict[str, object]]:
+        """Return the rows Authentik's list endpoint would answer with."""
+        self.paths.append(path)
+        if path.startswith("/flows/instances/?slug="):
+            slug = path.split("=", 1)[1]
+            seen = self.flow_reads.get(slug, 0) + 1
+            self.flow_reads[slug] = seen
+            if slug == self.late_flow and seen <= self.late_reads:
+                return []
+            return [{"pk": "pk-" + slug, "slug": slug}]
+        if path == "/propertymappings/provider/scope/?page_size=100":
+            return [{"pk": "scope-pk-" + name, "scope_name": name, "managed": True}
+                    for name in self.scopes]
+        if path == "/crypto/certificatekeypairs/?page_size=20":
+            return [{"pk": pk} for pk in self.certificates]
+        raise AssertionError(f"unexpected Authentik list path {path}")
+
+
+class AuthentikDefaultsWaitTests(unittest.TestCase):
+    """The driver waits for every Authentik default the setup reads."""
+
+    def test_driver_waits_for_a_flow_that_appears_late(self) -> None:
+        api = DefaultsAPI(late_flow="default-invalidation-flow", late_reads=1)
+        with mock.patch.object(driver.time, "sleep") as sleep:
+            defaults = driver.wait_defaults(api, 30, 2.0)
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(api.flow_reads["default-invalidation-flow"], 2)
+        flows = defaults["flows"]
+        self.assertEqual(flows["default-invalidation-flow"], "pk-default-invalidation-flow")
+        self.assertEqual(flows["default-provider-authorization-implicit-consent"],
+                         "pk-default-provider-authorization-implicit-consent")
+        self.assertEqual(defaults["scopes"], {
+            "openid": "scope-pk-openid",
+            "profile": "scope-pk-profile",
+            "email": "scope-pk-email",
+        })
+        self.assertEqual(defaults["signing"], "signing-pk")
+
+    def test_timeout_names_the_missing_flow(self) -> None:
+        api = DefaultsAPI(late_flow="default-invalidation-flow", late_reads=99)
+        with mock.patch.object(driver.time, "sleep"):
+            with self.assertRaises(AssertionError) as caught:
+                driver.wait_defaults(api, 4, 1.0)
+        message = str(caught.exception)
+        self.assertIn("timed out waiting for Authentik defaults", message)
+        self.assertIn("flow default-invalidation-flow", message)
+        self.assertNotIn("default-provider-authorization-implicit-consent", message)
+
+    def test_reader_names_every_missing_default(self) -> None:
+        api = DefaultsAPI(scopes=("openid",), certificates=())
+        with self.assertRaises(AssertionError) as caught:
+            driver.read_defaults(api)
+        message = str(caught.exception)
+        self.assertIn("scope profile", message)
+        self.assertIn("scope email", message)
+        self.assertIn("signing certificate", message)
+        self.assertNotIn("scope openid", message)
 
 
 if __name__ == "__main__":

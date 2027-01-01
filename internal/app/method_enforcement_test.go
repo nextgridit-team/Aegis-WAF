@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ func TestMethodAllowlistNativeEnforcement(t *testing.T) {
 	}))
 	defer up.Close()
 	probe := func(app *App, method string) (int, []string) {
-		request := httptest.NewRequest(method, "http://managed.test/api/items", nil)
+		request := httptest.NewRequestWithContext(context.Background(), method, "http://managed.test/api/items", nil)
 		request.Host = "managed.test"
 		request.Header.Set("User-Agent", "curl/8")
 		recorder := httptest.NewRecorder()

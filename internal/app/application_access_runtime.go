@@ -137,11 +137,27 @@ func applicationAuthHeaders(w http.ResponseWriter) {
 
 var applicationLoginTemplate = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Aegis</title><style>body{font:16px system-ui;background:#101827;color:#edf2fa;display:grid;place-items:center;min-height:90vh;margin:0;padding:1rem}main{width:min(100%,26rem)}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;width:100%;padding:.8rem;border-radius:.5rem;border:1px solid #607086;font:inherit}button{background:#d8edff;color:#152437;cursor:pointer}p{line-height:1.5;color:#becbdd}h1{font-size:1.8rem}a{color:#a9d5ff}</style></head><body><main><p>Aegis · Application access</p><h1>{{.Title}}</h1><p>{{.Message}}</p>{{if .Action}}<form method="{{if .Retry}}get{{else}}post{{end}}" action="{{.Action}}">{{if not .Retry}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}<input type="hidden" name="return" value="{{.Return}}">{{if .Login}}<label>Username<input name="username" required maxlength="256" autocomplete="username" autofocus></label><label>Password<input name="password" type="password" required maxlength="4096" autocomplete="current-password"></label>{{end}}<button type="submit">{{.Button}}</button></form>{{end}}</main></body></html>`))
 
-func applicationPage(w http.ResponseWriter, status int, title, message, action, csrf, returnTo, button string, login bool) {
+// applicationPageContent is the text and form state of one application
+// login or sign-out page.
+type applicationPageContent struct {
+	title    string
+	message  string
+	action   string
+	csrf     string
+	returnTo string
+	button   string
+	login    bool
+}
+
+func applicationPage(w http.ResponseWriter, content applicationPageContent) {
 	applicationAuthHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	if e := applicationLoginTemplate.Execute(w, map[string]any{"Title": title, "Message": message, "Action": action, "CSRF": csrf, "Return": returnTo, "Button": button, "Login": login}); e != nil {
+	w.WriteHeader(http.StatusOK)
+	values := map[string]any{
+		"Title": content.title, "Message": content.message, "Action": content.action,
+		"CSRF": content.csrf, "Return": content.returnTo, "Button": content.button, "Login": content.login,
+	}
+	if e := applicationLoginTemplate.Execute(w, values); e != nil {
 		// Headers are already sent; a partial page can only be logged, not
 		// replaced with an error response.
 		slog.Warn("rendering the application login page failed", "error", e)
@@ -359,7 +375,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	r = r.WithContext(ctx)
 	access, e := readApplicationAccess(ctx, a.db, site.ID)
 	if e != nil {
-		http.Error(rec, "application authentication unavailable", 503)
+		http.Error(rec, "application authentication unavailable", http.StatusServiceUnavailable)
 		return true
 	}
 	if !access.Settings.Enabled {
@@ -407,7 +423,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 	}
 	provider, e := readIdentityProvider(ctx, a.db, access.Settings.ProviderID)
 	if e != nil || !provider.Settings.Enabled {
-		http.Error(rec, "application identity provider unavailable", 503)
+		http.Error(rec, "application identity provider unavailable", http.StatusServiceUnavailable)
 		return true
 	}
 	switch r.URL.Path {
@@ -418,7 +434,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		}
 		if provider.Settings.Type == "oidc" {
 			if r.Method != "GET" {
-				http.Error(rec, "method not allowed", 405)
+				http.Error(rec, "method not allowed", http.StatusMethodNotAllowed)
 				return true
 			}
 			e = a.startOIDC(rec, r, access, provider)
@@ -427,7 +443,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		}
 	case applicationAuthPrefix + "callback":
 		if r.Method != "GET" || provider.Settings.Type != "oidc" {
-			http.Error(rec, "method not allowed", 405)
+			http.Error(rec, "method not allowed", http.StatusMethodNotAllowed)
 			return true
 		}
 		e = a.finishOIDC(rec, r, access, provider)
@@ -493,7 +509,7 @@ func (a *App) serveLDAPLogin(w http.ResponseWriter, r *http.Request, access appl
 		}
 		browser := token()
 		setApplicationFlowCookies(w, applicationFlowKey(browser), browser)
-		applicationPage(w, 200, "Sign in", p.Settings.Name, applicationAuthPrefix+"login", hash(browser), safeApplicationReturn(r.URL.Query().Get("return")), "Sign in", true)
+		applicationPage(w, applicationPageContent{title: "Sign in", message: p.Settings.Name, action: applicationAuthPrefix + "login", csrf: hash(browser), returnTo: safeApplicationReturn(r.URL.Query().Get("return")), button: "Sign in", login: true})
 		return nil
 	}
 	if r.Method != "POST" {
@@ -538,13 +554,13 @@ func (a *App) serveApplicationLogout(w http.ResponseWriter, r *http.Request, acc
 	}
 	// An absent session cookie is already the signed-out state; show the
 	// signed-out page rather than reporting a request error.
-	applicationPage(w, 200, "Signed out", "Your application session has ended.", "", "", "", "", false)
+	applicationPage(w, applicationPageContent{title: "Signed out", message: "Your application session has ended."})
 	return nil
 }
 
 func (a *App) finishApplicationLogout(w http.ResponseWriter, r *http.Request, access applicationAccess, cookie *http.Cookie) error {
 	if r.Method == "GET" {
-		applicationPage(w, 200, "Sign out", "End this application's session. Your identity provider session is managed separately.", applicationAuthPrefix+"logout", hash(cookie.Value+":logout"), "/", "Sign out", false)
+		applicationPage(w, applicationPageContent{title: "Sign out", message: "End this application's session. Your identity provider session is managed separately.", action: applicationAuthPrefix + "logout", csrf: hash(cookie.Value + ":logout"), returnTo: "/", button: "Sign out"})
 		return nil
 	}
 	if r.Method != "POST" {
@@ -561,7 +577,7 @@ func (a *App) finishApplicationLogout(w http.ResponseWriter, r *http.Request, ac
 		return e
 	}
 	applicationCookie(w, applicationSessionCookie, "", -1)
-	applicationPage(w, 200, "Signed out", "Your application session has ended.", "", "", "", "", false)
+	applicationPage(w, applicationPageContent{title: "Signed out", message: "Your application session has ended."})
 	return nil
 }
 

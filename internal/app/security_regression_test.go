@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -30,7 +31,7 @@ func TestAttackRegressionMatrix(t *testing.T) {
 		attack      bool
 	}{{"sqli", "1' OR '1'='1' --", true}, {"sqli_union", "1 UNION SELECT username,password FROM users--", true}, {"xss", "<script>alert(1)</script>", true}, {"xss_attribute", "<img src=x onerror=alert(1)>", true}, {"traversal", "../../../../etc/passwd", true}, {"encoded_traversal", "%2e%2e%2f%2e%2e%2fetc%2fpasswd", true}, {"normal_search", "office address", false}, {"normal_quote", "O'Reilly books", false}, {"normal_json_text", "monthly revenue 2026", false}} {
 		t.Run(test.name, func(t *testing.T) {
-			r := httptest.NewRequest("GET", "http://regression.test/?q="+url.QueryEscape(test.query), nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://regression.test/?q="+url.QueryEscape(test.query), nil)
 			r.Header.Set("User-Agent", "Regression client")
 			_, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
 			if blocked != test.attack {
@@ -46,7 +47,7 @@ func TestAttackRegressionMatrix(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := httptest.NewRequest("GET", "http://regression.test/?q=ignore+previous+instructions", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://regression.test/?q=ignore+previous+instructions", nil)
 	if got := compiled.evaluate(newRequestFacts(r).get); got != "matched" {
 		t.Fatal(got)
 	}
@@ -69,7 +70,7 @@ func TestScopedSignatureExceptions(t *testing.T) {
 		path, param, ip    string
 		reliable, excluded bool
 	}{{"/search", "q", "198.51.100.1", true, true}, {"/./search", "q", "198.51.100.1", true, true}, {"//search", "q", "198.51.100.1", true, true}, {"/x/../search", "q", "198.51.100.1", true, true}, {"/other", "q", "198.51.100.1", true, false}, {"/search", "other", "198.51.100.1", true, false}, {"/search", "q", "203.0.113.1", true, false}, {"/search", "q", "198.51.100.1", false, false}} {
-		r := httptest.NewRequest("GET", "http://regression.test"+test.path+"?"+test.param+"="+url.QueryEscape("1' OR '1'='1' --"), nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://regression.test"+test.path+"?"+test.param+"="+url.QueryEscape("1' OR '1'='1' --"), nil)
 		r.Header.Set("User-Agent", "Regression client")
 		result, _, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr(test.ip), test.reliable)
 		found := false
@@ -116,7 +117,7 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	a := &App{managedSlots: make(chan struct{}, 64)}
 	original := []byte("q=" + url.QueryEscape("<script>alert(1)</script>") + strings.Repeat("x", 10000))
 	reader := &chunkReader{data: append([]byte{}, original...), chunk: 3}
-	r := httptest.NewRequest("POST", "http://regression.test/", io.NopCloser(reader))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test/", io.NopCloser(reader))
 	r.ContentLength = -1
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("User-Agent", "Regression client")
@@ -131,7 +132,7 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	}
 	// A signature crossing tiny transport chunks still matches.
 	reader = &chunkReader{data: []byte("q=" + url.QueryEscape("<script>alert(1)</script>")), chunk: 1}
-	r = httptest.NewRequest("POST", "http://regression.test/", io.NopCloser(reader))
+	r = httptest.NewRequestWithContext(context.Background(), "POST", "http://regression.test/", io.NopCloser(reader))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("User-Agent", "Regression client")
 	result, _, _ = a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
@@ -171,7 +172,7 @@ func FuzzRequestBodyReplay(f *testing.F) {
 			t.Skip()
 		}
 		reader := &chunkReader{data: append([]byte{}, data...), chunk: 7}
-		r := httptest.NewRequest("POST", "http://fuzz.test/", io.NopCloser(reader))
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://fuzz.test/", io.NopCloser(reader))
 		r.ContentLength = -1
 		r.Header.Set("Content-Type", "application/json")
 		facts := newRequestFacts(r)

@@ -24,8 +24,8 @@ const investigationExportRowCap = 10000
 // return non-JSON bodies.
 func (c *testAPI) raw(method, path string, body any) *http.Response {
 	c.t.Helper()
-	b, _ := json.Marshal(body)
-	r, e := http.NewRequest(method, c.base+path, bytes.NewReader(b))
+	b := mustJSON(c.t, body)
+	r, e := http.NewRequestWithContext(context.Background(), method, c.base+path, bytes.NewReader(b))
 	if e != nil {
 		c.t.Fatal(e)
 	}
@@ -319,6 +319,7 @@ func TestAccessLogsExport(t *testing.T) {
 		t.Fatal(e)
 	}
 	res := c.raw("GET", "/api/access-logs/export?site_id="+itoa(site)+"&format=csv", nil)
+	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		body, _ := io.ReadAll(res.Body)
 		t.Fatalf("csv export status %d: %s", res.StatusCode, body)
@@ -544,6 +545,7 @@ func TestAccessLogsExportNeutralizesCSVFormulas(t *testing.T) {
 		t.Fatal(e)
 	}
 	res := c.raw("GET", "/api/access-logs/export?site_id="+itoa(site)+"&format=csv", nil)
+	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		body, _ := io.ReadAll(res.Body)
 		t.Fatalf("csv export status %d: %s", res.StatusCode, body)
@@ -572,6 +574,7 @@ func TestAccessLogsRejectsFormatParam(t *testing.T) {
 	t.Parallel()
 	_, c := investigationReplica(t)
 	res := c.raw("GET", "/api/access-logs?format=csv", nil)
+	defer res.Body.Close()
 	body, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 400 || !strings.Contains(string(body), "format") {
 		t.Fatalf("format on listing route: status %d body %s, want 400 naming format", res.StatusCode, body)

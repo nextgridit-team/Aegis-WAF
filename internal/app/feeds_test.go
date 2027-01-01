@@ -30,8 +30,11 @@ func TestRuleFeedValidation(t *testing.T) {
 	if !feedPublicIP(netip.MustParseAddr("1.1.1.1")) {
 		t.Fatal("public IP rejected")
 	}
-	req := httptest.NewRequest("GET", "https://localhost/rules", nil)
-	_, e := feedTransport().RoundTrip(req)
+	req := httptest.NewRequestWithContext(context.Background(), "GET", "https://localhost/rules", nil)
+	resp, e := feedTransport().RoundTrip(req)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if e == nil {
 		t.Fatal("dialer accepted private DNS result")
 	}
@@ -47,7 +50,7 @@ func TestRuleFeedValidation(t *testing.T) {
 		t.Fatal("incorrect feed remapping")
 	}
 	doc.Rules = append(doc.Rules, doc.Rules[0])
-	raw, _ = json.Marshal(doc)
+	raw = mustJSON(t, doc)
 	if _, e = parseFeed(raw, 42); e == nil {
 		t.Fatal("accepted duplicate source IDs")
 	}
@@ -79,7 +82,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	spec.Scope.SiteID = 999
 	spec.Action = "block"
 	doc := feedDocument{1, []feedCandidate{{"config-probe", spec}}}
-	raw, _ := json.Marshal(doc)
+	raw := mustJSON(t, doc)
 	status := 200
 	var downloads atomic.Int64
 	var sawETag atomic.Bool
@@ -143,7 +146,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	spec.Name = "Updated configuration probe"
 	spec.All[0].Value = json.RawMessage(`"/.env.local"`)
 	doc.Rules[0].Rule = spec
-	raw, _ = json.Marshal(doc)
+	raw = mustJSON(t, doc)
 	c.call("POST", path+"/sync", map[string]any{}, 200)
 	json.Unmarshal(c.call("POST", path+"/import", map[string]any{}, 200), &result)
 	if len(result.IDs) != 1 || result.IDs[0] == first {

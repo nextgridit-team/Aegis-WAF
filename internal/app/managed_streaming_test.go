@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -36,8 +37,14 @@ func managedSignatureFixtureForSet(t *testing.T, set signatureSet, upstreamURL s
 	if e != nil {
 		t.Fatal(e)
 	}
-	target, _ := url.Parse(upstreamURL)
-	policy, _ := compileProtection(defaultProtection())
+	target, e := url.Parse(upstreamURL)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy, e := compileProtection(defaultProtection())
+	if e != nil {
+		t.Fatal(e)
+	}
 	// The policy's enforcement mode (mirrors the spec mode the live compile
 	// stores on every binding; inert for connection limits, which this
 	// fixture never configures).
@@ -58,13 +65,15 @@ func TestManagedSignaturesPreserveStreamingAndHTTP2(t *testing.T) {
 	defer finish()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "first\n")
-		http.NewResponseController(w).Flush()
+		writeTestString(t, w, "first\n")
+		if e := http.NewResponseController(w).Flush(); e != nil {
+			t.Errorf("flush stream response: %v", e)
+		}
 		select {
 		case <-unblock:
 		case <-r.Context().Done():
 		}
-		io.WriteString(w, "second\n")
+		writeTestString(t, w, "second\n")
 	}))
 	defer up.Close()
 	a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: "block"})
@@ -79,9 +88,16 @@ func TestManagedSignaturesPreserveStreamingAndHTTP2(t *testing.T) {
 	public.StartTLS()
 	defer public.Close()
 	client := public.Client()
-	client.Transport.(*http.Transport).TLSClientConfig.ServerName = "managed.test"
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("client transport type: %T", client.Transport)
+	}
+	transport.TLSClientConfig.ServerName = "managed.test"
 	client.Timeout = 3 * time.Second
-	r, _ := http.NewRequest("GET", public.URL+"/stream", nil)
+	r, e := http.NewRequestWithContext(context.Background(), "GET", public.URL+"/stream", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	r.Host = "managed.test"
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")
@@ -113,41 +129,63 @@ func TestManagedSignaturesPreserveStreamingAndHTTP2(t *testing.T) {
 	}
 }
 func TestManagedSignaturesPreserveWebSocketUpgrade(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		conn, buffer, e := http.NewResponseController(w).Hijack()
 		if e != nil {
 			return
 		}
 		defer conn.Close()
-		buffer.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
-		buffer.Flush()
-		io.Copy(conn, conn)
+		if _, e = buffer.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"); e != nil {
+			t.Errorf("write upgrade response: %v", e)
+			return
+		}
+		if e = buffer.Flush(); e != nil {
+			t.Errorf("flush upgrade response: %v", e)
+			return
+		}
+		if _, e = io.Copy(conn, conn); e != nil {
+			t.Errorf("copy upgraded connection: %v", e)
+		}
 	}))
 	defer up.Close()
 	a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: "block"})
 	public := httptest.NewServer(http.HandlerFunc(a.Public))
 	defer public.Close()
-	target, _ := url.Parse(public.URL)
+	target, e := url.Parse(public.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	connections := []net.Conn{}
 	defer func() {
 		for _, conn := range connections {
-			conn.Close()
+			if e := conn.Close(); e != nil {
+				t.Errorf("close connection: %v", e)
+			}
 		}
 	}()
 	for n := 0; n < 65; n++ {
-		conn, e := net.DialTimeout("tcp", target.Host, time.Second)
+		conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "tcp", target.Host)
 		if e != nil {
 			t.Fatal(e)
 		}
 		connections = append(connections, conn)
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		io.WriteString(conn, "GET /socket HTTP/1.1\r\nHost: managed.test\r\nUser-Agent: browser\r\nAccept: text/html\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+		if e = conn.SetDeadline(time.Now().Add(5 * time.Second)); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = io.WriteString(conn, "GET /socket HTTP/1.1\r\nHost: managed.test\r\nUser-Agent: browser\r\nAccept: text/html\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"); e != nil {
+			t.Fatal(e)
+		}
 		reader := bufio.NewReader(conn)
 		response, e := http.ReadResponse(reader, nil)
 		if e != nil || response.StatusCode != 101 {
 			t.Fatal("upgrade rejected", n, e, response)
 		}
-		io.WriteString(conn, "ping")
+		if e := response.Body.Close(); e != nil {
+			t.Fatal("close upgrade response body", e)
+		}
+		if _, e = io.WriteString(conn, "ping"); e != nil {
+			t.Fatal(e)
+		}
 		payload := make([]byte, 4)
 		if _, e = io.ReadFull(reader, payload); e != nil || string(payload) != "ping" {
 			t.Fatal("upgrade payload changed", e)
@@ -169,9 +207,14 @@ func TestManagedBodyConcurrentCloseUnblocksRead(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { _, e := body.Read(make([]byte, 1)); done <- e }()
-	body.Close()
+	if e := body.Close(); e != nil {
+		t.Fatal(e)
+	}
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil {
+			t.Fatal("body Read returned no error after Close")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("Close did not unblock body Read")
 	}
@@ -182,14 +225,17 @@ func TestManagedBodyConcurrentCloseUnblocksRead(t *testing.T) {
 	}
 }
 func TestManagedUnknownLengthObserveBody(t *testing.T) {
-	set, _ := bundledSignatureSet()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
 	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
 	if e != nil {
 		t.Fatal(e)
 	}
 	a := &App{managedSlots: make(chan struct{}, 1)}
 	payload := strings.Repeat("x", 8192)
-	r := httptest.NewRequest("POST", "http://app.test/upload", io.NopCloser(strings.NewReader(payload)))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/upload", io.NopCloser(strings.NewReader(payload)))
 	r.ContentLength = -1
 	r.TransferEncoding = []string{"chunked"}
 	r.Header.Set("User-Agent", "browser")
@@ -200,7 +246,9 @@ func TestManagedUnknownLengthObserveBody(t *testing.T) {
 		t.Fatal("unknown-length capped Observe rejected", result)
 	}
 	body, e := io.ReadAll(r.Body)
-	r.Body.Close()
+	if cerr := r.Body.Close(); cerr != nil {
+		t.Fatal(cerr)
+	}
 	if e != nil || string(body) != payload || len(a.managedSlots) != 0 {
 		t.Fatal("unknown-length body changed or reservation leaked", e)
 	}

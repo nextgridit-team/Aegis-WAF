@@ -81,10 +81,7 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 	if !ok {
 		return nil, nil
 	}
-	keyed, ok := state.Variables().Args().(collection.Keyed)
-	if !ok {
-		return nil, nil
-	}
+	keyed := state.Variables().Args()
 	var checked map[string]bool
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
@@ -373,15 +370,15 @@ func (p *graphqlParser) stringValue() {
 	var out strings.Builder
 	for p.pos < len(p.src) {
 		c := p.src[p.pos]
-		switch {
-		case c == '"':
+		switch c {
+		case '"':
 			p.pos++
 			p.kind, p.text = gqlString, out.String()
 			return
-		case c == '\n' || c == '\r':
+		case '\n', '\r':
 			p.fail()
 			return
-		case c == '\\':
+		case '\\':
 			if p.pos+1 >= len(p.src) {
 				p.fail()
 				return
@@ -485,14 +482,12 @@ func (p *graphqlParser) expect(kind gqlKind, text string) {
 	p.next()
 }
 
-func (p *graphqlParser) name() string {
+func (p *graphqlParser) name() {
 	if p.err != nil || p.kind != gqlName {
 		p.fail()
-		return ""
+		return
 	}
-	text := p.text
 	p.next()
-	return text
 }
 
 func (p *graphqlParser) enter() bool {

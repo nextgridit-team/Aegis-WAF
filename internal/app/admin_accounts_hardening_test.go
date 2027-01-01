@@ -57,8 +57,12 @@ func adminMFAEnrolledTicket(t *testing.T, cfg Config, s *httptest.Server, userna
 func adminRedeemMFATicket(base, ticket, code string) <-chan adminHTTPResult {
 	ch := make(chan adminHTTPResult, 1)
 	go func() {
-		b, _ := json.Marshal(map[string]string{"ticket": ticket, "code": code})
-		r, e := http.NewRequest("POST", base+"/api/login/mfa", bytes.NewReader(b))
+		b, e := json.Marshal(map[string]string{"ticket": ticket, "code": code})
+		if e != nil {
+			ch <- adminHTTPResult{0, e}
+			return
+		}
+		r, e := http.NewRequestWithContext(context.Background(), "POST", base+"/api/login/mfa", bytes.NewReader(b))
 		if e != nil {
 			ch <- adminHTTPResult{0, e}
 			return
@@ -82,10 +86,14 @@ type adminHTTPResult struct {
 	err    error
 }
 
-// adminTryRoleChange issues one role change and reports the outcome without
-// asserting, so callers can fire it from goroutines behind a barrier.
-func adminTryRoleChange(ctx context.Context, c testAPI, id int64, role string) adminHTTPResult {
-	b, _ := json.Marshal(map[string]string{"role": role})
+// adminTryRoleChange issues one role change to read-only and reports the
+// outcome without asserting, so callers can fire it from goroutines behind a
+// barrier.
+func adminTryRoleChange(ctx context.Context, c testAPI, id int64) adminHTTPResult {
+	b, e := json.Marshal(map[string]string{"role": "read_only"})
+	if e != nil {
+		return adminHTTPResult{0, e}
+	}
 	r, e := http.NewRequestWithContext(ctx, "PUT", fmt.Sprintf("%s/api/administrators/%d/role", c.base, id), bytes.NewReader(b))
 	if e != nil {
 		return adminHTTPResult{0, e}
@@ -184,7 +192,7 @@ func TestAdministratorRoleChangeTakesAdvisoryLock(t *testing.T) {
 	// not complete; a bounded context stands in for the operator giving up.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	blocked := adminTryRoleChange(ctx, c, helper, "read_only")
+	blocked := adminTryRoleChange(ctx, c, helper)
 	if blocked.err == nil && blocked.status == 200 {
 		t.Fatalf("role change completed while the advisory lock was held: status %d", blocked.status)
 	}
@@ -192,7 +200,7 @@ func TestAdministratorRoleChangeTakesAdvisoryLock(t *testing.T) {
 	if _, e = conn.Exec(context.Background(), "SELECT pg_advisory_unlock(700012)"); e != nil {
 		t.Fatal(e)
 	}
-	if after := adminTryRoleChange(context.Background(), c, helper, "read_only"); after.err != nil || after.status != 200 {
+	if after := adminTryRoleChange(context.Background(), c, helper); after.err != nil || after.status != 200 {
 		t.Fatalf("role change after releasing the advisory lock: status %d err %v, want 200", after.status, after.err)
 	}
 }
@@ -223,12 +231,12 @@ func TestAdministratorMutualDemotionKeepsOwner(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		results <- adminTryRoleChange(context.Background(), c, idB, "read_only")
+		results <- adminTryRoleChange(context.Background(), c, idB)
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		results <- adminTryRoleChange(context.Background(), cb, idA, "read_only")
+		results <- adminTryRoleChange(context.Background(), cb, idA)
 	}()
 	close(start)
 	wg.Wait()

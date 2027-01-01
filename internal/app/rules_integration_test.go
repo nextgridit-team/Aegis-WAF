@@ -59,7 +59,7 @@ func TestRulesIntegration(t *testing.T) {
 	refresh()
 	request := func(replica *App, host, target string, want int) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://"+host+target, nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+target, nil)
 		w := httptest.NewRecorder()
 		replica.Public(w, r)
 		if w.Code != want {
@@ -90,7 +90,7 @@ func TestRulesIntegration(t *testing.T) {
 	c.call("POST", path+"/disable", map[string]any{}, 403)
 	c.csrf = saved
 	bad := map[string]any{}
-	data, _ := json.Marshal(spec)
+	data := mustJSON(t, spec)
 	json.Unmarshal(data, &bad)
 	bad["execute"] = "forbidden"
 	c.call("PUT", path, bad, 400)

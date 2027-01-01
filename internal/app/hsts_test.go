@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
@@ -74,7 +75,7 @@ func TestHSTSFrontendTLSAndTrustedProxy(t *testing.T) {
 			if test.attack {
 				path += "?q=%3Cscript%3Ealert%281%29%3C%2Fscript%3E"
 			}
-			r := httptest.NewRequest("GET", path, nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", path, nil)
 			r.RemoteAddr = test.peer + ":1234"
 			r.Header.Set("User-Agent", "browser")
 			if test.tls {
@@ -100,7 +101,7 @@ func TestHSTSFrontendTLSAndTrustedProxy(t *testing.T) {
 	}
 	route.site.RedirectHTTPS = true
 	for _, trusted := range []bool{false, true} {
-		r := httptest.NewRequest("GET", "http://managed.test/", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 		r.RemoteAddr = "203.0.113.4:1234"
 		r.Header.Set("X-Forwarded-Proto", "https")
 		r.Header.Set("User-Agent", "browser")
@@ -126,7 +127,7 @@ func TestHSTSDoesNotDisableUpstreamTLSVerification(t *testing.T) {
 	target, _ := url.Parse(up.URL)
 	settings, _ := normalizeHeaders(HeaderSettings{HSTS: &HSTSSettings{Enabled: true, MaxAgeSeconds: 86400}})
 	proxy := newProxyWithHeaders(target, true, settings)
-	r := httptest.NewRequest("GET", "https://public.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "https://public.test/", nil)
 	w := httptest.NewRecorder()
 	proxy.ServeHTTP(w, r)
 	if w.Code != 502 {
