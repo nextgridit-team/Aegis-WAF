@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
@@ -11,8 +12,10 @@ import (
 )
 
 var (
-	updateCheckURLPattern  = regexp.MustCompile(`(?i)postgres(?:ql)?://[^\s"']+`)
-	updateCheckIPv4Pattern = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	updateCheckURLPattern           = regexp.MustCompile(`(?i)postgres(?:ql)?://[^\s"']+`)
+	updateCheckIPv4Pattern          = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	updateCheckBracketedIPv6Pattern = regexp.MustCompile(`\[[0-9A-Fa-f:.]+(?:%[0-9A-Za-z_.-]+)?\]`)
+	updateCheckIPv6CandidatePattern = regexp.MustCompile(`[0-9A-Fa-f:.]{3,}`)
 )
 
 // RenderUpdateCheck writes the plain-word report. It never includes a secret,
@@ -193,7 +196,7 @@ func renderListSection(text *strings.Builder, heading string, items []string, no
 }
 
 // SanitizeUpdateCheckText removes the database address, user and password, and
-// any URL or IPv4 address, from a message before it is printed.
+// any URL, IPv4 or IPv6 address, from a message before it is printed.
 func SanitizeUpdateCheckText(text string, cfg Config) string {
 	out := updateCheckURLPattern.ReplaceAllString(text, "postgres://[redacted]")
 	if parsed, e := url.Parse(cfg.DatabaseURL); e == nil {
@@ -209,7 +212,31 @@ func SanitizeUpdateCheckText(text string, cfg Config) string {
 			out = replaceWholeWord(out, parsed.User.Username(), "[database user]")
 		}
 	}
+	return redactUpdateCheckAddresses(out)
+}
+
+// redactUpdateCheckAddresses replaces IPv4 and IPv6 literals with [address].
+// IPv6 literals are accepted only when net.ParseIP confirms them, so ordinary
+// text that happens to use hex letters and colons is left alone.
+func redactUpdateCheckAddresses(text string) string {
+	out := updateCheckBracketedIPv6Pattern.ReplaceAllStringFunc(text, redactBracketedIPv6)
+	out = updateCheckIPv6CandidatePattern.ReplaceAllStringFunc(out, redactBareIPv6)
 	return updateCheckIPv4Pattern.ReplaceAllString(out, "[address]")
+}
+
+func redactBracketedIPv6(match string) string {
+	inner := strings.TrimSuffix(strings.TrimPrefix(match, "["), "]")
+	if address, _, _ := strings.Cut(inner, "%"); net.ParseIP(address) != nil {
+		return "[address]"
+	}
+	return match
+}
+
+func redactBareIPv6(match string) string {
+	if !strings.Contains(match, ":") || net.ParseIP(match) == nil {
+		return match
+	}
+	return "[address]"
 }
 
 func replaceWholeWord(text, word, replacement string) string {

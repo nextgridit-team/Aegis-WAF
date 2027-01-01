@@ -116,12 +116,18 @@ func TestUpdateCheckSettingsHideUnsafeValues(t *testing.T) {
 
 func TestUpdateCheckSanitizedText(t *testing.T) {
 	cfg := Config{DatabaseURL: "postgres://aegis_waf:supersecret@db.internal:5432/aegis_waf?sslmode=disable"}
-	message := "connect to db.internal:5432 as aegis_waf with supersecret failed for 203.0.113.9 via postgres://aegis_waf:supersecret@db.internal:5432/aegis_waf"
+	message := "connect to db.internal:5432 as aegis_waf with supersecret failed for 203.0.113.9 via postgres://aegis_waf:supersecret@db.internal:5432/aegis_waf, dial tcp [::1]:15432 from 2001:db8::5 and fe80::1%eth0 refused"
 	got := SanitizeUpdateCheckText(message, cfg)
-	for _, hidden := range []string{"db.internal", "supersecret", "aegis_waf", "203.0.113.9"} {
+	for _, hidden := range []string{"db.internal", "supersecret", "aegis_waf", "203.0.113.9", "::1", "2001:db8::5", "fe80::1"} {
 		if strings.Contains(got, hidden) {
 			t.Fatalf("sanitized text still contains %q: %s", hidden, got)
 		}
+	}
+	if !strings.Contains(got, "[address]:15432") {
+		t.Fatalf("bracketed IPv6 form not redacted as [address]: %s", got)
+	}
+	if plain := SanitizeUpdateCheckText("the added value failed", cfg); plain != "the added value failed" {
+		t.Fatalf("ordinary text changed to %q", plain)
 	}
 	if safePolicyDisplayName("ordinary.example.com") != "" {
 		t.Fatal("a host-name-shaped policy name was kept")
