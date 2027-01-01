@@ -348,6 +348,72 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	edited := probeRule("path", "", "equals", "/admin-block")
 	edited.Scope.SiteID = siteA
 	ownershipRefusal("PUT", fmt.Sprintf("/api/rules/%d", adminBlockID), map[string]any{"schema_version": 1, "name": "Probe", "scope": map[string]any{"site_id": siteA}, "all": []any{map[string]any{"field": "path", "key": "", "op": "equals", "value": "/admin-block"}}, "action": "block", "ttl_seconds": 60}, "only change their own rules")
+	ownershipRefusal("DELETE", fmt.Sprintf("/api/rules/%d", adminBlockID), map[string]any{}, "only change their own rules")
+	bc.mustRefuse("management_operation", map[string]any{"method": "DELETE", "path": fmt.Sprintf("/api/rules/%d", adminBlockID), "input": map[string]any{}}, "simulation_id")
+	// The key's own draft stays removable.
+	ownDelete := fmt.Sprintf("/api/rules/%d", secondID)
+	bc.mustCall("management_operation", map[string]any{"method": "DELETE", "path": ownDelete, "input": map[string]any{}, "simulation_id": simulate("DELETE", ownDelete, map[string]any{}, "/wp-admin", "allow")})
+
+	// Reactivating the administrator's active block may not weaken it: a
+	// weaker action or an earlier end is refused before a receipt can
+	// exist, exactly like the edit above.
+	activationRefusal := func(id int64, input map[string]any, want string) {
+		t.Helper()
+		path := fmt.Sprintf("/api/rules/%d/activate", id)
+		text, isErr := bc.call("simulate_rule_impact", map[string]any{"method": "POST", "path": path, "input": input, "test_payloads": []any{map[string]any{"host": "tight.test", "path": "/x", "expected": "allow"}}})
+		if !isErr || !strings.Contains(text, want) {
+			t.Fatalf("activation simulation lacks %q: %.300s", want, text)
+		}
+		bc.mustRefuse("activate_rule", map[string]any{"id": id, "input": input}, "simulation_id")
+	}
+	activationRefusal(adminBlockID, map[string]any{"action": "observe", "ttl_seconds": 60}, "weaker action")
+	activationRefusal(adminBlockID, map[string]any{"action": "block", "ttl_seconds": 60}, "earlier end")
+
+	// Activating a rule that protects nothing now only adds protection,
+	// whoever created it: an administrator's draft activates, a later end
+	// on the now-active rule passes, and an earlier end is refused.
+	adminDraft := probeRule("path", "", "equals", "/admin-draft")
+	adminDraft.Scope.SiteID = siteA
+	adminDraftID := mustID(t, c.call("POST", "/api/rules", adminDraft, 200))
+	draftActivation := map[string]any{"action": "observe", "ttl_seconds": 300}
+	bc.mustCall("activate_rule", map[string]any{"id": adminDraftID, "input": draftActivation, "simulation_id": simulate("POST", fmt.Sprintf("/api/rules/%d/activate", adminDraftID), draftActivation, "/admin-draft", "allow")})
+	activationRefusal(adminDraftID, map[string]any{"action": "observe", "ttl_seconds": 60}, "earlier end")
+
+	// A rule protecting traffic through an active emergency entry may not
+	// be weakened by activation either, whoever created the rule or the
+	// entry: the entry enforces the rule's stored specification, so the
+	// weaker-action refusal covers it before a receipt can exist.
+	held := emergencyPathRule(siteA, "Held protection", "/guarded", "block")
+	heldID := mustID(t, c.call("POST", "/api/rules", held, 200))
+	attachEmergencyRule(t, c, siteA, heldID, 3600)
+	activationRefusal(heldID, map[string]any{"action": "observe", "ttl_seconds": 300}, "weaker action")
+
+	// The key's own rule is covered once another actor attached it: the
+	// protection in force is not the key's to weaken.
+	ownHeld := probeRule("path", "", "equals", "/own-held")
+	ownHeld.Scope.SiteID = siteA
+	bc.mustCall("propose_rule", map[string]any{"input": ownHeld})
+	var ownHeldID int64
+	if e := a.db.QueryRow(context.Background(), "SELECT id FROM rules ORDER BY id DESC LIMIT 1").Scan(&ownHeldID); e != nil {
+		t.Fatal(e)
+	}
+	attachEmergencyRule(t, c, siteA, ownHeldID, 3600)
+	activationRefusal(ownHeldID, map[string]any{"action": "observe", "ttl_seconds": 300}, "weaker action")
+
+	// Controls: the held rule keeps its stored blocking action, and an
+	// attached rule that is not weakened still activates — an entry carries
+	// its own end, so only the rule's own activation bounds the request.
+	var heldAction string
+	if e := a.db.QueryRow(context.Background(), "SELECT spec->>'action' FROM rules WHERE id=$1", heldID).Scan(&heldAction); e != nil || heldAction != "block" {
+		t.Fatalf("held rule action = %q %v, want block", heldAction, e)
+	}
+	heldObserve := probeRule("path", "", "equals", "/observed")
+	heldObserve.Scope.SiteID = siteA
+	heldObserve.Action = "observe"
+	heldObserveID := mustID(t, c.call("POST", "/api/rules", heldObserve, 200))
+	attachEmergencyRule(t, c, siteA, heldObserveID, 3600)
+	heldActivation := map[string]any{"action": "observe", "ttl_seconds": 300}
+	bc.mustCall("activate_rule", map[string]any{"id": heldObserveID, "input": heldActivation, "simulation_id": simulate("POST", fmt.Sprintf("/api/rules/%d/activate", heldObserveID), heldActivation, "/observed", "allow")})
 
 	// Writes outside the tightening allowlist are refused before handlers.
 	bc.mustRefuse("management_operation", map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/sites/%d", siteA), "input": map[string]any{"name": "Renamed app", "hostnames": []string{"tight.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}}, "tighten-only keys cannot perform this operation")

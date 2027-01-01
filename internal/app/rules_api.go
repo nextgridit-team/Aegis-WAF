@@ -24,6 +24,13 @@ type ruleRecord struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 	Revision  int64      `json:"revision"`
 }
+
+// ruleActivationInput is one rule activation request: the action to store
+// and the lifetime it is activated for.
+type ruleActivationInput struct {
+	Action     string `json:"action"`
+	TTLSeconds int    `json:"ttl_seconds"`
+}
 type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
@@ -133,10 +140,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 	return nil
 }
 func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) error {
-	var body struct {
-		Action     string `json:"action"`
-		TTLSeconds int    `json:"ttl_seconds"`
-	}
+	var body ruleActivationInput
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
@@ -160,6 +164,9 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
 				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
 				return refused("tighten-only keys must activate blocking rules for 60–3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "activate the blocking rule with ttl_seconds between 60 and 3600"})
+			}
+			if e := a.tightenRuleActivation(ctx, tx, i, record, body); e != nil {
+				return e
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
 				return e
@@ -317,6 +324,12 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	ctx := r.Context()
 	e = a.change(ctx, func(tx pgx.Tx) error {
+		if _, e := readRule(ctx, tx, id, true); e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
 		attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
 		if e != nil {
 			return e
@@ -651,6 +664,63 @@ func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleS
 	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
 		return refused("tighten-only keys must keep blocking rules between 60 and 3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: next.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "keep blocking rules between 60 and 3600 seconds"})
+	}
+	return nil
+}
+
+// tightenRuleActivation refuses a tighten-only key's activation that would
+// weaken a rule protecting traffic now (#224): a weaker action than the
+// stored one always — the rule protects through its own live activation or
+// through an active emergency entry, whoever created the rule or the entry —
+// and, for a rule another actor owns, an earlier end than the rule's current
+// activation ends. An emergency entry carries its own end, so the earlier-end
+// refusal concerns only the rule's own activation, and activating a rule
+// that protects nothing now only adds protection and stays allowed, whoever
+// created it.
+func (a *App) tightenRuleActivation(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	if e := a.refuseActivationWeakening(ctx, tx, i, record, body); e != nil {
+		return e
+	}
+	if !ruleActivationLive(record, time.Now()) {
+		return nil // the rule's own activation ends nothing now; an entry's end is its own
+	}
+	return a.refuseEarlierForeignEnd(ctx, tx, i, record, body)
+}
+
+// ruleActivationLive reports whether the rule's own activation is in force.
+func ruleActivationLive(record ruleRecord, now time.Time) bool {
+	return record.Enabled && record.ExpiresAt != nil && now.Before(*record.ExpiresAt)
+}
+
+// refuseActivationWeakening refuses the weaker-action activation shape
+// whenever the rule protects traffic now: through its own live activation or
+// through an active emergency entry, whoever created the rule or the entry.
+func (a *App) refuseActivationWeakening(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, record.ID)
+	if e != nil {
+		return e
+	}
+	if (ruleActivationLive(record, time.Now()) || attached) && record.Spec.Action == "block" && body.Action != "block" {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: body.Action, Hint: "keep action block or use a key without tighten_only"})
+	}
+	return nil
+}
+
+// refuseEarlierForeignEnd refuses, for a rule another actor owns, an
+// activation that would end the rule's own live activation earlier.
+func (a *App) refuseEarlierForeignEnd(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	owned, e := ruleOwnedByActor(ctx, tx, record.ID, i.Username)
+	if e != nil {
+		return e
+	}
+	if owned {
+		return nil
+	}
+	if time.Now().Add(time.Duration(body.TTLSeconds) * time.Second).Before(*record.ExpiresAt) {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot replace another actor's rule with an earlier end", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Hint: "keep the rule's current end or add a rule of your own"})
 	}
 	return nil
 }
