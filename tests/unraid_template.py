@@ -154,10 +154,8 @@ def check_common_fields(root: ET.Element) -> list[str]:
         image, separator, tag = repository.rpartition(":")
         if not separator or "/" in tag:
             problems.append("<Repository> must include an image tag")
-        elif tag == "latest":
-            problems.append("<Repository> must not follow latest; use stable or a version tag")
-        elif not (tag == "stable" or re.fullmatch(r"v\d+\.\d+\.\d+(?:-rc\d+)?", tag)):
-            problems.append(f"<Repository> tag must be stable or a version tag, not {tag!r}")
+        elif tag != "latest":
+            problems.append(f"<Repository> must follow latest, so that an update brings everything new, not {tag!r}")
         if image != "ghcr.io/nextgridit-team/aegis-waf":
             problems.append("<Repository> must point at the published Aegis image")
     if text_of(root, "Privileged").lower() != "false":
