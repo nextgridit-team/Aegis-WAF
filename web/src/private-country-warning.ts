@@ -16,13 +16,20 @@ export type PrivateCountryNetworkInput = {
 
 type Prefix = { family: 4 | 6; base: bigint; bits: number };
 
-// privateAddressRanges are the private networks that have no country: IPv4
-// RFC 1918 and the IPv6 unique local range.
+// privateAddressRanges are the local networks that have no country, matching
+// the refusal and the Live notice: RFC 1918, loopback and link-local unicast
+// for IPv4, and the IPv6 unique local, loopback and link-local ranges. An
+// IPv4-mapped IPv6 entry is read as its IPv4 prefix, so those forms are
+// already covered.
 export const privateAddressRanges = [
   "10.0.0.0/8",
   "172.16.0.0/12",
   "192.168.0.0/16",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
   "fc00::/7",
+  "::1/128",
+  "fe80::/10",
 ];
 
 function maxBits(family: 4 | 6): number {
