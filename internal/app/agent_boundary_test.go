@@ -334,6 +334,30 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	edited := probeRule("path", "", "equals", "/admin-block")
 	edited.Scope.SiteID = siteA
 	ownershipRefusal("PUT", fmt.Sprintf("/api/rules/%d", adminBlockID), map[string]any{"schema_version": 1, "name": "Probe", "scope": map[string]any{"site_id": siteA}, "all": []any{map[string]any{"field": "path", "key": "", "op": "equals", "value": "/admin-block"}}, "action": "block", "ttl_seconds": 60}, "only change their own rules")
+	ownershipRefusal("DELETE", fmt.Sprintf("/api/rules/%d", adminBlockID), map[string]any{}, "only change their own rules")
+	bc.mustRefuse("management_operation", map[string]any{"method": "DELETE", "path": fmt.Sprintf("/api/rules/%d", adminBlockID), "input": map[string]any{}}, "simulation_id")
+	// The key's own draft stays removable.
+	ownDelete := fmt.Sprintf("/api/rules/%d", secondID)
+	bc.mustCall("management_operation", map[string]any{"method": "DELETE", "path": ownDelete, "input": map[string]any{}, "simulation_id": simulate("DELETE", ownDelete, map[string]any{}, "/wp-admin", "allow")})
+
+	// Reactivating the administrator's active block may not weaken it: a
+	// weaker action or an earlier end is refused before a receipt can exist.
+	activationRefusal := func(id int64, input map[string]any, want string) {
+		t.Helper()
+		ownershipRefusal("POST", fmt.Sprintf("/api/rules/%d/activate", id), input, want)
+		bc.mustRefuse("activate_rule", map[string]any{"id": id, "input": input}, "simulation_id")
+	}
+	activationRefusal(adminBlockID, map[string]any{"action": "observe", "ttl_seconds": 60}, "weaker action")
+	activationRefusal(adminBlockID, map[string]any{"action": "block", "ttl_seconds": 60}, "earlier end")
+
+	// Activating a rule that is not in effect only adds protection, whoever
+	// created it. Once it is active, an earlier end is refused.
+	adminDraft := probeRule("path", "", "equals", "/admin-draft")
+	adminDraft.Scope.SiteID = siteA
+	adminDraftID := mustID(t, c.call("POST", "/api/rules", adminDraft, 200))
+	draftActivation := map[string]any{"action": "observe", "ttl_seconds": 300}
+	bc.mustCall("activate_rule", map[string]any{"id": adminDraftID, "input": draftActivation, "simulation_id": simulate("POST", fmt.Sprintf("/api/rules/%d/activate", adminDraftID), draftActivation, "/admin-draft", "allow")})
+	activationRefusal(adminDraftID, map[string]any{"action": "observe", "ttl_seconds": 60}, "earlier end")
 
 	// Writes outside the tightening allowlist are refused before handlers.
 	bc.mustRefuse("management_operation", map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/sites/%d", siteA), "input": map[string]any{"name": "Renamed app", "hostnames": []string{"tight.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}}, "tighten-only keys cannot perform this operation")
