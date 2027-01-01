@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -46,17 +45,20 @@ func TestManagementPlaintextAlert(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "management plaintext password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "management plaintext password"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "management plaintext password"}, 200), &login)
 	api.csrf = login["csrf"]
 	rule := mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Plaintext management", Enabled: true, Kind: "management_plaintext_non_loopback", Threshold: 1, WindowMinutes: 5, CooldownMinutes: 60}, 200))
 	alerted := func() *alertEvent {
 		t.Helper()
 		var events []alertEvent
-		json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+		mustDecode(t, api.call("GET", "/api/alerts", nil, 200), &events)
 		for n := range events {
 			if events[n].RuleID == rule {
 				return &events[n]
@@ -66,7 +68,9 @@ func TestManagementPlaintextAlert(t *testing.T) {
 	}
 	// A loopback plaintext bind does not fire.
 	a.cfg.ManagementAddr = "127.0.0.1:9090"
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e = a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +79,9 @@ func TestManagementPlaintextAlert(t *testing.T) {
 	}
 	// A non-loopback plaintext bind fires once with the bind address named.
 	a.cfg.ManagementAddr = "192.0.2.10:9090"
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e = a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +97,9 @@ func TestManagementPlaintextAlert(t *testing.T) {
 	}
 	// Native TLS clears it even on a non-loopback bind.
 	a.cfg.ManagementTLS = ManagementTLSStored
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e = a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +107,9 @@ func TestManagementPlaintextAlert(t *testing.T) {
 		t.Fatal("TLS state re-fired or lost the earlier alert")
 	}
 	var fired int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alerts WHERE (data->>'rule_id')::bigint=$1", rule).Scan(&fired)
+	if e = a.db.QueryRow(ctx, "SELECT count(*) FROM alerts WHERE (data->>'rule_id')::bigint=$1", rule).Scan(&fired); e != nil {
+		t.Fatal(e)
+	}
 	if fired != 1 {
 		t.Fatal("TLS state fired a second plaintext alert:", fired)
 	}

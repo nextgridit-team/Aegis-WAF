@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -41,7 +40,7 @@ func TestNotificationProvidersAndSignatures(t *testing.T) {
 	for _, provider := range []string{"automation", "webhook", "slack", "discord", "gotify", "ntfy", "apprise"} {
 		t.Run(provider, func(t *testing.T) {
 			receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
+				body := readTestRequestBody(t, r.Body)
 				if r.Header.Get("X-Aegis-Alert-ID") != "42" {
 					t.Error("missing stable alert ID")
 				}
@@ -74,7 +73,7 @@ func TestNotificationProvidersAndSignatures(t *testing.T) {
 		})
 	}
 	var redirected atomic.Int64
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected.Add(1) }))
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected.Add(1) }))
 	defer target.Close()
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
@@ -89,15 +88,17 @@ func TestAlertingIntegration(t *testing.T) {
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var initialVersion int64
-	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&initialVersion)
+	if err := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&initialVersion); err != nil {
+		t.Fatal(err)
+	}
 	secret := strings.Repeat("secret", 8)
 	var sends atomic.Int64
 	var fail atomic.Bool
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sends.Add(1)
 		if fail.Load() {
 			w.WriteHeader(500)
-			io.WriteString(w, secret)
+			writeTestString(t, w, secret)
 			return
 		}
 		w.WriteHeader(204)
@@ -133,8 +134,12 @@ func TestAlertingIntegration(t *testing.T) {
 	}
 	wg.Wait()
 	var alerts, deliveries int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&alerts)
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries").Scan(&deliveries)
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&alerts); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries").Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
 	if alerts != 1 || deliveries != 1 {
 		t.Fatal("replica duplicate or missing alert", alerts, deliveries)
 	}
@@ -152,13 +157,13 @@ func TestAlertingIntegration(t *testing.T) {
 		t.Fatal("duplicate delivery claim", sends.Load())
 	}
 	var inbox []alertEvent
-	json.Unmarshal(api.call("GET", "/api/alerts?after_id=0", nil, 200), &inbox)
+	mustDecode(t, api.call("GET", "/api/alerts?after_id=0", nil, 200), &inbox)
 	if len(inbox) != 1 || inbox[0].ID == 0 || inbox[0].RuleID != rule || inbox[0].Count != 2 {
 		t.Fatal("missing alert metadata", inbox)
 	}
 	api.call("POST", fmt.Sprintf("/api/alerts/%d/acknowledge", inbox[0].ID), map[string]any{}, 200)
 	var remaining []alertEvent
-	json.Unmarshal(api.call("GET", "/api/alerts?unacknowledged=true", nil, 200), &remaining)
+	mustDecode(t, api.call("GET", "/api/alerts?unacknowledged=true", nil, 200), &remaining)
 	if len(remaining) != 0 {
 		t.Fatal("ack not persisted")
 	}
@@ -168,32 +173,44 @@ func TestAlertingIntegration(t *testing.T) {
 	if err := b.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&alerts)
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&alerts); err != nil {
+		t.Fatal(err)
+	}
 	if alerts != 1 {
 		t.Fatal("cooldown ignored")
 	}
 	var finalVersion int64
-	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&finalVersion)
+	if err := a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&finalVersion); err != nil {
+		t.Fatal(err)
+	}
 	if finalVersion != initialVersion {
 		t.Fatal("alert administration invalidated protection simulations", initialVersion, finalVersion)
 	}
 	// A new queued delivery retries with backoff and never stores receiver bodies.
 	fail.Store(true)
-	a.db.Exec(ctx, "UPDATE alert_deliveries SET status='pending',attempts=0,next_attempt=now()")
+	if _, err := a.db.Exec(ctx, "UPDATE alert_deliveries SET status='pending',attempts=0,next_attempt=now()"); err != nil {
+		t.Fatal(err)
+	}
 	if found, err := a.deliverNotification(ctx); err != nil || !found {
 		t.Fatal("missing retry", err)
 	}
 	var status, message string
 	var next time.Time
-	a.db.QueryRow(ctx, "SELECT status,error,next_attempt FROM alert_deliveries").Scan(&status, &message, &next)
+	if err := a.db.QueryRow(ctx, "SELECT status,error,next_attempt FROM alert_deliveries").Scan(&status, &message, &next); err != nil {
+		t.Fatal(err)
+	}
 	if status != "pending" || !next.After(time.Now()) || strings.Contains(message, secret) {
 		t.Fatal("bad retry/redaction", status, message)
 	}
-	a.db.Exec(ctx, "UPDATE alert_deliveries SET attempts=4,next_attempt=now()")
+	if _, err := a.db.Exec(ctx, "UPDATE alert_deliveries SET attempts=4,next_attempt=now()"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.deliverNotification(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a.db.QueryRow(ctx, "SELECT status FROM alert_deliveries").Scan(&status)
+	if err := a.db.QueryRow(ctx, "SELECT status FROM alert_deliveries").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
 	if status != "failed" {
 		t.Fatal("retry limit ignored")
 	}
@@ -239,7 +256,7 @@ func TestAlertCertificateAndFailureTriggers(t *testing.T) {
 			t.Fatal(err)
 		}
 		var events []alertEvent
-		json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+		mustDecode(t, api.call("GET", "/api/alerts", nil, 200), &events)
 		found := false
 		for _, event := range events {
 			if event.RuleID == id {
@@ -262,12 +279,12 @@ func TestAlertCertificateAndFailureTriggers(t *testing.T) {
 		t.Fatal(err)
 	}
 	var first, second []alertEvent
-	json.Unmarshal(api.call("GET", "/api/alerts?after_id=0", nil, 200), &first)
+	mustDecode(t, api.call("GET", "/api/alerts?after_id=0", nil, 200), &first)
 	if len(first) != 200 {
 		t.Fatal("cursor page limit", len(first))
 	}
 	cursor := first[len(first)-1].ID
-	json.Unmarshal(api.call("GET", "/api/alerts?after_id="+itoa(cursor), nil, 200), &second)
+	mustDecode(t, api.call("GET", "/api/alerts?after_id="+itoa(cursor), nil, 200), &second)
 	if len(second) != existing+205-200 || second[0].ID <= cursor {
 		t.Fatal("cursor lost backlog", len(second))
 	}

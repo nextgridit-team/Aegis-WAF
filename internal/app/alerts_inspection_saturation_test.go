@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -42,11 +41,14 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "inspection saturation password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "inspection saturation password"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "inspection saturation password"}, 200), &login)
 	api.csrf = login["csrf"]
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -55,13 +57,13 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	api.call("POST", "/api/signature-sets", map[string]string{"id": set.ID}, 200)
 	secret := strings.Repeat("secret", 8)
 	var sends atomic.Int64
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sends.Add(1)
 		w.WriteHeader(204)
 	}))
 	defer receiver.Close()
 	channel := mustID(t, api.call("POST", "/api/notification-channels", map[string]any{"name": "Saturation receiver", "provider": "automation", "enabled": true, "config": notificationConfig{URL: receiver.URL, Secret: secret, AllowPrivate: true}}, 200))
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
 	protection := defaultProtection()
 	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Saturated app", "hostnames": []string{"saturated.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
@@ -113,12 +115,14 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	}
 	// The first evaluation pass moved next_eval ten seconds ahead; reset it so
 	// the busy window is evaluated immediately.
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e = a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var events []alertEvent
-	json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &events)
+	mustDecode(t, api.call("GET", "/api/alerts", nil, 200), &events)
 	var match *alertEvent
 	for n := range events {
 		if events[n].RuleID == rule {
@@ -132,7 +136,9 @@ func TestInspectionSaturationAlert(t *testing.T) {
 		t.Fatalf("wrong saturation alert: %+v", match)
 	}
 	var deliveries int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries WHERE alert_id=$1", match.ID).Scan(&deliveries)
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries WHERE alert_id=$1", match.ID).Scan(&deliveries); err != nil {
+		t.Fatal(err)
+	}
 	if deliveries != 1 {
 		t.Fatal("saturation alert not queued for delivery")
 	}
@@ -143,7 +149,9 @@ func TestInspectionSaturationAlert(t *testing.T) {
 		t.Fatal("notification not delivered")
 	}
 	// Cooldown suppresses an immediate re-notification of the same condition.
-	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
+	if _, e = a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule); e != nil {
+		t.Fatal(e)
+	}
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +160,7 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	}
 	if fired != 1 {
 		var dump []alertEvent
-		json.Unmarshal(api.call("GET", "/api/alerts", nil, 200), &dump)
+		mustDecode(t, api.call("GET", "/api/alerts", nil, 200), &dump)
 		t.Fatalf("cooldown ignored for saturation alert: fired=%d events=%+v", fired, dump)
 	}
 }
