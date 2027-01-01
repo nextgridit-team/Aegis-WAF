@@ -298,19 +298,19 @@ func (b *websocketCandidateBuilder) walk(value any, path string) {
 // the signature pass inspects: every scalar leaf of a valid JSON document, or
 // the whole text under websocket_message. limited reports a bound hit, which
 // leaves the message recorded as not fully checked.
-func websocketMessageCandidates(payload []byte) (candidates []decodeCandidate, jsonText bool, limited bool) {
-	jsonText = websocketLooksJSON(payload)
+func websocketMessageCandidates(payload []byte) (candidates []decodeCandidate, limited bool) {
+	jsonText := websocketLooksJSON(payload)
 	if len(payload) > websocketInspectMaxBytes {
-		return nil, jsonText, true
+		return nil, true
 	}
 	if jsonText {
 		if value, ok := parseWebsocketJSON(payload); ok {
 			builder := &websocketCandidateBuilder{}
 			builder.walk(value, "json")
-			return builder.out, true, builder.limited
+			return builder.out, builder.limited
 		}
 	}
-	return []decodeCandidate{{name: "websocket_message", field: "ARGS:websocket_message", chain: []string{"websocket_message"}, value: string(payload)}}, jsonText, false
+	return []decodeCandidate{{name: "websocket_message", field: "ARGS:websocket_message", chain: []string{"websocket_message"}, value: string(payload)}}, false
 }
 
 // parseWebsocketJSON parses one complete JSON document within the shared

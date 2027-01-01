@@ -638,7 +638,7 @@ func walkJSONStringValues(feeder *jsonDocumentFeeder, body []byte) {
 		}
 		next := jsonStringEnd(body, i)
 		if !jsonObjectKeyAt(body, next) && bytes.ContainsAny(body[i:next], jsonDocumentMarkers) {
-			text, _ := jsonBodyString(body, i)
+			text := jsonBodyString(body, i)
 			feeder.carrier(text)
 		}
 		i = next

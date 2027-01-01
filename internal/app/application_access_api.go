@@ -90,7 +90,7 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 			if old.Settings.Type != settings.Type {
 				return invalid("create a new provider to change its type")
 			}
-			before, after := "", ""
+			var before, after string
 			if settings.Type == "oidc" {
 				before = old.Settings.OIDC.Issuer + "\n" + old.Settings.OIDC.ClientID
 				after = settings.OIDC.Issuer + "\n" + settings.OIDC.ClientID
