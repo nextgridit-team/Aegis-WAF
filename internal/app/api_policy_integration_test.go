@@ -77,7 +77,7 @@ func TestAPIPolicyControlsIntegration(t *testing.T) {
 	json.Unmarshal(api.call("POST", "/api/agent-keys", map[string]any{"name": "API simulator", "allowed_addresses": addressSelection{ObjectIDs: []int64{obj}}, "scopes": []string{"read", "enforce", "configuration"}}, 201), &key)
 	input.Revision = 1
 	input.Spec.ConnectionLimits.MaxConcurrent = 4
-	raw, _ := json.Marshal(input)
+	raw := mustJSON(t, input)
 	mux := http.NewServeMux()
 	policyAPI(a, mux)
 	summary, e := a.simulateRuleImpact(ctx, agentPrincipal{ID: key.ID, Scopes: []string{"read", "enforce", "configuration"}}, mux, simulationInput{Method: "PUT", Path: fmt.Sprintf("/api/policies/%d", id), Input: raw, TestPayloads: []simulationPayload{{Host: "bot.test", Method: "PATCH", Path: "/api/items", ClientIP: "198.51.100.2", Headers: map[string]string{"User-Agent": "curl/8", "Accept": "application/json", "Content-Type": "application/json"}, Body: `{"name":"chair"}`, Expected: "allow"}}})

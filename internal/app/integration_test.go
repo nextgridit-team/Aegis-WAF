@@ -53,7 +53,7 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 // callContext issues a management API request on the caller's context.
 func (c *testAPI) callContext(ctx context.Context, method, path string, body any, want int) []byte {
 	c.t.Helper()
-	b, _ := json.Marshal(body)
+	b := mustJSON(c.t, body)
 	r, e := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(b))
 	if e != nil {
 		c.t.Fatal(e)
@@ -642,7 +642,11 @@ func TestConcurrentBootstrap(t *testing.T) {
 	codes := make(chan int, 2)
 	for index, base := range []string{left.URL, right.URL} {
 		go func(index int, base string) {
-			body, _ := json.Marshal(map[string]string{"username": fmt.Sprintf("admin-%d", index), "password": "a unique bootstrap test password", "secret": cfg.BootstrapSecret})
+			body, e := json.Marshal(map[string]string{"username": fmt.Sprintf("admin-%d", index), "password": "a unique bootstrap test password", "secret": cfg.BootstrapSecret})
+			if e != nil {
+				codes <- 0
+				return
+			}
 			req, e := http.NewRequestWithContext(context.Background(), "POST", base+"/api/setup", bytes.NewReader(body))
 			if e != nil {
 				codes <- 0

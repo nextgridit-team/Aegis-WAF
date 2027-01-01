@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,10 @@ import (
 )
 
 func probeRule(field, key, op string, value any) RuleSpec {
-	v, _ := json.Marshal(value)
+	v, e := json.Marshal(value)
+	if e != nil {
+		panic(fmt.Sprintf("probeRule: marshal %T: %v", value, e))
+	}
 	return RuleSpec{SchemaVersion: 1, Name: "Probe", Scope: RuleScope{SiteID: 1}, All: []RuleCondition{{Field: field, Key: key, Op: op, Value: v}}, Action: "block", TTLSeconds: 60}
 }
 func mustCompileRule(t *testing.T, s RuleSpec) compiledRule {
