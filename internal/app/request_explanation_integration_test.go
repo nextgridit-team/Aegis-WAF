@@ -91,6 +91,34 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	if suggestion == nil || len(suggestion.RuleIDs) != 1 || suggestion.RuleIDs[0] != 942100 || suggestion.PathPrefix != "/search" || len(suggestion.Parameters) != 1 || suggestion.Parameters[0] != "q" {
 		t.Fatalf("recorded managed suggestion = %+v in %s", suggestion, managedData)
 	}
+	// A blocked row with no captured evidence carries the path its recorded
+	// path class still names literally, narrowed at its first bucketed segment.
+	var noEvidenceLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,path_class,managed_signatures) VALUES(now(),$1,'GET',403,1,'198.51.100.8','recorded.test',true,'/api/items/{id}','{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}') RETURNING id`, site).Scan(&noEvidenceLog); e != nil {
+		t.Fatal(e)
+	}
+	noEvidenceData := api.call("POST", "/api/request-explanations", map[string]any{"id": noEvidenceLog}, 200)
+	var noEvidenceExplanation requestExplanation
+	if e := json.Unmarshal(noEvidenceData, &noEvidenceExplanation); e != nil {
+		t.Fatal(e)
+	}
+	if got := noEvidenceExplanation.SuggestedException; got == nil || got.PathPrefix != "/api/items/" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
+		t.Fatalf("recorded suggestion without evidence = %+v in %s", got, noEvidenceData)
+	}
+	// Without captured evidence and without a literal leading path segment the
+	// suggestion is withheld rather than offered with parameters only.
+	var unknownPathLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,path_class,managed_signatures) VALUES(now(),$1,'GET',403,1,'198.51.100.9','recorded.test',true,'/{id}','{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}') RETURNING id`, site).Scan(&unknownPathLog); e != nil {
+		t.Fatal(e)
+	}
+	unknownPathData := api.call("POST", "/api/request-explanations", map[string]any{"id": unknownPathLog}, 200)
+	var unknownPathExplanation requestExplanation
+	if e := json.Unmarshal(unknownPathData, &unknownPathExplanation); e != nil {
+		t.Fatal(e)
+	}
+	if unknownPathExplanation.SuggestedException != nil {
+		t.Fatalf("pathless recorded suggestion was not withheld: %s", unknownPathData)
+	}
 	// A row blocked by another layer while managed signatures ran in observe
 	// mode stores its matches but must carry no exception suggestion.
 	var observeLog int64

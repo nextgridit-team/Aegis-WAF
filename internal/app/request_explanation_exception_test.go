@@ -69,6 +69,26 @@ func TestExplainRecordedSuggestionRequiresManagedBlockMode(t *testing.T) {
 	}
 }
 
+// TestExplainRecordedSuggestionCarriesRowPath proves a recorded suggestion
+// takes the retained path when present and otherwise the literal leading
+// segments of the stored path class, and is withheld when neither names a
+// path, so its path_prefix never covers the whole application by accident.
+func TestExplainRecordedSuggestionCarriesRowPath(t *testing.T) {
+	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
+	if got := recordedSuggestion(blockRaw, "/search", "/other"); got == nil || got.PathPrefix != "/search" {
+		t.Fatalf("retained path suggestion = %+v", got)
+	}
+	if got := recordedSuggestion(blockRaw, "", "/api/items/{id}"); got == nil || got.PathPrefix != "/api/items/" || len(got.Parameters) != 1 || got.Parameters[0] != "q" {
+		t.Fatalf("path class suggestion = %+v", got)
+	}
+	if got := recordedSuggestion(blockRaw, "", "/{id}"); got != nil {
+		t.Fatalf("suggestion with unknown path = %+v", got)
+	}
+	if got := recordedSuggestion(blockRaw, "", pathClassOverflow); got != nil {
+		t.Fatalf("suggestion with overflow path class = %+v", got)
+	}
+}
+
 // TestExplainRequestToolDescriptionMentionsSuggestion proves the MCP tool
 // description an agent reads names the suggested exception it returns.
 func TestExplainRequestToolDescriptionMentionsSuggestion(t *testing.T) {

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // Endpoint path classes give the cost-of-protection view a bounded path
@@ -84,6 +85,51 @@ func classifySegment(segment string) string {
 		return "{hash}"
 	}
 	return segment
+}
+
+// pathClassSegmentLiteral reports whether one stored path-class segment was
+// kept as written, so it is still a literal part of the request path.
+// normalizePathClass rewrites the segments it buckets ({id}, {uuid}, {hash}),
+// replaces invalid UTF-8 with the replacement rune, and truncates a segment
+// over pathClassSegmentMax bytes. A truncated segment keeps at least
+// pathClassSegmentMax-utf8.UTFMax+1 bytes, so a segment longer than
+// pathClassSegmentMax-utf8.UTFMax may have been cut and no longer says what
+// the request path holds there.
+func pathClassSegmentLiteral(segment string) bool {
+	switch segment {
+	case "{id}", "{uuid}", "{hash}":
+		return false
+	}
+	if strings.ContainsRune(segment, utf8.RuneError) {
+		return false
+	}
+	return len(segment) <= pathClassSegmentMax-utf8.UTFMax
+}
+
+// pathClassLiteralPrefix returns the longest leading part of a stored
+// path_class that is still a literal prefix of the request path it was
+// classified from. A recorded request keeps its path class and not the path
+// itself, so this is the only path a suggestion carrying it can safely name:
+// a bucket placeholder, a possibly truncated segment and a sanitized segment
+// all stand for bytes the class no longer holds, and everything from the
+// first such segment on is dropped. The empty result means the class names no
+// literal leading segment, so the request path is unknown.
+func pathClassLiteralPrefix(class string) string {
+	if class == pathClassOverflow || !strings.HasPrefix(class, "/") {
+		return ""
+	}
+	segments := strings.Split(class, "/")
+	prefix := ""
+	for n := 1; n < len(segments); n++ {
+		if !pathClassSegmentLiteral(segments[n]) {
+			if prefix == "" {
+				return ""
+			}
+			return prefix + "/"
+		}
+		prefix += "/" + segments[n]
+	}
+	return prefix
 }
 
 func isDigits(s string) bool {

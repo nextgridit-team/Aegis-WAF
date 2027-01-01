@@ -231,10 +231,10 @@ func buildExplanationRequest(ctx context.Context, spec explainRequestSpec, host,
 
 func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id int64) (requestExplanation, error) {
 	var siteID int64
-	var host, method, peer string
+	var host, method, pathClass, peer string
 	var blocked bool
 	var managedRaw, evidenceData []byte
-	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),coalesce(l.peer,''),l.blocked,l.managed_signatures,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &peer, &blocked, &managedRaw, &evidenceData)
+	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),l.path_class,coalesce(l.peer,''),l.blocked,l.managed_signatures,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &pathClass, &peer, &blocked, &managedRaw, &evidenceData)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return requestExplanation{}, apiError{404, "request log not found"}
 	}
@@ -262,11 +262,7 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 		return requestExplanation{}, e
 	}
 	if blocked {
-		knownPath := ""
-		if pathKnown {
-			knownPath = path
-		}
-		explanation.SuggestedException = recordedManagedSuggestion(managedRaw, knownPath)
+		explanation.SuggestedException = recordedSuggestion(managedRaw, path, pathClass)
 	}
 	return explanation, nil
 }

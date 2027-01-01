@@ -74,6 +74,24 @@ func recordedManagedSuggestion(managedRaw []byte, knownPath string) *suggestedEx
 	return suggestionFromRecorded(managed, knownPath)
 }
 
+// recordedSuggestion returns the scoped-exclusion suggestion a blocked
+// recorded row carries. The retained request path is used when the row has
+// it; otherwise the row's recorded path class supplies the leading literal
+// segments of the request path. Without either, the request path is unknown
+// and the suggestion is withheld: a suggestion naming only parameters would
+// apply to every path on the application, which is not the narrow exclusion
+// it promises.
+func recordedSuggestion(managedRaw []byte, retainedPath, pathClass string) *suggestedException {
+	prefix := retainedPath
+	if prefix == "" {
+		prefix = pathClassLiteralPrefix(pathClass)
+	}
+	if prefix == "" {
+		return nil
+	}
+	return recordedManagedSuggestion(managedRaw, prefix)
+}
+
 // suggestionFromRecorded builds the same object from the managed result a
 // logged request stored, since a recorded explanation cannot re-run managed
 // inspection on retained metadata alone.

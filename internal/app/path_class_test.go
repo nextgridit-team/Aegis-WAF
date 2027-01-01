@@ -106,6 +106,68 @@ func TestPathClassTrackerBoundedCardinality(t *testing.T) {
 	}
 }
 
+func TestPathClassLiteralPrefix(t *testing.T) {
+	long := strings.Repeat("a", pathClassSegmentMax+1)
+	cases := []struct{ name, class, want string }{
+		{"static path", "/search", "/search"},
+		{"nested static path", "/api/v1/items", "/api/v1/items"},
+		{"root", "/", "/"},
+		{"trailing slash kept", "/admin/", "/admin/"},
+		{"numeric bucket", "/api/items/{id}", "/api/items/"},
+		{"uuid bucket", "/api/users/{uuid}/settings", "/api/users/"},
+		{"hash bucket", "/files/{hash}/raw", "/files/"},
+		{"leading bucket leaves no literal segment", "/{id}", ""},
+		{"leading bucket with tail", "/{uuid}/settings", ""},
+		{"overflow bucket", pathClassOverflow, ""},
+		{"empty", "", ""},
+		{"no leading slash", "api/items", ""},
+		{"possibly truncated segment ends the prefix", "/api/" + long + "/edit", "/api/"},
+		{"possibly truncated leading segment leaves no prefix", "/" + long, ""},
+		{"segment at the truncation floor ends the prefix", "/api/" + strings.Repeat("b", pathClassSegmentMax-utf8.UTFMax+1), "/api/"},
+		{"segment below the truncation floor stays", "/api/" + strings.Repeat("b", pathClassSegmentMax-utf8.UTFMax), "/api/" + strings.Repeat("b", pathClassSegmentMax-utf8.UTFMax)},
+		{"sanitized segment ends the prefix", "/api/\uFFFD/settings", "/api/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := pathClassLiteralPrefix(tc.class); got != tc.want {
+				t.Fatalf("pathClassLiteralPrefix(%q) = %q, want %q", tc.class, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPathClassLiteralPrefixMatchesRequestPath proves the derived prefix is a
+// literal path prefix of every request path whose class still names its
+// leading segments: an exclusion carrying it allows that request.
+func TestPathClassLiteralPrefixMatchesRequestPath(t *testing.T) {
+	cases := []string{
+		"/",
+		"/search",
+		"/admin/",
+		"/api/items/42",
+		"/api/items/42/edit",
+		"/api/users/550e8400-e29b-41d4-a716-446655440000/settings",
+		"/files/90f3b12c45d67890a1b2c3d4e5f60718/raw",
+		"/api/items/42/reviews/456",
+		"/a//b/7",
+		"/api/./items/7",
+		"/api/items/" + strings.Repeat("c", 200),
+	}
+	for _, path := range cases {
+		prefix := pathClassLiteralPrefix(normalizePathClass(path))
+		if prefix == "" {
+			t.Fatalf("no literal prefix for %q", path)
+		}
+		if !strings.HasPrefix(matchPath(path), matchPath(prefix)) {
+			t.Fatalf("prefix %q of %q does not cover the request path %q", prefix, normalizePathClass(path), path)
+		}
+	}
+	// A class whose leading segment was bucketed names no literal path.
+	if prefix := pathClassLiteralPrefix(normalizePathClass("/42/settings")); prefix != "" {
+		t.Fatalf("bucketed leading segment gave prefix %q", prefix)
+	}
+}
+
 func TestPathClassTrackerBoundedSites(t *testing.T) {
 	tracker := &pathClassTracker{}
 	for i := 0; i < pathClassMaxSites; i++ {

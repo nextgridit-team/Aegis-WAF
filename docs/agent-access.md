@@ -109,7 +109,7 @@ SDK tool descriptions expose these contracts and `get_rule_schema` supplies the 
 Its `input` is `{id}` for a recorded request or `{request:{site_id or host, method, path, client_ip, headers, body, identity}}` for a described one.
 The response names the decision, deciding layer, rule ids with names, score/threshold, matched request parts and parts that are unknown offline such as live rate state or client risk.
 It sends nothing to the application, stores and counts nothing, and applies the same Evidence permission and application limits as `get_request_details`.
-A blocking managed-signature decision adds `suggested_exception` in the exact scoped-exclusion input shape, so an agent can pass it to `edit_policy`'s `add_scoped_exclusion` and simulate the fix; a recorded request's suggestion comes from its stored managed matches and retained path and targets, never raw values.
+A blocking managed-signature decision adds `suggested_exception` in the exact scoped-exclusion input shape, so an agent can pass it to `edit_policy`'s `add_scoped_exclusion` and simulate the fix; a recorded request's suggestion comes from its stored managed matches and its retained path (or its recorded path class's leading literal segments when the path was not captured) and targets, never raw values.
 Simulation `test_results` carry the same `explanation` object for each test payload, plus the test's optional `name` and its `expected` value next to `outcome`.
 See [request decision explanation](management-api/24-request-explanations.md).
 
