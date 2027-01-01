@@ -23,19 +23,26 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("GET", "/api/signature-sets/catalogue", nil, 401)
 	api.call("GET", "/api/signature-sets/unknown/rules", nil, 401)
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "long managed signature password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long managed signature password"}, 200), &login)
+	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long managed signature password"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	api.csrf = login["csrf"]
 	var catalogue []struct {
 		Set    signatureSet `json:"set"`
 		Loaded bool         `json:"loaded"`
 	}
-	json.Unmarshal(api.call("GET", "/api/signature-sets/catalogue", nil, 200), &catalogue)
+	if e := json.Unmarshal(api.call("GET", "/api/signature-sets/catalogue", nil, 200), &catalogue); e != nil {
+		t.Fatal(e)
+	}
 	if len(catalogue) != 1 || !catalogue[0].Loaded || len(catalogue[0].Set.Files) > 0 {
 		t.Fatal("invalid public catalogue")
 	}
@@ -57,12 +64,16 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	for n := 0; n < 2; n++ {
 		api.call("POST", "/api/signature-sets", map[string]string{"id": set.ID}, 200)
 	}
-	json.Unmarshal(api.call("GET", inventoryPath, nil, 200), &inventory)
+	if e := json.Unmarshal(api.call("GET", inventoryPath, nil, 200), &inventory); e != nil {
+		t.Fatal(e)
+	}
 	if !inventory.Loaded || len(inventory.Rules) != set.RuleCount {
 		t.Fatal("loaded inventory unavailable")
 	}
 	var count int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM signature_sets").Scan(&count)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM signature_sets").Scan(&count); e != nil {
+		t.Fatal(e)
+	}
 	if count != 1 {
 		t.Fatal("signature load not idempotent")
 	}
@@ -75,11 +86,15 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 		forwarded.Add(1)
 		if responseLeak.Load() {
 			w.Header().Set("Content-Type", "text/plain")
-			io.WriteString(w, sqlLeak)
+			if _, e := io.WriteString(w, sqlLeak); e != nil {
+				t.Errorf("write leak response: %v", e)
+			}
 			return
 		}
 		w.WriteHeader(202)
-		io.Copy(w, r.Body)
+		if _, e := io.Copy(w, r.Body); e != nil {
+			t.Errorf("copy upstream body: %v", e)
+		}
 	}))
 	defer upstream.Close()
 	protection := defaultProtection()

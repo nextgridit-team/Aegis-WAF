@@ -68,11 +68,16 @@ func captchaFixture(t *testing.T) (*App, *App, testAPI, int64, *atomic.Int64) {
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
 	t.Cleanup(server.Close)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "captcha test password 123", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "captcha test password 123"}, 200), &login)
+	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "captcha test password 123"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	api.csrf = login["csrf"]
 	forwarded := &atomic.Int64{}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +85,9 @@ func captchaFixture(t *testing.T) (*App, *App, testAPI, int64, *atomic.Int64) {
 		if strings.Contains(r.Header.Get("Cookie"), "__Host-aegis_") {
 			t.Error("gateway proof leaked upstream")
 		}
-		io.WriteString(w, "application")
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("write upstream response: %v", e)
+		}
 	}))
 	t.Cleanup(up.Close)
 	p := defaultProtection()
@@ -94,7 +101,7 @@ func captchaFixture(t *testing.T) (*App, *App, testAPI, int64, *atomic.Int64) {
 	}
 	return a, b, api, site, forwarded
 }
-func botProbe(t *testing.T, a *App, method, path, ua, form string, cookies ...*http.Cookie) (*httptest.ResponseRecorder, accessEvent) {
+func botProbe(t *testing.T, a *App, method, path, ua, form string, cookies ...*http.Cookie) (*httptest.ResponseRecorder, accessEvent) { //nolint:revive // test helper: probe request fields are passed explicitly at each call site
 	t.Helper()
 	r := httptest.NewRequestWithContext(context.Background(), method, "https://bot.test"+path, strings.NewReader(form))
 	r.TLS = &tls.ConnectionState{ServerName: "bot.test"}
@@ -219,8 +226,13 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	var cipher []byte
-	a.db.QueryRow(context.Background(), "SELECT answer_cipher FROM bot_challenges WHERE id=$1", next.ID).Scan(&cipher)
-	digits, _ := open(a.cfg.Key, a.cfg.KeyID+":bot-answer:"+next.ID+":"+br.scope, cipher)
+	if e := a.db.QueryRow(context.Background(), "SELECT answer_cipher FROM bot_challenges WHERE id=$1", next.ID).Scan(&cipher); e != nil {
+		t.Fatal(e)
+	}
+	digits, e := open(a.cfg.Key, a.cfg.KeyID+":bot-answer:"+next.ID+":"+br.scope, cipher)
+	if e != nil {
+		t.Fatal(e)
+	}
 	for i := range digits {
 		digits[i] += '0'
 	}
@@ -229,7 +241,9 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 	rec := httptest.NewRecorder()
-	a.setBotCookie(rec, botClearanceCookie, proof, 1800)
+	if e := a.setBotCookie(rec, botClearanceCookie, proof, 1800); e != nil {
+		t.Fatal(e)
+	}
 	fresh := cookieNamed(t, rec, botClearanceCookie)
 	w, _ = botProbe(t, a, "GET", "/", "HeadlessChrome/144", "", fresh)
 	if w.Code != 200 {
@@ -314,13 +328,18 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 		t.Fatal("forged CSRF accepted")
 	}
 	var attempts int
-	a.db.QueryRow(context.Background(), "SELECT attempts FROM bot_challenges WHERE id=$1", claims.ID).Scan(&attempts)
+	if e := a.db.QueryRow(context.Background(), "SELECT attempts FROM bot_challenges WHERE id=$1", claims.ID).Scan(&attempts); e != nil {
+		t.Fatal(e)
+	}
 	if attempts != 0 {
 		t.Fatal("CSRF rejection changed challenge state")
 	}
 	w, _ = botProbe(t, a, "POST", botChallengePrefix+"/verify", "headlesschrome", form, pending)
 	clearance := cookieNamed(t, w, botClearanceCookie)
-	set, _ := bundledSignatureSet()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
 	managed, managedOptions, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block"})
 	if e != nil {
 		t.Fatal(e)
@@ -332,12 +351,23 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 		t.Fatalf("clearance bypassed signatures: %d %+v", w.Code, event)
 	}
 	// Expired proof is rejected before any cache hit can grant access.
-	encoded, _ := base64.RawURLEncoding.DecodeString(clearance.Value)
-	raw, _ := open(a.cfg.Key, a.cfg.KeyID+":bot-cookie-v1", encoded)
+	encoded, e := base64.RawURLEncoding.DecodeString(clearance.Value)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := open(a.cfg.Key, a.cfg.KeyID+":bot-cookie-v1", encoded)
+	if e != nil {
+		t.Fatal(e)
+	}
 	var proof botClaims
-	json.Unmarshal(raw, &proof)
+	if e := json.Unmarshal(raw, &proof); e != nil {
+		t.Fatal(e)
+	}
 	proof.Expires = time.Now().Add(-time.Second).Unix()
-	clearance.Value, _ = a.encodeBotCookie(proof)
+	clearance.Value, e = a.encodeBotCookie(proof)
+	if e != nil {
+		t.Fatal(e)
+	}
 	bot := a.botContext(policy, site, 0, 0, r, netip.MustParseAddr("198.51.100.5"), true)
 	if _, ok := a.readBotCookie(func() *http.Request {
 		q := httptest.NewRequestWithContext(context.Background(), "GET", "https://bot.test/", nil)
@@ -351,7 +381,10 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 func TestCaptchaOwnedHeadersCannotBeOverridden(t *testing.T) {
 	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
-	settings, _ := normalizeHeaders(HeaderSettings{ResponseSet: map[string]string{"Content-Type": "application/json", "Cache-Control": "public,max-age=99999", "Content-Security-Policy": "default-src 'none'"}, ResponseRemove: []string{"Set-Cookie"}, HSTS: &HSTSSettings{Enabled: true, MaxAgeSeconds: 86400}})
+	settings, e := normalizeHeaders(HeaderSettings{ResponseSet: map[string]string{"Content-Type": "application/json", "Cache-Control": "public,max-age=99999", "Content-Security-Policy": "default-src 'none'"}, ResponseRemove: []string{"Set-Cookie"}, HSTS: &HSTSSettings{Enabled: true, MaxAgeSeconds: 86400}})
+	if e != nil {
+		t.Fatal(e)
+	}
 	for _, route := range a.active.Load().routes {
 		if route.site.ID == site {
 			route.site.Headers = &settings

@@ -1792,12 +1792,15 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("Nothing was changed.", second.stdout)
         self.assertIn("To update Aegis to the newest build of this tag:", second.stdout)
         self.assertIn("docker compose up -d --pull always --no-deps --wait app", second.stdout)
-        self.assertNotIn("docker compose pull app", second.stdout)
+        self.assertIn("To check what an update would change first:", second.stdout)
+        self.assertIn("docker compose pull app && docker compose run --rm --no-deps app update-check", second.stdout)
         self.assertIn("Dashboard: https://192.168.50.10:19098/", second.stdout)
         self.assertEqual(before, self.snapshot(target))
         log = self.log.read_text(encoding="utf-8")
         self.assertNotIn("curl ", log)
         self.assertNotIn("compose up", log)
+        self.assertNotIn("compose pull", log)
+        self.assertNotIn("compose run", log)
         self.assertEqual([p for p in target.rglob(".aegis-staging.*")], [])
 
     def test_second_run_after_failed_start_starts_aegis(self):
