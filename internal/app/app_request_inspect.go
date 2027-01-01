@@ -25,6 +25,7 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 		f.policyRevision = f.selected.Revision
 		f.policyName = f.selected.Name
 	}
+	f.applyUnderAttack()
 	f.secureResponse = f.secureResponse || f.policy.forwardedProto(r) == "https"
 	f.exemptions = []string{}
 	if f.reliableIdentity {
@@ -246,6 +247,9 @@ func (f *requestFlow) applyBotChallengeClearance(r *http.Request) {
 	f.botRequired = true
 	f.botDecision.Decision = "challenge"
 	f.signals = append(f.signals, "bot_challenge_required")
+	if f.policy.underAttack {
+		f.signals = append(f.signals, underAttackSignalChallenge)
+	}
 }
 
 // evaluateRequestRules builds the request facts, evaluates the site's active

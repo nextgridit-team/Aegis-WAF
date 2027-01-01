@@ -1149,3 +1149,25 @@ INSERT INTO schema_version VALUES (74) ON CONFLICT DO NOTHING;
 -- empty for every other state; the last signed sync stays in last_success.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS notice text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (75) ON CONFLICT DO NOTHING;
+
+
+-- Version 76: per-application Under attack switch (#1427). One row per switch;
+-- the transaction that starts one refuses a second active row for the same
+-- application. ended_at is set when the switch ends early or the expiry sweep
+-- records its end, and summary keeps what it stopped.
+CREATE TABLE IF NOT EXISTS site_under_attack(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  started_by text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  started_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  cancelled_at timestamptz,
+  cancelled_by text NOT NULL DEFAULT '',
+  ended_at timestamptz,
+  ended_by text NOT NULL DEFAULT '',
+  summary jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS site_under_attack_active ON site_under_attack(site_id, expires_at) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS site_under_attack_site_end ON site_under_attack(site_id, ended_at DESC);
+INSERT INTO schema_version VALUES (76) ON CONFLICT DO NOTHING;

@@ -10,6 +10,7 @@ type Anchor = { x: number; y: number };
 type RouteDot = { app: string; result: string; lan: boolean; t: number };
 type ReachOptions = {
   onApp: (id: string) => void;
+  canManage: () => boolean;
 };
 const RANK: Record<string, number> = {
   under_attack: 0,
@@ -43,6 +44,7 @@ function appRow(
   status: string,
   activeApp: string,
   noMatch: boolean,
+  canManage: boolean,
 ): string {
   const tone = statusTone(status);
   const letIn = app.allowed + app.observed;
@@ -51,7 +53,11 @@ function appRow(
     : status === "normal" && app.observed > 0
       ? "Watching only"
       : statusWord(status);
-  return `<li><button type="button" class="live-app ${tone}" id="live-app-${app.site_id}" data-app-id="${app.site_id}" data-status="${quoteAttr(status)}" aria-pressed="${activeApp === String(app.site_id)}"><span class="live-app-name"><b>${esc(app.name)}</b><span class="st">${esc(sub)}</span></span>${sparkline(app.trend_requests, tone)}<span class="num"><strong>${n0(letIn)}</strong>let in</span><span class="num${app.blocked ? " bad" : ""}"><strong>${n0(app.blocked)}</strong>blocked</span></button></li>`;
+  const underAttack =
+    canManage && app.site_id !== 0
+      ? `<button type="button" class="live-btn live-btn-sm live-under-btn" data-action="under-attack-start" data-id="${app.site_id}" aria-label="Under attack for ${quoteAttr(app.name)}">Under attack</button>`
+      : "";
+  return `<li class="live-app-item"><button type="button" class="live-app ${tone}" id="live-app-${app.site_id}" data-app-id="${app.site_id}" data-status="${quoteAttr(status)}" aria-pressed="${activeApp === String(app.site_id)}"><span class="live-app-name"><b>${esc(app.name)}</b><span class="st">${esc(sub)}</span></span>${sparkline(app.trend_requests, tone)}<span class="num"><strong>${n0(letIn)}</strong>let in</span><span class="num${app.blocked ? " bad" : ""}"><strong>${n0(app.blocked)}</strong>blocked</span></button>${underAttack}</li>`;
 }
 
 export function mountLiveReach(container: HTMLElement, options: ReachOptions) {
@@ -220,7 +226,7 @@ export function mountLiveReach(container: HTMLElement, options: ReachOptions) {
       .map((id) => {
         const entry = byId.get(id);
         return entry
-          ? appRow(entry.app, entry.status, state.activeApp, entry.app.site_id === 0)
+          ? appRow(entry.app, entry.status, state.activeApp, entry.app.site_id === 0, options.canManage())
           : "";
       })
       .join("");

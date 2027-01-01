@@ -55,3 +55,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `33-api-contract-agent-reads.md` | Compact per-application API contract reads for agents: inventory summary, top violations by endpoint and undeclared endpoints |
 | `34-protection-check.md` | Built-in protection check: maintained attack and ordinary samples evaluated against an application's effective policy |
 | `35-posture.md` | Per-application posture summary: policy, current counts and upstream health, 4-hour baseline and deltas, top rules and open alerts |
+| `36-under-attack.md` | Per-application Under attack switch: read, start, extend, end, preview, limits, expiry, alerts and agent refusal |

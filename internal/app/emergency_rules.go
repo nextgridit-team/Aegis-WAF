@@ -606,6 +606,9 @@ func (a *App) sweepOverlays(ctx context.Context) error {
 	if _, e := a.expireEmergencyRules(ctx); e != nil {
 		return e
 	}
+	if _, e := a.expireUnderAttack(ctx); e != nil {
+		return e
+	}
 	if _, e := a.warnExpiringEmergencyRules(ctx); e != nil {
 		return e
 	}
