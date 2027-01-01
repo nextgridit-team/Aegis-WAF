@@ -160,7 +160,7 @@ func TestPostureByteBudgetAndCaps(t *testing.T) {
 	now := time.Now()
 	signals := []string{}
 	for n := range 20 {
-		signals = append(signals, strings.Repeat("signal", 20)+fmt.Sprint(n))
+		signals = append(signals, fmt.Sprintf("%02d", n)+strings.Repeat("signal", 20))
 	}
 	rules := make([]int, 0, 40)
 	for n := range 40 {
@@ -206,7 +206,7 @@ func TestPostureScopeAndErrorsIntegration(t *testing.T) {
 	if !failed || !strings.Contains(text, "outside this key's application scope") {
 		t.Fatalf("scoped key out-of-scope posture answered failed=%v: %s", failed, text)
 	}
-	f.key.mustRefuse("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/posture?site_id=%d", f.siteB)})
+	f.key.mustRefuse("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/posture?site_id=%d", f.siteB)}, "outside this key's application scope")
 	f.key.mustRefuse("get_posture", map[string]any{"input": map[string]any{}}, "input.site_id")
 	f.owner.call("GET", "/api/posture", nil, 400)
 	f.owner.call("GET", "/api/posture?site_id=abc", nil, 400)
