@@ -5,6 +5,7 @@ Run with: python3 tests/update_protection_test.py
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -153,12 +154,18 @@ class SummaryTests(unittest.TestCase):
         policies = {}
         for key in update.POLICY_KEYS:
             selection_after = "all" if key in ("basic", "follow") else None
-            count_after = 5 if key == "own" else 100
+            count_before = 5 if key == "own" else 100
+            count_after = count_before
+            update_mode = "follow" if key in ("basic", "follow") else "pinned"
             matched_before = 5 if key == "own" else 100
             matched_after = 5 if key == "own" else samples_after
             policies[key] = {
-                "before": {"rule_count": 5 if key == "own" else 100, "selection": None},
-                "after": {"rule_count": count_after, "selection": selection_after},
+                "before": {"rule_count": count_before, "selection": None,
+                           "update_mode": update_mode,
+                           "rule_ids": list(range(1, count_before + 1))},
+                "after": {"rule_count": count_after, "selection": selection_after,
+                          "update_mode": update_mode,
+                          "rule_ids": list(range(1, count_after + 1))},
                 "comparison": {
                     "missing_names": [], "added_names": [],
                     "refused_before": 10, "refused_after": 9, "lost_count": 1,
@@ -171,19 +178,28 @@ class SummaryTests(unittest.TestCase):
         return {"policies": policies}
 
     def test_summary_reports_checks_and_keeps_attack_detail_out(self):
-        summary = update.protection_summary(self._result())
+        result = self._result()
+        result["policies"]["basic"]["comparison"]["lost_refusals"] = [
+            {"kind": "attack", "name": "heldout/a/b", "set": "heldout",
+             "before": "blocked", "after": "allowed",
+             "missing_rules": ["crs:private-rule"],
+             "missing_rule_names": ["private-rule-name"]}]
+        summary = update.protection_summary(result)
         self.assertTrue(summary["complete"])
         self.assertTrue(summary["pinned_unchanged"])
         self.assertTrue(summary["follow_selection_kept"])
         self.assertTrue(summary["community_samples_kept"])
         self.assertEqual(summary["community_samples"]["follow"]["matched_before"], 100)
-        self.assertEqual(summary["lost_attacks"], [])
-        self.assertNotIn("lost_attacks_detail", summary["policies"]["basic"])
+        self.assertEqual(summary["lost_attack_names"], ["heldout/a/b"])
+        self.assertEqual(summary["policies"]["basic"]["lost_attacks"], 1)
+        rendered = json.dumps(summary)
+        self.assertNotIn("crs:private-rule", rendered)
+        self.assertNotIn("private-rule-name", rendered)
 
     def test_summary_flags_a_lost_community_sample_refusal(self):
         summary = update.protection_summary(self._result(samples_after=42))
         self.assertFalse(summary["community_samples_kept"])
-        self.assertEqual(summary["community_samples"]["follow"]["lost_count"], 0)
+        self.assertEqual(summary["community_samples"]["follow"]["matched_after"], 42)
 
     def test_summary_flags_lost_attack_and_changed_pinned_rules(self):
         result = self._result()
@@ -192,9 +208,25 @@ class SummaryTests(unittest.TestCase):
         result["policies"]["all"]["after"]["rule_count"] = 42
         result["policies"]["follow"]["after"]["selection"] = "recommended"
         summary = update.protection_summary(result)
+        self.assertFalse(summary["pinned_count_unchanged"])
         self.assertFalse(summary["pinned_unchanged"])
         self.assertFalse(summary["follow_selection_kept"])
-        self.assertEqual(len(summary["lost_attacks"]), 1)
+        self.assertEqual(summary["lost_attack_names"], ["heldout/a/b"])
+
+    def test_summary_flags_pinned_rule_set_change_with_same_count(self):
+        result = self._result()
+        result["policies"]["own"]["before"]["rule_ids"] = [1, 2, 3, 4, 5]
+        result["policies"]["own"]["after"]["rule_ids"] = [9, 8, 7, 6, 5]
+        summary = update.protection_summary(result)
+        self.assertTrue(summary["pinned_count_unchanged"])
+        self.assertFalse(summary["pinned_unchanged"])
+
+    def test_summary_flags_pinned_update_mode_change(self):
+        result = self._result()
+        result["policies"]["all"]["after"]["update_mode"] = "follow"
+        summary = update.protection_summary(result)
+        self.assertTrue(summary["pinned_count_unchanged"])
+        self.assertFalse(summary["pinned_unchanged"])
 
 
 if __name__ == "__main__":

@@ -83,8 +83,8 @@ POLICY_TITLES = {
     "all": "All community rules",
     "own": "Own selection",
 }
-FEED_HOST_IP = "8.8.8.53"
-FEED_SUBNET = "8.8.8.0/24"
+FEED_HOST_IP = "203.0.113.53"
+FEED_SUBNET = "203.0.113.0/24"
 BLOCK_STATUS_CODES = "403,413,400"
 TRACKED_TECHNOLOGIES = ["php", "nodejs"]
 UPSTREAM_SCRIPT = ROOT / "tests" / "efficacy" / "upstream-echo.cjs"
@@ -1362,62 +1362,86 @@ def capabilities_for(images: list[str], out_dir: Path) -> dict:
     return merged
 
 
+def _pinned_identity(summary: dict[str, Any]) -> tuple[object, list[int]]:
+    """Return the update mode and sorted rule ids stored on one policy view."""
+    return (summary.get("update_mode"),
+            sorted(int(rule_id) for rule_id in summary.get("rule_ids") or []))
+
+
+def _policy_summary(key: str, policy: dict[str, Any]) -> dict[str, object]:
+    """Return one policy's report entry and check flags for the summary."""
+    comparison = policy["comparison"]
+    before = policy["before"]
+    after = policy["after"]
+    attacks = [item for item in comparison["lost_refusals"] if item.get("kind") == "attack"]
+    pinned = key in ("all", "own")
+    samples = comparison.get("community_samples") or {
+        "total": 0, "matched_before": 0, "matched_after": 0, "lost": []}
+    entry = {
+        "rules_before": before["rule_count"],
+        "rules_after": after["rule_count"],
+        "selection_before": before.get("selection"),
+        "selection_after": after.get("selection"),
+        "refused_before": comparison["refused_before"],
+        "refused_after": comparison["refused_after"],
+        "lost_count": comparison["lost_count"],
+        "lost_attacks": len(attacks),
+        "ordinary_refused_before": comparison["ordinary"]["refused_before"],
+        "ordinary_refused_after": comparison["ordinary"]["refused_after"],
+        "ordinary_total": comparison["ordinary"]["total"],
+        "community_samples_matched_before": samples["matched_before"],
+        "community_samples_matched_after": samples["matched_after"],
+        "community_samples_total": samples["total"],
+    }
+    return {
+        "entry": entry,
+        "complete": not (comparison["missing_names"] or comparison["added_names"]),
+        "attack_names": [str(item.get("name") or "") for item in attacks],
+        "pinned_count_changed": pinned and before["rule_count"] != after["rule_count"],
+        "pinned_set_changed": pinned and _pinned_identity(before) != _pinned_identity(after),
+        "follow_ok": key not in ("basic", "follow") or after.get("selection") == "all",
+        "samples_checked": key in ("basic", "follow", "all"),
+        "samples_complete": samples["total"] > 0
+        and samples["matched_before"] == samples["total"]
+        and samples["matched_after"] == samples["total"],
+        "samples_report": {"total": samples["total"],
+                           "matched_before": samples["matched_before"],
+                           "matched_after": samples["matched_after"],
+                           "lost_count": len(samples.get("lost") or [])},
+    }
+
+
 def protection_summary(result: dict[str, Any]) -> dict[str, object]:
     """Return the check assertions and per-policy numbers for one result."""
     policies: dict[str, object] = {}
-    complete = True
-    lost_attacks: list[dict[str, object]] = []
-    expected_pinned = True
-    expected_follow = True
-    samples_kept = True
     samples_report: dict[str, object] = {}
+    complete = True
+    lost_attack_names: list[str] = []
+    pinned_count_ok = True
+    pinned_set_ok = True
+    follow_ok = True
+    samples_kept = True
     for key in POLICY_KEYS:
-        policy = result["policies"][key]
-        comparison = policy["comparison"]
-        if comparison["missing_names"] or comparison["added_names"]:
-            complete = False
-        attacks = [item for item in comparison["lost_refusals"] if item.get("kind") == "attack"]
-        lost_attacks.extend(attacks)
-        if key in ("all", "own") and policy["before"]["rule_count"] != policy["after"]["rule_count"]:
-            expected_pinned = False
-        if key in ("basic", "follow") and policy["after"].get("selection") != "all":
-            expected_follow = False
-        samples = comparison.get("community_samples") or {
-            "total": 0, "matched_before": 0, "matched_after": 0, "lost": []}
-        if key in ("basic", "follow", "all"):
-            if (samples["total"] == 0 or samples["matched_before"] != samples["total"]
-                    or samples["matched_after"] != samples["total"]):
-                samples_kept = False
-        samples_report[key] = {"total": samples["total"],
-                               "matched_before": samples["matched_before"],
-                               "matched_after": samples["matched_after"],
-                               "lost_count": len(samples.get("lost") or [])}
-        policies[key] = {
-            "rules_before": policy["before"]["rule_count"],
-            "rules_after": policy["after"]["rule_count"],
-            "selection_before": policy["before"].get("selection"),
-            "selection_after": policy["after"].get("selection"),
-            "refused_before": comparison["refused_before"],
-            "refused_after": comparison["refused_after"],
-            "lost_count": comparison["lost_count"],
-            "lost_attacks": len(attacks),
-            "ordinary_refused_before": comparison["ordinary"]["refused_before"],
-            "ordinary_refused_after": comparison["ordinary"]["refused_after"],
-            "ordinary_total": comparison["ordinary"]["total"],
-            "community_samples_matched_before": samples["matched_before"],
-            "community_samples_matched_after": samples["matched_after"],
-            "community_samples_total": samples["total"],
-        }
+        summary = _policy_summary(key, result["policies"][key])
+        policies[key] = summary["entry"]
+        samples_report[key] = summary["samples_report"]
+        complete = complete and bool(summary["complete"])
+        lost_attack_names.extend(summary["attack_names"])
+        pinned_count_ok = pinned_count_ok and not summary["pinned_count_changed"]
+        pinned_set_ok = pinned_set_ok and not summary["pinned_set_changed"]
+        follow_ok = follow_ok and bool(summary["follow_ok"])
+        if summary["samples_checked"]:
+            samples_kept = samples_kept and bool(summary["samples_complete"])
     return {
         "complete": complete,
-        "lost_attacks": lost_attacks,
-        "pinned_unchanged": expected_pinned,
-        "follow_selection_kept": expected_follow,
+        "lost_attack_names": sorted(set(lost_attack_names)),
+        "pinned_count_unchanged": pinned_count_ok,
+        "pinned_unchanged": pinned_count_ok and pinned_set_ok,
+        "follow_selection_kept": follow_ok,
         "community_samples_kept": samples_kept,
         "community_samples": samples_report,
         "policies": policies,
     }
-
 
 def run_comparison(options: ComparisonOptions) -> dict:
     """Probe both images, run one transition and write its reports."""
