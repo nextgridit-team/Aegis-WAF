@@ -715,7 +715,8 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_notes_carry_the_written_text_of_the_release(self):
         pages = (("v1.0.0", "false"), ("v1.0.0-rc9", "true"), ("v1.0.1", "false"), ("v1.0.1-rc1", "true"),
-                 ("v1.0.2", "false"), ("v1.0.2-rc1", "true"))
+                 ("v1.0.2", "false"), ("v1.0.2-rc1", "true"),
+                 ("v1.0.3", "false"), ("v1.0.3-rc1", "true"))
         for tag, prerelease in pages:
             with self.subTest(tag=tag):
                 about = (ROOT / f"docs/releases/{tag.split('-')[0]}.md").read_text(encoding="utf-8").strip()

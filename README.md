@@ -39,25 +39,25 @@ _Example with made-up numbers. The agent is your own and connects over MCP; Aegi
 
 ## Quickstart
 
-Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below install v1.0.2 and stay on it; [Choose an image tag and update](#choose-an-image-tag-and-update) explains the other choices and how to update.
+Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below install v1.0.3 and stay on it; [Choose an image tag and update](#choose-an-image-tag-and-update) explains the other choices and how to update.
 
-**With one command:** the installation script checks Docker and the ports, creates the keys in `~/aegis-waf`, starts Aegis and shows the setup code. v1.0.2 serves the dashboard over HTTPS on this computer's private network address; add `--local-only` to keep it on this computer.
+**With one command:** the installation script checks Docker and the ports, creates the keys in `~/aegis-waf`, starts Aegis and shows the setup code. v1.0.3 serves the dashboard over HTTPS on this computer's private network address; add `--local-only` to keep it on this computer.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --version v1.0.2
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --version v1.0.3
 ```
 
 **Or step by step:**
 
 ```sh
-git clone --branch v1.0.2 https://github.com/nextgridit-team/Aegis-WAF.git
+git clone --branch v1.0.3 https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
-echo 'AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.2' > .env
+echo 'AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.3' > .env
 python3 scripts/bootstrap-secrets.py
 docker compose up -d --wait
 ```
 
-Compose pulls the public `ghcr.io/nextgridit-team/aegis-waf:v1.0.2` image named in `.env`. No source build or registry login is required. The [checked-in compose.yaml](compose.yaml) defines the complete two-container deployment; the bootstrap script creates its secrets once and refuses to overwrite existing material.
+Compose pulls the public `ghcr.io/nextgridit-team/aegis-waf:v1.0.3` image named in `.env`. No source build or registry login is required. The [checked-in compose.yaml](compose.yaml) defines the complete two-container deployment; the bootstrap script creates its secrets once and refuses to overwrite existing material.
 
 Confirm the management listener before opening the browser:
 
@@ -99,13 +99,13 @@ Keep those variables for later Compose commands, or add them to `.env`. HTTP-to-
 | --- | --- |
 | `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
 | `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
-| A version tag, such as `v1.0.2` | Changes only when you choose another version. The choice for production. |
+| A version tag, such as `v1.0.3` | Changes only when you choose another version. The choice for production. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
 `compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set, so keep the line the quickstart wrote into `.env`. To change the version, edit it there (the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) list what is published):
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.2
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.3
 ```
 
 Nothing updates itself. Before you update, back up the PostgreSQL database and keep the external encryption key with the backup: an update can change the database schema, and going back to an older image needs the backup ([backup steps and the encryption key](docs/deployment.md#backups-and-recovery)).
@@ -193,11 +193,11 @@ Adjacent references: [comparison with HAProxy, NGINX Proxy Manager and SafeLine]
 
 ## Project status and releases
 
-v1.0.2 corrects v1.0.1, in the v1.0 release line that began with v1.0.0, the first finished release of Aegis. This page and the guides in the same version describe v1.0.2; `main` and the `latest` image already contain features that are not in it. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` follows main and is rebuilt every night, so it changes between updates. The [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases/tag/v1.0.2) list the known problems, and the dated [change history](CHANGELOG.md) has every change.
+v1.0.3 corrects v1.0.2, in the v1.0 release line that began with v1.0.0, the first finished release of Aegis. This page and the guides in the same version describe v1.0.3; `main` and the `latest` image already contain features that are not in it. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` follows main and is rebuilt every night, so it changes between updates. The [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases/tag/v1.0.3) list the known problems, and the dated [change history](CHANGELOG.md) has every change.
 
 Some upgrades change the PostgreSQL schema or the sealed cache format and require the published sequence in [updates](docs/updating.md); others need only a pull and recreate. There is no automatic updater, Docker-socket mount or sidecar worker.
 
-Corrections for v1.0 ship as patch releases such as v1.0.2; new features go into [v1.1](https://github.com/nextgridit-team/Aegis-WAF/milestone/2). This README lists shipped behavior; the [change history](CHANGELOG.md) is the record of what shipped and when.
+Corrections for v1.0 ship as patch releases such as v1.0.3; new features go into [v1.1](https://github.com/nextgridit-team/Aegis-WAF/milestone/2). This README lists shipped behavior; the [change history](CHANGELOG.md) is the record of what shipped and when.
 
 ## Performance and protection at a glance
 
