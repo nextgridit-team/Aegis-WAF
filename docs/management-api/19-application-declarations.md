@@ -33,6 +33,11 @@ Every other rule still counts on a declared field, and all rules count on undecl
 
 The set is stored canonically sorted and de-duplicated.
 `PUT` requires the current `revision` and returns 409 on a mismatch; every save is audited as `application_declarations.saved` and follows the application-scope rules for administrators and agent keys.
+Every save replaces the whole set, and the read-back returns the set canonically sorted and de-duplicated with the bumped revision.
+Through MCP, `PUT /api/application-declarations/{id}` is a guarded mutation: `management_operation` requires a fresh `simulate_rule_impact` receipt for the exact input, and a key holding `propose` can stage the same operation with `propose_change`.
+A `tighten_only` key cannot save declarations because a declaration waives rule weight and loosens protection; the route is outside its write allowlist and answers 403 with code `tighten_only_refused`.
+A caller with an `application_scope` reads and writes only applications inside its scope: the workspace-wide `GET /api/application-declarations` list is refused with code `out_of_scope`, and a per-application route outside the scope answers 403.
+There is no history or rollback route for declarations: keep the read copy of the set and its revision to restore it with a save at the current revision.
 
 Effect: on a declared field only, the weight of the rules in its content type's mapping is not counted toward the inbound threshold.
 A declaration covers its own `location` only: a match is left out when every location in the request that carries the named field is covered by a declaration whose content type waives the matched rule, and a name that also occurs in an undeclared location keeps its weight.
