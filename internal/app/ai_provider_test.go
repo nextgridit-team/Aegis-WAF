@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -20,7 +18,7 @@ func TestAIModelDiscovery(t *testing.T) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer test-secret" {
 			t.Error("wrong endpoint/auth")
 		}
-		io.WriteString(w, `{"data":[{"id":"z-model"},{"id":"a-model"},{"id":"a-model"}]}`)
+		writeTestString(t, w, `{"data":[{"id":"z-model"},{"id":"a-model"},{"id":"a-model"}]}`)
 	}))
 	defer s.Close()
 	base, e := aiBaseURL(s.URL)
@@ -43,7 +41,9 @@ func TestAIModelDiscovery(t *testing.T) {
 	if _, e := discoverAIModels(context.Background(), redirect.URL, "test-secret"); e == nil || seen.Load() != 1 {
 		t.Fatal("AI redirect followed or accepted")
 	}
-	invalid := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"error":{"message":"test-secret"}}`) }))
+	invalid := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeTestString(t, w, `{"error":{"message":"test-secret"}}`)
+	}))
 	defer invalid.Close()
 	if _, e := discoverAIModels(context.Background(), invalid.URL, ""); e == nil || strings.Contains(e.Error(), "test-secret") {
 		t.Fatal("raw provider error leaked")
@@ -55,12 +55,15 @@ func TestAIProviderIntegration(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	m := httptest.NewServer(a.Management())
 	defer m.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, m.URL, ""}
 	c.call("GET", "/api/ai/provider", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "AI provider long test password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "AI provider long test password"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "AI provider long test password"}, 200), &login)
 	c.csrf = login["csrf"]
 	var status atomic.Int64
 	status.Store(200)
@@ -70,13 +73,13 @@ func TestAIProviderIntegration(t *testing.T) {
 		}
 		if status.Load() != 200 {
 			w.WriteHeader(int(status.Load()))
-			io.WriteString(w, `{"error":"test-provider-key"}`)
+			writeTestString(t, w, `{"error":"test-provider-key"}`)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer test-provider-key" {
 			t.Error("missing bearer key")
 		}
-		io.WriteString(w, `{"data":[{"id":"test-model"}]}`)
+		writeTestString(t, w, `{"data":[{"id":"test-model"}]}`)
 	}))
 	defer provider.Close()
 	input := aiProviderInput{BaseURL: provider.URL, APIKey: "test-provider-key", Model: "test-model"}
@@ -86,11 +89,11 @@ func TestAIProviderIntegration(t *testing.T) {
 	c.csrf = savedCSRF
 	c.call("POST", "/api/ai/provider/test", input, 200)
 	var view aiProviderView
-	json.Unmarshal(c.call("GET", "/api/ai/provider", nil, 200), &view)
+	mustDecode(t, c.call("GET", "/api/ai/provider", nil, 200), &view)
 	if view.Configured {
 		t.Fatal("preview persisted a provider")
 	}
-	json.Unmarshal(c.call("PUT", "/api/ai/provider", input, 200), &view)
+	mustDecode(t, c.call("PUT", "/api/ai/provider", input, 200), &view)
 	if !view.HasAPIKey || view.Model != "test-model" || view.Revision != 1 {
 		t.Fatal(view)
 	}
@@ -99,7 +102,9 @@ func TestAIProviderIntegration(t *testing.T) {
 		t.Fatal("API returned stored key")
 	}
 	var ciphertext []byte
-	a.db.QueryRow(context.Background(), "SELECT key_cipher FROM ai_provider WHERE id").Scan(&ciphertext)
+	if e := a.db.QueryRow(context.Background(), "SELECT key_cipher FROM ai_provider WHERE id").Scan(&ciphertext); e != nil {
+		t.Fatal(e)
+	}
 	if strings.Contains(string(ciphertext), "test-provider-key") {
 		t.Fatal("key stored plaintext")
 	}
@@ -115,14 +120,14 @@ func TestAIProviderIntegration(t *testing.T) {
 	if strings.Contains(string(errorBody), "test-provider-key") {
 		t.Fatal("provider body leaked in error")
 	}
-	json.Unmarshal(c.call("GET", "/api/ai/provider", nil, 200), &view)
+	mustDecode(t, c.call("GET", "/api/ai/provider", nil, 200), &view)
 	if view.Revision != 1 || !view.HasAPIKey {
 		t.Fatal("failed save replaced working provider")
 	}
 	status.Store(200)
 	c.call("PUT", "/api/ai/provider", aiProviderInput{BaseURL: provider.URL, APIKey: "test-provider-key", Model: "test-model", Revision: 0}, 409)
 	c.call("DELETE", "/api/ai/provider", map[string]int64{"revision": 1}, 200)
-	json.Unmarshal(c.call("GET", "/api/ai/provider", nil, 200), &view)
+	mustDecode(t, c.call("GET", "/api/ai/provider", nil, 200), &view)
 	if view.Configured || view.HasAPIKey {
 		t.Fatal("provider/key not removed")
 	}

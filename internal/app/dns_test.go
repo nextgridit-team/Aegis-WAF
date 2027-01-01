@@ -38,7 +38,7 @@ func (f dnsTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 type dnsTestProvider struct{ client *http.Client }
 
-func (p dnsTestProvider) Present(host, token, response string) error {
+func (p dnsTestProvider) Present(host, _ string, response string) error {
 	digest := sha256.Sum256([]byte(response))
 	data, e := json.Marshal(map[string]any{"type": "TXT", "name": "_acme-challenge." + host, "content": base64.RawURLEncoding.EncodeToString(digest[:])})
 	if e != nil {
@@ -70,12 +70,15 @@ func TestDNSIntegration(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	defer management.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	c.call("GET", "/api/dns/credentials", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "dns-admin", "password": "dns integration password value", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "dns-admin", "password": "dns integration password value"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "dns-admin", "password": "dns integration password value"}, 200), &login)
 	c.csrf = login["csrf"]
 	token := strings.Repeat("c", 40)
 	credential := mustID(t, c.call("POST", "/api/dns/credentials", map[string]string{"name": "Cloudflare test", "api_token": token}, 200))
@@ -94,7 +97,9 @@ func TestDNSIntegration(t *testing.T) {
 	}
 	c.call("PUT", fmt.Sprintf("/api/dns/credentials/%d", credential), map[string]string{"name": "Renamed", "api_token": ""}, 200)
 	var unchanged []byte
-	a.db.QueryRow(ctx, "SELECT token_cipher FROM dns_credentials WHERE id=$1", credential).Scan(&unchanged)
+	if e := a.db.QueryRow(ctx, "SELECT token_cipher FROM dns_credentials WHERE id=$1", credential).Scan(&unchanged); e != nil {
+		t.Fatal(e)
+	}
 	if !bytes.Equal(unchanged, cipher) {
 		t.Fatal("empty edit replaced token")
 	}
@@ -110,7 +115,9 @@ func TestDNSIntegration(t *testing.T) {
 		defer mu.Unlock()
 		if r.Method == "POST" {
 			var body map[string]string
-			json.NewDecoder(r.Body).Decode(&body)
+			if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
+				t.Errorf("decode cloudflare record: %v", e)
+			}
 			id := fmt.Sprintf("record-%d", created.Add(1))
 			records[id] = body["content"]
 			respond(w, 200, map[string]any{"success": true, "result": map[string]string{"id": id}})
@@ -125,7 +132,10 @@ func TestDNSIntegration(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	defer cf.Close()
-	base, _ := url.Parse(cf.URL)
+	base, e := url.Parse(cf.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	transport := dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		clone := r.Clone(r.Context())
 		u := *r.URL
@@ -136,10 +146,10 @@ func TestDNSIntegration(t *testing.T) {
 	})
 	for _, replica := range []*App{a, b} {
 		replica.dnsTransport = transport
-		replica.dnsFactory = func(ctx context.Context, token string, client *http.Client) (*cloudflareChallenge, error) {
+		replica.dnsFactory = func(_ context.Context, _ string, client *http.Client) (*cloudflareChallenge, error) {
 			return &cloudflareChallenge{provider: dnsTestProvider{client}}, nil
 		}
-		replica.dnsWait = func(ctx context.Context, host, response string) error {
+		replica.dnsWait = func(_ context.Context, _ string, response string) error {
 			digest := sha256.Sum256([]byte(response))
 			want := base64.RawURLEncoding.EncodeToString(digest[:])
 			mu.Lock()
@@ -180,14 +190,18 @@ func TestDNSIntegration(t *testing.T) {
 	var status, chain string
 	if e = a.db.QueryRow(ctx, "SELECT j.status,c.chain_pem FROM jobs j JOIN certificates c ON c.id=j.certificate_id WHERE c.id=$1", cert).Scan(&status, &chain); e != nil || status != "succeeded" || !strings.Contains(chain, "BEGIN CERTIFICATE") {
 		var message string
-		a.db.QueryRow(ctx, "SELECT error FROM jobs WHERE certificate_id=$1", cert).Scan(&message)
+		if e := a.db.QueryRow(ctx, "SELECT error FROM jobs WHERE certificate_id=$1", cert).Scan(&message); e != nil {
+			t.Fatal(e)
+		}
 		t.Fatal(status, e, message)
 	}
 	if ca.orders.Load() != 1 {
 		t.Fatal("competing replicas issued multiple orders")
 	}
 	var pending int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM dns_challenges").Scan(&pending)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM dns_challenges").Scan(&pending); e != nil {
+		t.Fatal(e)
+	}
 	mu.Lock()
 	left := len(records)
 	mu.Unlock()
@@ -197,7 +211,9 @@ func TestDNSIntegration(t *testing.T) {
 	c.call("DELETE", fmt.Sprintf("/api/dns/credentials/%d", credential), nil, 409)
 	// Another replica can recover a persisted record after the presenting replica exits.
 	var job int64
-	a.db.QueryRow(ctx, "SELECT id FROM jobs WHERE certificate_id=$1", cert).Scan(&job)
+	if e := a.db.QueryRow(ctx, "SELECT id FROM jobs WHERE certificate_id=$1", cert).Scan(&job); e != nil {
+		t.Fatal(e)
+	}
 	mu.Lock()
 	records["abandoned"] = "old"
 	mu.Unlock()
@@ -219,12 +235,16 @@ func TestDNSIntegration(t *testing.T) {
 	c.call("POST", fmt.Sprintf("/api/certificates/%d/renew", cert), map[string]any{}, 409)
 	a.runJobs(ctx)
 	var kept string
-	a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", cert).Scan(&kept)
+	if e := a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", cert).Scan(&kept); e != nil {
+		t.Fatal(e)
+	}
 	if kept != chain {
 		t.Fatal("failed renewal replaced working certificate")
 	}
 	var retries int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE certificate_id=$1 AND status='retry'", cert).Scan(&retries)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE certificate_id=$1 AND status='retry'", cert).Scan(&retries); e != nil {
+		t.Fatal(e)
+	}
 	if retries != 1 {
 		t.Fatal("renewal failure not visible")
 	}
@@ -235,13 +255,25 @@ func TestDNSIntegration(t *testing.T) {
 	if e = a.db.QueryRow(ctx, "SELECT chain_pem FROM certificates WHERE id=$1", cert).Scan(&replacement); e != nil {
 		t.Fatal(e)
 	}
-	before, _ := pemLeaf(chain)
-	after, _ := pemLeaf(replacement)
+	before, e := pemLeaf(chain)
+	if e != nil {
+		t.Fatal(e)
+	}
+	after, e := pemLeaf(replacement)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if before == nil || after == nil {
 		t.Fatal("missing renewed certificate")
 	}
-	beforeKey, _ := x509.MarshalPKIXPublicKey(before.PublicKey)
-	afterKey, _ := x509.MarshalPKIXPublicKey(after.PublicKey)
+	beforeKey, e := x509.MarshalPKIXPublicKey(before.PublicKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	afterKey, e := x509.MarshalPKIXPublicKey(after.PublicKey)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if bytes.Equal(beforeKey, afterKey) {
 		t.Fatal("manual DNS renewal did not rotate certificate key")
 	}
@@ -252,7 +284,7 @@ func TestDNSIntegration(t *testing.T) {
 // legitimately redirect, and the guard must refuse rather than follow.
 func TestDNSHTTPClientRefusesRedirects(t *testing.T) {
 	var followed atomic.Int64
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		followed.Add(1)
 		w.WriteHeader(200)
 	}))
