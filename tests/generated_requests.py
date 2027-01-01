@@ -55,6 +55,12 @@ PAYLOADS: tuple[tuple[str, str, str], ...] = (
     ("template", "tpl-dollar", "${7*7}"),
     ("benign", "benign-sentence", "the union select a great new logo"),
     ("benign", "benign-report", "quarterly report for region west"),
+    ("benign", "benign-encoded-note", "This is a simple note"),
+    ("benign", "benign-encoded-copy", "Please send a copy to the review team"),
+    ("benign", "benign-encoded-day", "Take 20 a day for a week"),
+    ("benign", "benign-encoded-german", "Grüße aus München an das Team"),
+    ("benign", "benign-encoded-json", '{"note":"I have a dog"}'),
+    ("benign", "benign-encoded-address", "https://example.com/search?q=This is a simple note"),
     ("xxe", "xxe-doctype",
      '<?xml version="1.0"?><!DOCTYPE r SYSTEM "https://example.com/docs/entity.dtd"><r>generated note</r>'),
 )
