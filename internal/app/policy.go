@@ -603,6 +603,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/policies", a.wrap(true, a.listPolicies))
 	m.HandleFunc("GET /api/policies/{id}", a.wrap(true, a.getPolicy))
 	m.HandleFunc("POST /api/policies/{id}/client-risk-zero-weights/keep-off", a.wrap(true, a.keepClientRiskZeroWeightsOff))
+	m.HandleFunc("POST /api/policies/{id}/community-selection-notice/keep-recommended", a.wrap(true, a.keepCommunitySelectionRecommended))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/edits", a.wrap(true, a.editPolicy))
