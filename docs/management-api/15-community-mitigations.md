@@ -2,6 +2,8 @@
 
 Policy `spec.community_mitigations` accepts `{ "enabled": true, "mode": "inherit", "update_mode": "pinned", "selection": "recommended", "rule_ids": [1, 2], "technologies": ["php"] }`.
 `selection` applies to following policies: `recommended` (the default for new following policies) adopts the official feed's curated `selection.recommended` list, while `all` adopts every active official rule; both stay capped at 100.
+When the feed carries more rules than a policy may hold, the rules the policy already has come first and the remaining room is filled in feed order.
+Existing following policies without a stored choice keep `all` on upgrade and after later syncs; the update never takes rules away from an existing policy, and `recommended` is offered, not applied.
 Omitting `selection` on an existing following policy keeps its stored choice; a stored policy from before the field keeps its historical all-available behaviour until migrated.
 Pinned policies ignore `selection` and store an empty value.
 These IDs must reference available catalogue rules or existing frozen catalogue copies.
@@ -29,7 +31,13 @@ Disabled selections stay disabled.
 Rollback and official-source removal pin followers.
 All-selection alone is a UI bulk selection of the current catalogue.
 MCP policy writes still require exact-candidate simulation.
-The shipped baseline enables and follows the recommended official set; the one-time selection upgrade moves following policies without a stored selection to Recommended and is audited as `policy.feed_selection_migrated`.
+The shipped baseline enables and follows the recommended official set; the one-time selection upgrade gives following policies without a stored selection `all` and is audited as `policy.feed_selection_migrated`.
+A policy an earlier update moved to `recommended` carries `community_selection_notice: true` on policy reads until an operator chooses; nothing changes its stored selection again on its own.
+`POST /api/policies/{id}/community-selection-notice/keep-recommended` with body `{revision}` remembers the choice as `keep_off` under notice `community_selection_migrated` without changing the stored policy or its revision, and audits `policy.community_selection_kept`.
+Saving the policy with `selection: "all"` through `PUT /api/policies/{id}` records `restore_defaults` under the same notice in the same transaction; a normal save that keeps `recommended` records `keep_off`.
+A following policy still on `all` carries `community_selection_offer`: `{current, recommended, recommended_count, rules_that_would_go:[{rule_id, entry_id, name}], preview:{available, query}}`.
+`rules_that_would_go` is the list of rules the policy has that `recommended` would remove; `preview.query` is the query to fetch the recorded-traffic effect from `GET /api/policies/{id}/rule-set-update` (`community_selection=recommended`).
+The offer and notice appear in the policy reads, including MCP `list_policies` and `get_policy`; switching is the ordinary policy update, with no separate write route.
 A one-time upgrade migrates complete official selections (including the frozen 95-rule legacy set); custom subsets and scoped groups remain pinned.
 Automatic changes have policy revisions/history, configuration-version invalidation and audit events.
 Package or execution-capacity failures abort the whole update and expose a feed error.

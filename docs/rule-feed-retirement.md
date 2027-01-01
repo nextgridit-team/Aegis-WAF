@@ -276,9 +276,12 @@ The release descriptor carries a publisher-curated default:
 }
 ```
 
-- Following policies adopt `recommended`, not "everything available"; the policy
-  editor shows **Recommended (N)** as the default and **All available (M)** as an
-  explicit choice that stays capped at 100.
+- New following policies adopt `recommended`, not "everything available"; the
+  policy editor shows **Recommended (N)** as the default and **All available (M)**
+  as an explicit choice that stays capped at 100.
+- An update never takes rules away from an existing policy: following policies
+  without a stored choice keep `all`, and `recommended` is offered on policy
+  reads with the rules that would go and the recorded-traffic preview.
 - The publisher gate applies the 100 ceiling to `len(recommended)`.
 - The catalogue can then exceed 100 for browsing and pinning without breaking any
   following policy.
@@ -342,17 +345,20 @@ Option **C**, adopted and shipped in three independently reviewable steps:
   catalogue also returns `recommended` for the Official update set counts.
 - **Policies.** `spec.community_mitigations.selection` is `recommended` or
   `all`. New following policies adopt `recommended`; `all` is the explicit
-  capped choice. On sync, a following policy's retired rule snapshot is replaced
-  in place by its successor's current snapshot (duplicates dropped) and each
-  substitution writes one `policy.feed_rule_retired` audit event whose resource
-  is `<policy id> <old entry id> -> <new entry id>`. Pinned policies are never
-  mutated; their picker shows the retired marker and successor.
+  capped choice. When the feed carries more rules than the 100-rule policy
+  limit allows, the rules a policy already has come first and the remaining room
+  is filled in feed order. On sync, a following policy's retired rule snapshot is
+  replaced in place by its successor's current snapshot (duplicates dropped) and
+  each substitution writes one `policy.feed_rule_retired` audit event whose
+  resource is `<policy id> <old entry id> -> <new entry id>`. Pinned policies are
+  never mutated; their picker shows the retired marker and successor.
 - **Upgrade.** `rule_feeds.selection` adds the schema-65 column. Existing
-  following policies without a selection move once to `recommended`; the shipped
-  Baseline protection policy therefore narrows from all 100 rules to the 42
-  recommended rules, with an upgrade note in `docs/updating.md`. Existing
-  complete official selections that migrate from the pre-follow format keep the
-  explicit `all` selection.
+  following policies without a selection keep `all` (the rules they already
+  had); the Recommended set is offered on policy reads and the dashboard, and
+  existing complete official selections that migrate from the pre-follow format
+  keep the explicit `all` selection. A policy an earlier v1.1 build moved to
+  `recommended` keeps that stored selection and carries a notice with one click
+  to `all`.
 - **Signed selection.** The curated selection is a `selection.json` member of
   the package archive, and the client refuses a schema-5 descriptor whose
   `selection` differs from that signed document (or whose package omits it), so
