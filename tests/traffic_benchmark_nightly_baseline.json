@@ -2,259 +2,142 @@
   "schema": 1,
   "issue": 1373,
   "profile": "github-hosted",
-  "status": "pending-calibration",
+  "status": "calibrated",
   "runner": {
     "class": "github-hosted",
     "workflow": "ubuntu-latest",
     "available_cpus": 4
   },
   "mode": "short-nightly",
-  "capture": "pending calibration: owner dispatch of five short-mode runs on one commit on GitHub-hosted ubuntu-latest runners (4 processors) requested under issue 1373; the mark values below are the comparison-host marks until those runs are recorded",
-  "date": "",
-  "source_revision": "",
-  "runs": [],
-  "host": {},
+  "capture": "6 short-mode runs on the same commit on GitHub-hosted ubuntu-latest runners (4 processors): 53143216042, 53144702154, 53144945365, 53145105619, 53145314489, 53145499018",
+  "derivation": "Each hostile mark is the larger of the comparison-host mark and twice the worst value observed across these runs, rounded up; correctness, recovery, peak RSS and the inspection multiples keep their existing values. Inspection reference rows are the median of the measured short-mode rows per configuration.",
+  "date": "2027-01-01T13:32:18Z",
+  "source_revision": "d47a2ad5638006f8fa7ba14c0f99a70f3d372130",
+  "runs": [
+    {
+      "id": "53143216042",
+      "date": "2027-01-01T13:11:49Z"
+    },
+    {
+      "id": "53144702154",
+      "date": "2027-01-01T13:25:27Z"
+    },
+    {
+      "id": "53144945365",
+      "date": "2027-01-01T13:27:20Z"
+    },
+    {
+      "id": "53145105619",
+      "date": "2027-01-01T13:28:53Z"
+    },
+    {
+      "id": "53145314489",
+      "date": "2027-01-01T13:30:49Z"
+    },
+    {
+      "id": "53145499018",
+      "date": "2027-01-01T13:32:18Z"
+    }
+  ],
+  "host": {
+    "cpu_model": "AMD EPYC 7763 64-Core Processor; AMD EPYC 9V45 96-Core Processor; AMD EPYC 9V74 80-Core Processor; Intel(R) Xeon(R) 6975P-C; Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+    "available_cpus": 4,
+    "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43; Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+  },
+  "hosts": [
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53143216042"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53144702154"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53144945365",
+        "53145314489"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53145105619"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53145499018"
+      ]
+    }
+  ],
   "inspection": {
     "reference_rows": [
       {
         "variant": "bundled",
         "workload": "json_fields",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4783.085,
-        "p99_ms": 5322.999,
-        "allocated_bytes_per_request": 106992890.0
-      },
-      {
-        "variant": "bundled",
-        "workload": "form_fields",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 5005.585,
-        "p99_ms": 5395.153,
-        "allocated_bytes_per_request": 113139696.0
-      },
-      {
-        "variant": "bundled",
-        "workload": "multipart",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4771.508,
-        "p99_ms": 6255.602,
-        "allocated_bytes_per_request": 76487946.0
-      },
-      {
-        "variant": "bundled",
-        "workload": "xml",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 18529.804,
-        "p99_ms": 18893.259,
-        "allocated_bytes_per_request": 154057556.0
-      },
-      {
-        "variant": "bundled",
-        "workload": "graphql",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 6243.686,
-        "p99_ms": 8669.955,
-        "allocated_bytes_per_request": 77162508.0
-      },
-      {
-        "variant": "bundled",
-        "workload": "base64",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 5482.855,
-        "p99_ms": 6688.495,
-        "allocated_bytes_per_request": 123649388.0
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3195.586,
+        "p99_ms": 3195.586,
+        "allocated_bytes_per_request": 81695180.0
       },
       {
         "variant": "custom",
         "workload": "json_fields",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4635.323,
-        "p99_ms": 4707.742,
-        "allocated_bytes_per_request": 105700400.0
-      },
-      {
-        "variant": "custom",
-        "workload": "form_fields",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4874.857,
-        "p99_ms": 4892.065,
-        "allocated_bytes_per_request": 112422572.0
-      },
-      {
-        "variant": "custom",
-        "workload": "multipart",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4617.2,
-        "p99_ms": 4745.47,
-        "allocated_bytes_per_request": 76140680.0
-      },
-      {
-        "variant": "custom",
-        "workload": "xml",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 13195.332,
-        "p99_ms": 17056.552,
-        "allocated_bytes_per_request": 153347490.0
-      },
-      {
-        "variant": "custom",
-        "workload": "graphql",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 9440.529,
-        "p99_ms": 9840.948,
-        "allocated_bytes_per_request": 79052078.0
-      },
-      {
-        "variant": "custom",
-        "workload": "base64",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 5430.965,
-        "p99_ms": 10283.032,
-        "allocated_bytes_per_request": 123597966.0
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3307.995,
+        "p99_ms": 3307.995,
+        "allocated_bytes_per_request": 80352068.0
       },
       {
         "variant": "community",
         "workload": "json_fields",
         "per_core_requests_per_second": 0.2,
-        "p50_ms": 6139.656,
-        "p99_ms": 7088.118,
-        "allocated_bytes_per_request": 123566154.0
-      },
-      {
-        "variant": "community",
-        "workload": "form_fields",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 9657.529,
-        "p99_ms": 10923.196,
-        "allocated_bytes_per_request": 127023080.0
-      },
-      {
-        "variant": "community",
-        "workload": "multipart",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 10590.522,
-        "p99_ms": 10919.313,
-        "allocated_bytes_per_request": 84618704.0
-      },
-      {
-        "variant": "community",
-        "workload": "xml",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 14572.826,
-        "p99_ms": 18626.237,
-        "allocated_bytes_per_request": 165231380.0
-      },
-      {
-        "variant": "community",
-        "workload": "graphql",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 6479.015,
-        "p99_ms": 6595.836,
-        "allocated_bytes_per_request": 89704520.0
-      },
-      {
-        "variant": "community",
-        "workload": "base64",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 8333.3,
-        "p99_ms": 14358.794,
-        "allocated_bytes_per_request": 146680370.0
+        "p50_ms": 4290.615,
+        "p99_ms": 4290.615,
+        "allocated_bytes_per_request": 98851676.0
       },
       {
         "variant": "contract",
         "workload": "json_fields",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 9425.186,
-        "p99_ms": 9582.771,
-        "allocated_bytes_per_request": 109686384.0
-      },
-      {
-        "variant": "contract",
-        "workload": "form_fields",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 6074.372,
-        "p99_ms": 10381.728,
-        "allocated_bytes_per_request": 116001488.0
-      },
-      {
-        "variant": "contract",
-        "workload": "multipart",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 4753.065,
-        "p99_ms": 4942.578,
-        "allocated_bytes_per_request": 76261570.0
-      },
-      {
-        "variant": "contract",
-        "workload": "xml",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 10187.379,
-        "p99_ms": 11025.883,
-        "allocated_bytes_per_request": 152925370.0
-      },
-      {
-        "variant": "contract",
-        "workload": "graphql",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 5053.11,
-        "p99_ms": 5715.56,
-        "allocated_bytes_per_request": 82114496.0
-      },
-      {
-        "variant": "contract",
-        "workload": "base64",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 5256.015,
-        "p99_ms": 6980.13,
-        "allocated_bytes_per_request": 126466410.0
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3219.738,
+        "p99_ms": 3219.738,
+        "allocated_bytes_per_request": 84620632.0
       },
       {
         "variant": "all",
         "workload": "json_fields",
         "per_core_requests_per_second": 0.2,
-        "p50_ms": 6466.85,
-        "p99_ms": 6769.224,
-        "allocated_bytes_per_request": 126814844.0
-      },
-      {
-        "variant": "all",
-        "workload": "form_fields",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 9660.853,
-        "p99_ms": 10235.493,
-        "allocated_bytes_per_request": 131265756.0
-      },
-      {
-        "variant": "all",
-        "workload": "multipart",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 6502.235,
-        "p99_ms": 7159.745,
-        "allocated_bytes_per_request": 85487780.0
-      },
-      {
-        "variant": "all",
-        "workload": "xml",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 11949.596,
-        "p99_ms": 12202.328,
-        "allocated_bytes_per_request": 164802148.0
-      },
-      {
-        "variant": "all",
-        "workload": "graphql",
-        "per_core_requests_per_second": 0.2,
-        "p50_ms": 6429.462,
-        "p99_ms": 6776.351,
-        "allocated_bytes_per_request": 92036022.0
-      },
-      {
-        "variant": "all",
-        "workload": "base64",
-        "per_core_requests_per_second": 0.1,
-        "p50_ms": 7330.982,
-        "p99_ms": 8014.835,
-        "allocated_bytes_per_request": 150072792.0
+        "p50_ms": 4360.614,
+        "p99_ms": 4360.614,
+        "allocated_bytes_per_request": 102659444.0
       }
     ],
     "min_per_core_requests_per_second_fraction": 0.25,
@@ -263,11 +146,11 @@
   },
   "hostile": {
     "baseline": {
-      "p50_ms": 2.845,
-      "p99_ms": 8.698,
+      "p50_ms": 3.083,
+      "p99_ms": 9.239,
       "correct_ratio": 1.0
     },
-    "normal_ceiling_ms": 13.047,
+    "normal_ceiling_ms": 13.859,
     "marks": {
       "normal_correct_ratio_min": 0.98,
       "require_recovery": true,
@@ -277,7 +160,7 @@
       "many_connections": {
         "normal_correct_ratio_min": 0.98,
         "during_p99_ms_max": 50.0,
-        "during_p99_multiple_of_before_max": 10.0,
+        "during_p99_multiple_of_before_max": 15.0,
         "require_recovery": true,
         "recovery_seconds_max": 3.0,
         "aegis_cpu_ms_per_attack_request_max": 8.52,
@@ -316,21 +199,21 @@
       },
       "expensive_rules": {
         "normal_correct_ratio_min": 0.98,
-        "during_p99_ms_max": 50.0,
-        "during_p99_multiple_of_before_max": 10.0,
+        "during_p99_ms_max": 115.0,
+        "during_p99_multiple_of_before_max": 25.0,
         "require_recovery": true,
         "recovery_seconds_max": 3.0,
-        "aegis_cpu_ms_per_attack_request_max": 144.53,
+        "aegis_cpu_ms_per_attack_request_max": 147.67,
         "aegis_cpu_ms_per_attack_kb_max": 36.78,
         "peak_rss_mb_max": 512.0
       },
       "mixed": {
         "normal_correct_ratio_min": 0.98,
-        "during_p99_ms_max": 50.0,
-        "during_p99_multiple_of_before_max": 10.0,
+        "during_p99_ms_max": 140.0,
+        "during_p99_multiple_of_before_max": 30.0,
         "require_recovery": true,
         "recovery_seconds_max": 3.0,
-        "aegis_cpu_ms_per_attack_request_max": 13.79,
+        "aegis_cpu_ms_per_attack_request_max": 26.21,
         "aegis_cpu_ms_per_attack_kb_max": 36.93,
         "peak_rss_mb_max": 512.0
       }

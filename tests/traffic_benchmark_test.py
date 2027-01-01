@@ -687,9 +687,16 @@ class GradingAndReportTests(unittest.TestCase):
         nightly = json.loads((TESTS / "traffic_benchmark_nightly_baseline.json").read_text(encoding="utf-8"))
         self.assertEqual(nightly["profile"], "github-hosted")
         self.assertEqual(nightly["runner"]["available_cpus"], 4)
+        self.assertEqual(nightly["status"], "calibrated")
+        self.assertGreaterEqual(len(nightly["runs"]), 5)
+        self.assertEqual(len({str(run["id"]) for run in nightly["runs"]}), len(nightly["runs"]))
+        self.assertTrue(nightly["source_revision"])
+        self.assertTrue(nightly["host"]["cpu_model"])
         self.assertEqual(set(nightly["hostile"]["phase_marks"]),
                          set(comparison["hostile"]["phase_marks"]))
         self.assertEqual(nightly["hostile"]["marks"]["normal_correct_ratio_min"], 0.98)
+        self.assertGreaterEqual(nightly["hostile"]["phase_marks"]["expensive_rules"]["during_p99_ms_max"], 50.0)
+        self.assertGreaterEqual(nightly["hostile"]["phase_marks"]["mixed"]["during_p99_ms_max"], 50.0)
         self.assertEqual(comparison["host"]["available_cpus"], 32)
         self.assertEqual(comparison["hostile"]["phase_marks"]["mixed"]["during_p99_ms_max"], 50.0)
 
