@@ -308,4 +308,10 @@ func TestActionReportCoverageAndScope(t *testing.T) {
 	f.owner.call("GET", "/api/action-report?kind=unknown&id=1", nil, 400)
 	f.owner.call("GET", fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d&x=1", blockA), nil, 400)
 	f.owner.call("GET", "/api/action-report?kind=temporary_block&id=999999", nil, 404)
+	body := f.limited.call("GET", "/api/action-report?kind=unknown&id=1", nil, 400)
+	if !strings.Contains(string(body), "kind") {
+		t.Fatalf("limited administrator malformed query body = %s", body)
+	}
+	f.limited.call("GET", "/api/action-report", nil, 400)
+	f.limited.call("GET", fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d&x=1", blockA), nil, 400)
 }

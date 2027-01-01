@@ -240,7 +240,9 @@ func actionReportSiteLookup(ctx context.Context, q rowQuerier, kind string, id i
 func actionReportAdminScopeHook(ctx context.Context, a *App, r *http.Request, who identity) bool {
 	q, e := parseActionReportQuery(r)
 	if e != nil {
-		return false
+		// The handler re-parses and refuses the malformed query before it reads
+		// any data, so leave the validation problem to the handler.
+		return true
 	}
 	site, ok, e := actionReportSiteLookup(ctx, a.db, q.Kind, q.ID)
 	if e != nil || !ok {

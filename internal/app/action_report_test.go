@@ -68,6 +68,26 @@ func TestActionReportQueryParsing(t *testing.T) {
 	}
 }
 
+func TestActionReportScopeHookDefersMalformedQuery(t *testing.T) {
+	hook, ok := adminScopeHooks["GET /api/action-report"]
+	if !ok {
+		t.Fatal("GET /api/action-report has no administrator scope hook")
+	}
+	who := identity{ApplicationScope: []int64{1}}
+	for _, target := range []string{
+		"/api/action-report",
+		"/api/action-report?kind=unknown&id=1",
+		"/api/action-report?kind=temporary_block",
+		"/api/action-report?kind=temporary_block&id=0",
+		"/api/action-report?kind=temporary_block&id=1&extra=1",
+	} {
+		request := httptest.NewRequestWithContext(context.Background(), "GET", target, nil)
+		if !hook(context.Background(), &App{}, request, who) {
+			t.Fatalf("scope hook refused malformed query %s before the handler validated it", target)
+		}
+	}
+}
+
 func TestActionReportVerdicts(t *testing.T) {
 	complete := actionReportCoverage{Complete: true, Note: "Access logs cover the whole period."}
 	noRefused := actionReportRefused{Requests: 0, Addresses: 0}
