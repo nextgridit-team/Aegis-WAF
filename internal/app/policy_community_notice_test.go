@@ -50,12 +50,19 @@ func createCommunityFollowPolicy(t *testing.T, api testAPI, name, selection stri
 	return mustID(t, api.call("POST", "/api/policies", input, 200))
 }
 
+// insertMigrationAudit writes one one-time migration audit row for a policy,
+// as an earlier build's startup migration did.
+func insertMigrationAudit(t *testing.T, a *App, action string, id int64) {
+	t.Helper()
+	if _, e := a.db.Exec(context.Background(), "INSERT INTO audit_events(actor,action,resource) VALUES('feed-worker',$1,$2)", action, strconv.FormatInt(id, 10)); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func auditCommunitySelectionMoved(t *testing.T, a *App, id int64) {
 	t.Helper()
 	ctx := context.Background()
-	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('feed-worker','policy.feed_selection_migrated',$1)", strconv.FormatInt(id, 10)); e != nil {
-		t.Fatal(e)
-	}
+	insertMigrationAudit(t, a, "policy.feed_selection_migrated", id)
 	// The fixed build records the durable marker at startup while the audit
 	// rows exist; run the same backfill here.
 	tx, e := a.db.Begin(ctx)
@@ -430,4 +437,28 @@ func TestCommunityFollowRuleBudget(t *testing.T) {
 			t.Fatal("existing rules 1-3 must be kept first")
 		}
 	})
+}
+
+// TestCommunitySelectionStartupSkipsDeletedMigratedPolicy pins that a startup
+// still completes after a policy a one-time migration audit row names was
+// deleted. The audit row carries no foreign key to policies, so the durable
+// marker may be written only for policies that still exist.
+func TestCommunitySelectionStartupSkipsDeletedMigratedPolicy(t *testing.T) {
+	_, a, _, owner := clientRiskNoticeFixture(t)
+	moved := createCommunityFollowPolicy(t, owner, "Moved to recommended", "recommended")
+	deleted := createCommunityFollowPolicy(t, owner, "Deleted after migration", "recommended")
+	insertMigrationAudit(t, a, "policy.feed_selection_migrated", moved)
+	insertMigrationAudit(t, a, "policy.feed_follow_migrated", deleted)
+	owner.call("DELETE", fmt.Sprintf("/api/policies/%d", deleted), map[string]int64{"revision": 1}, 200)
+	ctx := context.Background()
+	if e := a.initialize(ctx); e != nil {
+		t.Fatalf("startup failed with a migration audit row for a deleted policy: %v", e)
+	}
+	if row := readCommunityNoticePolicy(t, owner, moved); !row.CommunitySelectionNotice {
+		t.Fatal("the moved policy lost its notice after the startup backfill")
+	}
+	var stale int
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM policy_notice_decisions WHERE notice=$1 AND policy_id=$2", policyNoticeCommunitySelectionMoved, deleted).Scan(&stale); e != nil || stale != 0 {
+		t.Fatalf("markers for the deleted policy = %d, err=%v", stale, e)
+	}
 }

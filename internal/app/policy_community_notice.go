@@ -202,9 +202,11 @@ func recordCommunitySelectionMoved(ctx context.Context, tx pgx.Tx, policyID int6
 }
 
 // backfillCommunitySelectionMoved records the moved marker for every policy an
-// earlier build's one-time migration named in the audit trail.
+// earlier build's one-time migration named in the audit trail and that still
+// exists: an audit row outlives a deleted policy, and the marker row requires
+// the policy.
 func backfillCommunitySelectionMoved(ctx context.Context, tx pgx.Tx) error {
-	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) SELECT DISTINCT a.resource::bigint,$1,'keep_off','migration' FROM audit_events a WHERE a.action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated') AND a.resource ~ '^[0-9]+$' ON CONFLICT(policy_id,notice) DO NOTHING", policyNoticeCommunitySelectionMoved)
+	_, e := tx.Exec(ctx, "INSERT INTO policy_notice_decisions(policy_id,notice,choice,decided_by) SELECT DISTINCT p.id,$1,'keep_off','migration' FROM audit_events a JOIN policies p ON p.id::text=a.resource WHERE a.action IN ('policy.feed_selection_migrated','policy.feed_follow_migrated') ON CONFLICT(policy_id,notice) DO NOTHING", policyNoticeCommunitySelectionMoved)
 	return e
 }
 
