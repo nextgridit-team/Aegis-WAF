@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"sync"
 )
@@ -14,21 +15,34 @@ var schemaVersionMarker = regexp.MustCompile(`INSERT INTO schema_version\s*(?:\(
 // The markers need not appear in order. A schema with no marker is an error,
 // never an assumed version.
 func parseSchemaVersion(schemaSQL string) (int, error) {
+	versions, e := parseSchemaVersions(schemaSQL)
+	if e != nil {
+		return 0, e
+	}
+	return versions[len(versions)-1], nil
+}
+
+// parseSchemaVersions returns every distinct schema_version marker in sorted
+// order, so a check can list the steps between an old database and this build.
+func parseSchemaVersions(schemaSQL string) ([]int, error) {
 	markers := schemaVersionMarker.FindAllStringSubmatch(schemaSQL, -1)
 	if len(markers) == 0 {
-		return 0, errors.New("schema has no version marker")
+		return nil, errors.New("schema has no version marker")
 	}
-	latest := 0
+	seen := map[int]bool{}
 	for _, marker := range markers {
 		version, e := strconv.Atoi(marker[1])
 		if e != nil {
-			return 0, fmt.Errorf("schema version marker %q: %w", marker[0], e)
+			return nil, fmt.Errorf("schema version marker %q: %w", marker[0], e)
 		}
-		if version > latest {
-			latest = version
-		}
+		seen[version] = true
 	}
-	return latest, nil
+	versions := make([]int, 0, len(seen))
+	for version := range seen {
+		versions = append(versions, version)
+	}
+	sort.Ints(versions)
+	return versions, nil
 }
 
 // embeddedSchemaVersion reads the highest version marker in the embedded

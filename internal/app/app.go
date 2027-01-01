@@ -292,80 +292,12 @@ func (a *App) Close() {
 	}
 }
 func (a *App) initialize(ctx context.Context) error {
-	schemaVersion, e := embeddedSchemaVersion()
-	if e != nil {
-		return e
-	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return e
 	}
 	defer rollbackTx(ctx, tx, "schema initialization")
-	lockStart := time.Now()
-	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
-		return e
-	}
-	if wait := time.Since(lockStart); wait >= time.Second {
-		slog.Warn("schema initialization waited for the migration lock", "wait", wait.Round(time.Millisecond))
-	} else {
-		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
-	}
-	var hadSchema, hadDefaultAlertMigration, hadCertificateAlertMigration, schemaCurrent bool
-	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
-		return e
-	}
-	if hadSchema {
-		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
-			return e
-		}
-		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=62)").Scan(&hadCertificateAlertMigration); e != nil {
-			return e
-		}
-		var applied int
-		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
-			return e
-		}
-		schemaCurrent = applied == schemaVersion
-	}
-	if !schemaCurrent {
-		if _, e = tx.Exec(ctx, schema); e != nil {
-			return e
-		}
-	}
-	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
-		return e
-	}
-	if e = upgradeCommunityFeedSource(ctx, tx); e != nil {
-		return e
-	}
-	if e = retireStarterFeed(ctx, tx); e != nil {
-		return e
-	}
-	if e = seedCommunityFeed(ctx, tx); e != nil {
-		return e
-	}
-	if e = seedCommunityCatalogue(ctx, tx); e != nil {
-		return e
-	}
-	if e = seedBaselinePolicy(ctx, tx); e != nil {
-		return e
-	}
-	if !hadSchema {
-		if e = seedDefaultAlertRule(ctx, tx); e != nil {
-			return e
-		}
-	}
-	if hadSchema && !hadDefaultAlertMigration {
-		if e = offerDefaultAlertRuleOnUpgrade(ctx, tx); e != nil {
-			return e
-		}
-	}
-	if hadSchema && !hadCertificateAlertMigration {
-		if e = offerCertificateAlertRulesOnUpgrade(ctx, tx); e != nil {
-			return e
-		}
-	}
-	if e = upgradeCommunityFollowing(ctx, tx); e != nil {
+	if e = a.initializeTx(ctx, tx); e != nil {
 		return e
 	}
 	if e = tx.Commit(ctx); e != nil {
@@ -375,6 +307,117 @@ func (a *App) initialize(ctx context.Context) error {
 		return e
 	}
 	a.initialized.Store(true)
+	return nil
+}
+
+// initializeTx applies the schema, seed rows and upgrade steps a start needs
+// inside the caller's transaction. A normal start commits it; the update check
+// runs the same steps and rolls the transaction back.
+func (a *App) initializeTx(ctx context.Context, tx pgx.Tx) error {
+	state, e := applyStartupSchema(ctx, tx)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
+		return e
+	}
+	if e = seedStartupData(ctx, tx, state); e != nil {
+		return e
+	}
+	if e = offerStartupAlerts(ctx, tx, state); e != nil {
+		return e
+	}
+	return upgradeCommunityFollowing(ctx, tx)
+}
+
+type startupSchemaState struct {
+	hadSchema                    bool
+	hadDefaultAlertMigration     bool
+	hadCertificateAlertMigration bool
+}
+
+func applyStartupSchema(ctx context.Context, tx pgx.Tx) (startupSchemaState, error) {
+	var state startupSchemaState
+	schemaVersion, e := embeddedSchemaVersion()
+	if e != nil {
+		return state, e
+	}
+	if e = acquireMigrationLock(ctx, tx); e != nil {
+		return state, e
+	}
+	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&state.hadSchema); e != nil {
+		return state, e
+	}
+	if !state.hadSchema {
+		_, e = tx.Exec(ctx, schema)
+		return state, e
+	}
+	current, e := readStartupSchemaFlags(ctx, tx, schemaVersion, &state)
+	if e != nil || current {
+		return state, e
+	}
+	_, e = tx.Exec(ctx, schema)
+	return state, e
+}
+
+func acquireMigrationLock(ctx context.Context, tx pgx.Tx) error {
+	lockStart := time.Now()
+	if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
+		return e
+	}
+	if wait := time.Since(lockStart); wait >= time.Second {
+		slog.Warn("schema initialization waited for the migration lock", "wait", wait.Round(time.Millisecond))
+	} else {
+		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
+	}
+	return nil
+}
+
+func readStartupSchemaFlags(ctx context.Context, tx pgx.Tx, schemaVersion int, state *startupSchemaState) (bool, error) {
+	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&state.hadDefaultAlertMigration); e != nil {
+		return false, e
+	}
+	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=62)").Scan(&state.hadCertificateAlertMigration); e != nil {
+		return false, e
+	}
+	var applied int
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
+		return false, e
+	}
+	return applied == schemaVersion, nil
+}
+
+func seedStartupData(ctx context.Context, tx pgx.Tx, state startupSchemaState) error {
+	steps := []func(context.Context, pgx.Tx) error{
+		upgradeCommunityFeedSource,
+		retireStarterFeed,
+		seedCommunityFeed,
+		seedCommunityCatalogue,
+		seedBaselinePolicy,
+	}
+	for _, step := range steps {
+		if e := step(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if !state.hadSchema {
+		return seedDefaultAlertRule(ctx, tx)
+	}
+	return nil
+}
+
+func offerStartupAlerts(ctx context.Context, tx pgx.Tx, state startupSchemaState) error {
+	if !state.hadSchema {
+		return nil
+	}
+	if !state.hadDefaultAlertMigration {
+		if e := offerDefaultAlertRuleOnUpgrade(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if !state.hadCertificateAlertMigration {
+		return offerCertificateAlertRulesOnUpgrade(ctx, tx)
+	}
 	return nil
 }
 

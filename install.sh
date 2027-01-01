@@ -575,6 +575,7 @@ existing_endpoint() {
 
 print_existing_commands() {
     printf 'Dashboard: %s://%s:%s/\n\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    printf 'To check what an update would change first:\n  cd %s && docker compose pull app && docker compose run --rm --no-deps app update-check\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To update Aegis to the newest build of this tag:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
     printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
