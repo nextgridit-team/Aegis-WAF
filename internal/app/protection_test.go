@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -84,7 +83,10 @@ func TestFloodConcurrentBound(t *testing.T) {
 func TestTrustedClientIP(t *testing.T) {
 	settings := defaultProtection()
 	settings.TrustedProxies = []string{"10.0.0.0/8"}
-	p, _ := compileProtection(settings)
+	p, e := compileProtection(settings)
+	if e != nil {
+		t.Fatal(e)
+	}
 	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test", nil)
 	r.RemoteAddr = "198.51.100.5:1234"
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
@@ -140,14 +142,17 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	ctx := context.Background()
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	c.call("GET", "/api/dashboard", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "long protection test password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long protection test password"}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long protection test password"}, 200), &login)
 	c.csrf = login["csrf"]
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
 	makeSite := func(name string) int64 {
 		return mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{name + ".test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false}, 200))
@@ -159,7 +164,9 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	inlineBody := map[string]any{"initial_policy_id": 0, "name": "Inline app", "hostnames": []string{"inline.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": badInline}
 	c.call("POST", "/api/sites", inlineBody, 400)
 	var inlineCount int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name='Inline app'").Scan(&inlineCount)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name='Inline app'").Scan(&inlineCount); e != nil {
+		t.Fatal(e)
+	}
 	if inlineCount != 0 {
 		t.Fatal("invalid protection created routing")
 	}
@@ -170,7 +177,7 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	var restored ProtectionSettings
-	json.Unmarshal(inlineSaved, &restored)
+	mustDecode(t, inlineSaved, &restored)
 	if restored.Mode != "observe" {
 		t.Fatal("inline protection not saved")
 	}
@@ -178,7 +185,9 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	inlineBody["protection"] = badInline
 	c.call("PUT", fmt.Sprintf("/api/sites/%d", inlineID), inlineBody, 400)
 	var inlineName string
-	a.db.QueryRow(ctx, "SELECT name FROM sites WHERE id=$1", inlineID).Scan(&inlineName)
+	if e := a.db.QueryRow(ctx, "SELECT name FROM sites WHERE id=$1", inlineID).Scan(&inlineName); e != nil {
+		t.Fatal(e)
+	}
 	if inlineName != "Inline app" {
 		t.Fatal("invalid inline edit changed application")
 	}
@@ -236,7 +245,7 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	if e := a.dashboard(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), "GET", "/api/dashboard", nil), identity{}); e != nil {
 		t.Fatal(e)
 	}
-	json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report)
+	mustDecode(t, c.call("GET", "/api/dashboard", nil, 200), &report)
 	if len(report.Systems) != 2 {
 		t.Fatal("missing replica resource samples", report)
 	}
@@ -248,7 +257,7 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	if report.Totals.Requests != 4 || report.Totals.Blocked != 2 || report.Totals.Flagged != 2 || report.ReportingReplicas != 2 {
 		t.Fatalf("bad report %+v", report)
 	}
-	json.Unmarshal(c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d&minutes=5", other), nil, 200), &report)
+	mustDecode(t, c.call("GET", fmt.Sprintf("/api/dashboard?site_id=%d&minutes=5", other), nil, 200), &report)
 	if len(report.Systems) != 2 {
 		t.Fatal("application filter hid resource samples")
 	}
