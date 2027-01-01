@@ -161,7 +161,7 @@ func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
 		if refresh {
 			expected = "block"
 		}
-		raw, _ := json.Marshal(input)
+		raw := mustJSON(t, input)
 		summary, e := a.simulateRuleImpact(ctx, agentPrincipal{ID: key.ID, Scopes: []string{"read", "enforce", "configuration"}}, mux, simulationInput{Method: "PUT", Path: path, Input: raw, TestPayloads: []simulationPayload{{Host: "bot.test", Method: "GET", Path: "/action-probe", ClientIP: "198.51.100.2", Headers: map[string]string{"User-Agent": "browser"}, Expected: expected}}})
 		if e != nil || !summary.Eligible || len(summary.Harness) != 1 || !summary.Harness[0].Passed || a.active.Load() != before {
 			t.Fatalf("simulation refresh=%t: %+v, %v", refresh, summary, e)

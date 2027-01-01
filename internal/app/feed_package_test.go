@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -129,7 +128,7 @@ func TestCataloguePackageSafety(t *testing.T) {
 }
 func TestCataloguePackageFetchAndConditional(t *testing.T) {
 	m, raw := packageFixture(t)
-	descriptor, _ := json.Marshal(m)
+	descriptor := mustJSON(t, m)
 	count := 0
 	unchanged := false
 	a := &App{feedHTTP: dnsTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -167,7 +166,7 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 	} {
 		bad, _ := packageFixture(t)
 		change(&bad)
-		b, _ := json.Marshal(bad)
+		b := mustJSON(t, bad)
 		if _, e := parseRuleManifest(b, base); e == nil {
 			t.Fatal("bad descriptor accepted", string(b))
 		}
@@ -181,7 +180,7 @@ func TestCataloguePackageIntegration(t *testing.T) {
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	m, raw := packageFixture(t)
-	descriptor, _ := json.Marshal(m)
+	descriptor := mustJSON(t, m)
 	count := 0
 	a.feedHTTP = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		count++

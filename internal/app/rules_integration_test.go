@@ -90,7 +90,7 @@ func TestRulesIntegration(t *testing.T) {
 	c.call("POST", path+"/disable", map[string]any{}, 403)
 	c.csrf = saved
 	bad := map[string]any{}
-	data, _ := json.Marshal(spec)
+	data := mustJSON(t, spec)
 	json.Unmarshal(data, &bad)
 	bad["execute"] = "forbidden"
 	c.call("PUT", path, bad, 400)

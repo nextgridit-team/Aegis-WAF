@@ -120,8 +120,8 @@ func TestPolicySpecRoundTripAPI(t *testing.T) {
 	}
 	// Explicit rule_ids still win when a client sends both shapes at once.
 	// The body is raw JSON so the wire shape itself is under test.
-	groupEcho, _ := json.Marshal(savedSpec.Groups[0].Rules)
-	communityEcho, _ := json.Marshal(savedSpec.Community.Rules)
+	groupEcho := mustJSON(t, savedSpec.Groups[0].Rules)
+	communityEcho := mustJSON(t, savedSpec.Community.Rules)
 	combined := fmt.Sprintf(`{"spec":{"name":"Round trip","mode":"block","requests_per_second":20,"burst":60,"site_requests_per_second":1000,"site_burst":2000,"groups":[{"name":"Scoped mitigation","rule_ids":[%d],"rules":%s}],"community_mitigations":{"enabled":true,"rules":%s}},"revision":%d,"applications":[{"site_id":%d,"source_cidrs":[],"priority":10000}]}`, otherRule, groupEcho, communityEcho, saved.Revision, site)
 	rawCall(api, "PUT", path, combined, 200)
 	merged := findRoundTripPolicy(t, readPolicyList(t, api), id)

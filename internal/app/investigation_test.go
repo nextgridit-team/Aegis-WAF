@@ -24,7 +24,7 @@ const investigationExportRowCap = 10000
 // return non-JSON bodies.
 func (c *testAPI) raw(method, path string, body any) *http.Response {
 	c.t.Helper()
-	b, _ := json.Marshal(body)
+	b := mustJSON(c.t, body)
 	r, e := http.NewRequestWithContext(context.Background(), method, c.base+path, bytes.NewReader(b))
 	if e != nil {
 		c.t.Fatal(e)
