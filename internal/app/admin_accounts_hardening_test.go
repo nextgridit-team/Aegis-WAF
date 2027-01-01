@@ -58,7 +58,7 @@ func adminRedeemMFATicket(base, ticket, code string) <-chan adminHTTPResult {
 	ch := make(chan adminHTTPResult, 1)
 	go func() {
 		b, _ := json.Marshal(map[string]string{"ticket": ticket, "code": code})
-		r, e := http.NewRequest("POST", base+"/api/login/mfa", bytes.NewReader(b))
+		r, e := http.NewRequestWithContext(context.Background(), "POST", base+"/api/login/mfa", bytes.NewReader(b))
 		if e != nil {
 			ch <- adminHTTPResult{0, e}
 			return

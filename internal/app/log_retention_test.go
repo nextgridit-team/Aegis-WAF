@@ -69,7 +69,7 @@ func TestAllRequestStdoutCoverage(t *testing.T) {
 }
 func TestEarlyGatewayRequestsAreLogged(t *testing.T) {
 	a := &App{access: make(chan accessEvent, 8)}
-	r := httptest.NewRequest("GET", "http://unknown.test/private?token=secret", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://unknown.test/private?token=secret", nil)
 	w := httptest.NewRecorder()
 	a.Public(w, r)
 	if w.Code != 503 {
@@ -156,7 +156,11 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 12, Revision: settings.Revision}, 200)
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 24, Revision: settings.Revision}, 409)
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 6, AuditRetentionHours: 6, Revision: settings.Revision + 1}, 200)
-	anonymous, err := http.Get(api.base + "/api/log-settings")
+	request, e := http.NewRequestWithContext(context.Background(), http.MethodGet, api.base+"/api/log-settings", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	anonymous, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +553,7 @@ func TestBacklogSampleFailureNotSilent(t *testing.T) {
 	expose := func() string {
 		t.Helper()
 		w := httptest.NewRecorder()
-		a.prom.handler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		a.prom.handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/metrics", nil))
 		return w.Body.String()
 	}
 	if body := expose(); !strings.Contains(body, "aegis_backlog_sample_failures") {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -36,7 +37,7 @@ func TestRuleValidation(t *testing.T) {
 	}
 }
 func TestRuleFactsAndMatching(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://app.test/%252eenv?q=safe&q=evil+value", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/%252eenv?q=safe&q=evil+value", nil)
 	r.RemoteAddr = "[::ffff:192.0.2.4]:1234"
 	r.Header.Set("X-Forwarded-For", "203.0.113.1")
 	r.Header.Set("User-Agent", "scanner")
@@ -50,7 +51,7 @@ func TestRuleFactsAndMatching(t *testing.T) {
 			t.Errorf("%+v: got %s", tc.s, got)
 		}
 	}
-	invalid := httptest.NewRequest("GET", "http://app.test/?q=%zz", nil)
+	invalid := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/?q=%zz", nil)
 	if got := newRequestFacts(invalid).get("query", "q"); got.State != "invalid" {
 		t.Fatal(got)
 	}
@@ -80,7 +81,7 @@ func TestInspectionPreservesRequestBody(t *testing.T) {
 		chunked          bool
 	}{{"valid", `{"file":"evil","items":[{"name":"ok"}]}`, "present", false}, {"duplicate", `{"file":"safe","file":"evil"}`, "invalid", false}, {"trailing", `{"file":"x"} {}`, "invalid", false}, {"malformed", `{"file":`, "invalid", false}, {"large", `{"file":"` + strings.Repeat("x", maxInspectionBytes) + `"}`, "truncated", false}, {"chunked-large", strings.Repeat("x", maxInspectionBytes+100), "truncated", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "http://app.test", strings.NewReader(tc.body))
+			r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
 			if tc.chunked {
 				r.ContentLength = -1
@@ -99,7 +100,7 @@ func TestInspectionPreservesRequestBody(t *testing.T) {
 			}
 		})
 	}
-	r := httptest.NewRequest("POST", "http://app.test", strings.NewReader(`{"file":"x"}`))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test", strings.NewReader(`{"file":"x"}`))
 	r.Header.Set("Content-Type", "application/json")
 	f := newRequestFacts(r)
 	mustCompileRule(t, probeRule("method", "", "equals", "POST")).evaluate(f.get)
@@ -109,7 +110,7 @@ func TestInspectionPreservesRequestBody(t *testing.T) {
 }
 func TestRuleExpiryAndUnknownNeverBlock(t *testing.T) {
 	now := time.Now()
-	r := httptest.NewRequest("GET", "http://app.test/.env", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/.env", nil)
 	c := mustCompileRule(t, probeRule("path", "", "equals", "/.env"))
 	c.ID = 1
 	c.Expires = now.Add(time.Second)
@@ -128,7 +129,7 @@ func TestRuleExpiryAndUnknownNeverBlock(t *testing.T) {
 }
 func TestEvidencePrivacyAndBudgets(t *testing.T) {
 	now := time.Now()
-	r := httptest.NewRequest("GET", "http://app.test/reset/123456789012345678901234?q=Bearer+abc123&password=never-store", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/reset/123456789012345678901234?q=Bearer+abc123&password=never-store", nil)
 	r.Header.Set("Authorization", "Bearer private")
 	r.Header.Set("Cookie", "session=private")
 	f := newRequestFacts(r)

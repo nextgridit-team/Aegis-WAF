@@ -56,7 +56,7 @@ func TestConnectionGatewayTimeoutDeadlineGrace(t *testing.T) {
 			state.idleExceeded.Store(errors.Is(cause, errConnectionIdle))
 			state.durationExceeded.Store(errors.Is(cause, errConnectionDuration))
 			cancel(cause)
-			request := httptest.NewRequest(http.MethodGet, "http://gateway.test/", nil)
+			request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://gateway.test/", nil)
 			request = request.WithContext(context.WithValue(ctx, connectionRequestKey{}, state))
 			recorder := &connectionDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 			writer := &statusWriter{ResponseWriter: recorder, limits: state}

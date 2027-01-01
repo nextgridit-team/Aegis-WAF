@@ -101,7 +101,7 @@ func TestUpstreamProbeCancellationAndCapacity(t *testing.T) {
 	for range 4 {
 		a.upstreamTests <- struct{}{}
 	}
-	request := httptest.NewRequest("POST", "/api/upstreams/test", strings.NewReader(`{"upstream":"http://127.0.0.1:12345"}`))
+	request := httptest.NewRequestWithContext(context.Background(), "POST", "/api/upstreams/test", strings.NewReader(`{"upstream":"http://127.0.0.1:12345"}`))
 	request.Header.Set("Content-Type", "application/json")
 	if e := a.testUpstream(httptest.NewRecorder(), request, identity{}); e == nil {
 		t.Fatal("probe capacity ignored")

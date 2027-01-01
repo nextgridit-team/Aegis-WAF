@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +30,7 @@ func formValues(n int) string {
 
 func postBody(t *testing.T, app *App, contentType, body string) (*httptest.ResponseRecorder, accessEvent) {
 	t.Helper()
-	request := httptest.NewRequest("POST", "http://managed.test/api/metrics", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/api/metrics", strings.NewReader(body))
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("User-Agent", "curl/8")
 	response := httptest.NewRecorder()

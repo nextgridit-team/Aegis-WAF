@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -32,7 +33,7 @@ func BenchmarkCuratedManaged(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				request := httptest.NewRequest("GET", "http://app.test/products?q=chair", nil)
+				request := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/products?q=chair", nil)
 				request.Header.Set("User-Agent", "browser")
 				request.Header.Set("Accept", "text/html")
 				result, blocked, _ := app.inspectManaged(runtime, options, request, ip)

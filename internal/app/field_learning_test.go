@@ -401,7 +401,7 @@ func TestFieldLearningGateEndToEnd(t *testing.T) {
 	}
 	update := func() {
 		input.Revision = revision
-		api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), input, 200)
+		api.callContext(ctx, "PUT", fmt.Sprintf("/api/policies/%d", policy), input, 200)
 		revision++
 		if e := a.refresh(ctx); e != nil {
 			t.Fatal(e)

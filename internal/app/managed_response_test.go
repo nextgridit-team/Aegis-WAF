@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -27,7 +28,7 @@ func TestManagedResponseSignatures(t *testing.T) {
 			}))
 			defer up.Close()
 			a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: mode})
-			request := httptest.NewRequest("GET", "http://managed.test/", nil)
+			request := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 			request.Header.Set("User-Agent", "browser")
 			request.Header.Set("Accept", "text/html")
 			request.Header.Set("Accept-Encoding", "gzip")
@@ -102,7 +103,7 @@ func TestManagedResponseLimitsAndPreservation(t *testing.T) {
 			}))
 			defer up.Close()
 			a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: test.mode, ResponseBodyLimit: 4096, ResponseBodyLimitAction: test.action})
-			request := httptest.NewRequest("GET", "http://managed.test/", nil)
+			request := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/", nil)
 			request.Header.Set("User-Agent", "browser")
 			response := httptest.NewRecorder()
 			a.Public(response, request)
@@ -151,7 +152,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 				t.Fatal(e)
 			}
 			a := &App{managedSlots: make(chan struct{}, 1)}
-			r := httptest.NewRequest("POST", "http://managed.test/upload", strings.NewReader(payload))
+			r := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/upload", strings.NewReader(payload))
 			r.Header.Set("Content-Type", content)
 			r.Header.Set("User-Agent", "browser")
 			result, blocked, status := a.inspectManaged(runtime, options, r, mustManagedIP())
@@ -188,7 +189,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 		t.Fatal(e)
 	}
 	a := &App{managedSlots: make(chan struct{}, 1)}
-	r := httptest.NewRequest("POST", "http://managed.test/upload", strings.NewReader(strings.Repeat("a", 4096)))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://managed.test/upload", strings.NewReader(strings.Repeat("a", 4096)))
 	r.ContentLength = -1
 	r.TransferEncoding = []string{"chunked"}
 	r.Header.Set("Content-Type", "application/octet-stream")
@@ -238,7 +239,7 @@ func TestManagedResponseScopedExclusionAndThreshold(t *testing.T) {
 				options.ScopedExclusions = []signatureException{{RuleIDs: []int{951120}, PathPrefix: "/debug"}}
 			}
 			a := managedPublicFixture(t, up.URL, options)
-			r := httptest.NewRequest("GET", "http://managed.test"+test.path, nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test"+test.path, nil)
 			r.Header.Set("User-Agent", "browser")
 			w := httptest.NewRecorder()
 			a.Public(w, r)
@@ -265,7 +266,7 @@ func TestManagedResponseStallCancelsUpstream(t *testing.T) {
 	}))
 	defer up.Close()
 	a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ResponseMode: "block"})
-	r := httptest.NewRequest("GET", "http://managed.test/stall", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/stall", nil)
 	r.Header.Set("User-Agent", "browser")
 	w := httptest.NewRecorder()
 	a.Public(w, r)

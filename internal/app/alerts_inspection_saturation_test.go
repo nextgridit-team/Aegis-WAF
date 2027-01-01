@@ -75,7 +75,7 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	rule := mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Inspection pool exhausted", Enabled: true, Kind: "inspection_saturation", SiteID: site, Threshold: 1, WindowMinutes: 5, CooldownMinutes: 10, ChannelIDs: []int64{channel}}, 200))
 	request := func() accessEvent {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://saturated.test/probe", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://saturated.test/probe", nil)
 		r.RemoteAddr = "203.0.113.4:1234"
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()

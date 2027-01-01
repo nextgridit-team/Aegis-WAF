@@ -124,7 +124,10 @@ func TestAgentIntegration(t *testing.T) {
 	c.call("PUT", fmt.Sprintf("/api/address-objects/%d", obj), map[string]string{"name": "Agent peer", "value": "127.0.0.1"}, 200)
 	session = connect(key.Secret) // A denied request closes the SDK client session.
 	// Wrong Origin is rejected even with a valid key.
-	req, _ := http.NewRequest("POST", srv.URL+"/mcp", strings.NewReader(`{}`))
+	req, e := http.NewRequestWithContext(context.Background(), "POST", srv.URL+"/mcp", strings.NewReader(`{}`))
+	if e != nil {
+		t.Fatal(e)
+	}
 	req.Header.Set("Authorization", "Bearer "+key.Secret)
 	req.Header.Set("Origin", "https://evil.test")
 	res, e := client.Do(req)

@@ -48,7 +48,7 @@ func TestPolicyRuleActionCeiling(t *testing.T) {
 				}
 				for _, matches := range [][]string{{"observe"}, {"block"}, {"observe", "block"}} {
 					t.Run(fmt.Sprintf("%s/replica%d/cache%t/%v", mode, replicaIndex, recovery, matches), func(t *testing.T) {
-						request := httptest.NewRequest("GET", "http://bot.test/action-probe", nil)
+						request := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/action-probe", nil)
 						request.Header.Set("User-Agent", "browser")
 						wantBlocked := false
 						for _, action := range matches {
@@ -122,7 +122,7 @@ func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
 		if e := a.refresh(ctx); e != nil {
 			t.Fatal(e)
 		}
-		r := httptest.NewRequest("GET", "http://bot.test/action-probe", nil)
+		r := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/action-probe", nil)
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()
 		a.Public(w, r)

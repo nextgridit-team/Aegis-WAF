@@ -41,12 +41,12 @@ func TestEvidenceNULPathFactStoresThroughBatch(t *testing.T) {
 	// A valid sibling rides the same storeAccessBatch as the %00-path event:
 	// while the traffic_evidence CopyFrom can be poisoned, this sibling's
 	// already-copied access row dies in the same transaction rollback.
-	sib := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	sib := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/api/items/42", nil)
 	sib.RemoteAddr = "192.0.2.10:1234"
 	aPub.Public(httptest.NewRecorder(), sib)
 	sibling := <-aPub.access
 
-	r := httptest.NewRequest("GET", "http://app.example.com/secret%00data", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/secret%00data", nil)
 	r.RemoteAddr = "192.0.2.10:1234"
 	w := httptest.NewRecorder()
 	aPub.Public(w, r)

@@ -98,7 +98,7 @@ func TestSimulationAuditRows(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	request := httptest.NewRequest(input.Method, input.Path, strings.NewReader(string(input.Input)))
+	request := httptest.NewRequestWithContext(context.Background(), input.Method, input.Path, strings.NewReader(string(input.Input)))
 	request.Header.Set("Content-Type", "application/json")
 	_, pattern := mux.Handler(request)
 	request = request.WithContext(context.WithValue(ctx, agentInvocationKey{}, agentInvocation{Principal: principal, Pattern: pattern, Scope: agentScopeFor(pattern), SimulationID: summary.ID, CandidateHash: digest}))

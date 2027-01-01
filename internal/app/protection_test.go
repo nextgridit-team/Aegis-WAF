@@ -28,7 +28,7 @@ func TestFloodBudgetAndBotSignals(t *testing.T) {
 	a := &App{}
 	now := time.Now()
 	ip := netip.MustParseAddr("203.0.113.4")
-	r := httptest.NewRequest("GET", "http://example.test/", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test/", nil)
 	r.Header.Set("User-Agent", "sqlmap/1")
 	for n := 0; n < 2; n++ {
 		signals, blocked, _ := a.protectResolved(policy, 1, r, ip, now, true)
@@ -85,7 +85,7 @@ func TestTrustedClientIP(t *testing.T) {
 	settings := defaultProtection()
 	settings.TrustedProxies = []string{"10.0.0.0/8"}
 	p, _ := compileProtection(settings)
-	r := httptest.NewRequest("GET", "http://example.test", nil)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test", nil)
 	r.RemoteAddr = "198.51.100.5:1234"
 	r.Header.Set("X-Forwarded-For", "1.1.1.1")
 	if p.clientIP(r).String() != "198.51.100.5" {
@@ -111,7 +111,7 @@ func TestConnectionAccounting(t *testing.T) {
 	defer c.Close()
 	defer other.Close()
 	a.ConnectionState(c, http.StateNew)
-	r := httptest.NewRequest("GET", "http://example.test", nil).WithContext(a.ConnectionContext(context.Background(), c))
+	r := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.test", nil).WithContext(a.ConnectionContext(context.Background(), c))
 	done := a.metrics.begin(r, 1)
 	done2 := a.metrics.begin(r, 2)
 	counts := a.metrics.counts()
@@ -202,7 +202,7 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 		}
 	}
 	request := func(replica *App, host, ip, ua string, want int) accessEvent {
-		r := httptest.NewRequest("GET", "http://"+host+"/", nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://"+host+"/", nil)
 		r.RemoteAddr = ip + ":1234"
 		r.Header.Set("User-Agent", ua)
 		w := httptest.NewRecorder()
@@ -233,7 +233,7 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 			Requests int
 		}
 	}
-	if e := a.dashboard(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/dashboard", nil), identity{}); e != nil {
+	if e := a.dashboard(httptest.NewRecorder(), httptest.NewRequestWithContext(context.Background(), "GET", "/api/dashboard", nil), identity{}); e != nil {
 		t.Fatal(e)
 	}
 	json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report)

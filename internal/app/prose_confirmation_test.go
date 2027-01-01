@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -47,7 +48,7 @@ func proseRuntime(t testing.TB, mode string, mutate func(*managedSignatureOption
 }
 
 func proseRequest(method, target, form string) *http.Request {
-	r := httptest.NewRequest(method, "http://app.test"+target, strings.NewReader(form))
+	r := httptest.NewRequestWithContext(context.Background(), method, "http://app.test"+target, strings.NewReader(form))
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")
 	if form != "" {

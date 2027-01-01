@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +46,10 @@ func TestConnectionIdleTracksActiveUpload(t *testing.T) {
 			}
 		}
 	}()
-	req, _ := http.NewRequest("POST", server.URL, reader)
+	req, e := http.NewRequestWithContext(context.Background(), "POST", server.URL, reader)
+	if e != nil {
+		t.Fatal(e)
+	}
 	req.Host = "managed.test"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "curl/8")

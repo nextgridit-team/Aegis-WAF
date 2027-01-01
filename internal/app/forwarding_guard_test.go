@@ -37,7 +37,7 @@ func TestForwardingDataplaneRefusesLinkLocalAndUnspecified(t *testing.T) {
 	target, _ := url.Parse("http://[fe80::1]/")
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	// Web-profile visitors get the block page: the coarse refusal class is
 	// audited and returned as JSON on machine profiles, never as upstream
 	// detail on the visitor page.
@@ -56,7 +56,7 @@ func TestForwardingDataplaneRefusesUnspecifiedLiteral(t *testing.T) {
 	target, _ := url.Parse(strings.Replace(local.URL, "127.0.0.1", "0.0.0.0", 1))
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("unspecified literal reached a local service: %d %s", w.Code, w.Body.String())
 	}
@@ -75,7 +75,7 @@ func TestForwardingDataplaneKeepsLoopbackUpstreams(t *testing.T) {
 	target, _ := url.Parse(local.URL)
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "loopback upstream") {
 		t.Fatalf("loopback upstream refused: %d %s", w.Code, w.Body.String())
 	}
@@ -105,7 +105,7 @@ func TestForwardingLinkLocalOptIn(t *testing.T) {
 	target, _ := url.Parse("http://[fe80::1]/")
 	proxy := newSiteProxy(target, Site{ID: 1, Hostnames: []string{"guard.test"}}, HeaderSettings{}, nil)
 	w := httptest.NewRecorder()
-	proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+	proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 	if strings.Contains(w.Body.String(), "refused") {
 		t.Fatalf("FORWARD_ALLOW_LINK_LOCAL did not restore link-local dialing: %d %s", w.Code, w.Body.String())
 	}
@@ -177,7 +177,7 @@ func TestForwardingRefusalAudited(t *testing.T) {
 	for n := 0; n < 2; n++ {
 		proxy := newSiteProxy(target, site, HeaderSettings{}, a)
 		w := httptest.NewRecorder()
-		proxy.ServeHTTP(w, httptest.NewRequest("GET", "http://guard.test/", nil))
+		proxy.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "http://guard.test/", nil))
 		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "upstream_refused") {
 			t.Fatalf("refusal %d not classified on the machine endpoint: %d %s", n, w.Code, w.Body.String())
 		}

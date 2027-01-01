@@ -11,7 +11,7 @@ import (
 )
 
 func contentTypeRequest(method, path, contentType, body string) *http.Request {
-	request := httptest.NewRequest(method, "http://managed.test"+path, strings.NewReader(body))
+	request := httptest.NewRequestWithContext(context.Background(), method, "http://managed.test"+path, strings.NewReader(body))
 	request.Host = "managed.test"
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("User-Agent", "curl/8")

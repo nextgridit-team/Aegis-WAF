@@ -377,7 +377,7 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 			if traffic == "" {
 				traffic = "web"
 			}
-			site := mustID(t, caseAPI.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0,
+			site := mustID(t, caseAPI.callContext(ctx, "POST", "/api/sites", map[string]any{"initial_policy_id": 0,
 				"name": "Equivalence " + tc.name, "hostnames": []string{slug + ".test"}, "upstream": upstream.URL,
 				"enabled": true, "redirect_https": false, "traffic_profile": traffic, "stream_window_bytes": 8192,
 				"protection": defaultProtection(),
@@ -385,14 +385,14 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 			// Rich-text waivers are application-level now (#301): the case's
 			// declarations ride the site, not the policy options.
 			if len(tc.declarations) > 0 {
-				caseAPI.call("PUT", "/api/application-declarations/"+fmt.Sprint(site), map[string]any{"declarations": tc.declarations, "revision": 0}, 200)
+				caseAPI.callContext(ctx, "PUT", "/api/application-declarations/"+fmt.Sprint(site), map[string]any{"declarations": tc.declarations, "revision": 0}, 200)
 			}
 			input := policyInput{Spec: policySpecInput{
 				Name: "Equivalence " + tc.name, Mode: tc.policyMode, FloodEnabled: true,
 				RequestsPerSecond: 100000, Burst: 100000, SiteRequestsPerSecond: 100000, SiteBurst: 100000,
 				Groups: []policyGroupInput{}, ManagedSignatures: options,
 			}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}, Priority: 10000}}}
-			created := caseAPI.call("POST", "/api/policies", input, 200)
+			created := caseAPI.callContext(ctx, "POST", "/api/policies", input, 200)
 			policy := mustID(t, created)
 			// The create response carries only the id; the delete endpoint
 			// needs the row revision, so read it back from the list.

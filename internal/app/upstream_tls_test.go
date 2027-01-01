@@ -41,7 +41,7 @@ func TestUpstreamTLSProbeAndProxy(t *testing.T) {
 	target, _ := url.Parse(up.URL)
 	proxy := newSiteProxy(target, Site{UpstreamTLS: settings}, HeaderSettings{}, nil)
 	rec := httptest.NewRecorder()
-	proxy.ServeHTTP(rec, httptest.NewRequest("GET", "http://public.test/", nil))
+	proxy.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), "GET", "http://public.test/", nil))
 	if rec.Code != 200 || rec.Body.String() != "private backend" {
 		t.Fatal("proxy trust not applied", rec.Code, rec.Body)
 	}
@@ -82,7 +82,7 @@ func TestUpstreamTrustIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("GET", "http://bot.test/", nil)
+		req := httptest.NewRequestWithContext(context.Background(), "GET", "http://bot.test/", nil)
 		req.Header.Set("User-Agent", "browser")
 		replica.Public(rec, req)
 		if rec.Code != 200 || rec.Body.String() != "trusted application" {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,7 @@ func BenchmarkRuleEvaluation(b *testing.B) {
 				compiled.Expires = time.Now().Add(time.Hour)
 				rules[n] = compiled
 			}
-			request := httptest.NewRequest("GET", "https://app.test/healthy", nil)
+			request := httptest.NewRequestWithContext(context.Background(), "GET", "https://app.test/healthy", nil)
 			now := time.Now()
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -44,7 +45,7 @@ func BenchmarkResolvedProtection(b *testing.B) {
 	if e != nil {
 		b.Fatal(e)
 	}
-	request := httptest.NewRequest("GET", "https://app.test/healthy", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "https://app.test/healthy", nil)
 	request.RemoteAddr = "203.0.113.4:1234"
 	request.Header.Set("User-Agent", "browser")
 	now := time.Now()
@@ -64,7 +65,7 @@ func BenchmarkForwarding(b *testing.B) {
 	defer upstream.Close()
 	target, _ := url.Parse(upstream.URL)
 	proxy := newProxy(target, false)
-	request := httptest.NewRequest("GET", "http://app.test/healthy", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.test/healthy", nil)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
