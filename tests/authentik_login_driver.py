@@ -34,6 +34,11 @@ APP1 = "https://app.example.com"
 APP2 = "https://app2.example.com"
 OUT = Path("/out")
 GROUP = "aegis-users"
+DEFAULT_FLOW_SLUGS = (
+    "default-provider-authorization-implicit-consent",
+    "default-invalidation-flow",
+)
+DEFAULT_SCOPE_NAMES = ("openid", "profile", "email")
 
 
 @dataclass(frozen=True)
@@ -345,6 +350,57 @@ class AuthentikAPI:
         return [expect_dict(item) for item in expect_list(page.get("results", []))]
 
 
+def read_defaults(ak: AuthentikAPI) -> dict[str, object]:
+    """Read the Authentik defaults the setup uses, naming every one missing.
+
+    Return {"flows": {slug: pk}, "scopes": {name: pk}, "signing": pk} and raise
+    AssertionError listing each default that does not exist yet.
+    """
+    flows: dict[str, str] = {}
+    missing: list[str] = []
+    for slug in DEFAULT_FLOW_SLUGS:
+        rows = ak.items(f"/flows/instances/?slug={slug}")
+        if rows:
+            flows[slug] = str(rows[0]["pk"])
+        else:
+            missing.append(f"flow {slug}")
+    managed = {str(row.get("scope_name")): str(row["pk"]) for row in
+               ak.items("/propertymappings/provider/scope/?page_size=100")
+               if row.get("managed")}
+    scopes: dict[str, str] = {}
+    for name in DEFAULT_SCOPE_NAMES:
+        if name in managed:
+            scopes[name] = managed[name]
+        else:
+            missing.append(f"scope {name}")
+    certificates = ak.items("/crypto/certificatekeypairs/?page_size=20")
+    signing = str(certificates[0]["pk"]) if certificates else ""
+    if not signing:
+        missing.append("signing certificate")
+    if missing:
+        raise AssertionError("Authentik defaults are missing: " + ", ".join(missing))
+    return {"flows": flows, "scopes": scopes, "signing": signing}
+
+
+def wait_defaults(ak: AuthentikAPI, seconds: int,
+                  interval: float = 2.0) -> dict[str, object]:
+    """Wait until Authentik has created every default the setup reads.
+
+    Return the defaults read; when the time is up the error names what is missing.
+    """
+    defaults: dict[str, object] | None = None
+
+    def ready() -> bool:
+        """Read the defaults once they all exist, else raise naming the missing ones."""
+        nonlocal defaults
+        defaults = read_defaults(ak)
+        return True
+
+    wait(ready, seconds, "Authentik defaults", interval)
+    assert defaults is not None
+    return defaults
+
+
 class Provisioner:
     """Create all synthetic Authentik and Aegis configuration for the run."""
 
@@ -358,23 +414,10 @@ class Provisioner:
         """Wait for both services, configure Authentik and Aegis."""
         wait(self._authentik_ready, 180, "Authentik readiness", 2.0)
         wait(self._aegis_ready, 120, "Aegis management readiness")
-        wait(self._authentik_blueprints, 120, "Authentik default flows", 2.0)
-        state = self._configure_authentik()
+        context = wait_defaults(self.ak, 120, 2.0)
+        state = self._configure_authentik(context)
         self._configure_aegis(state)
         print("Authentik and Aegis provisioned", flush=True)
-
-    def _authentik_blueprints(self) -> bool:
-        """Return whether Authentik's default flows and profile scope exist."""
-        flows = self.ak.items("/flows/instances/?slug=default-provider-authorization-implicit-consent")
-        scopes = self.ak.items("/propertymappings/provider/scope/?scope_name=profile")
-        return bool(flows) and bool(scopes)
-
-    def _flow(self, slug: str) -> str:
-        """Return the primary key of one Authentik flow by slug."""
-        rows = self.ak.items(f"/flows/instances/?slug={slug}")
-        if not rows:
-            raise AssertionError(f"Authentik flow {slug} is missing")
-        return str(rows[0]["pk"])
 
     def _authentik_ready(self) -> bool:
         """Return whether the Authentik readiness endpoint answers."""
@@ -389,22 +432,12 @@ class Provisioner:
         except OSError:
             return False
 
-    def _configure_authentik(self) -> dict[str, object]:
+    def _configure_authentik(self, context: dict[str, object]) -> dict[str, object]:
         """Create users, providers, applications and the proxy outpost."""
-        flows = {
-            "default-provider-authorization-implicit-consent":
-                self._flow("default-provider-authorization-implicit-consent"),
-            "default-invalidation-flow": self._flow("default-invalidation-flow"),
-        }
-        scopes = {str(row["scope_name"]): str(row["pk"]) for row in
-                  self.ak.items("/propertymappings/provider/scope/?page_size=100")
-                  if row.get("managed")}
-        signing = str(self.ak.items("/crypto/certificatekeypairs/?page_size=20")[0]["pk"])
         group = expect_dict(self.ak.call("/core/groups/", "POST", {"name": GROUP}))
         users = self._create_users(str(group["pk"]))
-        context = {"flows": flows, "scopes": scopes, "signing": signing}
         self._create_oidc_clients(context)
-        outpost = self._create_proxy_outpost(context["flows"])
+        outpost = self._create_proxy_outpost(expect_dict(context["flows"]))
         token = expect_dict(self.ak.call(
             f"/core/tokens/{outpost['token_identifier']}/view_key/"))
         OUT.mkdir(exist_ok=True)
