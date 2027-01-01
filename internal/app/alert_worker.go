@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// AlertWorker evaluates alert rules and records alert events until ctx is cancelled.
 func (a *App) AlertWorker(ctx context.Context) {
 	if !a.waitInitialized(ctx) {
 		return
@@ -366,6 +367,7 @@ func clampRefusalCount(value int64) int64 {
 	return value
 }
 
+// NotificationWorker delivers pending alert notifications until ctx is cancelled.
 func (a *App) NotificationWorker(ctx context.Context) {
 	if !a.waitInitialized(ctx) {
 		return

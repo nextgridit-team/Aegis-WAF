@@ -1,3 +1,4 @@
+// Command aegis-waf runs the Aegis WAF gateway, management API and background workers.
 package main
 
 import (

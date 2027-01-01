@@ -403,6 +403,8 @@ func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETa
 	}
 	return tx.Commit(ctx)
 }
+
+// FeedWorker synchronizes the configured threat feeds until ctx is cancelled.
 func (a *App) FeedWorker(ctx context.Context) {
 	// Zero keeps the production cadence; tests inject a shorter interval so
 	// scheduled-sync enforcement is observed without waiting a full tick.

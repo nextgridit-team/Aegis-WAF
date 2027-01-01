@@ -7,11 +7,12 @@ import (
 	"time"
 )
 
-// Management TLS selects from cached certificates independently of public-site
-// routing. This allows recovery/setup with an uploaded or ACME-issued wildcard
-// before any upstream application exists. Private keys never leave the process in plaintext.
-// In MANAGEMENT_TLS=auto mode a stored matching certificate is preferred and
-// the stored self-signed certificate is the fallback when none fits.
+// ManagementTLSConfig returns the management listener's TLS configuration from
+// cached certificates independently of public-site routing. This allows
+// recovery/setup with an uploaded or ACME-issued wildcard before any upstream
+// application exists. Private keys never leave the process in plaintext. In
+// MANAGEMENT_TLS=auto mode a stored matching certificate is preferred and the
+// stored self-signed certificate is the fallback when none fits.
 func (a *App) ManagementTLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		cert, e := a.selectStoredManagementCertificate(hello, time.Now())

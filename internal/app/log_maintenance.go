@@ -308,6 +308,8 @@ func (a *App) cleanupLogPass(ctx context.Context) (bool, error) {
 	}
 	return more, nil
 }
+
+// LogMaintenanceWorker exports stored logs and applies retention cleanup until ctx is cancelled.
 func (a *App) LogMaintenanceWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

@@ -36,7 +36,7 @@ func agentSkillFiles() ([]agentSkillFile, error) {
 	})
 	return files, e
 }
-func (a *App) downloadAgentSkill(w http.ResponseWriter, r *http.Request, _ identity) error {
+func (a *App) downloadAgentSkill(w http.ResponseWriter, _ *http.Request, _ identity) error {
 	files, e := agentSkillFiles()
 	if e != nil {
 		return e

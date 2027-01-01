@@ -84,6 +84,8 @@ func (a *App) refreshRegionCache(ctx context.Context) error {
 	a.regions.Store(&regionCache{db: reader, at: *at})
 	return nil
 }
+
+// RegionCacheWorker refreshes the geolocation region cache until ctx is cancelled.
 func (a *App) RegionCacheWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()

@@ -23,7 +23,10 @@ import (
 	"golang.org/x/crypto/acme"
 )
 
+// StagingDirectory is the Let's Encrypt staging ACME directory URL.
 const StagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+
+// ProductionDirectory is the Let's Encrypt production ACME directory URL.
 const ProductionDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 
 func privateKey() ([]byte, crypto.Signer, error) {
@@ -298,6 +301,8 @@ func acmeFailure(stage string, e error) string {
 	}
 	return stage + " failed; check CA connectivity, DNS, and database health"
 }
+
+// ACMEWorker issues and renews ACME certificates until ctx is cancelled.
 func (a *App) ACMEWorker(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -636,7 +641,7 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	return e
 }
 
-func (a *App) directoryTerms(w http.ResponseWriter, r *http.Request, i identity) error {
+func (a *App) directoryTerms(w http.ResponseWriter, r *http.Request, _ identity) error {
 	directory := r.URL.Query().Get("url")
 	if directory == "staging" {
 		directory = StagingDirectory

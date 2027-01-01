@@ -26,7 +26,8 @@ func totpAt(secret []byte, step int64) string {
 	var counter [8]byte
 	binary.BigEndian.PutUint64(counter[:], uint64(step)) //nolint:gosec // G115: the time step is non-negative for all current clocks
 	mac := hmac.New(sha1.New, secret)
-	mac.Write(counter[:])
+	// hash.Hash documents that Write never returns an error.
+	_, _ = mac.Write(counter[:])
 	sum := mac.Sum(nil)
 	offset := sum[len(sum)-1] & 0x0f
 	value := (uint32(sum[offset]) & 0x7f) << 24

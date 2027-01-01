@@ -86,7 +86,7 @@ func forwardingProxySetting() func(*http.Request) (*url.URL, error) {
 func forwardingGuardedDialContext() func(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if !forwardingFlagEnabled("FORWARD_ALLOW_LINK_LOCAL") {
-		dialer.Control = func(network, address string, _ syscall.RawConn) error {
+		dialer.Control = func(_, address string, _ syscall.RawConn) error {
 			host, _, e := net.SplitHostPort(address)
 			if e != nil {
 				return e
