@@ -355,7 +355,8 @@ func TestUpdateCheckMissingRightsStopsTheUpdate(t *testing.T) {
 	admin := updateCheckTestConn(t, cfg)
 	role := fmt.Sprintf("aegis_check_ro_%d", time.Now().UnixNano())
 	quotedRole := pgx.Identifier{role}.Sanitize()
-	updateCheckTestExec(t, admin, "CREATE ROLE "+quotedRole+" LOGIN")
+	password := "update-check-test-password"
+	updateCheckTestExec(t, admin, "CREATE ROLE "+quotedRole+" LOGIN PASSWORD '"+password+"'")
 	t.Cleanup(func() {
 		if _, e := admin.Exec(context.Background(), "DROP OWNED BY "+quotedRole); e != nil {
 			t.Logf("drop role grants: %v", e)
@@ -370,7 +371,7 @@ func TestUpdateCheckMissingRightsStopsTheUpdate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	parsed.User = url.User(role)
+	parsed.User = url.UserPassword(role, password)
 	limited := cfg
 	limited.DatabaseURL = parsed.String()
 	before := updateCheckDatabaseFingerprint(t, admin)
