@@ -1,0 +1,47 @@
+apiVersion: v2
+name: aegis-waf
+description: Aegis WAF reverse proxy with PostgreSQL for Kubernetes, OKD and OpenShift
+type: application
+# The chart version is its own. The application image follows "latest" unless
+# image.tag chooses "stable" or a version tag.
+version: 0.1.0
+appVersion: "latest"
+# The manifests use APIs available since 1.27 (StatefulSetAutoDeletePVC is
+# beta and on by default from 1.27); tested on Kubernetes 1.35 (kind) and
+# validated against 1.27 to 1.35.
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/nextgridit-team/Aegis-WAF
+icon: https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/deploy/helm/aegis-waf/icon.svg
+sources:
+  - https://github.com/nextgridit-team/Aegis-WAF
+keywords:
+  - waf
+  - security
+  - reverse-proxy
+  - coraza
+  - owasp-crs
+maintainers:
+  - name: NextGrid IT
+    url: https://github.com/nextgridit-team
+annotations:
+  # OpenShift chart collection and chart-verifier metadata.
+  charts.openshift.io/name: Aegis WAF
+  charts.openshift.io/provider: NextGrid IT
+  charts.openshift.io/supportURL: https://github.com/nextgridit-team/Aegis-WAF/issues
+  charts.openshift.io/archs: x86_64,arm64
+  # Artifact Hub metadata.
+  artifacthub.io/license: AGPL-3.0-only
+  artifacthub.io/category: security
+  artifacthub.io/links: |
+    - name: Kubernetes and OKD guide
+      url: https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/kubernetes.md
+    - name: Helm chart guide
+      url: https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/helm-chart.md
+  artifacthub.io/images: |
+    - name: aegis-waf
+      image: ghcr.io/nextgridit-team/aegis-waf:latest
+    - name: postgres
+      image: postgres:18-alpine
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial chart with the same pods, service, database and network policies as deploy/kubernetes

@@ -1,0 +1,27 @@
+# Public traffic only. The management port has no Service on purpose: reach it
+# with "kubectl port-forward".
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis-waf
+  labels:
+    app.kubernetes.io/name: aegis-waf
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if ne .Values.service.type "ClusterIP" }}
+  # Local keeps the visitor's address, which rate limits and blocks depend on.
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
+  {{- end }}
+  selector:
+    app.kubernetes.io/name: aegis-waf
+  ports:
+    - name: http
+      port: {{ .Values.service.httpPort }}
+      targetPort: http
+    - name: https
+      port: {{ .Values.service.httpsPort }}
+      targetPort: https

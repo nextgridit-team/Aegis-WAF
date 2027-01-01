@@ -23,6 +23,11 @@ metadata:
 spec:
   serviceName: db
   replicas: 1
+  # Keep the database volume when the StatefulSet is removed, so a later
+  # install over the same data keeps it.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   selector:
     matchLabels:
       app.kubernetes.io/name: aegis-waf-db
@@ -45,6 +50,7 @@ spec:
       containers:
         - name: postgres
           image: postgres:18-alpine
+          imagePullPolicy: IfNotPresent
           env:
             - name: POSTGRES_DB
               value: aegis_waf

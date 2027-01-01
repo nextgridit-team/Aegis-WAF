@@ -1,0 +1,116 @@
+{{- if .Values.postgres.enabled }}
+# The Service is named "db" because the database URL uses that host name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  labels:
+    app.kubernetes.io/name: aegis-waf-db
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: aegis-waf-db
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: aegis-waf-db
+  labels:
+    app.kubernetes.io/name: aegis-waf-db
+spec:
+  serviceName: db
+  replicas: 1
+  # Keep the database volume when the StatefulSet is removed, so "helm
+  # uninstall" and a later install over the same data keep it.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aegis-waf-db
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        {{- if not .Values.okd.enabled }}
+        # The postgres user in the Alpine image. OKD and OpenShift assign
+        # their own IDs, so okd.enabled leaves these three unset.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: {{ include "aegis-waf.postgresImage" . }}
+          imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          env:
+            - name: POSTGRES_DB
+              value: aegis_waf
+            - name: POSTGRES_USER
+              value: aegis_waf
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/aegis-waf/postgres_password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          startupProbe:
+            exec: &ready
+              command: [pg_isready, -h, 127.0.0.1, -U, aegis_waf, -d, aegis_waf]
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 90
+          readinessProbe:
+            exec: *ready
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: secrets
+              mountPath: /run/secrets/aegis-waf
+              readOnly: true
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: secrets
+          secret:
+            secretName: {{ include "aegis-waf.secretName" . }}
+            defaultMode: 0444
+            items:
+              - key: postgres_password
+                path: postgres_password
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if .Values.postgres.storageClassName }}
+        storageClassName: {{ .Values.postgres.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+{{- end }}
