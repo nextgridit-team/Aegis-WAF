@@ -1,0 +1,91 @@
+name: Helm chart
+# The Helm chart in deploy/helm/aegis-waf: helm lint, a render test that
+# requires the chart and deploy/kubernetes or deploy/okd to render the same
+# objects, a test of every value and refusal message, chart-verifier with the
+# community profile, and a real installation on a throwaway kind cluster.
+# Every check runs on a pull request and in the merge queue, and is skipped
+# only for a documentation-only change.
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: helm-chart-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
+  verify:
+    name: Helm lint and chart checks
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Helm, kustomize, kubeconform and chart-verifier
+        run: |
+          go install helm.sh/helm/v3/cmd/helm@v3.22.2
+          go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
+          go install github.com/redhat-certification/chart-verifier@1.16.2
+          go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Helm lint
+        run: helm lint deploy/helm/aegis-waf
+      - name: Chart matches deploy/kubernetes and renders every setting
+        env:
+          AEGIS_REQUIRE_HELM: "1"
+        run: go test -count=1 -v ./tests -run 'TestHelmChart'
+      - name: Rendered manifests are valid for Kubernetes 1.27 to 1.37
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          helm template aegis-waf deploy/helm/aegis-waf --namespace aegis-waf --no-hooks > "$work/default.yaml"
+          helm template aegis-waf deploy/helm/aegis-waf --namespace aegis-waf --no-hooks \
+            --set okd.enabled=true > "$work/okd.yaml"
+          for version in 1.27.0 1.28.0 1.29.0 1.30.0 1.31.0 1.32.0 1.33.0 1.34.0 1.35.0 1.36.0 1.37.0; do
+            kubeconform -strict -kubernetes-version "$version" -summary "$work/default.yaml" "$work/okd.yaml"
+          done
+      - name: Chart-verifier with the community profile
+        run: |
+          set -euo pipefail
+          chart-verifier verify \
+            --set profile.vendorType=community \
+            --set profile.version=v1.3 \
+            --output json \
+            deploy/helm/aegis-waf > "$RUNNER_TEMP/chart-verifier-report.json"
+          python3 scripts/check-chart-verifier-report.py "$RUNNER_TEMP/chart-verifier-report.json"
+  kubernetes-install:
+    name: Real installation with the Helm chart
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install Helm, kubectl and kind
+        run: |
+          go install helm.sh/helm/v3/cmd/helm@v3.22.2
+          go install sigs.k8s.io/kind@v0.33.0
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/kubectl" https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
+          chmod +x "$RUNNER_TEMP/bin/kubectl"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install the chart into a kind cluster and check every path
+        run: python3 tests/helm_chart_k8s_e2e.py
