@@ -1,0 +1,222 @@
+{
+  "schema": 1,
+  "issue": 1373,
+  "profile": "github-hosted",
+  "status": "calibrated",
+  "runner": {
+    "class": "github-hosted",
+    "workflow": "ubuntu-latest",
+    "available_cpus": 4
+  },
+  "mode": "short-nightly",
+  "capture": "6 short-mode runs on the same commit on GitHub-hosted ubuntu-latest runners (4 processors): 53143216042, 53144702154, 53144945365, 53145105619, 53145314489, 53145499018",
+  "derivation": "Each hostile mark is the larger of the comparison-host mark and twice the worst value observed across these runs, rounded up; correctness, recovery, peak RSS and the inspection multiples keep their existing values. Inspection reference rows are the median of the measured short-mode rows per configuration.",
+  "date": "2027-01-01T13:32:18Z",
+  "source_revision": "d47a2ad5638006f8fa7ba14c0f99a70f3d372130",
+  "runs": [
+    {
+      "id": "53143216042",
+      "date": "2027-01-01T13:11:49Z"
+    },
+    {
+      "id": "53144702154",
+      "date": "2027-01-01T13:25:27Z"
+    },
+    {
+      "id": "53144945365",
+      "date": "2027-01-01T13:27:20Z"
+    },
+    {
+      "id": "53145105619",
+      "date": "2027-01-01T13:28:53Z"
+    },
+    {
+      "id": "53145314489",
+      "date": "2027-01-01T13:30:49Z"
+    },
+    {
+      "id": "53145499018",
+      "date": "2027-01-01T13:32:18Z"
+    }
+  ],
+  "host": {
+    "cpu_model": "AMD EPYC 7763 64-Core Processor; AMD EPYC 9V45 96-Core Processor; AMD EPYC 9V74 80-Core Processor; Intel(R) Xeon(R) 6975P-C; Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+    "available_cpus": 4,
+    "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43; Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+  },
+  "hosts": [
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53143216042"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53144702154"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53144945365",
+        "53145314489"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53145105619"
+      ]
+    },
+    {
+      "host": {
+        "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+        "available_cpus": 4,
+        "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+      },
+      "runs": [
+        "53145499018"
+      ]
+    }
+  ],
+  "inspection": {
+    "reference_rows": [
+      {
+        "variant": "bundled",
+        "workload": "json_fields",
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3195.586,
+        "p99_ms": 3195.586,
+        "allocated_bytes_per_request": 81695180.0
+      },
+      {
+        "variant": "custom",
+        "workload": "json_fields",
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3307.995,
+        "p99_ms": 3307.995,
+        "allocated_bytes_per_request": 80352068.0
+      },
+      {
+        "variant": "community",
+        "workload": "json_fields",
+        "per_core_requests_per_second": 0.2,
+        "p50_ms": 4290.615,
+        "p99_ms": 4290.615,
+        "allocated_bytes_per_request": 98851676.0
+      },
+      {
+        "variant": "contract",
+        "workload": "json_fields",
+        "per_core_requests_per_second": 0.3,
+        "p50_ms": 3219.738,
+        "p99_ms": 3219.738,
+        "allocated_bytes_per_request": 84620632.0
+      },
+      {
+        "variant": "all",
+        "workload": "json_fields",
+        "per_core_requests_per_second": 0.2,
+        "p50_ms": 4360.614,
+        "p99_ms": 4360.614,
+        "allocated_bytes_per_request": 102659444.0
+      }
+    ],
+    "min_per_core_requests_per_second_fraction": 0.25,
+    "max_p99_ms_multiple": 4.0,
+    "max_allocated_bytes_per_request_multiple": 1.5
+  },
+  "hostile": {
+    "baseline": {
+      "p50_ms": 3.083,
+      "p99_ms": 9.239,
+      "correct_ratio": 1.0
+    },
+    "normal_ceiling_ms": 13.859,
+    "marks": {
+      "normal_correct_ratio_min": 0.98,
+      "require_recovery": true,
+      "peak_rss_mb_max": 512.0
+    },
+    "phase_marks": {
+      "many_connections": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 50.0,
+        "during_p99_multiple_of_before_max": 15.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 8.52,
+        "aegis_cpu_ms_per_attack_kb_max": 70.8,
+        "peak_rss_mb_max": 512.0
+      },
+      "malformed_requests": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 66.8,
+        "during_p99_multiple_of_before_max": 10.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 4.74,
+        "aegis_cpu_ms_per_attack_kb_max": 70.74,
+        "peak_rss_mb_max": 512.0
+      },
+      "slow_headers": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 50.0,
+        "during_p99_multiple_of_before_max": 10.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 657.33,
+        "aegis_cpu_ms_per_attack_kb_max": 3645.0,
+        "peak_rss_mb_max": 512.0
+      },
+      "slow_body": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 50.0,
+        "during_p99_multiple_of_before_max": 10.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 3010.0,
+        "aegis_cpu_ms_per_attack_kb_max": 6407.98,
+        "peak_rss_mb_max": 512.0
+      },
+      "expensive_rules": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 115.0,
+        "during_p99_multiple_of_before_max": 25.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 147.67,
+        "aegis_cpu_ms_per_attack_kb_max": 36.78,
+        "peak_rss_mb_max": 512.0
+      },
+      "mixed": {
+        "normal_correct_ratio_min": 0.98,
+        "during_p99_ms_max": 140.0,
+        "during_p99_multiple_of_before_max": 30.0,
+        "require_recovery": true,
+        "recovery_seconds_max": 3.0,
+        "aegis_cpu_ms_per_attack_request_max": 26.21,
+        "aegis_cpu_ms_per_attack_kb_max": 36.93,
+        "peak_rss_mb_max": 512.0
+      }
+    }
+  }
+}

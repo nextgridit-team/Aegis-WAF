@@ -74,6 +74,7 @@ COMPARISON_SHORT_BASELINE_S = 0.5
 COMPARISON_SHORT_SETTLE_S = 0.03
 COMPARISON_SHORT_ATTACK_S = 0.3
 COMPARISON_SHORT_PRE_S = 0.03
+FIXED_NORMAL_CORRECT_RATIO_MIN = 0.98
 
 
 @dataclass(frozen=True)
@@ -934,9 +935,12 @@ def _grade_hostile_fixed(phase: dict, hard: list[str]) -> None:
     if phase.get("passed_without_inspection"):
         hard.append(f"{label}: a Block-mode request passed without inspection")
     _grade_attack_activity(label, phase.get("attack") or {}, hard)
-    visitors = phase.get("visitors") or {}
-    if int((visitors.get("during") or {}).get("requests", 0)) == 0:
+    during = (phase.get("visitors") or {}).get("during") or {}
+    if int(during.get("requests", 0)) == 0:
         hard.append(f"{label}: no normal visitor requests were recorded during the attack")
+    elif float(during.get("correct_ratio", 0.0)) < FIXED_NORMAL_CORRECT_RATIO_MIN:
+        hard.append(f"{label}: normal visitor correct share below the fixed "
+                    f"{FIXED_NORMAL_CORRECT_RATIO_MIN}")
 
 
 def _grade_attack_activity(label: str, attack: dict, hard: list[str]) -> None:
@@ -1064,21 +1068,167 @@ def _left_out_markdown(payload: dict) -> list[str]:
     return lines
 
 
-def write_reports(out_dir: Path, meta: dict, payload: dict) -> None:
-    """Write the JSON report and the Markdown results document."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "traffic-benchmark-report.json").write_text(
-        json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+def _text_value(value) -> str:
+    """Return a value as text, or an empty string when absent."""
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _mark_value(value) -> str:
+    """Format one pass-mark value for the report."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _marks_summary(mark_map: dict) -> str:
+    """Return a sorted, comma-separated rendering of one mark mapping."""
+    return ", ".join(f"{key}={_mark_value(mark_map[key])}" for key in sorted(mark_map))
+
+
+def _mapping_value(value) -> dict:
+    """Return a value as a new mapping, or an empty mapping when it is not one."""
+    if isinstance(value, dict):
+        return dict(value)
+    return {}
+
+
+def _run_ids(runs) -> list[str]:
+    """Return the run identifiers recorded in a baseline's runs list."""
+    if not isinstance(runs, list):
+        return []
+    ids: list[str] = []
+    for item in runs:
+        value = item.get("id") if isinstance(item, dict) else item
+        if value is not None:
+            ids.append(str(value))
+    return ids
+
+
+def _marks_provenance(marks: dict) -> dict:
+    """Return the baseline's recorded origin and runner fields."""
+    if not isinstance(marks, dict):
+        return {}
+    return {
+        "profile": _text_value(marks.get("profile")),
+        "runner": _mapping_value(marks.get("runner")),
+        "capture": _text_value(marks.get("capture")),
+        "date": _text_value(marks.get("date")),
+        "source_revision": _text_value(marks.get("source_revision")),
+        "run_ids": _run_ids(marks.get("runs")),
+        "host": _mapping_value(marks.get("host")),
+    }
+
+
+def _marks_profile_text(provenance: dict) -> str:
+    """Return the runner-class and processor names of the marks profile."""
+    parts: list[str] = []
+    profile = _text_value(provenance.get("profile"))
+    if profile:
+        parts.append(profile)
+    runner = provenance.get("runner") or {}
+    for key in ("class", "workflow"):
+        value = _text_value(runner.get(key))
+        if value and value not in parts:
+            parts.append(value)
+    if runner.get("available_cpus"):
+        parts.append(f"{runner['available_cpus']} processors")
+    return ", ".join(parts)
+
+
+def _marks_origin_text(provenance: dict) -> str:
+    """Return where the marks were measured and how many runs they come from."""
+    parts: list[str] = []
+    if provenance.get("capture"):
+        parts.append(provenance["capture"])
+    host = provenance.get("host") or {}
+    if host:
+        parts.append(f"measured on {host.get('cpu_model', 'unknown')}, "
+                     f"{host.get('available_cpus', 'unknown')} processors, "
+                     f"{host.get('platform', 'unknown')}")
+    if provenance.get("run_ids"):
+        parts.append("runs " + ", ".join(provenance["run_ids"]))
+    if provenance.get("source_revision"):
+        parts.append("commit " + provenance["source_revision"])
+    if provenance.get("date"):
+        parts.append("date " + provenance["date"])
+    return "; ".join(parts)
+
+
+def _inspection_marks_line(inspection: dict) -> str:
+    """Return the rendered inspection pass marks, or an empty string."""
+    keys = ("min_per_core_requests_per_second_fraction",
+            "max_p99_ms_multiple",
+            "max_allocated_bytes_per_request_multiple")
+    marks = {key: inspection[key] for key in keys if key in inspection}
+    if not marks:
+        return ""
+    reference = len(inspection.get("reference_rows") or [])
+    text = "Inspection marks: " + _marks_summary(marks)
+    if reference:
+        text += f"; reference rows={reference}"
+    return text
+
+
+def _hostile_marks_lines(hostile: dict) -> list[str]:
+    """Return the rendered global and per-phase hostile pass marks."""
+    global_marks = _mapping_value(hostile.get("marks"))
+    phase_marks = _mapping_value(hostile.get("phase_marks"))
+    lines: list[str] = []
+    if global_marks:
+        lines.append("Global hostile marks: " + _marks_summary(global_marks))
+    if phase_marks:
+        lines += ["", "| Phase | Effective hostile marks |", "| --- | --- |"]
+        for phase in sorted(phase_marks):
+            effective = dict(global_marks)
+            effective.update(_mapping_value(phase_marks[phase]))
+            lines.append(f"| {phase} | {_marks_summary(effective)} |")
+    return lines
+
+
+def _pass_marks_markdown(marks: dict) -> list[str]:
+    """Render the effective pass marks carried by the loaded baseline."""
+    if not marks:
+        return []
+    body: list[str] = []
+    inspection_line = _inspection_marks_line(_mapping_value(marks.get("inspection")))
+    if inspection_line:
+        body.append(inspection_line)
+    body += _hostile_marks_lines(_mapping_value(marks.get("hostile")))
+    if not body:
+        return []
+    return ["", "## Pass marks", ""] + body + [""]
+
+
+def _report_header_lines(meta: dict) -> list[str]:
+    """Return the report's heading and metadata lines."""
     lines = ["# Traffic benchmark report", "",
              f"- Mode: {meta['mode']}",
              f"- Image: {meta['image']} ({meta.get('image_id', 'unknown')})",
              f"- Source revision: {meta['source_revision']}",
              f"- Host: {meta['host']['cpu_model']}, {meta['host']['available_cpus']} CPUs, {meta['host']['platform']}",
-             f"- Pass marks: {meta.get('baseline', 'none')}", ""]
+             f"- Processors: {meta['host']['available_cpus']}",
+             f"- Pass marks: {meta.get('baseline', 'none')}"]
+    if meta.get("marks_profile"):
+        lines.append(f"- Marks profile: {meta['marks_profile']}")
+    if meta.get("marks_origin"):
+        lines.append(f"- Marks origin: {meta['marks_origin']}")
+    lines.append("")
+    return lines
+
+
+def write_reports(out_dir: Path, meta: dict, payload: dict) -> None:
+    """Write the JSON report and the Markdown results document."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "traffic-benchmark-report.json").write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    lines = _report_header_lines(meta)
     if payload.get("inspection"):
         lines += _inspection_markdown(payload["inspection"])
     if payload.get("hostile"):
         lines += _hostile_markdown(payload["hostile"])
+    lines += _pass_marks_markdown(payload.get("marks") or {})
     lines += _left_out_markdown(payload)
     grading = payload.get("grading") or {}
     lines += ["## Grading", "",
@@ -1088,19 +1238,23 @@ def write_reports(out_dir: Path, meta: dict, payload: dict) -> None:
     (out_dir / "traffic-benchmark-report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _prepare_meta(args, baseline_path: Path | None) -> dict:
+def _prepare_meta(args, baseline_path: Path | None, marks: dict | None = None) -> dict:
     """Build the image when asked and return the report metadata."""
     if not args.no_build:
         print(f"building Aegis image from {ROOT} as {args.image}", flush=True)
         rx.run_command(["docker", "build", "-t", args.image, str(ROOT)], timeout=1800)
     image_id, _ = _image_info(args.image)
     revision = rx.run_command(["git", "-C", str(ROOT), "rev-parse", "HEAD"], timeout=30).strip()
+    provenance = _marks_provenance(marks or {})
     return {
         "mode": "short" if args.short else "long", "benchmark": args.benchmark,
         "short_windows": getattr(args, "short_windows", "standard"),
         "image": args.image, "image_id": image_id, "source_revision": revision,
         "host": _host_info(), "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "baseline": baseline_path.name if baseline_path else "none",
+        "marks_profile": _marks_profile_text(provenance),
+        "marks_origin": _marks_origin_text(provenance),
+        "marks_provenance": provenance,
         "command": _command_line(args),
     }
 
@@ -1201,8 +1355,10 @@ def execute(args, baseline_path: Path | None, marks: dict) -> int:
     """Run the requested benchmarks and return the process exit code."""
     started = time.monotonic()
     out_dir = Path(args.out).resolve()
-    meta = _prepare_meta(args, baseline_path)
+    meta = _prepare_meta(args, baseline_path, marks)
     payload: dict = {"meta": meta}
+    if marks:
+        payload["marks"] = marks
     started_stack = time.monotonic()
     with lib.open_benchmark_stack(args.image) as stack:
         stages = {"stack_up": round(time.monotonic() - started_stack, 1)}

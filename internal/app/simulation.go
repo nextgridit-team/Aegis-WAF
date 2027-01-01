@@ -1016,7 +1016,7 @@ func (run *simulationRun) applySample(sample sampledAccessLog) error {
 	run.result.Sampled++
 	run.evaluated[sample.site] = true
 	tally := run.tallies.at(sample.site)
-	tally.sampled++
+	tally.sample(sample.peer)
 	if !sample.blocked {
 		run.result.PreviouslyAllowed++
 		tally.previouslyAllowed++
@@ -1075,10 +1075,12 @@ func (run *simulationRun) recordSampleOutcome(sample sampledAccessLog, tally *si
 	if !sample.blocked && (outcome == "block" || outcome == "unroutable") {
 		run.result.NewlyBlocked++
 		tally.newlyBlocked++
+		tally.newlyBlockedClients[sample.peer] = true
 	}
 	if sample.blocked && outcome == "allow" {
 		run.result.NewlyUnblocked++
 		tally.newlyUnblocked++
+		tally.newlyUnblockedClients[sample.peer] = true
 	}
 }
 

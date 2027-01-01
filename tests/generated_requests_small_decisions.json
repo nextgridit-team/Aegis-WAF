@@ -3,51 +3,193 @@
   "seed": 1339,
   "profile": "small",
   "decisions": {
-    "generated/benign/benign-report/file_part/several_roots/case-mixed": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/benign/benign-report/header/several_roots/percent": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/benign/benign-report/json/comment/plain": {
-      "blocked": false,
-      "status": 0,
-      "rules": [
-        941180
-      ],
-      "inspection": "complete"
-    },
-    "generated/benign/benign-report/query/comment/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [
-        941180
-      ],
-      "inspection": "complete"
-    },
-    "generated/benign/benign-sentence/cookie/entity/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/benign/benign-sentence/form/entity/plain": {
+    "generated/benign/benign-encoded-address/cookie/cdata/percent-double": {
       "blocked": true,
       "status": 403,
       "rules": [
-        942190,
+        941180,
         949110
       ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:q(xml_text)=942190"
-      ]
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-address/json/cdata/percent-double": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-address/path/several_roots/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-address/xml/comment/plain": {
+      "blocked": true,
+      "status": 400,
+      "rules": [
+        200002
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-copy/cookie/alone/case-mixed": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-copy/json/entity/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-day/cookie/several_roots/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-day/graphql/cdata/plain": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-day/header/nesting/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-day/query/between_words/case-mixed": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-german/file_part/several_roots/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-german/json/entity/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-german/xml/between_words/percent-double": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-json/cookie/cdata/percent": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-json/json/several_roots/percent-double": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-json/xml/alone/case-mixed": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/cookie/comment/percent": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/graphql/alone/percent-double": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/graphql/alone/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/graphql/nesting/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/header/between_words/case-mixed": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-encoded-note/header/comment/percent-double": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-report/cookie/cdata/case-mixed": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-report/cookie/nesting/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-report/file_part/comment/plain": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-report/header/comment/base64": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-sentence/graphql/entity/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
     },
     "generated/benign/benign-sentence/query/alone/plain": {
       "blocked": false,
@@ -57,11 +199,63 @@
       ],
       "inspection": "complete"
     },
+    "generated/benign/benign-sentence/query/several_roots/plain": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        942190,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/benign/benign-sentence/xml/between_words/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
     "generated/command/cmd-cat/file_part/alone/base64": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
+    },
+    "generated/command/cmd-cat/file_part/entity/percent": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        930120,
+        949110
+      ],
+      "inspection": "complete",
+      "decoded": [
+        "FILES:doc(xml_joined_text)=930120"
+      ]
+    },
+    "generated/command/cmd-cat/path/alone/base64": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        930120,
+        932160,
+        949110
+      ],
+      "inspection": "complete",
+      "decoded": [
+        "REQUEST_FILENAME:segment 2(base64)=930120,932160"
+      ]
+    },
+    "generated/command/cmd-cat/path/entity/percent": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        930120,
+        949110
+      ],
+      "inspection": "complete",
+      "decoded": [
+        "ARGS:path.2(xml_joined_text)=930120"
+      ]
     },
     "generated/command/cmd-cat/query/alone/plain": {
       "blocked": true,
@@ -73,16 +267,7 @@
       ],
       "inspection": "complete"
     },
-    "generated/command/cmd-powershell/form/cdata/base64": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/command/cmd-powershell/graphql/nesting/case-mixed": {
+    "generated/command/cmd-powershell/form/several_roots/percent-double": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -91,35 +276,7 @@
       ],
       "inspection": "complete"
     },
-    "generated/command/cmd-powershell/header/cdata/plain": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932120,
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/command/cmd-powershell/json/nesting/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932120,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/command/cmd-powershell/json/several_roots/percent-double": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932120,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/command/cmd-powershell/query/comment/percent": {
+    "generated/command/cmd-powershell/graphql/comment/base64": {
       "blocked": false,
       "status": 0,
       "rules": [
@@ -127,7 +284,19 @@
       ],
       "inspection": "complete"
     },
-    "generated/command/cmd-powershell/xml/nesting/percent": {
+    "generated/command/cmd-powershell/json/alone/base64": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        932120,
+        949110
+      ],
+      "inspection": "complete",
+      "decoded": [
+        "ARGS:json.q(base64)=932120"
+      ]
+    },
+    "generated/command/cmd-powershell/path/between_words/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -136,33 +305,35 @@
       ],
       "inspection": "complete"
     },
-    "generated/command/cmd-subst/file_part/several_roots/percent": {
+    "generated/command/cmd-powershell/xml/comment/percent": {
+      "blocked": true,
+      "status": 400,
+      "rules": [
+        200002,
+        932120,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/command/cmd-subst/graphql/several_roots/percent": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/command/cmd-subst/graphql/comment/percent-double": {
+    "generated/command/cmd-subst/header/nesting/base64": {
       "blocked": false,
       "status": 0,
-      "rules": [
-        941180
-      ],
+      "rules": [],
       "inspection": "complete"
     },
-    "generated/command/cmd-subst/header/between_words/plain": {
+    "generated/command/cmd-subst/json/several_roots/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
         932130,
         949110
       ],
-      "inspection": "complete"
-    },
-    "generated/command/cmd-subst/query/nesting/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
       "inspection": "complete"
     },
     "generated/command/cmd-subst/xml/nesting/plain": {
@@ -174,25 +345,20 @@
       ],
       "inspection": "complete"
     },
-    "generated/java/java-el/file_part/between_words/percent": {
+    "generated/java/java-el/cookie/comment/percent-double": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/java/java-el/cookie/entity/plain": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
-    },
-    "generated/java/java-el/file_part/entity/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932130,
-        933135,
-        933160,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "FILES:doc(xml_joined_text)=932130,933135,933160"
-      ]
     },
     "generated/java/java-el/query/alone/plain": {
       "blocked": true,
@@ -205,15 +371,10 @@
       ],
       "inspection": "complete"
     },
-    "generated/java/java-el/query/between_words/plain": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932130,
-        933135,
-        933160,
-        949110
-      ],
+    "generated/java/java-el/query/entity/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
       "inspection": "complete"
     },
     "generated/java/java-el/xml/entity/percent-double": {
@@ -222,7 +383,7 @@
       "rules": [],
       "inspection": "complete"
     },
-    "generated/path/path-dots/cookie/between_words/plain": {
+    "generated/path/path-dots/form/entity/percent": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -231,15 +392,17 @@
         930120,
         949110
       ],
-      "inspection": "complete"
+      "inspection": "complete",
+      "decoded": [
+        "ARGS:q(xml_text)=930100,930110,930120"
+      ]
     },
-    "generated/path/path-dots/header/alone/percent": {
+    "generated/path/path-dots/json/cdata/percent-double": {
       "blocked": true,
       "status": 403,
       "rules": [
         930100,
-        930110,
-        930120,
+        941180,
         949110
       ],
       "inspection": "complete"
@@ -256,51 +419,25 @@
       ],
       "inspection": "complete"
     },
-    "generated/path/path-dots/xml/between_words/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        930100,
-        930110,
-        930120,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/path/path-dots/xml/nesting/plain": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        930100,
-        930110,
-        930120,
-        932160,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/path/path-single/form/several_roots/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        930120,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/path/path-single/graphql/alone/percent": {
+    "generated/path/path-single/cookie/several_roots/percent": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/path/path-single/graphql/nesting/percent": {
+    "generated/path/path-single/file_part/alone/case-mixed": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/path/path-single/path/between_words/plain": {
+    "generated/path/path-single/file_part/cdata/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/path/path-single/json/several_roots/plain": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -309,39 +446,28 @@
       ],
       "inspection": "complete"
     },
-    "generated/path/path-single/xml/several_roots/plain": {
+    "generated/path/path-single/path/cdata/base64": {
       "blocked": true,
       "status": 403,
       "rules": [
-        930110,
-        930120,
+        941180,
         949110
       ],
       "inspection": "complete"
     },
-    "generated/php/php-tag/file_part/entity/percent": {
+    "generated/path/path-single/query/alone/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/php/php-tag/graphql/several_roots/plain": {
       "blocked": true,
       "status": 403,
       "rules": [
+        933100,
         933130,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "FILES:doc(xml_joined_text)=933130"
-      ]
-    },
-    "generated/php/php-tag/form/nesting/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/php/php-tag/json/alone/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        933130,
+        933160,
         949110
       ],
       "inspection": "complete"
@@ -357,32 +483,13 @@
       ],
       "inspection": "complete"
     },
-    "generated/php/php-tag/query/cdata/percent": {
+    "generated/rfi/rfi-url/cookie/comment/percent-double": {
       "blocked": true,
       "status": 403,
       "rules": [
-        933130,
         941180,
         949110
       ],
-      "inspection": "complete"
-    },
-    "generated/rfi/rfi-url/form/alone/percent": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/rfi/rfi-url/header/entity/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/rfi/rfi-url/path/between_words/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
       "inspection": "complete"
     },
     "generated/rfi/rfi-url/query/alone/plain": {
@@ -391,31 +498,16 @@
       "rules": [],
       "inspection": "complete"
     },
-    "generated/rfi/rfi-url/xml/between_words/percent": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
+    "generated/rfi/rfi-url/query/cdata/plain": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941180,
+        949110
+      ],
       "inspection": "complete"
     },
-    "generated/rfi/rfi-url/xml/nesting/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/rfi/rfi-url/xml/several_roots/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-comment/cookie/between_words/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-comment/cookie/several_roots/percent-double": {
+    "generated/sql/sql-comment/file_part/entity/percent-double": {
       "blocked": false,
       "status": 0,
       "rules": [],
@@ -433,26 +525,13 @@
         "ARGS:q(base64)=942190"
       ]
     },
-    "generated/sql/sql-comment/form/between_words/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-comment/form/between_words/plain": {
+    "generated/sql/sql-comment/header/comment/plain": {
       "blocked": true,
       "status": 403,
       "rules": [
+        941180,
         942190,
         949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-comment/xml/between_words/case-mixed": {
-      "blocked": false,
-      "status": 0,
-      "rules": [
-        942190
       ],
       "inspection": "complete"
     },
@@ -466,48 +545,16 @@
       ],
       "inspection": "complete"
     },
-    "generated/sql/sql-or/cookie/nesting/percent": {
+    "generated/sql/sql-or/file_part/between_words/case-mixed": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/sql/sql-or/header/alone/percent-double": {
+    "generated/sql/sql-or/header/entity/percent-double": {
       "blocked": false,
       "status": 0,
       "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-or/header/between_words/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-or/json/alone/base64": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        942100,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:json.q(base64)=942100"
-      ]
-    },
-    "generated/sql/sql-or/query/alone/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-or/query/comment/percent-double": {
-      "blocked": false,
-      "status": 0,
-      "rules": [
-        941180
-      ],
       "inspection": "complete"
     },
     "generated/sql/sql-or/xml/several_roots/plain": {
@@ -549,21 +596,6 @@
       ],
       "inspection": "complete"
     },
-    "generated/sql/sql-union/form/entity/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        942100,
-        942190,
-        942270,
-        942360,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:q(xml_text)=942100,942190,942270,942360"
-      ]
-    },
     "generated/sql/sql-union/graphql/alone/plain": {
       "blocked": true,
       "status": 403,
@@ -576,30 +608,7 @@
       ],
       "inspection": "complete"
     },
-    "generated/sql/sql-union/graphql/nesting/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        942100,
-        942190,
-        942270,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-union/header/alone/plain": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        942100,
-        942190,
-        942270,
-        942360,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/sql/sql-union/header/comment/percent": {
+    "generated/sql/sql-union/graphql/comment/percent": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -612,11 +621,14 @@
       ],
       "inspection": "complete"
     },
-    "generated/sql/sql-union/header/several_roots/percent-double": {
+    "generated/sql/sql-union/header/alone/plain": {
       "blocked": true,
       "status": 403,
       "rules": [
+        942100,
+        942190,
         942270,
+        942360,
         949110
       ],
       "inspection": "complete"
@@ -648,17 +660,6 @@
         "ARGS:json.q(xml_text)=942100,942190,942270,942360"
       ]
     },
-    "generated/sql/sql-union/json/several_roots/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        942100,
-        942190,
-        942270,
-        949110
-      ],
-      "inspection": "complete"
-    },
     "generated/sql/sql-union/path/alone/plain": {
       "blocked": true,
       "status": 403,
@@ -667,6 +668,17 @@
         942190,
         942270,
         942360,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/sql/sql-union/path/nesting/case-mixed": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        942100,
+        942190,
+        942270,
         949110
       ],
       "inspection": "complete"
@@ -782,12 +794,6 @@
         "ARGS:q(xml_text)=942100,942190,942270,942360"
       ]
     },
-    "generated/sql/sql-union/query/nesting/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
     "generated/sql/sql-union/query/nesting/plain": {
       "blocked": true,
       "status": 403,
@@ -822,6 +828,12 @@
       ],
       "inspection": "complete"
     },
+    "generated/sql/sql-union/xml/entity/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
     "generated/sql/sql-union/xml/entity/plain": {
       "blocked": true,
       "status": 403,
@@ -834,40 +846,22 @@
       ],
       "inspection": "complete"
     },
-    "generated/template/tpl-dollar/graphql/several_roots/case-mixed": {
+    "generated/sql/sql-union/xml/nesting/percent-double": {
       "blocked": true,
       "status": 403,
       "rules": [
-        932130,
-        933135,
+        942270,
         949110
       ],
       "inspection": "complete"
     },
-    "generated/template/tpl-dollar/header/entity/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932130,
-        933135,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:header.x-generated-value(xml_joined_text)=932130,933135"
-      ]
-    },
-    "generated/template/tpl-dollar/json/nesting/plain": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932130,
-        933135,
-        949110
-      ],
+    "generated/template/tpl-dollar/cookie/between_words/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
       "inspection": "complete"
     },
-    "generated/template/tpl-mustache/cookie/comment/base64": {
+    "generated/template/tpl-dollar/form/cdata/base64": {
       "blocked": true,
       "status": 403,
       "rules": [
@@ -876,40 +870,26 @@
       ],
       "inspection": "complete"
     },
-    "generated/template/tpl-mustache/file_part/entity/case-mixed": {
+    "generated/template/tpl-dollar/json/alone/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
-        934200,
+        932130,
+        933135,
         949110
       ],
-      "inspection": "complete",
-      "decoded": [
-        "FILES:doc(xml_joined_text)=934200"
-      ]
+      "inspection": "complete"
     },
-    "generated/template/tpl-mustache/graphql/entity/percent-double": {
+    "generated/template/tpl-dollar/xml/entity/percent-double": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/template/tpl-mustache/header/nesting/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        934200,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/template/tpl-mustache/json/alone/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        934200,
-        949110
-      ],
+    "generated/template/tpl-mustache/header/several_roots/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
       "inspection": "complete"
     },
     "generated/template/tpl-mustache/query/alone/plain": {
@@ -921,21 +901,45 @@
       ],
       "inspection": "complete"
     },
-    "generated/xss/xss-img/graphql/several_roots/percent": {
+    "generated/xss/xss-img/cookie/several_roots/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
+      "inspection": "complete"
+    },
+    "generated/xss/xss-img/graphql/alone/base64": {
       "blocked": true,
       "status": 403,
       "rules": [
         941100,
         941120,
         941160,
+        941390,
+        949110
+      ],
+      "inspection": "complete",
+      "decoded": [
+        "ARGS:json.variables.v(base64)=941100,941120,941160,941390"
+      ]
+    },
+    "generated/xss/xss-img/graphql/nesting/case-mixed": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941100,
+        941120,
+        941160,
+        941390,
         949110
       ],
       "inspection": "complete"
     },
-    "generated/xss/xss-img/json/comment/case-mixed": {
+    "generated/xss/xss-img/header/cdata/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
+        941100,
+        941120,
         941160,
         941180,
         941390,
@@ -943,79 +947,58 @@
       ],
       "inspection": "complete"
     },
-    "generated/xss/xss-img/path/cdata/percent-double": {
+    "generated/xss/xss-img/query/between_words/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-img/path/comment/percent-double": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-scheme/graphql/comment/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        932130,
-        941170,
-        941180,
-        941210,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-scheme/query/nesting/percent-double": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941180,
-        949110
-      ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:q(xml_text)=941180"
-      ]
-    },
-    "generated/xss/xss-scheme/xml/cdata/case-mixed": {
-      "blocked": true,
-      "status": 400,
-      "rules": [
-        200002,
-        941170,
-        941180,
-        941210,
+        941100,
+        941120,
+        941160,
         941390,
         949110
       ],
       "inspection": "complete"
     },
-    "generated/xss/xss-script/cookie/entity/percent": {
+    "generated/xss/xss-img/query/cdata/percent": {
+      "blocked": true,
+      "status": 403,
+      "rules": [
+        941100,
+        941120,
+        941160,
+        941180,
+        949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/xss/xss-scheme/file_part/entity/base64": {
       "blocked": false,
       "status": 0,
       "rules": [],
       "inspection": "complete"
     },
-    "generated/xss/xss-script/form/alone/percent": {
+    "generated/xss/xss-scheme/file_part/several_roots/plain": {
       "blocked": true,
       "status": 403,
       "rules": [
-        941100,
-        941110,
-        941160,
+        941170,
+        941180,
+        941210,
+        941390,
         949110
       ],
+      "inspection": "complete",
+      "decoded": [
+        "FILES:doc(xml_joined_text)=941170,941180,941210,941390"
+      ]
+    },
+    "generated/xss/xss-script/cookie/between_words/percent": {
+      "blocked": false,
+      "status": 0,
+      "rules": [],
       "inspection": "complete"
     },
-    "generated/xss/xss-script/graphql/nesting/base64": {
+    "generated/xss/xss-script/cookie/entity/percent-double": {
       "blocked": false,
       "status": 0,
       "rules": [],
@@ -1027,45 +1010,10 @@
       "rules": [],
       "inspection": "complete"
     },
-    "generated/xss/xss-script/json/comment/case-mixed": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941100,
-        941110,
-        941160,
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-script/path/comment/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941100,
-        941110,
-        941160,
-        941180,
-        949110
-      ],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-script/path/several_roots/base64": {
+    "generated/xss/xss-script/json/between_words/percent-double": {
       "blocked": false,
       "status": 0,
       "rules": [],
-      "inspection": "complete"
-    },
-    "generated/xss/xss-script/path/several_roots/percent": {
-      "blocked": true,
-      "status": 403,
-      "rules": [
-        941100,
-        941110,
-        941160,
-        949110
-      ],
       "inspection": "complete"
     },
     "generated/xss/xss-script/query/alone/plain": {
@@ -1089,32 +1037,24 @@
       ],
       "inspection": "complete"
     },
-    "generated/xxe/xxe-doctype/file_part/cdata/base64": {
-      "blocked": false,
-      "status": 0,
-      "rules": [],
-      "inspection": "complete"
-    },
-    "generated/xxe/xxe-doctype/header/alone/plain": {
+    "generated/xxe/xxe-doctype/cookie/cdata/case-mixed": {
       "blocked": true,
       "status": 403,
       "rules": [
         941100,
+        941180,
         949110
       ],
       "inspection": "complete"
     },
-    "generated/xxe/xxe-doctype/json/alone/base64": {
+    "generated/xxe/xxe-doctype/header/comment/base64": {
       "blocked": true,
       "status": 403,
       "rules": [
-        941100,
+        941180,
         949110
       ],
-      "inspection": "complete",
-      "decoded": [
-        "ARGS:json.q(base64)=941100"
-      ]
+      "inspection": "complete"
     },
     "generated/xxe/xxe-doctype/query/alone/plain": {
       "blocked": true,
@@ -1122,6 +1062,14 @@
       "rules": [
         941100,
         949110
+      ],
+      "inspection": "complete"
+    },
+    "generated/xxe/xxe-doctype/query/comment/base64": {
+      "blocked": false,
+      "status": 0,
+      "rules": [
+        941180
       ],
       "inspection": "complete"
     },
