@@ -138,6 +138,7 @@ func agentOperations() []agentOperation {
 		"GET /api/live-traffic",
 		"GET /api/live-traffic/summary",
 		"GET /api/live-traffic/applications/{id}",
+		"GET /api/posture",
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}",

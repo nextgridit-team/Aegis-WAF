@@ -54,3 +54,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `32-api-contract-enforcement.md` | Optional per-application API contract enforcement, endpoint-scoped exceptions and audit |
 | `33-api-contract-agent-reads.md` | Compact per-application API contract reads for agents: inventory summary, top violations by endpoint and undeclared endpoints |
 | `34-protection-check.md` | Built-in protection check: maintained attack and ordinary samples evaluated against an application's effective policy |
+| `35-posture.md` | Per-application posture summary: policy, current counts and upstream health, 4-hour baseline and deltas, top rules and open alerts |

@@ -4,7 +4,7 @@ An administrator enables **Agent access**, creates a named expiring key and choo
 
 | Scope | Tools | Authority |
 | --- | --- | --- |
-| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_api_contract_inventory`, `get_api_contract_violations`, `list_undeclared_endpoints`, `check_protection` | Always available: application/policy/rule/certificate metadata, aggregates, status, audit/history and compact API contract reads; no request records; the attack-stopping suggestions list is readable and the addresses it names are validated public ones; the built-in protection check evaluates maintained server-side samples only |
+| Read (always included) | `get_dashboard`, `get_posture`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_api_contract_inventory`, `get_api_contract_violations`, `list_undeclared_endpoints`, `check_protection` | Always available: application/policy/rule/certificate metadata, aggregates, status, audit/history and compact API contract reads; no request records; the attack-stopping suggestions list is readable and the addresses it names are validated public ones; the built-in protection check evaluates maintained server-side samples only; the posture summary reads one application's policy, current counts, upstream health, baseline, top rules and open alerts |
 | Evidence | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay, read-only request decision explanations |
 | Draft | `propose_rule` | Create disabled custom rule proposals |
 | Propose | `propose_change`, `list_proposals` | Stage a simulated change for a person to approve or reject in the console; cannot apply changes |
@@ -36,6 +36,8 @@ MCP operation errors are also returned as tool results with `isError=true`; read
 Read keys can also authenticate management HTTPS `/metrics` scrapes while MCP is disabled. Source restrictions, expiry and revocation still apply. Metrics contain no request payloads or client-IP labels.
 
 `get_changes` uses Read, returns only entries for the key's applications when application-scoped, and is delivered at least once while changes settle (deduplicate on type and id); an old cursor is refused with a clear message.
+
+`get_posture` uses Read and returns one application's posture summary from one bounded snapshot: policy, current 15-minute counts and upstream health, trailing 4-hour baseline and deltas, top rules and open alerts. An application-scoped key sees only its own applications; the default answer is at most 4 KB.
 
 Alert inbox/history reads use Read. Acknowledgement, destinations and test sends use Configuration; they are independent of protection simulation/version changes. Destination URLs/tokens/signing secrets are never returned by normal reads.
 
