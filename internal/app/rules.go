@@ -167,6 +167,23 @@ func validateRuleAction(action string) error {
 	}
 	return nil
 }
+
+// ruleActionWeakens reports whether changing a rule's action from prior to
+// next weakens the protection the rule enforces (#1416). observe is weaker
+// than every other action: it records the match instead of answering the
+// request. block is the strongest response, so any other action in its
+// place weakens the rule. The deception actions answer the request
+// themselves, so a change between them keeps an enforcing response and is
+// neither a tightening nor a loosening.
+func ruleActionWeakens(prior, next string) bool {
+	if prior == next {
+		return false
+	}
+	if next == "observe" {
+		return prior != "observe"
+	}
+	return prior == "block"
+}
 func compileRule(spec RuleSpec) (compiledRule, error) {
 	out := compiledRule{compiledRuleBody: &compiledRuleBody{Spec: spec}, SiteID: spec.Scope.SiteID, Action: spec.Action}
 	fail := func(s string, problem refusalProblem) (compiledRule, error) {
