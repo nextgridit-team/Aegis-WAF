@@ -28,7 +28,7 @@ class PlanTests(unittest.TestCase):
         blocks, _ = update.build_plan(capabilities, "small", update.DEFAULT_SEED)
         entries = update.entry_index(blocks)
         legit = [entry for entry in entries.values() if entry.set_name == "legit"]
-        self.assertEqual(len(legit), 1247)
+        self.assertEqual(len(legit), len(update.efficacy_lib.corpus["requests"]))
         profiles = {entry.profile for entry in legit}
         self.assertEqual(profiles, {"web", "api"})
         self.assertTrue(any(entry.family for entry in entries.values()

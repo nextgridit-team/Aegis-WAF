@@ -20,6 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests/efficacy/legit/corpus.json"
+# Recorded requests from the real-applications walk (#1444) are kept in their
+# own file so every merge does not edit the synthetic corpus, and both files
+# are measured as the legitimate traffic set.
+EXTRA_CORPUS = ROOT / "tests/efficacy/legit/real-applications.json"
 HELDOUT = ROOT / "tests/efficacy/heldout"
 ECHO = ROOT / "tests/efficacy/upstream-echo.cjs"
 GOTESTWAF_IMAGE = "wallarm/gotestwaf:0.5.8"
@@ -296,10 +300,14 @@ def bot_expect_failures(expect, rows):
 
 
 corpus = json.loads(CORPUS.read_text())
+corpus_files = [CORPUS]
+if EXTRA_CORPUS.exists():
+    extra_corpus = json.loads(EXTRA_CORPUS.read_text())
+    corpus["requests"].extend(extra_corpus.get("requests") or [])
+    corpus_files.append(EXTRA_CORPUS)
 corpus_ids = [entry["id"] for entry in corpus["requests"]]
 # Results are correlated with the upstream log by id, so a repeated id would hide a lost request.
 assert len(corpus_ids) == len(set(corpus_ids)), f"{CORPUS}: request ids must be unique"
-corpus_sha = subprocess.run(["sha256sum", str(CORPUS)], text=True, capture_output=True,
-                            check=True).stdout.split()[0]
+corpus_sha = hashlib.sha256(b"".join(path.read_bytes() for path in corpus_files)).hexdigest()
 aegis_commit = run("git", "-C", str(ROOT), "rev-parse", "HEAD").stdout.strip()
 aegis_dirty = bool(run("git", "-C", str(ROOT), "status", "--porcelain").stdout.strip())
