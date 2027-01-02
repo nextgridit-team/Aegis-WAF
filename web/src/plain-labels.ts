@@ -290,6 +290,11 @@ const auditActions: Labels = {
   "temporary_block.cancelled": "Temporary block cancelled",
   "temporary_block.created": "Temporary block created",
   "temporary_block.expired": "Temporary block expired",
+  "attacker_group_action.created": "Group action created",
+  "attacker_group_action.extended": "Group action extended",
+  "attacker_group_action.ended": "Group action ended",
+  "attacker_group_action.member_removed": "Address taken out of group action",
+  "attacker_group_action.members_added": "Addresses added to group action",
   "traffic.settings.saved": "Traffic capture settings saved",
   "upstream.tested": "Upstream tested",
 };
