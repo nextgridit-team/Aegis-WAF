@@ -25,7 +25,6 @@ func (f *requestFlow) applyUnderAttack() {
 		return
 	}
 	f.policy = effective
-	f.underAttack = true
 }
 
 // underAttackEffectivePolicy builds the stricter request-path policy. A site

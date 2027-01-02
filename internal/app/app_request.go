@@ -246,7 +246,6 @@ type requestFlow struct {
 	botBlocked  bool
 	botRequired bool
 	botReq      botRequest
-	underAttack bool
 
 	// riskEnforced carries the risk ladder's block verdict (the tier's
 	// remaining duration) to the response stage that answers it.
