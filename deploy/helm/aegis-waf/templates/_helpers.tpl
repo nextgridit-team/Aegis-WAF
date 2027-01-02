@@ -36,6 +36,37 @@ Chart helpers. Resource names match deploy/kubernetes.
     {{- if not (or (hasPrefix "postgres://" .Values.externalDatabase.url) (hasPrefix "postgresql://" .Values.externalDatabase.url)) -}}
       {{- fail (printf "externalDatabase.url must start with postgres:// or postgresql:// (got %q)" (trunc 40 .Values.externalDatabase.url)) -}}
     {{- end -}}
+    {{- $authority := index (splitList "/" (regexReplaceAll "^postgres(ql)?://" .Values.externalDatabase.url "")) 0 -}}
+    {{- if contains "@" $authority -}}
+      {{- $authority = last (splitList "@" $authority) -}}
+    {{- end -}}
+    {{- $port := "" -}}
+    {{- if hasPrefix "[" $authority -}}
+      {{- $host := regexFind "^\\[[^\\]]*\\]" $authority -}}
+      {{- if not $host -}}
+        {{- fail (printf "externalDatabase.url host is not valid (got %q): put an IPv6 address in brackets, for example [2001:db8::1]:5432" (trunc 60 $authority)) -}}
+      {{- end -}}
+      {{- $suffix := trimPrefix $host $authority -}}
+      {{- if hasPrefix ":" $suffix -}}
+        {{- $port = trimPrefix ":" $suffix -}}
+      {{- else if ne $suffix "" -}}
+        {{- fail (printf "externalDatabase.url host is not valid (got %q): use host or host:port, with IPv6 addresses in brackets" (trunc 60 $authority)) -}}
+      {{- end -}}
+    {{- else if contains ":" $authority -}}
+      {{- $parts := splitList ":" $authority -}}
+      {{- if or (ne (len $parts) 2) (eq (index $parts 1) "") -}}
+        {{- fail (printf "externalDatabase.url host is not valid (got %q): use host or host:port, with IPv6 addresses in brackets" (trunc 60 $authority)) -}}
+      {{- end -}}
+      {{- $port = index $parts 1 -}}
+    {{- end -}}
+    {{- if ne $port "" -}}
+      {{- if not (regexMatch "^[0-9]+$" $port) -}}
+        {{- fail (printf "externalDatabase.url port %q must be a number between 1 and 65535" (trunc 20 $port)) -}}
+      {{- end -}}
+      {{- if or (not (regexMatch "^[0-9]{1,5}$" $port)) (lt (int $port) 1) (gt (int $port) 65535) -}}
+        {{- fail (printf "externalDatabase.url port %s must be between 1 and 65535" (trunc 20 $port)) -}}
+      {{- end -}}
+    {{- end -}}
     {{- $parsed := urlParse .Values.externalDatabase.url -}}
     {{- if or (not $parsed.hostname) (not $parsed.path) -}}
       {{- fail "externalDatabase.url must name a host and a database, for example postgres://user:password@db.example.com:5432/aegis_waf?sslmode=verify-full" -}}

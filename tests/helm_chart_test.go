@@ -464,6 +464,16 @@ func TestHelmChartRefusesWrongSettings(t *testing.T) {
 			want:   "externalDatabase.url must start with postgres:// or postgresql://",
 		},
 		{
+			name:   "external url port out of range",
+			values: []string{"postgres.enabled=false", "externalDatabase.url=postgres://user:pass@db.example.com:99999/aegis_waf"},
+			want:   "externalDatabase.url port 99999 must be between 1 and 65535",
+		},
+		{
+			name:   "external url port not numeric",
+			values: []string{"postgres.enabled=false", "externalDatabase.url=postgres://user:pass@db.example.com:abc/aegis_waf"},
+			want:   `externalDatabase.url port "abc" must be a number between 1 and 65535`,
+		},
+		{
 			name:   "extra env chart setting",
 			values: []string{"extraEnv[0].name=HTTP_ADDR", "extraEnv[0].value=:9999"},
 			want:   `extraEnv name "HTTP_ADDR" is already set by the chart`,
