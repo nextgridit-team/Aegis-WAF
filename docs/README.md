@@ -96,6 +96,6 @@ These documents record past reviews, measurements, design decisions and proposal
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
 - [Cloudflare rule design research](cloudflare-rule-design.md).
-- [README and guide graphics](graphics/README.md): the illustrations used in the README and guides, their scope, and the earlier [overview illustration](graphics/aegis-overview.png) and [hand-authored gateway diagram](graphics/aegis-gateway.svg) kept as history.
+- [README and guide graphics](graphics/README.md): the illustrations and the recorded demo clip used in the README and guides, their scope, and the earlier [overview illustration](graphics/aegis-overview.png), [hand-authored gateway diagram](graphics/aegis-gateway.svg) and [request-path illustration](graphics/request-path-light.png) kept as history.
 - [Research notes and inventories](research/kev-20261026/README.md).
 - [Community release research (November 10, 2026)](research/community-20261110.md): the five guards added in release 9 against the then 95-rule catalogue; a dated research record, not the current catalogue.

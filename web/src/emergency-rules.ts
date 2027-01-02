@@ -1,6 +1,7 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 import { emptyState } from "./empty-state";
+import { showActionReport } from "./action-report";
 import { emergencyStatusLabel, ruleActionLabel } from "./plain-labels";
 export type EmergencyRule = {
   id: number;
@@ -112,6 +113,11 @@ export function makeEmergencyRules(c: C) {
           danger: true,
         });
       }
+      actions.push({
+        label: "Report",
+        action: "report-emergency-rule",
+        id: e.id,
+      });
       return {
         cells: [
           `<strong>${esc(siteName(e.site_id))}</strong>`,
@@ -215,6 +221,11 @@ export function makeEmergencyRules(c: C) {
   async function handle(action: string | undefined, id: number) {
     if (action === "new-emergency-rule") {
       await openCreate();
+      return true;
+    }
+    if (action === "report-emergency-rule") {
+      if (!id) return true;
+      await showActionReport(c, esc, "emergency_rule", id);
       return true;
     }
     if (
