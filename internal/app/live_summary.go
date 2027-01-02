@@ -268,18 +268,19 @@ type liveSummaryCoverage struct {
 
 // liveSummary is the one response body of the API route and the MCP tool.
 type liveSummary struct {
-	Minutes             int                  `json:"minutes"`
-	Filters             liveSummaryFilters   `json:"filters"`
-	Status              liveSummaryStatus    `json:"status"`
-	Incidents           liveSummaryIncidents `json:"incidents"`
-	Totals              liveSummaryTotals    `json:"totals"`
-	Applications        liveSummaryApps      `json:"applications"`
-	Sources             liveSummarySources   `json:"sources"`
-	Timeline            liveSummaryTimeline  `json:"timeline"`
-	Top                 liveSummaryTop       `json:"top"`
-	Groups              liveSummaryGroups    `json:"groups"`
-	Coverage            liveSummaryCoverage  `json:"coverage"`
-	SharedPrivateClient string               `json:"shared_private_client,omitempty"`
+	Minutes             int                         `json:"minutes"`
+	Filters             liveSummaryFilters          `json:"filters"`
+	Status              liveSummaryStatus           `json:"status"`
+	Incidents           liveSummaryIncidents        `json:"incidents"`
+	Totals              liveSummaryTotals           `json:"totals"`
+	Applications        liveSummaryApps             `json:"applications"`
+	Sources             liveSummarySources          `json:"sources"`
+	Timeline            liveSummaryTimeline         `json:"timeline"`
+	Top                 liveSummaryTop              `json:"top"`
+	Groups              liveSummaryGroups           `json:"groups"`
+	PrivateRefusals     *liveSummaryPrivateRefusals `json:"private_refusals,omitempty"`
+	Coverage            liveSummaryCoverage         `json:"coverage"`
+	SharedPrivateClient string                      `json:"shared_private_client,omitempty"`
 
 	incidentTotal, appTotal, idleTotal, countryTotal int
 	topKindTotal, topStoppedTotal, topRuleTotal      int
@@ -453,7 +454,7 @@ type liveSummaryRawSteps struct {
 // steps lists the raw reads of one computation in order.
 func (r liveSummaryRawSteps) steps() []func() error {
 	return []func() error{r.totals, r.sites, r.countries, r.buckets, r.reasons, r.rules, r.peers,
-		r.trends, r.incidentRows, r.spans, r.groups, r.blockedPeerThrough, r.recentPeers, r.names, r.siteNames}
+		r.trends, r.incidentRows, r.spans, r.groups, r.blockedPeerThrough, r.recentPeers, r.names, r.siteNames, r.privateRefusalRows}
 }
 
 func (r liveSummaryRawSteps) totals() error {
@@ -546,6 +547,12 @@ func (r liveSummaryRawSteps) siteNames() error {
 	return e
 }
 
+func (r liveSummaryRawSteps) privateRefusalRows() error {
+	rows, e := r.a.liveSummaryPrivateRefusalRows(r.ctx, r.filter, r.data.from, r.at)
+	r.data.privateRefusals = rows
+	return e
+}
+
 // loadLiveSummaryData reads every raw aggregate of one computation.
 func (a *App) loadLiveSummaryData(ctx context.Context, filter liveTrafficFilter, minutes int) (*liveSummaryData, error) {
 	at, retention, e := a.liveSummaryWindow(ctx)
@@ -592,6 +599,9 @@ func (a *App) assembleLiveSummary(ctx context.Context, data *liveSummaryData, qu
 		return nil, e
 	}
 	summary.Status = liveSummaryStatusPart(summary, query.minutes)
+	if summary.PrivateRefusals, e = a.liveSummaryPrivateRefusalsPart(ctx, data); e != nil {
+		return nil, e
+	}
 	summary.Coverage = a.liveSummaryCoveragePart(data)
 	summary.incidentTotal = len(summary.Incidents.Items)
 	summary.appTotal = len(summary.Applications.Items)

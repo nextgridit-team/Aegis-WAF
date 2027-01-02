@@ -34,6 +34,8 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 5. Explain the rule/signature, decision, verified identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
 6. Without samples, report metadata and uncertainty; never enable broader collection or claim to have seen the raw request.
 
+Traffic logs and samples keep 24 hours by default on new installations (existing installations keep their value) and audits keep 720 hours. Check `GET /api/log-settings` before an unattended window or lookback: when the window is shorter than the period to cover, ask the operator to raise it or rely on the exported stdout/SIEM stream.
+
 ## Review an API contract
 
 1. With a Read key, call `get_api_contract_inventory` for one application to see its contract, observed and undeclared endpoint counts and enforcement state; read the full endpoint list with `management_read` on `GET /api/sites/{id}/api-contract/endpoints` only when the complete inventory is needed.
