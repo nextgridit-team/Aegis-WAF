@@ -1,0 +1,12 @@
+apiVersion: aegis.nextgridit.com/v1alpha1
+kind: AegisWAF
+metadata:
+  name: aegis-waf
+spec:
+  image:
+    tag: latest
+  service:
+    type: LoadBalancer
+  postgres:
+    enabled: true
+    storage: 10Gi

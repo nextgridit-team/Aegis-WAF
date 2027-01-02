@@ -14,6 +14,10 @@ helm install aegis-waf deploy/helm/aegis-waf --namespace aegis-waf --create-name
 
 See the [Helm chart guide](helm-chart.md) for the published chart, values, secrets and updates.
 
+## Operator
+
+The [Operator](operator.md) in [`deploy/operator`](../deploy/operator) installs the same chart from the OKD and OpenShift catalog and from OperatorHub.io. Create one `AegisWAF` resource with the few settings a user needs; the Operator sets `okd.enabled` from the detected platform and reports what it did in the resource's status.
+
 ## What gets installed
 
 | Part | Details |

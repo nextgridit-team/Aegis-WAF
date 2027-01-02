@@ -1,0 +1,8 @@
+# Renders the Operator's own objects: the CRD, the namespaced Role and the
+# Deployment. OLM builds its own installation from bundle/manifests instead.
+namespace: aegis-waf-operator-system
+namePrefix: aegis-waf-operator-
+resources:
+  - ../crd
+  - ../rbac
+  - ../manager

@@ -1,0 +1,52 @@
+# Every right the Operator has, with the reason. It is a namespaced Role: the
+# Operator works only in the project it is installed in, holds no cluster-wide
+# right and uses no wildcard. The CSV in bundle/manifests carries the same
+# rules as its permissions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-role
+  labels:
+    app.kubernetes.io/name: aegis-waf-operator
+    app.kubernetes.io/managed-by: kustomize
+rules:
+  # Read the AegisWAF resources, add the finalizer that keeps the Helm release
+  # until it is removed, and record the applied release marker.
+  - apiGroups: ["aegis.nextgridit.com"]
+    resources: ["aegiswafs"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  # Write the Ready condition and the status summary.
+  - apiGroups: ["aegis.nextgridit.com"]
+    resources: ["aegiswafs/status"]
+    verbs: ["get", "update", "patch"]
+  # The chart creates the Secret aegis-waf-secrets and reads it again on every
+  # render; Helm stores the release records (sh.helm.release.v1.*) in Secrets
+  # of the same namespace.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The chart creates its Service and the Operator watches it through its
+  # owner reference; a change to the release removes it again.
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The chart creates the Aegis WAF Deployment; the Operator watches its
+  # readiness for the Ready condition and a change to the release updates it.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The chart creates the bundled PostgreSQL StatefulSet with the same rights
+  # and the Operator watches its readiness as well.
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # The chart creates the two NetworkPolicies that limit ingress to the public
+  # listeners and to the database.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Record events on the AegisWAF resource: what was installed, upgraded or
+  # why the Operator stopped.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
