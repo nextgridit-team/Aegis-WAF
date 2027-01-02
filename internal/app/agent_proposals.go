@@ -112,7 +112,7 @@ type proposalDraft struct {
 // canary values) and the API contract import, which is a large document paste
 // rather than a reviewable configuration change.
 func proposalRouteAllowed(pattern string) bool {
-	if pattern == "PUT /api/rate-state" || pattern == "POST /api/sites/{id}/api-contract" || strings.Contains(pattern, "canary-credentials") {
+	if pattern == "PUT /api/rate-state" || pattern == "POST /api/sites/{id}/api-contract" || pattern == "POST /api/policies/{id}/duplicate" || strings.Contains(pattern, "canary-credentials") {
 		return false
 	}
 	return requiresRuleSimulation(pattern)
