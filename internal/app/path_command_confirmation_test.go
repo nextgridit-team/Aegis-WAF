@@ -246,7 +246,7 @@ func TestPathCommandLookAlikesStayBlocked(t *testing.T) {
 	a, runtime, options := legacyPathRuntime(t, nil)
 	overBytes := "/api/" + strings.Repeat("a", 2050) + "/whoami"
 	overSegments := strings.Repeat("/aa", 64) + "/whoami"
-	for _, target := range []string{
+	lookAlikes := []string{
 		"/api/session/%77hoami",
 		"/api/%73ession/whoami",
 		"/api/session%2Fwhoami",
@@ -264,13 +264,22 @@ func TestPathCommandLookAlikesStayBlocked(t *testing.T) {
 		overSegments,
 		"/api/session/" + url.QueryEscape("whoami $(id)"),
 		"/api/session/" + url.QueryEscape("whoami | id"),
-	} {
-		result, blocked := inspectPath(a, runtime, options, target)
-		if !blocked {
+	}
+	for _, target := range lookAlikes {
+		if result, blocked := inspectPath(a, runtime, options, target); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", target, result.RuleIDs, result.ProseWaived)
 		}
-		if slices.Contains(result.ProseWaived, pathCommandRule) {
-			t.Errorf("%s: 932260 waived: ids=%v waived=%v", target, result.RuleIDs, result.ProseWaived)
+	}
+	// The path-command confirmation never leaves out the rule's own match on
+	// the request path: with path inspection off there is no path.<n>
+	// argument, and every look-alike still blocks with no weight waived (the
+	// duplicate path segment weight of the same rule is the scoring waiver of
+	// issue #1462).
+	noPath, noPathRuntime, noPathOptions := legacyPathRuntime(t, func(o *managedSignatureOptions) { o.PathInspection = "off" })
+	for _, target := range lookAlikes {
+		result, blocked := inspectPath(noPath, noPathRuntime, noPathOptions, target)
+		if !blocked || slices.Contains(result.ProseWaived, pathCommandRule) {
+			t.Errorf("%s: native match waived: blocked=%v ids=%v waived=%v", target, blocked, result.RuleIDs, result.ProseWaived)
 		}
 	}
 	for name, testCase := range map[string]map[string]any{

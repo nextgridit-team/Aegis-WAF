@@ -44,6 +44,7 @@ func (d *managedInspection) waiverModes(inspected []byte) waiverModes {
 		domains:             d.options.DomainConfirmation == "on",
 		windowsCommands:     windowsCommands,
 		jsonSQL:             d.runtime.JSONSQL,
+		pathArguments:       d.pathArguments,
 	}
 }
 

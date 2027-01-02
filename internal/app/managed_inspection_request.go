@@ -116,6 +116,7 @@ func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool,
 		// path.<n> (path_inspection.go); over a bound fails closed.
 		added, limit := addPathArguments(tx, d.request.URL.EscapedPath())
 		if len(added) > 0 {
+			d.pathArguments = added
 			d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
 		}
 		if limit {
