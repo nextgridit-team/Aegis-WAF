@@ -17,7 +17,10 @@ RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOHOS
     go build -trimpath -ldflags='-s -w' -o /out/operator .
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates \
+# Take the patched packages from the Alpine repositories: the image scan fails
+# on fixable high vulnerabilities in the base image's busybox and openssl.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
     && addgroup -g 10001 aegis-waf && adduser -D -u 10001 -G aegis-waf aegis-waf \
     && mkdir -p /opt/aegis-waf/chart
 COPY --from=build /out/operator /usr/local/bin/aegis-waf-operator

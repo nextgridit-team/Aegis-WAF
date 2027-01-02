@@ -130,6 +130,17 @@ func TestOperatorImageCarriesTheChartFromItsOneFolder(t *testing.T) {
 	}
 }
 
+func TestOperatorImageUpgradesTheAlpineBase(t *testing.T) {
+	dockerfile := operatorRead(t, filepath.Join(operatorDirectory, "Dockerfile"))
+	stage := strings.Index(dockerfile, "FROM alpine:")
+	if stage < 0 {
+		t.Fatal("the Operator Dockerfile has no Alpine final stage")
+	}
+	if !strings.Contains(dockerfile[stage:], "apk upgrade --no-cache") {
+		t.Fatal("the Operator Dockerfile does not upgrade the Alpine base packages; the image scan fails on fixable high CVEs")
+	}
+}
+
 func TestOperatorChartPathMatchesTheImageDefault(t *testing.T) {
 	main := operatorRead(t, filepath.Join(operatorDirectory, "main.go"))
 	if !strings.Contains(main, `chartDirectory = "/opt/aegis-waf/chart"`) {
