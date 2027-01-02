@@ -62,7 +62,7 @@ function groupMarkup(
       )
         .map(
           (kind) =>
-            `<button type="button" class="secondary" data-group-action="${kind}" data-group-index="${index}">${esc(groupActionLabel[kind])}</button>`,
+            `<button type="button" class="secondary" data-group-action="${kind}" data-group-index="${index}">${esc(groupActionLabel[kind])}${kind === "slow" ? " (suggested)" : ""}</button>`,
         )
         .join("")}</div>`
     : "";
@@ -226,7 +226,7 @@ export function groupActionPreviewMarkup(
     ? `<p class="live-gact-warn" role="alert">Select at most ${n0(preview.address_limit)} addresses.</p>`
     : "";
   return `<form id="live-group-action-form" class="live-gact-form" data-action-kind="${esc(preview.action)}">
-<div class="live-gact-formhead"><h3>${esc(label)}: check first</h3><button type="button" class="secondary" data-group-action-cancel>Cancel</button></div>
+<div class="live-gact-formhead"><h3>${esc(label)}${preview.action === "slow" ? " (suggested)" : ""}: check first</h3><button type="button" class="secondary" data-group-action-cancel>Cancel</button></div>
 <p class="live-gact-summary">${many(preview.addresses.length, "address")} eligible · ${n0(preview.selected_count)} selected by default · ${n0(preview.normal_use_count)} with normal use (marked, not selected) · ${n0(preview.signed_in_count)} signed in</p>
 <p class="live-gact-meta">Applications: ${esc(sites || "None")}</p>
 <div class="live-gact-picks">${rows || '<p class="live-none">No address can be included.</p>'}</div>
