@@ -87,6 +87,9 @@ type requestExplanation struct {
 	Layers            []explainLayer      `json:"layers"`
 	Unknowns          []explainUnknown    `json:"unknowns"`
 	Reasons           []string            `json:"reasons,omitempty"`
+	// Remedy names the one change that lets a refused client in, when the
+	// explanation knows one (a private address refused by a country rule).
+	Remedy *explainRemedy `json:"remedy,omitempty"`
 	// SuggestedException is the narrowest scoped exclusion that would stop the
 	// managed-signature matches of this request: the block it produced, or the
 	// matches it only recorded while the policy was watching (Observe) (#873,
@@ -114,8 +117,11 @@ type requestEvaluation struct {
 	path      string
 	pathKnown bool
 	clientIP  netip.Addr
-	identity  *applicationIdentity
-	request   *http.Request
+	// identityUnreliable marks a recorded decision that ran on an unreliable
+	// client identity (a missing, malformed or oversized forwarding chain).
+	identityUnreliable bool
+	identity           *applicationIdentity
+	request            *http.Request
 	// botRequest carries the request view the bot heuristics can read: the
 	// full synthetic request, or a synthetic request rebuilt from retained
 	// evidence when its required headers were captured.
@@ -359,7 +365,7 @@ func resolveDecisionPolicy(ev requestEvaluation) (*protectionPolicy, *compiledPo
 	site := ev.route.site.ID
 	policy := ev.snapshot.protection[site]
 	rules := ev.snapshot.rules[site]
-	selected := selectPolicy(ev.snapshot.policyBindings[site], ev.clientIP, true)
+	selected := selectPolicy(ev.snapshot.policyBindings[site], ev.clientIP, !ev.identityUnreliable)
 	if selected != nil {
 		policy = selected.Protection
 		rules = selected.Rules

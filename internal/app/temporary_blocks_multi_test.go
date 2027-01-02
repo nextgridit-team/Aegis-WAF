@@ -28,7 +28,6 @@ func newBlockFixture(t *testing.T, siteCount int, scopeIndexes []int, keyExtra m
 	t.Helper()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	a.simulationTimeout = 30 * time.Second
 	a.simulationEngines = a.engines
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)

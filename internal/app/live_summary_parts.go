@@ -425,6 +425,7 @@ func liveSummaryShape(clients, blocked int64, top []liveSummaryAddressCount) (st
 // liveSummaryIncidentAgg accumulates one incident kind from the raw rows.
 type liveSummaryIncidentAgg struct {
 	lan              bool
+	unreliable       bool
 	kind             string
 	peers            map[string]int64
 	apps             map[int64]int64
@@ -435,30 +436,36 @@ type liveSummaryIncidentAgg struct {
 }
 
 // liveSummaryIncidentAggregates groups the last-minute blocked rows and the
-// window spans by incident kind and source.
+// window spans by incident kind and source. A local country incident splits
+// by identity reliability so an unreliable refusal, where allow entries cannot
+// apply, never offers the allow-network action beside a reliable one.
 func liveSummaryIncidentAggregates(data *liveSummaryData) map[string]*liveSummaryIncidentAgg {
 	byKey := map[string]*liveSummaryIncidentAgg{}
-	ensure := func(lan bool, reason string) *liveSummaryIncidentAgg {
+	ensure := func(lan bool, reason string, unreliable bool) *liveSummaryIncidentAgg {
 		kind := liveBlockKindForReason(reason)
+		split := lan && kind == liveBlockKindCountry
 		key := "net|" + kind
 		if lan {
 			key = "lan|" + kind
 		}
+		if split && unreliable {
+			key += "|unreliable"
+		}
 		entry := byKey[key]
 		if entry == nil {
-			entry = &liveSummaryIncidentAgg{lan: lan, kind: kind, peers: map[string]int64{}, apps: map[int64]int64{}, sources: map[string]int64{}}
+			entry = &liveSummaryIncidentAgg{lan: lan, unreliable: split && unreliable, kind: kind, peers: map[string]int64{}, apps: map[int64]int64{}, sources: map[string]int64{}}
 			byKey[key] = entry
 		}
 		return entry
 	}
 	for _, row := range data.incidents {
-		entry := ensure(row.lan, row.reason)
+		entry := ensure(row.lan, row.reason, row.unreliable)
 		entry.peers[row.peer] += row.count
 		entry.apps[row.siteID] += row.count
 		entry.sources[row.country] += row.count
 	}
 	for _, span := range data.spans {
-		entry := ensure(span.lan, span.reason)
+		entry := ensure(span.lan, span.reason, span.unreliable)
 		entry.perMinute += span.perMinute
 		entry.total += span.total
 		if entry.first.IsZero() || span.first.Before(entry.first) {
@@ -536,10 +543,7 @@ func liveSummaryIncidentOf(data *liveSummaryData, entry *liveSummaryIncidentAgg,
 	item := liveSummaryIncident{
 		Kind: entry.kind, KindName: liveBlockKindName(entry.kind), Level: entry.level,
 		LAN: entry.lan, Count: entry.total, PerMinute: entry.perMinute, FirstSeen: entry.first, LastSeen: entry.last,
-		Advice: liveAdviceForKind(entry.kind),
-	}
-	if entry.lan {
-		item.Advice = liveLANAdvice()
+		Advice: liveIncidentAdvice(liveIncidentAdviceInput{kind: entry.kind, lan: entry.lan, unreliable: entry.unreliable}),
 	}
 	item.Applications, item.ApplicationsOmitted = liveSummaryIncidentApps(data, entry.apps)
 	sources := liveIncidentSourcesInput{counts: entry.sources, total: entry.total, lan: entry.lan}
