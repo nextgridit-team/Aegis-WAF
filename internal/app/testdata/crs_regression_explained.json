@@ -1358,18 +1358,6 @@
   "issue": "#511"
  },
  {
-  "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932236.yaml",
-  "test": 39,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
   "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932250.yaml",
   "test": 25,
   "stage": 0,
@@ -1416,18 +1404,6 @@
   "actual": "true",
   "category": "coraza-limit",
   "reason": "Bundled CRS v4.32.0 rules 932230/932250 match the prose sample in both engines although the test expects no match; Aegis prose confirmation removes the weight from the blocking decision (#148, #334, #500)"
- },
- {
-  "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932260.yaml",
-  "test": 1,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
  },
  {
   "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932260.yaml",
@@ -1576,18 +1552,6 @@
  },
  {
   "file": "REQUEST-933-APPLICATION-ATTACK-PHP/933100.yaml",
-  "test": 25,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "REQUEST-933-APPLICATION-ATTACK-PHP/933100.yaml",
   "test": 35,
   "stage": 0,
   "run": "needs",
@@ -1711,42 +1675,6 @@
   "test": 1,
   "stage": 0,
   "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "REQUEST-934-APPLICATION-ATTACK-GENERIC/934180.yaml",
-  "test": 2,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "REQUEST-934-APPLICATION-ATTACK-GENERIC/934180.yaml",
-  "test": 3,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "REQUEST-934-APPLICATION-ATTACK-GENERIC/934200.yaml",
-  "test": 8,
-  "stage": 0,
-  "run": "needs",
   "kind": "block",
   "expected": "false",
   "actual": "true",
@@ -2631,30 +2559,6 @@
  },
  {
   "file": "RESPONSE-953-DATA-LEAKAGES-PHP/953120.yaml",
-  "test": 2,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "RESPONSE-953-DATA-LEAKAGES-PHP/953120.yaml",
-  "test": 2,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "RESPONSE-953-DATA-LEAKAGES-PHP/953120.yaml",
   "test": 3,
   "stage": 0,
   "run": "needs",
@@ -2813,18 +2717,6 @@
   "file": "RESPONSE-956-DATA-LEAKAGES-RUBY/956110.yaml",
   "test": 1,
   "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "RESPONSE-956-DATA-LEAKAGES-RUBY/956110.yaml",
-  "test": 1,
-  "stage": 0,
   "run": "needs",
   "kind": "expect",
   "rule_id": 956110,
@@ -2837,18 +2729,6 @@
   "file": "RESPONSE-956-DATA-LEAKAGES-RUBY/956110.yaml",
   "test": 2,
   "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "RESPONSE-956-DATA-LEAKAGES-RUBY/956110.yaml",
-  "test": 2,
-  "stage": 0,
   "run": "needs",
   "kind": "expect",
   "rule_id": 956110,
@@ -2856,18 +2736,6 @@
   "actual": "false",
   "category": "coraza-limit",
   "reason": "Aegis Block stops at the request threshold before response inspection; the Coraza reference runs DetectionOnly and reaches the expected response rule"
- },
- {
-  "file": "RESPONSE-956-DATA-LEAKAGES-RUBY/956110.yaml",
-  "test": 4,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
  },
  {
   "file": "RESPONSE-959-BLOCKING-EVALUATION/959100.yaml",
@@ -2881,30 +2749,6 @@
   "category": "aegis-decision",
   "reason": "CRS scoring rule 959100 is the anomaly evaluation and is not reported as a detection rule id (issue #117)",
   "issue": "#117"
- },
- {
-  "file": "RESPONSE-959-BLOCKING-EVALUATION/959100.yaml",
-  "test": 2,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
- },
- {
-  "file": "RESPONSE-959-BLOCKING-EVALUATION/959100.yaml",
-  "test": 2,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Community detection pack rule matched and crossed the block threshold (detection pack, issue #149)",
-  "issue": "#149"
  },
  {
   "file": "RESPONSE-959-BLOCKING-EVALUATION/959100.yaml",
