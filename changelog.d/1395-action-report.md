@@ -1,0 +1,9 @@
+---
+category: Added
+title: Action report shows what a block stopped and whom it hit
+---
+- **Report for a temporary block, emergency rule or activated rule.** `GET /api/action-report?kind=<kind>&id=<id>` and the `get_action_report` MCP tool read the retained access logs in one bounded, read-only snapshot: refused requests, distinct source addresses, the application and top stored path classes, and when the action started. Nothing is changed by a report.
+- **Which refused sources look like normal visitors.** Each refused source is marked when the stored logs show a signed-in session, a passed challenge or ordinary allowed use in the 24 hours before the action, with the reason listed; the answer says "looks like", never that the source is a visitor. The report also says whether a refused source came back another way while the action was active or after it ended, as far as the stored logs show.
+- **Keep, narrow or end.** A short result names the decision with its numbers: `end` when nothing was refused or every refused request came from a source that looks like a normal visitor, `keep` when none does, and `narrow` otherwise.
+- **Log coverage and limits.** The report names the earlier part of the period the logs no longer cover, works for ended actions while logs remain, stays within 200 analysed addresses, 10 paths, 10 samples and 8 KB, and limits a scoped key or limited administrator to its own applications. The dashboard shows the report beside each temporary block, emergency rule and activated rule; a request forwarded with a valid application sign-in session now carries the `application_session` signal so the signed-in reason is visible to later reports.
+- **Verification.** Synthetic integrations cover a block that hits only attack traffic, one that also hits visitors and one that hit nothing, plus the emergency-rule and activated-rule paths, log coverage and application scoping.

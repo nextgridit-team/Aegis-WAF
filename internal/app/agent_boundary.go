@@ -546,6 +546,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_posture":
 		return a.agentCheckPostureSite(ctx, p, tool, payload)
+	case "get_action_report":
+		return a.agentCheckActionReportSite(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
 	case "explain_request":

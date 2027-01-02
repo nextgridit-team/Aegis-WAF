@@ -125,6 +125,9 @@ func (f *requestFlow) buildAccessEvent() accessEvent {
 	if f.applicationAccessException {
 		signals = append(append([]string{}, signals...), "application_access_exception")
 	}
+	if applicationIdentityHeaderStateFrom(f.r).SignedIn {
+		signals = append(append([]string{}, signals...), "application_session")
+	}
 	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, contractMethod: f.contractMethod, contractPath: f.contractPath, contractDeclared: f.contractDeclared, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.queryBlocked || f.contractBlocked || f.websocketRefused || f.websocketBlocked, bot: f.botDecision, signals: signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint, websocket: f.websocketAccessLog()}
 	f.app.prom.observeEvent(event)
 	f.app.assignAccessSequence(&event)
