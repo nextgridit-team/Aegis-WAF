@@ -581,7 +581,12 @@ def install_olm():
     result = run(["operator-sdk", "olm", "install"], timeout=600)
     if result.returncode != 0:
         raise AssertionError(f"operator-sdk olm install failed:\n{result.stdout}\n{result.stderr}")
-    kubectl("--namespace", "olm", "wait", "--for=condition=Ready", "pod", "--all", "--timeout=300s", timeout=360)
+    # Wait only for the two operators this install uses. The default
+    # OperatorHub catalog and the aggregated packageserver are not needed and
+    # take longer than the job allows to become ready from a cold image pull.
+    for deployment in ("olm-operator", "catalog-operator"):
+        kubectl("--namespace", "olm", "rollout", "status", f"deployment/{deployment}",
+                "--timeout=300s", timeout=360)
 
 
 def catalog_manifest(catalog_ref):
