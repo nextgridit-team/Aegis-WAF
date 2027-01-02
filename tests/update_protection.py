@@ -38,7 +38,6 @@ is incomplete or a check failed, 2 usage or setup error.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import http.cookiejar
 import json
@@ -66,6 +65,7 @@ import efficacy_lib  # noqa: E402
 import generated_requests  # noqa: E402
 import image_capabilities  # noqa: E402
 import resource_exhaustion_lib as rx  # noqa: E402
+import test_networks  # noqa: E402
 
 DEPENDENCIES: list[str] = []
 DEFAULT_SEED = generated_requests.DEFAULT_SEED
@@ -83,8 +83,7 @@ POLICY_TITLES = {
     "all": "All community rules",
     "own": "Own selection",
 }
-FEED_HOST_IP = "203.0.113.53"
-FEED_SUBNET = "203.0.113.0/24"
+FEED_HOST_LAST_OCTET = "53"
 BLOCK_STATUS_CODES = "403,413,400"
 TRACKED_TECHNOLOGIES = ["php", "nodejs"]
 UPSTREAM_SCRIPT = ROOT / "tests" / "efficacy" / "upstream-echo.cjs"
@@ -443,6 +442,7 @@ class Stack:
         self.trust_file = temp / "feed-ca.pem"
         self._ports: dict[tuple[str, int], int] = {}
         self.overlay = temp / "override.json"
+        self.networks = test_networks.ComposeNetwork(project, temp, extra=self._network_extra)
         self.compose = ["docker", "compose", "-p", project]
 
     def _env(self, image: str | None = None) -> dict[str, str]:
@@ -472,7 +472,6 @@ class Stack:
         recorder = self._build_recorder() if self.gotestwaf else None
         app: dict[str, object] = {
             "image": "${AEGIS_IMAGE}", "pull_policy": "never", "restart": "no",
-            "extra_hosts": self._extra_hosts(),
         }
         if self.feed_mode == "local" and self.feed_ca:
             shutil.copyfile(self.feed_ca, self.trust_file)
@@ -489,26 +488,32 @@ class Stack:
         }
         if self.feed_mode == "local":
             override["services"]["feed"] = self._feed_service()
-            override["networks"] = {"default": {"ipam": {"config": [{"subnet": FEED_SUBNET}]}}}
-        else:
-            override["networks"] = {"default": {"ipam": {"config": [
-                {"subnet": self._private_subnet()}]}}}
         if self.gotestwaf and recorder:
             override["services"]["recorder"] = self._recorder_service(recorder)
             override["services"]["gotestwaf"] = self._gotestwaf_service()
         self.overlay.write_text(json.dumps(override))
         self.overlay.chmod(0o644)
-        self.compose += ["-f", str(ROOT / "compose.yaml"), "-f", str(self.overlay)]
+        self.compose += ["-f", str(ROOT / "compose.yaml"), "-f", str(self.overlay),
+                         "-f", str(self.networks.path)]
 
-    def _private_subnet(self) -> str:
-        """Return a small private subnet derived from the project name."""
-        digest = hashlib.sha256(self.project.encode("utf-8")).digest()
-        return f"10.{240 + digest[0] % 8}.{digest[1]}.0/24"
+    def _feed_host_ip(self, subnet: str) -> str:
+        """Return the fixture feed address inside one project subnet."""
+        return subnet.rsplit(".", 1)[0] + "." + FEED_HOST_LAST_OCTET
 
-    def _extra_hosts(self) -> list[str]:
+    def _network_extra(self, subnet: str) -> dict[str, object]:
+        """Return the subnet-derived service settings written with the network override."""
+        services: dict[str, object] = {}
+        hosts = self._extra_hosts(subnet)
+        if hosts:
+            services["app"] = {"extra_hosts": hosts}
+        if self.feed_mode == "local":
+            services["feed"] = {"networks": {"default": {"ipv4_address": self._feed_host_ip(subnet)}}}
+        return {"services": services}
+
+    def _extra_hosts(self, subnet: str) -> list[str]:
         """Return the official-feed host mapping for the selected mode."""
         if self.feed_mode == "local":
-            return [f"api.github.com:{FEED_HOST_IP}"]
+            return [f"api.github.com:{self._feed_host_ip(subnet)}"]
         if self.feed_mode == "blocked":
             return ["api.github.com:127.0.0.1"]
         return []
@@ -546,7 +551,6 @@ class Stack:
             "entrypoint": ["python3", "/feed/server.py"],
             "volumes": [f"{server}:/feed/server.py:ro", f"{data_dir}:/feed/data:ro",
                         f"{server_cert}:/feed/cert.pem:ro", f"{server_key}:/feed/key.pem:ro"],
-            "networks": {"default": {"ipv4_address": FEED_HOST_IP}},
             "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
             "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
         }
@@ -581,12 +585,19 @@ class Stack:
 
     def dc(self, *args: str, timeout: int = 600, image: str | None = None) -> str:
         """Run one docker compose command against this project."""
-        result = subprocess.run(self.compose + list(args), text=True, capture_output=True,
-                                timeout=timeout, env=self._env(image))
-        if result.returncode:
-            raise RuntimeError(f"command failed ({result.returncode}): "
-                               f"{' '.join(self.compose + list(args))}\n{result.stderr[-2000:]}")
-        return result.stdout
+        command = self.compose + list(args)
+
+        def invoke() -> str:
+            result = subprocess.run(command, text=True, capture_output=True,
+                                    timeout=timeout, env=self._env(image))
+            if result.returncode:
+                raise RuntimeError(f"command failed ({result.returncode}): "
+                                   f"{' '.join(command)}\n{result.stderr[-2000:]}")
+            return result.stdout
+
+        if args and args[0] == "up":
+            return self.networks.retry(invoke)
+        return invoke()
 
     def up(self, image: str | None = None) -> None:
         """Start the database, origin, application and optional sidecars."""
@@ -629,10 +640,13 @@ class Stack:
 
     def close(self) -> None:
         """Remove only this project's containers, network and volumes."""
-        result = subprocess.run(self.compose + ["down", "--volumes", "--remove-orphans"],
-                                text=True, capture_output=True, timeout=180, env=self._env())
-        if result.returncode:
-            print(f"cleanup warning: {result.stderr.strip()[-1000:]}", file=sys.stderr)
+        try:
+            result = subprocess.run(self.compose + ["down", "--volumes", "--remove-orphans"],
+                                    text=True, capture_output=True, timeout=180, env=self._env())
+            if result.returncode:
+                print(f"cleanup warning: {result.stderr.strip()[-1000:]}", file=sys.stderr)
+        finally:
+            test_networks.cleanup_project(self.project)
 
 
 def wait_ready(client: Client, seconds: int = 120) -> None:

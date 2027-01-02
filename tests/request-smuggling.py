@@ -30,6 +30,7 @@ import urllib.request
 
 import request_smuggling_lib as lib
 import request_smuggling_cases as cases
+import test_networks
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_IMAGE = "aegis-waf:verification"
@@ -148,6 +149,7 @@ class Stack:
         self.temp = temp
         self.bootstrap_secret = bootstrap_secret
         self.project = "aegis-smuggle-" + secrets.token_hex(4)
+        self.network = test_networks.ComposeNetwork(self.project, temp)
         self.workdir = temp / "upstreams"
         write_upstreams(self.workdir)
         secret_dir = temp / "secrets"
@@ -156,11 +158,14 @@ class Stack:
         self.env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
         for key in self.env_old:
             os.environ[key] = "127.0.0.1:0"
-        self.compose = ["docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"), "-f", str(override)]
+        self.compose = ["docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"),
+                        "-f", str(override), "-f", str(self.network.path)]
         self.jar = None
         self.cssrf = ""
 
     def dc(self, *args, **kwargs):
+        if args and args[0] == "up":
+            return self.network.retry(lambda: run(*self.compose, *args, **kwargs))
         return run(*self.compose, *args, **kwargs)
 
     def container(self, service):
@@ -176,12 +181,15 @@ class Stack:
         self.dc("up", "--no-build", "--wait", "--wait-timeout", "240", "db", "upstream_go", "upstream_node", "upstream_nginx", "app")
 
     def down(self):
-        self.dc("down", "--volumes", "--remove-orphans", check=False)
-        for name, value in self.env_old.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        try:
+            self.dc("down", "--volumes", "--remove-orphans", check=False)
+        finally:
+            test_networks.cleanup_project(self.project)
+            for name, value in self.env_old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 class Management:

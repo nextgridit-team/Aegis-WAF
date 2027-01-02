@@ -12,6 +12,7 @@ container reports the pinned reference. Removes only its own registry
 container, Compose project and volumes on exit.
 """
 import argparse
+import json
 import os
 import secrets as pysecrets
 import subprocess
@@ -22,6 +23,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import NoReturn
+
+import test_networks
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER_TIMEOUT = 600
@@ -131,6 +134,19 @@ def bootstrap_secrets(temp):
     run("python3", str(temp / "scripts/bootstrap-secrets.py"), cwd=temp)
 
 
+def prepare_launcher(temp: Path, network) -> Path:
+    """Create a temporary script location whose adjacent Compose file adds the network override."""
+    launcher = temp / "launcher"
+    (launcher / "scripts").mkdir(parents=True)
+    script = launcher / "scripts" / "deploy-production.sh"
+    script.symlink_to(ROOT / "scripts" / "deploy-production.sh")
+    (launcher / "compose.production.yaml").write_text(
+        "include:\n  - path: " + json.dumps(str(ROOT / "compose.production.yaml"))
+        + "\n    project_directory: .\n  - " + json.dumps(str(network.path)) + "\n",
+        encoding="utf-8")
+    return script
+
+
 def deploy(temp, project, image_ref, extra=()):
     """Run the deploy script with a digest-pinned image from the temp directory."""
     env = dict(os.environ,
@@ -139,8 +155,14 @@ def deploy(temp, project, image_ref, extra=()):
                HTTP_PUBLISH="127.0.0.1:0",
                HTTPS_PUBLISH="127.0.0.1:0",
                MANAGEMENT_PUBLISH="127.0.0.1:0")
-    run("sh", str(ROOT / "scripts/deploy-production.sh"), *extra,
-        env=env, cwd=temp)
+    script = temp / "launcher" / "scripts" / "deploy-production.sh"
+    network = temp / "network.json"
+
+    def invoke():
+        run("sh", str(script), *extra, env=env, cwd=temp)
+
+    return test_networks.retry_on_overlap(
+        invoke, lambda: test_networks.rewrite_network_file(network))
 
 
 def management_port(project):
@@ -203,10 +225,21 @@ def main(argv=None):
     project = "aegis-prodtest-" + pysecrets.token_hex(4)
     with tempfile.TemporaryDirectory(prefix="aegis-production-") as temp_name:
         temp = Path(temp_name)
+        network = test_networks.ComposeNetwork(project, temp, filename="network.json")
+
+        def cleanup():
+            """Remove the deployment project and disposable registry."""
+            try_run("docker", "compose", "-p", project, "down", "-v",
+                    "--remove-orphans", cwd=temp)
+            try_run("docker", "rm", "-f", registry)
+            test_networks.cleanup_project(project)
+
+        unregister = test_networks.register_cleanup(cleanup)
         try:
             print("Disposable registry and secrets:")
             port = start_registry(registry)
             bootstrap_secrets(temp)
+            prepare_launcher(temp, network)
             pinned = push_pinned(args.image, port, "candidate")
 
             print("Digest-pinned deployment:")
@@ -233,9 +266,8 @@ def main(argv=None):
             check(requested == pinned,
                   "recreated container still reports the pinned reference")
         finally:
-            try_run("docker", "compose", "-p", project, "down", "-v",
-                    "--remove-orphans", cwd=temp)
-            try_run("docker", "rm", "-f", registry)
+            unregister()
+            cleanup()
     print("PASS: production deployment pins and keeps the image digest")
     return 0
 

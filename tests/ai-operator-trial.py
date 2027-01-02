@@ -53,6 +53,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 HOSTNAME = "trial.example.com"
 UPSTREAM = "http://sample:8080"
@@ -561,13 +563,17 @@ def _bootstrap_trial_stack(project, image, built, state_dir, material):
     """Start the stack, create the trial key and return the saved state."""
     secret_dir, chain, key = material
     overlay = _compose_overlay(state_dir, image, secret_dir)
+    network = test_networks.ComposeNetwork(project, Path(state_dir))
     # Published ports are forced onto random loopback addresses so the
     # stack never binds a host port chosen by the environment or operator.
     for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
         os.environ[name] = "127.0.0.1:0"
-    compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+    compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+               "-f", str(network.path)]
 
     def dc(*cmd_args, **kw):
+        if cmd_args and cmd_args[0] == "up":
+            return network.retry(lambda: run(*compose, *cmd_args, **kw))
         return run(*compose, *cmd_args, **kw)
 
     def port(service, internal):
@@ -879,7 +885,11 @@ def cmd_verify(args):
 
 
 def teardown(project, state_dir, image=None):
-    run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans", "--timeout", "25", check=False)
+    execute = lambda args, timeout=60: run("docker", *args, check=False)  # noqa: E731 - narrow adapter.
+    try:
+        run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans", "--timeout", "25", check=False)
+    finally:
+        test_networks.cleanup_project(project, execute)
     if image:
         result = run("docker", "image", "rm", image, check=False)
         if result.returncode:

@@ -13,8 +13,10 @@ import time
 import urllib.request
 from pathlib import Path
 
+import test_networks
 from . import lib
 
+DEPENDENCIES = ["test_networks"]
 ACME_DIRECTORY = "https://pebble:14000/dir"
 PEBBLE_CONFIG = {
     "pebble": {
@@ -87,9 +89,13 @@ def certificate_host():
 
 def compose_command(state):
     """The compose invocation with the stack's own overlay file."""
-    return ["docker", "compose", "-p", state["project"],
-        "-f", str(lib.drill.ROOT / "compose.yaml"),
-        "-f", str(Path(state["state_dir"]) / "compose.json")]
+    command = ["docker", "compose", "-p", state["project"]]
+    command += test_networks.compose_file(lib.drill.ROOT / "compose.yaml")
+    command += test_networks.compose_file(Path(state["state_dir"]) / "compose.json")
+    override = state.get("network_override") or ""
+    if override and Path(override).is_file():
+        command += test_networks.compose_file(override)
+    return command
 
 
 def hostname_mcp_url(state):

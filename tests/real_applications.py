@@ -54,6 +54,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import real_applications_lib as lib  # noqa: E402  (local test helper module)
+import test_networks  # noqa: E402  (shared test network helper)
 
 DEPENDENCIES = ["real_applications_lib"]
 
@@ -206,11 +207,8 @@ def compose_overlay(module: Any, settings: lib.AppSettings, secrets_dir: Path,
         entry.setdefault("restart", "no")
         entry["networks"] = ["apps"]
         services[name] = entry
-    third_octets = secrets.SystemRandom().sample(range(1, 250), 2)
-    default_net: dict[str, Any] = {"ipam": {"config": [{"subnet": f"10.223.{third_octets[0]}.0/24"}]}}
-    apps_net: dict[str, Any] = {"ipam": {"config": [{"subnet": f"10.223.{third_octets[1]}.0/24"}]}, "internal": True}
     overlay: dict[str, Any] = {"services": services, "secrets": {}, "volumes": dict(module.volumes()),
-                               "networks": {"default": default_net, "apps": apps_net}}
+                               "networks": {"default": {}, "apps": {"internal": True}}}
     if phase == "behind":
         overlay["services"]["app"] = {"image": image, "pull_policy": "never", "networks": ["default", "apps"],
                                       "mem_limit": "1g"}
@@ -224,19 +222,32 @@ class ComposeProject:
     """One throwaway compose project built on the repository's compose.yaml."""
 
     def __init__(self, project: str, overlay_path: Path, environment: dict[str, str]) -> None:
-        """Bind the project name, overlay file and compose environment."""
+        """Bind the project name, overlay file, network overrides and compose environment."""
         self.project = project
+        self.network = test_networks.ComposeNetwork(project, overlay_path.parent)
+        self.apps_network = test_networks.ComposeNetwork(
+            project, overlay_path.parent,
+            subnet=test_networks.pick_subnet(exclude={self.network.subnet}),
+            network="apps", filename=f"network-{project}-apps.json")
         self.compose = ["docker", "compose", "-p", project, "-f", str(lib.ROOT / "compose.yaml"),
-                        "-f", str(overlay_path)]
+                        "-f", str(overlay_path), "-f", str(self.network.path), "-f", str(self.apps_network.path)]
         self.environment = {**os.environ, **environment}
 
     def call(self, *command: str, timeout: int = 300) -> str:
         """Run one compose command and return its stdout."""
         return lib.run(*self.compose, *command, env=self.environment, timeout=timeout).stdout
 
+    def rewrite_networks(self) -> None:
+        """Pick new subnets for both project networks and rewrite their overrides."""
+        self.network.rewrite(exclude={self.apps_network.subnet})
+        self.apps_network.rewrite(exclude={self.network.subnet})
+
     def up(self, services: list[str], timeout: int = 300) -> None:
-        """Start the named services and wait until they are running."""
-        self.call("up", "--no-build", "--wait", "--wait-timeout", str(min(timeout, 280)), *services, timeout=timeout)
+        """Start the named services and wait until they are running, retrying another range on overlap."""
+        def invoke() -> str:
+            return self.call("up", "--no-build", "--wait", "--wait-timeout", str(min(timeout, 280)), *services,
+                             timeout=timeout)
+        test_networks.retry_on_overlap(invoke, self.rewrite_networks)
 
     def down(self) -> None:
         """Remove every container, network and volume this project created."""

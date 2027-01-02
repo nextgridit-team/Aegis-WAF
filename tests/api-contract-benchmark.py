@@ -27,6 +27,8 @@ import time
 import urllib.error
 import urllib.request
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "aegis-contract-" + secrets.token_hex(4)
 UPSTREAM_BODY = b"container verified upstream"
@@ -310,12 +312,16 @@ def main() -> int:
         secret_dir = temp / "secrets"
         overlay = temp / "override.json"
         overlay.write_text(json.dumps(build_override(secret_dir, image)))
+        network = test_networks.ComposeNetwork(PROJECT, temp)
         env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
         for key in env_old:
             os.environ[key] = "127.0.0.1:0"
-        compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+        compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+                   "-f", str(network.path)]
 
         def dc(*args: str) -> subprocess.CompletedProcess[str]:
+            if args and args[0] == "up":
+                return network.retry(lambda: run(*compose, *args))
             return run(*compose, *args)
 
         def dc_try(*args: str) -> subprocess.CompletedProcess[str]:
@@ -352,12 +358,15 @@ def main() -> int:
             print(dc_try("logs", "--no-color", "--tail", "30", "app").stdout, file=sys.stderr)
             raise
         finally:
-            dc_try("down", "--volumes", "--remove-orphans")
-            for name, value in env_old.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+            try:
+                dc_try("down", "--volumes", "--remove-orphans")
+            finally:
+                test_networks.cleanup_project(PROJECT)
+                for name, value in env_old.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
     return 0
 
 

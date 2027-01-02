@@ -30,6 +30,8 @@ import urllib.request
 
 import unraid_template
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / unraid_template.TEMPLATE_PATH
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else "aegis-waf:verification"
@@ -220,16 +222,8 @@ def read_secret(container, name):
 
 def create_network(name):
     """Create an isolated bridge network, using an explicit private subnet when pools are full."""
-    last = None
-    for _ in range(5):
-        subnet = f"10.213.{secrets.randbelow(200) + 20}.0/24"
-        result = run("docker", "network", "create", "--subnet", subnet, name, check=False, timeout=60)
-        if result.returncode == 0:
-            return
-        last = result.stderr.strip()
-        if "Pool overlaps" not in last and "already exists" not in last:
-            break
-    raise RuntimeError(f"docker network create failed: {last}")
+    return test_networks.create_network(
+        name, execute=lambda arguments, timeout=60: run("docker", *arguments, check=False, timeout=timeout))
 
 
 def main():
@@ -239,6 +233,16 @@ def main():
     volume = f"aegis-unraid-pg-{suffix}"
     containers = []
     network_created = False
+
+    def cleanup():
+        """Remove the containers, volume and network this run created."""
+        for item in reversed(containers):
+            try_run("docker", "rm", "-f", "-v", item)
+        try_run("docker", "volume", "rm", "-f", volume)
+        if network_created:
+            try_run("docker", "network", "rm", network)
+
+    unregister = test_networks.register_cleanup(cleanup)
     with tempfile.TemporaryDirectory(prefix="aegis-unraid-") as temp:
         appdata = Path(temp) / "appdata"
         appdata.mkdir(mode=0o777)
@@ -338,11 +342,8 @@ def main():
                     print(output.stdout, file=sys.stderr)
             raise
         finally:
-            for name in reversed(containers):
-                try_run("docker", "rm", "-f", "-v", name)
-            try_run("docker", "volume", "rm", "-f", volume)
-            if network_created:
-                try_run("docker", "network", "rm", network)
+            unregister()
+            cleanup()
     print("Unraid template container test passed", flush=True)
 
 

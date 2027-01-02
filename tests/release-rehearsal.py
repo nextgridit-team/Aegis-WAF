@@ -29,7 +29,6 @@ Usage:
 """
 import argparse
 import contextlib
-import hashlib
 import http.client
 import http.cookiejar
 import json
@@ -46,6 +45,7 @@ import time
 import urllib.error
 import urllib.request
 
+import test_networks
 from upgrade_rehearsal import UpgradeDataStep, UpgradeOptions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +82,7 @@ class Rehearsal:
         self.started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self.temp = Path(tempfile.mkdtemp(prefix="aegis-rehearsal-"))
         self.projects = []
+        self.networks = {}
         self.active = ""
         self.csrf = ""
         self.jar = http.cookiejar.CookieJar()
@@ -105,7 +106,13 @@ class Rehearsal:
 
     def compose(self, project, overlay, *args, check=True):
         self.active = project
-        return run("docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay), *args, check=check)
+        network = self.networks.get(project)
+        command = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+        if network is not None:
+            command += ["-f", str(network.path)]
+        if args and args[0] == "up" and network is not None:
+            return network.retry(lambda: run(*command, *args, check=check))
+        return run(*command, *args, check=check)
 
     def ensure_image(self, reference):
         """Fetch a missing image by its pinned reference before a step needs it."""
@@ -156,14 +163,8 @@ class Rehearsal:
         assert value.startswith("127.0.0.1:"), f"port not host-local: {value}"
         return int(value.rsplit(":", 1)[1])
 
-    def _network_subnet(self, project):
-        digest = hashlib.sha256(f"{self.temp.name}/{project}".encode()).digest()
-        return f"10.{240 + digest[0] % 8}.{digest[1]}.0/24"
-
     def overlay_for(self, image, secret_dir, extra=None, project=""):
         overlay = {
-            "networks": {"default": {"ipam": {"config": [
-                {"subnet": self._network_subnet(project or str(secret_dir))}]}}},
             "services": {
                 "app": {"image": image, "pull_policy": "never"},
                 "upstream": {
@@ -190,6 +191,8 @@ class Rehearsal:
         if extra:
             for service, values in extra.items():
                 overlay["services"].setdefault(service, {}).update(values)
+        if project and project not in self.networks:
+            self.networks[project] = test_networks.ComposeNetwork(project, self.temp)
         path = self.temp / f"override-{secrets.token_hex(3)}.json"
         path.write_text(json.dumps(overlay))
         return path

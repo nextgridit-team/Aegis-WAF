@@ -31,6 +31,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import test_networks
+
 INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh"
 DASHBOARD = re.compile(r"Dashboard:\s+(https?)://(\[[^\]]+\]|[^:/]+):(\d+)/")
 HOSTNAME = "trial.example.com"
@@ -149,11 +151,13 @@ def call(opener, method, url, payload=None, csrf=""):
         return error.code, error.read().decode("utf-8", "replace")
 
 
-def install_readme(home_dir, fixture_dir):
+def install_readme(home_dir, fixture_dir, network_override):
     """Run the README install command and return its folder, dashboard base and secret."""
     env = os.environ.copy()
     env["HOME"] = str(home_dir)
     env["TMPDIR"] = str(fixture_dir)
+    env = test_networks.compose_environment(
+        env, network_override, "compose.yaml", "compose.management-tls.yaml")
     started = time.monotonic()
     result = run(["/bin/sh", "-c", INSTALL_COMMAND], cwd=home_dir, env=env, timeout=900)
     elapsed = round(time.monotonic() - started, 2)
@@ -286,13 +290,28 @@ def main():
     upstream_name = None
     install_dir = None
     steps = []
+    network = test_networks.ComposeNetwork("aegis-waf", home_dir, filename="network.json")
+
+    def cleanup():
+        """Remove the installation, upstream and temporary folders this run created."""
+        if install_dir is not None and install_dir.is_dir():
+            run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=install_dir, timeout=180)
+        if upstream_name:
+            run(["docker", "rm", "-f", upstream_name], timeout=120)
+        # Only resources installed from this run's temporary home are removed:
+        # the default project name aegis-waf is shared with every installation
+        # on the host that uses the documented folder name.
+        test_networks.cleanup_project("aegis-waf", owner_root=home_dir)
+
+    unregister = test_networks.register_cleanup(cleanup)
     try:
         cert, key = prepare_certificate(fixture_dir, HOSTNAME)
         port = free_port(address)
         upstream_name = start_upstream(address, port)
         wait_for_upstream(address, port)
         started = time.monotonic()
-        install_dir, base, bootstrap_secret, install_seconds = install_readme(home_dir, fixture_dir)
+        install_dir, base, bootstrap_secret, install_seconds = install_readme(
+            home_dir, fixture_dir, network.path)
         steps.append({"name": "run the README install command", "seconds": install_seconds})
 
         opener = opener_for()
@@ -321,10 +340,8 @@ def main():
         total_seconds = time.monotonic() - started
         print(json.dumps(build_report(steps, total_seconds, installed_image(install_dir)), indent=2))
     finally:
-        if install_dir is not None and install_dir.is_dir():
-            run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=install_dir, timeout=180)
-        if upstream_name:
-            run(["docker", "rm", "-f", upstream_name], timeout=120)
+        unregister()
+        cleanup()
         shutil.rmtree(home_dir, ignore_errors=True)
         shutil.rmtree(fixture_dir, ignore_errors=True)
 

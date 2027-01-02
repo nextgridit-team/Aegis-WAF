@@ -25,6 +25,7 @@ import urllib.request
 import acme_directory
 import dashboard_assets
 import image_capabilities
+import test_networks
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -123,12 +124,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
             override["services"][service] = {"image": image, "profiles": ["reference"], "entrypoint": entrypoint, "command": command, "user": "10001:10001", "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"], "tmpfs": ["/tmp:rw,noexec,nosuid,size=16m,mode=1777"], "ports": ["127.0.0.1:0:8080"], "volumes": [f"{config}:{target}:ro"], "depends_on": {"upstream": {"condition": "service_healthy"}}}
     overlay = temp / "override.json"
     overlay.write_text(json.dumps(override))
+    network = test_networks.ComposeNetwork(PROJECT, temp)
     env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
     for key in env_old:
         os.environ[key] = "127.0.0.1:0"
-    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+               "-f", str(network.path)]
 
     def dc(*args, **kw):
+        if args and args[0] == "up":
+            return network.retry(lambda: run(*compose, *args, **kw))
         return run(*compose, *args, **kw)
 
     def container(service):
@@ -535,9 +540,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         print(dc("logs", "--no-color", "--tail", "30", "app", "app_alt", "app_fresh", "app_cached", check=False).stdout, file=sys.stderr)
         raise
     finally:
-        dc("--profile", "fresh", "--profile", "tls", "--profile", "cache", "--profile", "reference", "down", "--volumes", "--remove-orphans", check=False)
-        for name, value in env_old.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        try:
+            dc("--profile", "fresh", "--profile", "tls", "--profile", "cache", "--profile", "reference", "down", "--volumes", "--remove-orphans", check=False)
+        finally:
+            test_networks.cleanup_project(PROJECT)
+            for name, value in env_old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
