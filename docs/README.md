@@ -16,6 +16,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Install on Unraid with Community Apps | [Unraid template and guide](unraid.md) |
+| Install on Portainer from its template list | [Portainer template and guide](portainer.md) |
 | Choose a finished release or pin a signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
@@ -87,6 +88,7 @@ These documents record past reviews, measurements, design decisions and proposal
 - [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation; stages 2–5 (Observe, Enforce, operator tools and measured efficacy) are shipped.
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
 - [Agent defence drills](agent-defence-drills.md): five rerunnable MCP-only scenarios (new CVE with and without a community rule, live attack, false-positive storm, unattended), their measured results and the ranked gaps filed from them.
+- [MCP-only agent management workflows](agent-access-workflows.md): dated validation record for #1391: deterministic MCP-only scenarios for blocked-request investigation, false-positive tuning and rollback, application creation and certificate issuance and renewal with the local test CA, across workspace-wide, single-application, multi-application and tighten-only keys, with expected and observed outcomes and gaps.
 - [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.
 - [Rule retirement metadata and selection policy](rule-feed-retirement.md): retirement metadata (`deprecated_by`/`supersedes`), the curated Recommended selection and the All available choice.
 - [AI endpoint and external MCP protection profiles](ai-gateway-proposal.md) (proposed), including Ollama and the **LiteLLM gateway**.

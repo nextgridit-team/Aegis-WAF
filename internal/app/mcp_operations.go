@@ -194,6 +194,7 @@ func agentOperations() []agentOperation {
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
 		"POST /api/policies",
+		"POST /api/policies/allow-private-network",
 		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
 		"POST /api/policies/{id}/canary", "POST /api/policies/{id}/canary/promote", "POST /api/policies/{id}/canary/cancel",
 		"POST /api/rule-feeds",

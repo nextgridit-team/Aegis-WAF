@@ -70,6 +70,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "update-check" {
+		os.Exit(runUpdateCheck(os.Args[2:]))
+	}
 	if e := run(); e != nil {
 		slog.Error(e.Error())
 		os.Exit(1)

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // refusalBody is the refusal answer both the management API and MCP tool
@@ -228,7 +227,6 @@ func refusalFixture(t *testing.T) (*App, testAPI, boundaryClient, int64) {
 	t.Helper()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	a.simulationTimeout = 30 * time.Second
 	a.simulationEngines = a.engines
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)

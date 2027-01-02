@@ -56,3 +56,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `34-protection-check.md` | Built-in protection check: maintained attack and ordinary samples evaluated against an application's effective policy |
 | `35-posture.md` | Per-application posture summary: policy, current counts and upstream health, 4-hour baseline and deltas, top rules and open alerts |
 | `36-action-report.md` | Action report: what a temporary block, emergency rule or activated rule stopped and whom it hit, visitor evidence, return evidence, log coverage and the keep, narrow or end result |
+| `36-private-country-refusals.md` | Private-address refusals by a country rule, the shared reason and remedy, and the allow-network action |

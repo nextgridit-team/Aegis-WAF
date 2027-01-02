@@ -29,7 +29,10 @@ func rawCall(c testAPI, method, path, body string, want int) string {
 		c.t.Fatal(e)
 	}
 	defer res.Body.Close()
-	data, _ := io.ReadAll(res.Body)
+	data, e := io.ReadAll(res.Body)
+	if e != nil {
+		c.t.Fatal(e)
+	}
 	if res.StatusCode != want {
 		c.t.Fatalf("%s %s: got %d want %d: %s", method, path, res.StatusCode, want, data)
 	}
@@ -79,7 +82,9 @@ func TestPolicySpecRoundTripAPI(t *testing.T) {
 	}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if e := rows.Scan(&id); e != nil {
+			t.Fatal(e)
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
@@ -170,7 +175,9 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 		Secret string `json:"api_key"`
 	}
 	api.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
-	json.Unmarshal(api.call("POST", "/api/agent-keys", map[string]any{"name": "Round-trip agent", "allowed_addresses": addressSelection{ObjectIDs: []int64{object}}, "scopes": []string{"read", "enforce"}}, 201), &key)
+	if e := json.Unmarshal(api.call("POST", "/api/agent-keys", map[string]any{"name": "Round-trip agent", "allowed_addresses": addressSelection{ObjectIDs: []int64{object}}, "scopes": []string{"read", "enforce"}}, 201), &key); e != nil {
+		t.Fatal(e)
+	}
 	if key.Secret == "" {
 		t.Fatal("missing one-time key")
 	}
@@ -190,7 +197,11 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 		if e != nil || result.IsError != wantError {
 			t.Fatalf("%s error=%v result=%+v", tool, e, result)
 		}
-		return result.Content[0].(*mcp.TextContent).Text
+		content, ok := result.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("%s returned %T instead of text content", tool, result.Content[0])
+		}
+		return content.Text
 	}
 	readList := func() (int64, map[string]any) {
 		t.Helper()
@@ -211,8 +222,14 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 		return item.Revision, spec
 	}
 	revision, spec := readList()
-	community, _ := spec["community_mitigations"].(map[string]any)
-	rules, _ := community["rules"].([]any)
+	community, ok := spec["community_mitigations"].(map[string]any)
+	if !ok {
+		t.Fatal("shipped baseline has no community_mitigations object")
+	}
+	rules, ok := community["rules"].([]any)
+	if !ok {
+		t.Fatal("shipped baseline community_mitigations has no rules list")
+	}
 	if len(rules) == 0 {
 		t.Fatal("shipped baseline carries no community mitigations to round-trip")
 	}
@@ -239,8 +256,14 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 	if nextSpec["description"] != spec["description"] {
 		t.Fatal("modified field not saved", nextSpec["description"])
 	}
-	nextCommunity, _ := nextSpec["community_mitigations"].(map[string]any)
-	nextRules, _ := nextCommunity["rules"].([]any)
+	nextCommunity, ok := nextSpec["community_mitigations"].(map[string]any)
+	if !ok {
+		t.Fatal("round-tripped baseline has no community_mitigations object")
+	}
+	nextRules, ok := nextCommunity["rules"].([]any)
+	if !ok {
+		t.Fatal("round-tripped baseline community_mitigations has no rules list")
+	}
 	if len(nextRules) != len(rules) {
 		t.Fatal("round-trip changed the community selection", len(nextRules), len(rules))
 	}

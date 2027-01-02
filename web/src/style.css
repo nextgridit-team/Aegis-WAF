@@ -3102,6 +3102,9 @@ p > a:only-child {
 .live-say p { margin-top:var(--space-2); max-width:68ch; }
 .live-say .live-do { font-weight:600; }
 .live-acts { display:flex; flex-wrap:wrap; gap:var(--space-2); margin-top:var(--space-3); }
+.live-notices { margin-top:var(--space-3); }
+.live-notices .notice { margin-bottom:0; }
+.live-notices .notice + .notice { margin-top:var(--space-2); }
 .live-figs { margin:0; display:grid; grid-template-columns:1fr 1fr; border-left:1px solid color-mix(in srgb,var(--c) 35%,transparent); }
 .live-figs div { padding:var(--space-4) var(--space-5); }
 .live-figs div:nth-child(even) { border-left:1px solid color-mix(in srgb,var(--c) 25%,transparent); }

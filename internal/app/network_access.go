@@ -33,6 +33,11 @@ type networkAccessResult struct {
 	WouldBlock bool   `json:"would_block,omitempty"`
 	Blocked    bool   `json:"blocked,omitempty"`
 	BypassWAF  bool   `json:"bypass_waf,omitempty"`
+	// IdentityUnreliable records that the decision ran on an unreliable
+	// client identity (a missing, malformed or oversized forwarding chain), so
+	// allow entries could not apply to it. Omitted when the identity was
+	// reliable, and absent from records stored before it was recorded.
+	IdentityUnreliable bool `json:"identity_unreliable,omitempty"`
 }
 
 // networkAccessOptionProblems lists every invalid network-access option in one
@@ -134,7 +139,7 @@ func (p *networkAccessPolicy) evaluate(ip netip.Addr, reliable bool, lookup func
 		return result
 	}
 	if cidr := matchNetworkCIDR(p.blocked, ip); cidr != "" {
-		return networkAccessResult{Decision: "cidr_block", Mode: p.Mode, CIDR: cidr, WouldBlock: true, Blocked: p.Mode == "block"}
+		return networkAccessResult{Decision: "cidr_block", Mode: p.Mode, CIDR: cidr, WouldBlock: true, Blocked: p.Mode == "block", IdentityUnreliable: !reliable}
 	}
 	if reliable {
 		if cidr := matchNetworkCIDR(p.allowed, ip); cidr != "" {
@@ -152,7 +157,7 @@ func (p *networkAccessPolicy) evaluate(ip netip.Addr, reliable bool, lookup func
 	if lookup != nil {
 		country = lookup()
 	}
-	result = networkAccessResult{Decision: "geo_allow", Mode: mode, Country: country, GeoChecked: true}
+	result = networkAccessResult{Decision: "geo_allow", Mode: mode, Country: country, GeoChecked: true, IdentityUnreliable: !reliable}
 	var deny bool
 	if country == "" {
 		deny = p.Settings.UnknownCountry == "block"
