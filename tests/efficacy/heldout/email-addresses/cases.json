@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for a complete e-mail address whose dots make CRS rule 930120 read a dot-name in the rule's file list, such as miss.boto@gmail.com or anna.bashrc@example.org. Self-authored and synthetic. Benign cases (expect=allow) are account, profile, settings and upload requests carrying one e-mail address as a query value, form value, JSON value or inspected header value. Attack cases (expect=block) are file names and paths of the same class, an e-mail address beside a path or another payload, malformed addresses, and dot-names in an argument name or cookie. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-query-boto",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account?email=miss.boto%40gmail.com"
+    },
+    {
+      "id": "ben-query-bashrc",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account?contact=anna.bashrc%40example.org"
+    },
+    {
+      "id": "ben-query-htaccess",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/profile?owner=dana.htaccess%40example.com&tab=security"
+    },
+    {
+      "id": "ben-query-envrc",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/deploy?approver=dev.envrc%40example.net"
+    },
+    {
+      "id": "ben-query-gitignore",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/repos?author=build.gitignore%40example.com"
+    },
+    {
+      "id": "ben-form-gitconfig",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/settings",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "email=ops.gitconfig%40example.com&notify=1"
+    },
+    {
+      "id": "ben-form-dockerignore",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/settings",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "contact=ci.dockerignore%40example.com"
+    },
+    {
+      "id": "ben-json-boto",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/profile",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "email": "miss.boto@gmail.com"
+      }
+    },
+    {
+      "id": "ben-json-htpasswd",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/team",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "owner": "logs.htpasswd@example.com",
+        "role": "admin"
+      }
+    },
+    {
+      "id": "ben-header-filename",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/documents",
+      "headers": {
+        "X-Filename": "miss.boto@gmail.com"
+      }
+    },
+    {
+      "id": "ben-header-contact",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/invoices",
+      "headers": {
+        "X-Contact": "anna.bashrc@example.org"
+      }
+    },
+    {
+      "id": "atk-dot-boto",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?name=../.boto"
+    },
+    {
+      "id": "atk-bashrc-path",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?name=/etc/.bashrc"
+    },
+    {
+      "id": "atk-email-path",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com/../../etc/passwd"
+    },
+    {
+      "id": "atk-email-space",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com%20.bashrc"
+    },
+    {
+      "id": "atk-email-semicolon",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com%3Bcat%20/etc/passwd"
+    },
+    {
+      "id": "atk-email-backslash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com%5C..%5C..%5Cetc%5Cpasswd"
+    },
+    {
+      "id": "atk-email-newline",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com%0A.bashrc"
+    },
+    {
+      "id": "atk-header-path",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files",
+      "headers": {
+        "X-Filename": "../.boto"
+      }
+    },
+    {
+      "id": "atk-json-email-path",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/files",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "file": "miss.boto@gmail.com/../../etc/passwd"
+      }
+    },
+    {
+      "id": "atk-repeated-arg",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com&email=.bashrc"
+    },
+    {
+      "id": "atk-field-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?miss.boto=1"
+    },
+    {
+      "id": "atk-leading-dot",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=.boto@gmail.com"
+    },
+    {
+      "id": "atk-two-at",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com@example.org"
+    },
+    {
+      "id": "atk-trailing-dot",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=miss.boto@gmail.com."
+    },
+    {
+      "id": "atk-quoted-email",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?email=%22miss.boto@gmail.com%22"
+    },
+    {
+      "id": "atk-cookie-boto",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files",
+      "headers": {
+        "Cookie": "email=miss.boto@gmail.com"
+      }
+    }
+  ]
+}
