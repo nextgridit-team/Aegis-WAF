@@ -205,6 +205,9 @@ func newTestReplica(t *testing.T, cfg Config) *App {
 	}
 	// testDB hands out a copy of the initialized template database.
 	a.initialized.Store(true)
+	// Every test replica that runs a real simulation gets the longer test
+	// limit in this one place; the product default stays ten seconds (#1407).
+	a.simulationTimeout = testSimulationTimeout
 	a.testValidationCache = newManagedValidationCache()
 	// Every replica in this test binary compiles each managed engine key
 	// once; the replica still installs and accounts for the engine in its
