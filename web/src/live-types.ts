@@ -1,3 +1,41 @@
+// One group of addresses that behave alike, with what got through first.
+export type LiveAttackerRuleCount = { rule_id: number; count: number };
+export type LiveAttackerPathCount = { path_class: string; count: number };
+export type LiveAttackerTried = {
+  rules: LiveAttackerRuleCount[];
+  paths: LiveAttackerPathCount[];
+  methods: string[];
+};
+export type LiveAttackerApp = { site_id: number; name: string };
+export type LiveAttackerGroup = {
+  addresses: string[];
+  addresses_omitted?: number;
+  address_count: number;
+  applications: LiveAttackerApp[];
+  applications_omitted?: number;
+  first_seen: string;
+  last_seen: string;
+  got_through: number;
+  blocked: number;
+  observed: number;
+  requests: number;
+  tried: LiveAttackerTried;
+  signs: string[];
+  confidence: string;
+  confidence_text: string;
+  why: string;
+};
+export type LiveAttackers = {
+  minutes: number;
+  at: string;
+  from: string;
+  complete: boolean;
+  incomplete_reasons: string[];
+  groups: LiveAttackerGroup[];
+  groups_omitted: number;
+  addresses_considered: number;
+};
+
 // Response types of the Live page: the shared live-traffic summary and the
 // bounded last-minute event tail. Every field is documented in
 // docs/management-api/08-dashboards.md; the page reads finished figures,
