@@ -70,15 +70,17 @@ func TestPlainTextBarePercentKeepsAttacks(t *testing.T) {
 	}
 }
 
-// TestPlainTextBarePercentFormBodyStillRejected pins the #511 decision: the
-// urlencoded media type keeps its raw-semicolon and invalid-percent refusal.
-func TestPlainTextBarePercentFormBodyStillRejected(t *testing.T) {
+// TestPlainTextBarePercentFormBodyScored pins that the urlencoded media type
+// no longer keeps the #511 parse refusal (issue #1463): a bare percent sign or
+// a raw semicolon is literal text, the argument values are inspected, and no
+// parse denial is recorded.
+func TestPlainTextBarePercentFormBodyScored(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	for _, body := range []string{"a=%zz", "a=1;b=2", "a=%4", "a=100%"} {
 		result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest("application/x-www-form-urlencoded", body, nil))
-		if !blocked || !slices.Contains(result.RuleIDs, unparseableFormRule) {
-			t.Errorf("%q: blocked=%v %v; want rule 200002", body, blocked, result.RuleIDs)
+		if blocked || slices.Contains(result.RuleIDs, unparseableFormRule) {
+			t.Errorf("%q: blocked=%v %v; want no parse denial", body, blocked, result.RuleIDs)
 		}
 	}
 }

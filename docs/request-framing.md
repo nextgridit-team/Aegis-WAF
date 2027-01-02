@@ -105,37 +105,31 @@ then forwards it through the shared reverse proxy:
   unchanged.
 - **HTTP/2 downgrade.** HTTP/2 requests are forwarded as HTTP/1.1 with an
   ordinary `Host` header from `:authority`.
-- **Query string.** Valid queries are forwarded verbatim. A query that Go's
-  `url.ParseQuery` rejects — because it contains a semicolon separator, an
-  invalid percent escape, or more parameters than Go accepts (10,000) — is
-  answered with `400 Bad Request` (`unparseable_query`) before forwarding,
-  with the `unparseable_query` signal on a blocked access row. The reverse
-  proxy re-encodes those shapes and would otherwise drop the offending
-  segments — the whole query when every segment is affected — with the
-  surviving parameters re-encoded and reordered; refusing them keeps the
-  inspected and forwarded query consistent.
-  A query made only of OData options whose values the strict option grammar
-  accepts is the exception: the semicolons that separate nested `$expand`
-  options belong to the option syntax, so such a query is forwarded verbatim
-  instead of refused.
+- **Query string.** Every query string is forwarded to the upstream exactly as
+  the client sent it, including the shapes Go's `url.ParseQuery` rejects: a
+  semicolon separator, an invalid percent escape, or more parameters than
+  `url.ParseQuery` accepts (10,000). Go's reverse proxy re-encodes such a
+  query through `url.ParseQuery` before the rewrite step, which drops the
+  affected segments — the whole query when every segment is affected — and
+  reorders the rest; Aegis puts the inbound raw query back on the outbound
+  request so the inspected and forwarded query are the same bytes (#510,
+  #1463). The engine's argument limit (rule 200004) bounds the parameter count
+  and the argument rules inspect the raw values. A query made only of OData
+  options is forwarded the same way; the semicolons that separate nested
+  `$expand` options belong to the option syntax, and the strict option grammar
+  still confirms the option values (#1110).
 - **Field views.** Go's `url.ParseQuery` rejects a whole query string or
   urlencoded form that holds a raw `;` separator or a percent sign not followed
   by two hex digits, while a WHATWG/Node parser keeps the offending text as a
-  literal value. A query Go cannot parse is refused before forwarding as
-  described above, except for the OData option query described there. For an
-  `application/x-www-form-urlencoded` body, managed
-  signature inspection refuses that shape with `400 Bad Request` before
-  forwarding in Block mode: the inspected prefix is checked under the policy's
-  body limit, where a percent escape the limit cuts in half at the end of the
-  prefix is not treated as invalid because it can complete in the uninspected
-  tail, and the access row records `inspection: unparseable_form`,
-  rule `200002`, the `request_body_parse_error` signal and the reason
-  `urlencoded form body has a raw semicolon or an invalid percent escape`.
-  Observe records the same denial and forwards the body unchanged after the
-  engine's lenient reader still scores its arguments. A raw `;` anywhere in the
-  body is refused, including inside a value, while an escaped `%3B` or `%25` is
-  accepted. Managed signatures still inspect the body and block markup payloads
-  (observed for `941100`, `941110`, `941160`, `941390`, `949110`).
+  literal value. Aegis refuses neither carrier. The query is forwarded
+  byte-for-byte as described above, and an `application/x-www-form-urlencoded`
+  body is forwarded unchanged and scored by the engine's lenient reader, which
+  reads a raw `;` inside a pair as part of the value and keeps a bare percent
+  sign as literal text — the argument values a WHATWG parser sees (#511,
+  #1463). An escaped `%3B` or `%25` decodes as usual, and the inspected prefix
+  is bounded by the policy's body limit like any other body. Managed
+  signatures still inspect the body and block markup payloads (observed for
+  `941100`, `941110`, `941160`, `941390`, `949110`).
 - **JSON.** Invalid JSON and trailing content are rejected by inspection.
   Duplicate JSON keys are accepted: managed signature inspection and the Go and
   Node reference parsers take the last value, while custom-rule `json_body`
@@ -214,11 +208,13 @@ severity and follow-up issue:
 | Case(s) | Differential | Severity | Follow-up |
 | --- | --- | --- | --- |
 | `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser (kept and documented, see [Multipart filename decoding](#multipart-filename-decoding)) | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
+| `field-semicolon-query`, `field-mixed-percent-query`, `field-form-semicolon`, `field-form-invalid-percent` | The Go reference parser rejects a raw `;` or an invalid percent escape and reports no value, while the Node reference keeps the text as a literal value; Aegis forwards the bytes unchanged and inspects the WHATWG reading | Low | [#1475](https://github.com/nextgridit-team/Aegis-WAF/issues/1475) |
 
-The unparseable query and urlencoded-form shapes (`field-semicolon-query`,
+The four shapes Go's `url.ParseQuery` rejects (`field-semicolon-query`,
 `field-mixed-percent-query`, `field-form-semicolon`,
-`field-form-invalid-percent`) are recorded as rejected: the gateway refuses
-them before forwarding, as described under Query string and Field views.
+`field-form-invalid-percent`) are forwarded unchanged and inspected, so the
+harness records the difference between the Go and Node reference parsers for
+them as a known low difference (follow-up #1475).
 
 Run it locally against a built image:
 

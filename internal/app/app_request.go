@@ -28,7 +28,7 @@ type preserveHost bool
 func newProxyWithHeaders(target *url.URL, preserve preserveHost, settings HeaderSettings) *httputil.ReverseProxy {
 	p := &httputil.ReverseProxy{BufferPool: &forwardingBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
-		restoreODataQuery(pr, target)
+		preserveRawQuery(pr, target)
 		rewriteProxyHeaders(pr, settings)
 		stripBotCookies(pr.Out)
 		identityState := applicationIdentityHeaderStateFrom(pr.In)
@@ -287,7 +287,6 @@ type requestFlow struct {
 	managedOptions managedSignatureOptions
 	methodBlocked  bool
 	methodStatus   int
-	queryBlocked   bool
 	// contractBlocked is set when optional API contract enforcement refused
 	// the request for a violation not covered by an exception.
 	contractBlocked bool
