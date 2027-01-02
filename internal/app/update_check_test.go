@@ -267,13 +267,13 @@ func TestUpdateCheckSchema49OrdinaryInstallationIsFine(t *testing.T) {
 	if report.Result != UpdateCheckFine {
 		t.Fatalf("result = %q, want fine:\n%s", report.Result, rendered)
 	}
-	if report.CurrentSchema != 49 || report.TargetSchema != 75 || len(report.PendingSteps) != 26 || report.PendingSteps[0] != 50 || report.PendingSteps[25] != 75 {
+	if report.CurrentSchema != 49 || report.TargetSchema != 76 || len(report.PendingSteps) != 27 || report.PendingSteps[0] != 50 || report.PendingSteps[26] != 76 {
 		t.Fatalf("schema steps = current %d target %d pending %v", report.CurrentSchema, report.TargetSchema, report.PendingSteps)
 	}
 	if len(report.PolicyChanges) != 0 || len(report.Problems) != 0 {
 		t.Fatalf("unexpected findings:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "49 -> 75") || !strings.Contains(rendered, "Expected time:") {
+	if !strings.Contains(rendered, "49 -> 76") || !strings.Contains(rendered, "Expected time:") {
 		t.Fatalf("report missing schema steps or time:\n%s", rendered)
 	}
 }
@@ -522,7 +522,7 @@ func TestUpdateCheckEmptyDatabaseReportsNewInstallation(t *testing.T) {
 		t.Fatalf("the empty database changed during the check:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 	rendered := RenderUpdateCheck(report)
-	if report.Result != UpdateCheckLookFirst || !report.NewDatabase || report.TargetSchema != 75 || len(report.PendingSteps) != 75 {
+	if report.Result != UpdateCheckLookFirst || !report.NewDatabase || report.TargetSchema != 76 || len(report.PendingSteps) != 76 {
 		t.Fatalf("empty database check = result %q new %t target %d pending %d:\n%s", report.Result, report.NewDatabase, report.TargetSchema, len(report.PendingSteps), rendered)
 	}
 	if len(report.PolicyChanges) != 2 || !report.PolicyChanges[0].AddedPolicy {
