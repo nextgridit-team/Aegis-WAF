@@ -16,11 +16,12 @@ type suggestedException struct {
 	Parameters []string `json:"parameters,omitempty"`
 }
 
-// suggestException derives the exception for a blocking explanation from the
-// matched managed rules and the request path. Only a managed-signature block
-// can be answered by a scoped exclusion, so other layers carry none.
+// suggestException derives the exception for an explanation from the matched
+// managed rules and the request path. Only the managed-signature layer can be
+// answered by a scoped exclusion: it blocked the request, or it recorded
+// matches without blocking because the application was watching (#1443).
 func (b *decisionBuilder) suggestException() *suggestedException {
-	if b.exp.Decision != "block" || b.exp.Layer != "managed_signatures" {
+	if !b.exceptionApplies() {
 		return nil
 	}
 	path := ""
@@ -28,6 +29,25 @@ func (b *decisionBuilder) suggestException() *suggestedException {
 		path = b.ev.path
 	}
 	return suggestionFromRules(b.exp.Rules, path)
+}
+
+// exceptionApplies reports whether the explanation's managed-signature layer
+// is the one a scoped exclusion answers. A request that another layer blocked
+// carries none, also while the managed layer observed matches: waiving the
+// managed rules would not let it through.
+func (b *decisionBuilder) exceptionApplies() bool {
+	if b.exp.Decision == "block" {
+		return b.exp.Layer == "managed_signatures"
+	}
+	if b.exp.Decision != "allow" {
+		return false
+	}
+	for _, layer := range b.exp.Layers {
+		if layer.Layer == "managed_signatures" && layer.Outcome == "observe" {
+			return true
+		}
+	}
+	return false
 }
 
 // suggestionFromRules collects the exception-eligible managed rules that
@@ -69,6 +89,23 @@ func recordedManagedSuggestion(managedRaw []byte, knownPath string) *suggestedEx
 	}
 	var managed managedSignatureResult
 	if json.Unmarshal(managedRaw, &managed) != nil || managed.Mode != "block" {
+		return nil
+	}
+	return suggestionFromRecorded(managed, knownPath)
+}
+
+// watchedManagedSuggestion returns the suggestion an allowed recorded row
+// carries for the matches the managed layer only observed while the
+// application was watching (policy Observe): the same narrow scoped exclusion
+// a blocked request gets, built from the stored targets (#1443). A row with
+// no observed match or one whose managed layer ran in another mode carries
+// none.
+func watchedManagedSuggestion(managedRaw []byte, knownPath string) *suggestedException {
+	if len(managedRaw) == 0 {
+		return nil
+	}
+	var managed managedSignatureResult
+	if json.Unmarshal(managedRaw, &managed) != nil || managed.Mode != "observe" || len(managed.RuleIDs) == 0 {
 		return nil
 	}
 	return suggestionFromRecorded(managed, knownPath)

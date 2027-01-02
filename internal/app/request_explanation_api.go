@@ -261,12 +261,14 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 	if e != nil {
 		return requestExplanation{}, e
 	}
+	knownPath := ""
+	if pathKnown {
+		knownPath = path
+	}
 	if blocked {
-		knownPath := ""
-		if pathKnown {
-			knownPath = path
-		}
 		explanation.SuggestedException = recordedManagedSuggestion(managedRaw, knownPath)
+	} else {
+		explanation.SuggestedException = watchedManagedSuggestion(managedRaw, knownPath)
 	}
 	return explanation, nil
 }

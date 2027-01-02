@@ -87,9 +87,10 @@ type requestExplanation struct {
 	Layers            []explainLayer      `json:"layers"`
 	Unknowns          []explainUnknown    `json:"unknowns"`
 	Reasons           []string            `json:"reasons,omitempty"`
-	// SuggestedException is the narrowest scoped exclusion that would allow a
-	// request blocked by managed signatures (#873, item 6), in the exact
-	// scoped_exclusion input shape.
+	// SuggestedException is the narrowest scoped exclusion that would stop the
+	// managed-signature matches of this request: the block it produced, or the
+	// matches it only recorded while the policy was watching (Observe) (#873,
+	// item 6; #1443). It is in the exact scoped_exclusion input shape.
 	SuggestedException *suggestedException `json:"suggested_exception,omitempty"`
 }
 

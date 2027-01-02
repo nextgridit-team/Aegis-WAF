@@ -105,6 +105,26 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	if observeExplanation.SuggestedException != nil {
 		t.Fatalf("observe-mode managed matches suggested an exception: %s", observeData)
 	}
+	// An allowed row whose managed layer only observed matches while the
+	// application was watching carries the same narrow suggestion a blocked
+	// row gets (#1443).
+	var watchedLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,managed_signatures,event_id) VALUES(now(),$1,'GET',200,1,'198.51.100.8','recorded.test',false,'{"mode":"observe","rule_ids":[942100,949110],"targets":{"942100":["ARGS:q"]}}','rec-managed-watched-1') RETURNING id`, site).Scan(&watchedLog); e != nil {
+		t.Fatal(e)
+	}
+	watchedEvidence := `{"schema_version":1,"facts":{"path:":{"state":"present","values":["/search"]}}}`
+	if _, e := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('rec-managed-watched-1',now(),$1,now()+interval '1 hour',$2)", site, watchedEvidence); e != nil {
+		t.Fatal(e)
+	}
+	watchedData := api.call("POST", "/api/request-explanations", map[string]any{"id": watchedLog}, 200)
+	var watchedExplanation requestExplanation
+	if e := json.Unmarshal(watchedData, &watchedExplanation); e != nil {
+		t.Fatal(e)
+	}
+	watchedSuggestion := watchedExplanation.SuggestedException
+	if watchedExplanation.Decision != "allow" || watchedSuggestion == nil || watchedSuggestion.PathPrefix != "/search" || len(watchedSuggestion.Parameters) != 1 || watchedSuggestion.Parameters[0] != "q" {
+		t.Fatalf("watched row suggestion = %+v in %s", watchedSuggestion, watchedData)
+	}
 	missing := api.call("POST", "/api/request-explanations", map[string]any{"id": missingID}, 200)
 	var missingExplanation requestExplanation
 	if e := json.Unmarshal(missing, &missingExplanation); e != nil {
