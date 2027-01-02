@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -46,14 +45,17 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	ctx := context.Background()
 	bootstrap := httptest.NewServer(a.Management())
 	defer bootstrap.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	c := testAPI{t, client, bootstrap.URL, ""}
 	credentials := map[string]string{"username": "tls-admin", "password": "strong TLS management password", "secret": cfg.BootstrapSecret}
 	c.call("POST", "/api/setup", credentials, 201)
 	var login map[string]string
 	c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200)
-	json.Unmarshal(c.call("GET", "/api/me", nil, 200), &login)
+	mustDecode(t, c.call("GET", "/api/me", nil, 200), &login)
 	c.csrf = login["csrf"]
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"*.example.test"}, 7, now.Add(-time.Hour), now.Add(time.Hour))
@@ -75,10 +77,13 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	if !roots.AppendCertsFromPEM([]byte(chain)) {
 		t.Fatal("invalid test trust")
 	}
-	tlsJar, _ := cookiejar.New(nil)
+	tlsJar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	secure := &http.Client{Jar: tlsJar, Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "manage.example.test"}}}
 	c = testAPI{t, secure, one.URL, ""}
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200), &login)
 	c.csrf = login["csrf"]
 	c.call("GET", "/api/me", nil, 200)
 	other := testAPI{t, secure, two.URL, c.csrf}

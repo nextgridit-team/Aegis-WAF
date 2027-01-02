@@ -34,13 +34,16 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 	}
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "baseline test password 123", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "baseline test password 123"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "baseline test password 123"}, 200), &login)
 	api.csrf = login["csrf"]
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
 	input := map[string]any{"name": "Baseline app", "hostnames": []string{"baseline.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "initial_policy_id": id}
 	site := mustID(t, api.call("POST", "/api/sites", input, 200))
@@ -69,7 +72,9 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 	input["hostnames"] = []string{"missing-policy.test"}
 	api.call("POST", "/api/sites", input, 400)
 	var sites int
-	a.db.QueryRow(ctx, "SELECT count(*) FROM sites").Scan(&sites)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM sites").Scan(&sites); e != nil {
+		t.Fatal(e)
+	}
 	if sites != 1 {
 		t.Fatal("failed policy assignment committed a site")
 	}
@@ -87,17 +92,23 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 	}
 	var oldName string
 	var revision int64
-	a.db.QueryRow(ctx, "SELECT spec->>'name',revision FROM policies WHERE id=$1", id).Scan(&oldName, &revision)
+	if e := a.db.QueryRow(ctx, "SELECT spec->>'name',revision FROM policies WHERE id=$1", id).Scan(&oldName, &revision); e != nil {
+		t.Fatal(e)
+	}
 	if oldName != "My baseline" || revision != 3 {
 		t.Fatal("provisioning changed existing policy")
 	}
 	var assigned int64
-	a.db.QueryRow(ctx, "SELECT policy_id FROM policy_assignments WHERE site_id=$1", site).Scan(&assigned)
+	if e := a.db.QueryRow(ctx, "SELECT policy_id FROM policy_assignments WHERE site_id=$1", site).Scan(&assigned); e != nil {
+		t.Fatal(e)
+	}
 	if assigned != id {
 		t.Fatal("provisioning reassigned existing application")
 	}
 	var newID int64
-	a.db.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&newID)
+	if e := a.db.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&newID); e != nil {
+		t.Fatal(e)
+	}
 	if newID == id || newID == 0 {
 		t.Fatal("baseline was not provisioned exactly once")
 	}
@@ -108,12 +119,16 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 		}
 	}
 	var recreated bool
-	a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policies WHERE id=$1)", newID).Scan(&recreated)
+	if e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policies WHERE id=$1)", newID).Scan(&recreated); e != nil {
+		t.Fatal(e)
+	}
 	if recreated {
 		t.Fatal("deleted baseline recreated on restart")
 	}
 	var name string
-	a.db.QueryRow(ctx, "SELECT spec->>'name' FROM policies WHERE id=$1", id).Scan(&name)
+	if e := a.db.QueryRow(ctx, "SELECT spec->>'name' FROM policies WHERE id=$1", id).Scan(&name); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(name, "My baseline") {
 		t.Fatal("existing policy lost")
 	}

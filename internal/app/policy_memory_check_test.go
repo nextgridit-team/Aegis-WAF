@@ -192,7 +192,7 @@ func TestPolicyChangeMemoryGrowth(t *testing.T) {
 		t.Skip("set AEGIS_MEMORY_CHECK=1 to run the policy-change memory check")
 	}
 	api, a, setID, site := policyMemoryFixture(t)
-	input := capacityPolicy("Memory check policy", setID, site, 5, true)
+	input := capacityPolicy("Memory check policy", setID, site, 5)
 	id := mustID(t, api.call("POST", "/api/policies", input, 200))
 	var current struct {
 		Revision int64 `json:"revision"`
