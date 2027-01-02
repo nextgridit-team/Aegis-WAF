@@ -6,9 +6,10 @@ installs the chart from deploy/helm/aegis-waf, reads the generated Secret,
 runs helm test, signs in through port-forward, protects an application, blocks
 an attack while a benign request passes, upgrades, uninstalls and installs
 again over the kept Secret and database volume, signs in with the old
-password and proves the stored application still blocks the attack. It also
-renders okd.enabled=true and validates that render through the API server.
-It removes the cluster, containers and folders it creates.
+password and proves the stored application still blocks the attack, and checks
+that an upgrade refuses to generate new keys when the kept Secret is missing.
+It also renders okd.enabled=true and validates that render through the API
+server. It removes the cluster, containers and folders it creates.
 """
 import base64
 import contextlib
@@ -390,6 +391,37 @@ def management_session():
         yield Management(port)
 
 
+def check_upgrade_refuses_missing_secret(secret_data):
+    log("deleting the kept Secret and checking that an upgrade refuses to generate new keys")
+    kubectl("--namespace", NAMESPACE, "delete", "secret", SECRET_NAME)
+    refused = helm("upgrade", RELEASE, str(CHART), "--namespace", NAMESPACE,
+                   "--reuse-values", "--set", "resources.requests.memory=850Mi",
+                   check=False, timeout=600)
+    message = refused.stdout + refused.stderr
+    if refused.returncode == 0:
+        raise AssertionError(f"helm upgrade succeeded after the Secret was deleted:\n{message}")
+    if "is missing during an upgrade; refusing to generate new encryption or database keys" not in message:
+        raise AssertionError(f"helm upgrade refusal does not explain the missing Secret:\n{message}")
+    if run(["kubectl", "--namespace", NAMESPACE, "get", "secret", SECRET_NAME]).returncode == 0:
+        raise AssertionError("the refused upgrade created a new Secret")
+    restore = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": SECRET_NAME,
+            "labels": {"app.kubernetes.io/name": "aegis-waf"},
+            "annotations": {"helm.sh/resource-policy": "keep"},
+        },
+        "type": "Opaque",
+        "data": secret_data,
+    }
+    kubectl("--namespace", NAMESPACE, "apply", "-f", "-", input_text=json.dumps(restore))
+    restored, _ = read_secret()
+    if restored != secret_data:
+        raise AssertionError("restoring the Secret did not return the kept values")
+    log("the upgrade with a missing Secret was refused and the kept Secret was restored")
+
+
 def check_okd_render(temp):
     rendered = helm("template", RELEASE, str(CHART), "--namespace", NAMESPACE,
                     "--set", "okd.enabled=true", "--no-hooks").stdout
@@ -509,6 +541,7 @@ def main():
             check_protection_and_attack(reinstalled_forward.local_port)
         log("install over kept data reused the key, database volume, administrator and website")
 
+        check_upgrade_refuses_missing_secret(secret_data)
         check_okd_render(temp)
         log("all Helm chart end-to-end checks passed")
     finally:
