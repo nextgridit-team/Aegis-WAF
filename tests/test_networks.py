@@ -162,9 +162,31 @@ def create_network(
     raise RuntimeError(f"docker network create failed: {last}")
 
 
-def network_override(subnet: str, network: str = "default") -> dict:
-    """Return a small Compose override document pinning one network's subnet."""
-    return {"networks": {network: {"ipam": {"config": [{"subnet": subnet}]}}}}
+def _merge_override(target: dict[str, object], source: dict[str, object]) -> None:
+    """Merge extra Compose sections into a network override document in place."""
+    pending: list[tuple[dict[str, object], dict[str, object]]] = [(target, source)]
+    while pending:
+        current_target, current_source = pending.pop()
+        for key, value in current_source.items():
+            existing = current_target.get(key)
+            if isinstance(existing, dict) and isinstance(value, dict):
+                pending.append((existing, value))
+            else:
+                current_target[key] = value
+
+
+def network_override(subnet: str, network: str = "default",
+                     extra: dict[str, object] | None = None) -> dict:
+    """Return a small Compose override document pinning one network's subnet.
+
+    Extra Compose sections, such as a service's subnet-derived ipv4_address or
+    extra_hosts, are merged into the same document so one rewrite refreshes
+    them together with the subnet.
+    """
+    document: dict[str, object] = {"networks": {network: {"ipam": {"config": [{"subnet": subnet}]}}}}
+    if extra:
+        _merge_override(document, extra)
+    return document
 
 
 def rewrite_network_file(path: Path, network: str = "default",
@@ -201,18 +223,26 @@ def compose_environment(environment: dict[str, str] | None, network_path: Path |
 
 
 class ComposeNetwork:
-    """Owns one Compose project's explicit subnet override file."""
+    """Owns one Compose project's explicit subnet override file.
+
+    extra(subnet), when given, returns Compose sections that depend on the
+    chosen subnet (for example a service's ipv4_address or extra_hosts). They
+    are written into the same override file, so a rewrite refreshes them with
+    the subnet.
+    """
 
     def __init__(
         self, project: str, directory: Path, *, subnet: str | None = None,
         network: str = "default", filename: str = "", candidates: Sequence[str] | None = None,
         execute: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]] | None = None,
+        extra: Callable[[str], dict[str, object]] | None = None,
     ) -> None:
         self.project = project
         self.directory = Path(directory)
         self.network = network
         self.candidates = candidates
         self.execute = execute or _execute_docker
+        self.extra = extra
         self._tried: set[str] = set()
         selected = subnet or pick_subnet(candidates=candidates, execute=self.execute)
         self._tried.add(selected)
@@ -234,7 +264,9 @@ class ComposeNetwork:
     def write(self) -> Path:
         """Write the override file for the current subnet."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(network_override(self.subnet, self.network), indent=2) + "\n", encoding="utf-8")
+        extra = self.extra(self.subnet) if self.extra is not None else None
+        document = network_override(self.subnet, self.network, extra)
+        self.path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         return self.path
 
     def rewrite(self, *, exclude: Iterable[str] = ()) -> str:

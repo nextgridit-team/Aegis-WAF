@@ -442,7 +442,7 @@ class Stack:
         self.trust_file = temp / "feed-ca.pem"
         self._ports: dict[tuple[str, int], int] = {}
         self.overlay = temp / "override.json"
-        self.networks = test_networks.ComposeNetwork(project, temp)
+        self.networks = test_networks.ComposeNetwork(project, temp, extra=self._network_extra)
         self.compose = ["docker", "compose", "-p", project]
 
     def _env(self, image: str | None = None) -> dict[str, str]:
@@ -472,7 +472,6 @@ class Stack:
         recorder = self._build_recorder() if self.gotestwaf else None
         app: dict[str, object] = {
             "image": "${AEGIS_IMAGE}", "pull_policy": "never", "restart": "no",
-            "extra_hosts": self._extra_hosts(),
         }
         if self.feed_mode == "local" and self.feed_ca:
             shutil.copyfile(self.feed_ca, self.trust_file)
@@ -492,34 +491,29 @@ class Stack:
         if self.gotestwaf and recorder:
             override["services"]["recorder"] = self._recorder_service(recorder)
             override["services"]["gotestwaf"] = self._gotestwaf_service()
-        self.override_document = override
-        self._write_overlay()
+        self.overlay.write_text(json.dumps(override))
+        self.overlay.chmod(0o644)
         self.compose += ["-f", str(ROOT / "compose.yaml"), "-f", str(self.overlay),
                          "-f", str(self.networks.path)]
 
-    def _write_overlay(self) -> None:
-        """Write the main override, refreshing the feed address for the current subnet."""
-        if self.feed_mode == "local" and "feed" in self.override_document.get("services", {}):
-            self.override_document["services"]["feed"]["networks"] = {
-                "default": {"ipv4_address": self.feed_host_ip}}
-        self.overlay.write_text(json.dumps(self.override_document))
-        self.overlay.chmod(0o644)
+    def _feed_host_ip(self, subnet: str) -> str:
+        """Return the fixture feed address inside one project subnet."""
+        return subnet.rsplit(".", 1)[0] + "." + FEED_HOST_LAST_OCTET
 
-    def _rewrite_network(self) -> str:
-        """Pick another subnet and refresh both override files."""
-        subnet = self.networks.rewrite()
-        self._write_overlay()
-        return subnet
+    def _network_extra(self, subnet: str) -> dict[str, object]:
+        """Return the subnet-derived service settings written with the network override."""
+        services: dict[str, object] = {}
+        hosts = self._extra_hosts(subnet)
+        if hosts:
+            services["app"] = {"extra_hosts": hosts}
+        if self.feed_mode == "local":
+            services["feed"] = {"networks": {"default": {"ipv4_address": self._feed_host_ip(subnet)}}}
+        return {"services": services}
 
-    @property
-    def feed_host_ip(self) -> str:
-        """Return the fixture feed address inside the selected project subnet."""
-        return self.networks.subnet.rsplit(".", 1)[0] + "." + FEED_HOST_LAST_OCTET
-
-    def _extra_hosts(self) -> list[str]:
+    def _extra_hosts(self, subnet: str) -> list[str]:
         """Return the official-feed host mapping for the selected mode."""
         if self.feed_mode == "local":
-            return [f"api.github.com:{self.feed_host_ip}"]
+            return [f"api.github.com:{self._feed_host_ip(subnet)}"]
         if self.feed_mode == "blocked":
             return ["api.github.com:127.0.0.1"]
         return []
@@ -557,7 +551,6 @@ class Stack:
             "entrypoint": ["python3", "/feed/server.py"],
             "volumes": [f"{server}:/feed/server.py:ro", f"{data_dir}:/feed/data:ro",
                         f"{server_cert}:/feed/cert.pem:ro", f"{server_key}:/feed/key.pem:ro"],
-            "networks": {"default": {"ipv4_address": self.feed_host_ip}},
             "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
             "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
         }
@@ -603,7 +596,7 @@ class Stack:
             return result.stdout
 
         if args and args[0] == "up":
-            return test_networks.retry_on_overlap(invoke, self._rewrite_network)
+            return self.networks.retry(invoke)
         return invoke()
 
     def up(self, image: str | None = None) -> None:

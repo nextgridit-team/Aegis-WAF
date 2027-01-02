@@ -85,12 +85,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     if not args.no_build:
         print(f"building Aegis image from {ROOT} as {IMAGE}", flush=True)
         run("docker", "build", "-t", IMAGE, str(ROOT))
-    network = test_networks.ComposeNetwork(PROJECT, temp)
+    def app_network_override(subnet: str) -> dict:
+        """Return the subnet-derived host mapping for the app service."""
+        return {"services": {"app": {"extra_hosts": [
+            f"{CRAWLER_NAME}:{test_networks.gateway_address(subnet)}"]}}}
+
+    network = test_networks.ComposeNetwork(PROJECT, temp, extra=app_network_override)
     override = {
         "services": {
             "app": {"image": IMAGE, "pull_policy": "never",
-                    "networks": {"default": {"aliases": [SITE_HOST]}},
-                    "extra_hosts": [f"{CRAWLER_NAME}:{network.gateway}"]},
+                    "networks": {"default": {"aliases": [SITE_HOST]}}},
             "upstream": {
                 "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
                 "entrypoint": ["node"], "command": ["/echo/upstream-echo.cjs"],
@@ -112,15 +116,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
                "-f", str(network.path)]
 
-    def rewrite_network() -> str:
-        subnet = network.rewrite()
-        override["services"]["app"]["extra_hosts"] = [f"{CRAWLER_NAME}:{network.gateway}"]
-        overlay.write_text(json.dumps(override))
-        return subnet
-
     def dc(*cmd, **kw):
         if cmd and cmd[0] == "up":
-            return test_networks.retry_on_overlap(lambda: run(*compose, *cmd, **kw), rewrite_network)
+            return network.retry(lambda: run(*compose, *cmd, **kw))
         return run(*compose, *cmd, **kw)
 
     def container(service):

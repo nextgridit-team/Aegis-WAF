@@ -187,6 +187,28 @@ class ComposeOverrideTests(unittest.TestCase):
         self.assertEqual(document["networks"]["default"]["ipam"]["config"][0]["subnet"],
                          "10.213.31.0/24")
 
+    def test_compose_network_refreshes_extra_service_settings_on_rewrite(self):
+        def extra(subnet):
+            host = subnet.rsplit(".", 1)[0] + ".53"
+            return {"services": {"app": {
+                "extra_hosts": [f"api.github.com:{host}"],
+                "networks": {"default": {"ipv4_address": host}}}}}
+
+        network = networks.ComposeNetwork(
+            "aegis-example", self.temp, subnet="10.213.30.0/24",
+            candidates=("10.213.30.0/24", "10.213.31.0/24"), execute=FakeDocker(),
+            extra=extra)
+        document = json.loads(network.path.read_text(encoding="utf-8"))
+        self.assertEqual(document, networks.network_override("10.213.30.0/24", extra=extra("10.213.30.0/24")))
+        self.assertEqual(document["services"]["app"]["extra_hosts"], ["api.github.com:10.213.30.53"])
+        network.rewrite()
+        document = json.loads(network.path.read_text(encoding="utf-8"))
+        self.assertEqual(document["networks"]["default"]["ipam"]["config"][0]["subnet"],
+                         "10.213.31.0/24")
+        self.assertEqual(document["services"]["app"]["extra_hosts"], ["api.github.com:10.213.31.53"])
+        self.assertEqual(document["services"]["app"]["networks"]["default"]["ipv4_address"],
+                         "10.213.31.53")
+
     def test_rewrite_network_file_chooses_a_different_subnet(self):
         path = self.temp / "network.json"
         path.write_text(json.dumps(networks.network_override("10.213.32.0/24")), encoding="utf-8")
