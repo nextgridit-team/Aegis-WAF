@@ -12,8 +12,8 @@
 
 set -eu
 
-# Marker checked by install.sh after downloading this file.
-AEGIS_PROXMOX_MARKER="aegis-proxmox-install"
+# The marker install.sh checks after downloading this file is the
+# "# aegis-proxmox-install:" line at the top.
 AEGIS_GUEST_NAME="aegis-waf"
 AEGIS_GUEST_DESCRIPTION="Aegis WAF (created by the Aegis installer)"
 AEGIS_GUEST_APP_DIR="/root/aegis-waf"
@@ -43,7 +43,6 @@ set_defaults() {
     AEGIS_CORES=2
     AEGIS_DISK_GB=10
     AEGIS_VERSION=""
-    AEGIS_FILE_REF=""
     AEGIS_INSTALL_SH=""
     AEGIS_ASSUME_YES=0
     AEGIS_DRY_RUN=0
@@ -69,7 +68,6 @@ usage() {
         "Usage: sh install-proxmox.sh [options]" \
         "" \
         "  --version <tag>       Image tag for the Aegis installer inside the container" \
-        "  --file-ref <ref>      Git ref the Aegis installer files come from" \
         "  --install-sh <file>   Downloaded install.sh to copy into the container" \
         "  --vmid <id>           Container ID (default: the next free ID)" \
         "  --storage <name>      Storage for the container disk (default: a storage with room)" \
@@ -85,8 +83,8 @@ usage() {
         "Run the one-line install command on the host instead of running this file by hand." \
         "" \
         "Examples:" \
-        "  sh install-proxmox.sh --version latest --file-ref main --install-sh ./install.sh --yes" \
-        "  sh install-proxmox.sh --version latest --file-ref main --dry-run"
+        "  sh install-proxmox.sh --version latest --install-sh ./install.sh --yes" \
+        "  sh install-proxmox.sh --version latest --dry-run"
 }
 
 usage_error() {
@@ -140,14 +138,14 @@ validate_version_value() {
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --version | --file-ref | --install-sh | --vmid | --storage | --bridge | --memory | --cores | --disk)
+            --version | --install-sh | --vmid | --storage | --bridge | --memory | --cores | --disk)
                 if [ "$#" -lt 2 ]; then
                     usage_error "$1 needs a value."
                 fi
                 parse_option "$1" "$2"
                 shift 2
                 ;;
-            --version=* | --file-ref=* | --install-sh=* | --vmid=* | --storage=* | --bridge=* | --memory=* | --cores=* | --disk=*)
+            --version=* | --install-sh=* | --vmid=* | --storage=* | --bridge=* | --memory=* | --cores=* | --disk=*)
                 parse_option "${1%%=*}" "${1#*=}"
                 shift
                 ;;
@@ -174,9 +172,6 @@ parse_args() {
     if [ -z "$AEGIS_VERSION" ]; then
         usage_error "--version is needed."
     fi
-    if [ -z "$AEGIS_FILE_REF" ]; then
-        usage_error "--file-ref is needed."
-    fi
     if [ "$AEGIS_DRY_RUN" != 1 ] && [ -z "$AEGIS_INSTALL_SH" ]; then
         usage_error "--install-sh is needed unless --dry-run is given."
     fi
@@ -187,10 +182,6 @@ parse_option() {
         --version)
             validate_version_value "$2"
             AEGIS_VERSION=$2
-            ;;
-        --file-ref)
-            validate_name "--file-ref" "$2" 128
-            AEGIS_FILE_REF=$2
             ;;
         --install-sh)
             AEGIS_INSTALL_SH=$2
@@ -233,16 +224,6 @@ detect_tty() {
     fi
 }
 
-is_pve_guest() {
-    if command -v systemd-detect-virt >/dev/null 2>&1; then
-        case "$(systemd-detect-virt 2>/dev/null || true)" in
-            none | '') ;;
-            *) return 0 ;;
-        esac
-    fi
-    return 1
-}
-
 check_host() {
     if [ "$(id -u 2>/dev/null || true)" != "0" ]; then
         die "This command must run as root on the Proxmox VE host. Sign in as root on the host (for example ssh root@your-host) and run the same one-line install command again."
@@ -252,9 +233,6 @@ check_host() {
         || ! command -v pvesh >/dev/null 2>&1 || ! command -v pveam >/dev/null 2>&1 \
         || ! ls -d /etc/pve >/dev/null 2>&1; then
         die "This computer is not a Proxmox VE host. Run the install command on a Proxmox VE host, or on an ordinary computer with Docker."
-    fi
-    if is_pve_guest; then
-        die "This computer is a guest, not a Proxmox VE host. Run the install command on the Proxmox VE host itself."
     fi
     if ! command -v ip >/dev/null 2>&1; then
         die "The ip command is missing, so the network bridges of this host cannot be read. Install iproute2 and run this command again."

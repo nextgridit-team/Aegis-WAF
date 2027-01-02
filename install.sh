@@ -459,7 +459,7 @@ is_pve_guest() {
     return 1
 }
 
-is_proxmox_host() {
+has_proxmox_tools() {
     if ! command -v pveversion >/dev/null 2>&1 || ! command -v pct >/dev/null 2>&1; then
         return 1
     fi
@@ -467,6 +467,13 @@ is_proxmox_host() {
         return 1
     fi
     if ! ls -d /etc/pve >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+
+is_proxmox_host() {
+    if ! has_proxmox_tools; then
         return 1
     fi
     if is_pve_guest; then
@@ -493,7 +500,7 @@ select_platform() {
             AEGIS_PLATFORM="okd"
             ;;
         proxmox)
-            if ! is_proxmox_host; then
+            if ! has_proxmox_tools; then
                 die "This computer is not a Proxmox VE host. --target proxmox creates a container on a Proxmox VE host, so run this command on the host itself, or use --target docker."
             fi
             AEGIS_PLATFORM="proxmox"
@@ -2238,7 +2245,7 @@ run_proxmox_install() {
     if [ "$AEGIS_DRY_RUN" != 1 ]; then
         download_guest_installer
     fi
-    set -- --version "$AEGIS_GUEST_VERSION" --file-ref "$AEGIS_FILE_REF" \
+    set -- --version "$AEGIS_GUEST_VERSION" \
         --memory "$AEGIS_PROXMOX_MEMORY_MB" --cores "$AEGIS_PROXMOX_CORES" --disk "$AEGIS_PROXMOX_DISK_GB"
     if [ -n "$AEGIS_PROXMOX_VMID" ]; then
         set -- "$@" --vmid "$AEGIS_PROXMOX_VMID"

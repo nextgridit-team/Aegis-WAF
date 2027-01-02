@@ -831,11 +831,6 @@ class InstallProxmoxTests(unittest.TestCase):
             (app / "secrets" / "bootstrap_secret").chmod(0o444)
         return guest
 
-    def assert_no_host_install(self):
-        text = self.calls()
-        for forbidden in (" apt-get", " dpkg", " systemctl", " iptables", " firewall-cmd", " sysctl ", " ifup ", " ifdown "):
-            self.assertNotIn("\n" + forbidden.strip() if False else forbidden, text)
-
     # --- Recognition and target selection ---
 
     def test_proxmox_host_gets_its_own_guest_by_default(self):
@@ -858,6 +853,13 @@ class InstallProxmoxTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Proxmox VE host", result.stdout)
         self.assertIn("Dry run: nothing was downloaded, created or started.", result.stdout)
+
+    def test_target_proxmox_runs_on_a_proxmox_host_that_is_a_virtual_machine(self):
+        result = self.run_script("--target", "proxmox", "--dry-run", extra_env={"STUB_VIRT": "kvm"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("A Proxmox VE host was found.", result.stdout)
+        self.assertIn("Dry run: nothing was created or changed.", result.stdout)
+        self.assertNotIn("pct create", self.calls())
 
     def test_pveversion_failure_is_not_a_proxmox_host(self):
         result = self.run_script("--dry-run", extra_env={"STUB_PVEVERSION_FAIL": "1"})
@@ -946,6 +948,17 @@ class InstallProxmoxTests(unittest.TestCase):
         helped = subprocess.run(["/bin/sh", str(HELPER), "--help"], env=env, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(helped.returncode, 0, helped.stderr)
         self.assertIn("--vmid <id>", helped.stdout)
+        self.assertNotIn("--file-ref", helped.stdout)
+        unknown = subprocess.run(
+            ["/bin/sh", str(HELPER), "--version", "latest", "--file-ref", "main", "--dry-run"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(unknown.returncode, 2, unknown.stderr)
+        self.assertIn("Unknown option: --file-ref.", unknown.stderr)
 
     # --- Selections and defaults ---
 

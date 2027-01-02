@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/inst
 
 The script recognizes the host, reads the Proxmox storage, bridges and templates, shows the full plan and asks `Create the container and install Aegis in it? [y/N]`. Answer `y` to continue. `--yes` skips the question, and `--dry-run` shows the plan and changes nothing. The run ends with the dashboard address and the setup code, like every other install.
 
-`--target proxmox` chooses this path by hand. `--target docker` uses Docker on the host itself instead, even on a Proxmox host.
+`--target proxmox` chooses this path by hand; it also works on a Proxmox VE host that itself runs as a virtual machine, which automatic detection leaves alone. `--target docker` uses Docker on the host itself instead, even on a Proxmox host.
 
 ### What it creates
 
