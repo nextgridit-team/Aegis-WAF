@@ -78,6 +78,17 @@ func TestAttackerGroupActionTightenOnlyAndScope(t *testing.T) {
 	if refused {
 		t.Fatalf("within-cap group action refused: %.300s", applied)
 	}
+	var owned attackerGroupActionView
+	if e := json.Unmarshal([]byte(applied), &owned); e != nil || owned.ID == 0 {
+		t.Fatalf("within-cap apply view = %.300s (%v)", applied, e)
+	}
+	extendPath := fmt.Sprintf("/api/attacker-group-actions/%d/extend", owned.ID)
+	if ext, refused := f.apply(extendPath, map[string]any{"ttl_seconds": 300}, payloads); refused {
+		t.Fatalf("within-cap extend refused: %.300s", ext)
+	}
+	if _, text, refused := f.simulate(extendPath, map[string]any{"ttl_seconds": 300}, payloads); !refused || !strings.Contains(text, "at most 600 seconds") {
+		t.Fatalf("extend past tighten lifetime: refused=%v %.300s", refused, text)
+	}
 	// A second action that would exceed the cap counting each address is refused.
 	if _, text, refused := f.simulate("/api/attacker-group-actions", base(300, []string{"203.0.113.52"}), payloads); !refused || !strings.Contains(text, "at most 2 active blocking rules") {
 		t.Fatalf("second over-cap group action: refused=%v %.300s", refused, text)

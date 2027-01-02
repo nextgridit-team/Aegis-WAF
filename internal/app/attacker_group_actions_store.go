@@ -704,13 +704,13 @@ func (a *App) extendAttackerGroupActionTx(ctx context.Context, tx pgx.Tx, i iden
 	if cancelledAt != nil || !time.Now().Before(expires) {
 		return refusedAt(409, "group action is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active group action can be extended"})
 	}
-	if e := a.attackerGroupAgentExtendTTL(ctx, i, ttl); e != nil {
-		return e
-	}
 	newExpires := expires.Add(time.Duration(ttl) * time.Second)
 	maxExpires := createdAt.Add(attackerGroupMaxTTLSeconds * time.Second)
 	if newExpires.After(maxExpires) {
 		return refused("a group action can last at most 24 hours from when it was created", refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: ttl, Limit: maxLimit(int(maxExpires.Sub(expires)/time.Second), "seconds remaining"), Hint: "extend by at most the remaining time inside the 24-hour limit"})
+	}
+	if e := a.attackerGroupAgentExtendTTL(ctx, i, int(time.Until(newExpires)/time.Second)); e != nil {
+		return e
 	}
 	if _, e = tx.Exec(ctx, "UPDATE attacker_group_actions SET expires_at=$2,extended_at=now(),extended_by=$3 WHERE id=$1", id, newExpires, i.Username); e != nil {
 		return e
