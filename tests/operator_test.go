@@ -34,6 +34,7 @@ const (
 var (
 	operatorCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	operatorNumber    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	operatorJobHeader = regexp.MustCompile(`^  [a-z][a-z-]*:$`)
 )
 
 func operatorRead(t *testing.T, path string) string {
@@ -616,6 +617,41 @@ func TestOperatorWorkflowPinsItsActionsAndChecks(t *testing.T) {
 	if strings.Contains(text, "go-version-file:") {
 		t.Fatal("the Operator workflow pins setup-go to a go.mod directive; operator-sdk v1.42.3 needs go >= 1.26.3")
 	}
+	operatorCheckSDKPrerequisites(t, text)
+}
+
+// operatorCheckSDKPrerequisites requires every job that compiles operator-sdk
+// to install pkg-config and the gpgme headers first: the build compiles
+// github.com/proglottis/gpgme with cgo, which fails on a runner without them.
+func operatorCheckSDKPrerequisites(t *testing.T, text string) {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	installs := 0
+	for index, line := range lines {
+		if !strings.Contains(line, "github.com/operator-framework/operator-sdk/cmd/operator-sdk@") {
+			continue
+		}
+		installs++
+		if !operatorJobHasSDKPrerequisites(lines[:index]) {
+			t.Fatalf("line %d installs operator-sdk without libgpgme-dev and pkg-config earlier in the same job", index+1)
+		}
+	}
+	if installs != 2 {
+		t.Fatalf("the Operator workflow installs operator-sdk in %d jobs, want 2", installs)
+	}
+}
+
+func operatorJobHasSDKPrerequisites(lines []string) bool {
+	for index := len(lines) - 1; index >= 0; index-- {
+		line := lines[index]
+		if operatorJobHeader.MatchString(line) {
+			return false
+		}
+		if strings.Contains(line, "apt-get install") && strings.Contains(line, "libgpgme-dev") && strings.Contains(line, "pkg-config") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestOperatorIconMatchesTheChart(t *testing.T) {
