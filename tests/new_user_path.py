@@ -57,6 +57,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 BROWSER_SCRIPT = ROOT / "tests" / "new_user_path.cjs"
 IMAGE = "ghcr.io/nextgridit-team/aegis-waf"
@@ -158,6 +160,7 @@ class Installation:
     setup_code: str
     output: str
     ports: Ports
+    network_override: Path = Path()
 
     def base_url(self) -> str:
         """Return the dashboard address the installer printed."""
@@ -706,14 +709,28 @@ def directory_snapshot(directory: Path) -> dict[str, tuple[str, int, str]]:
     return items
 
 
+def _compose_files(version: str) -> tuple[str, ...]:
+    """Return the shipped Compose files an installation of one version uses."""
+    files = ["compose.yaml"]
+    if version == "latest":
+        files.append("compose.management-tls.yaml")
+    return tuple(files)
+
+
 def _home_env(context: RunContext, installation: Installation) -> dict[str, str]:
     """Return the environment that makes the guides' ~ the installation's temporary home."""
-    return dict(os.environ, HOME=str(installation.home), TMPDIR=str(context.scratch))
+    environment = dict(os.environ, HOME=str(installation.home), TMPDIR=str(context.scratch))
+    if installation.network_override != Path():
+        environment = test_networks.compose_environment(
+            environment, installation.network_override, *_compose_files(installation.version))
+    return environment
 
 
-def _env_for_home(context: RunContext, home: Path) -> dict[str, str]:
+def _env_for_home(context: RunContext, home: Path, version: str, network: Path) -> dict[str, str]:
     """Return the environment for a temporary home before its installation row exists."""
-    return dict(os.environ, HOME=str(home), TMPDIR=str(context.scratch))
+    environment = dict(os.environ, HOME=str(home), TMPDIR=str(context.scratch))
+    return test_networks.compose_environment(
+        environment, network, *_compose_files(version))
 
 
 def install_fresh(context: RunContext, version: str) -> Installation:
@@ -722,9 +739,11 @@ def install_fresh(context: RunContext, version: str) -> Installation:
     context.touched_docker = True
     home = context.scratch / f"home-{version}"
     home.mkdir(parents=True, exist_ok=True)
+    network = test_networks.ComposeNetwork(INSTALL_PROJECT, home, filename=f"network-{version}.json")
     command = install_command_for(context.commands, version, context.ports)
     print(f"[new-user-path] installing {version}: {command}", flush=True)
-    result = run(["/bin/sh", "-c", command], cwd=home, env=_env_for_home(context, home), timeout=1800)
+    result = run(["/bin/sh", "-c", command], cwd=home,
+                 env=_env_for_home(context, home, version, network.path), timeout=1800)
     output = result.stdout + result.stderr
     if result.returncode != 0:
         raise AssertionError(f"the one-line install for {version} failed ({result.returncode}):\n{redact_setup_code(output)[-2000:]}")
@@ -737,7 +756,8 @@ def install_fresh(context: RunContext, version: str) -> Installation:
     if image != aegis_image(version):
         raise AssertionError(f"the installation uses image {image}, expected {aegis_image(version)}")
     assert_healthy(directory)
-    return Installation(version, home, directory, scheme, host, int(port), setup_code, output, context.ports)
+    return Installation(version, home, directory, scheme, host, int(port), setup_code, output,
+                        context.ports, network.path)
 
 
 def assert_documented_dashboard(installation: Installation) -> None:
@@ -963,6 +983,7 @@ def _cleanup_deployments(scratch: Path) -> None:
         result = run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=directory, timeout=300)
         if result.returncode != 0:
             print(f"[new-user-path] cleanup: docker compose down failed in {directory.name}: {result.stderr.strip()[-200:]}", file=sys.stderr)
+    test_networks.cleanup_project(INSTALL_PROJECT)
 
 
 def _cleanup_upstream(name: str) -> None:
@@ -1037,11 +1058,13 @@ def main(arguments: list[str]) -> int:
     commands = read_guide_commands(ROOT)
     scratch = Path(tempfile.mkdtemp(prefix="aegis-new-user-path-"))
     context = RunContext(commands, options.ports, "new user path " + secrets.token_urlsafe(18), private_ipv4(), scratch)
+    unregister = test_networks.register_cleanup(lambda: cleanup_run(context))
     try:
         step_latest(context)
         step_release(context, commands.version_stable)
         step_release(context, commands.version_tag)
     finally:
+        unregister()
         cleanup_run(context)
     report = build_report(context)
     print(report)

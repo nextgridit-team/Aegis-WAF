@@ -45,7 +45,6 @@ import http.client
 import http.cookiejar
 import json
 import os
-import random
 import secrets
 import shutil
 import sys
@@ -61,6 +60,7 @@ from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, ECHO, ROOT, SIT
                           aegis_commit, aegis_dirty, bot_expect_failures, bot_scenarios,
                           bot_signals_on_row, corpus, corpus_headers, corpus_request_body,
                           eventually, run)
+import test_networks
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
@@ -85,14 +85,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     if not args.no_build:
         print(f"building Aegis image from {ROOT} as {IMAGE}", flush=True)
         run("docker", "build", "-t", IMAGE, str(ROOT))
-    pick = random.SystemRandom()
-    subnet = f"10.{pick.randint(64, 250)}.{pick.randint(1, 250)}.0/24"
-    gateway = subnet.rsplit(".", 1)[0] + ".1"
+    network = test_networks.ComposeNetwork(PROJECT, temp)
     override = {
         "services": {
             "app": {"image": IMAGE, "pull_policy": "never",
                     "networks": {"default": {"aliases": [SITE_HOST]}},
-                    "extra_hosts": [f"{CRAWLER_NAME}:{gateway}"]},
+                    "extra_hosts": [f"{CRAWLER_NAME}:{network.gateway}"]},
             "upstream": {
                 "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
                 "entrypoint": ["node"], "command": ["/echo/upstream-echo.cjs"],
@@ -103,7 +101,6 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
                                 "interval": "2s", "timeout": "3s", "retries": 30},
             },
         },
-        "networks": {"default": {"ipam": {"config": [{"subnet": subnet, "gateway": gateway}]}}},
         "secrets": {name: {"file": str(secret_dir / name)} for name in
                     ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
     }
@@ -112,9 +109,18 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     old_publish = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
     for key in old_publish:
         os.environ[key] = "127.0.0.1:0"
-    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+               "-f", str(network.path)]
+
+    def rewrite_network() -> str:
+        subnet = network.rewrite()
+        override["services"]["app"]["extra_hosts"] = [f"{CRAWLER_NAME}:{network.gateway}"]
+        overlay.write_text(json.dumps(override))
+        return subnet
 
     def dc(*cmd, **kw):
+        if cmd and cmd[0] == "up":
+            return test_networks.retry_on_overlap(lambda: run(*compose, *cmd, **kw), rewrite_network)
         return run(*compose, *cmd, **kw)
 
     def container(service):
@@ -213,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     try:
         dc("config", "--quiet")
         dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app")
-        print(f"PASS: isolated stack up (compose project {PROJECT}, subnet {subnet})", flush=True)
+        print(f"PASS: isolated stack up (compose project {PROJECT}, subnet {network.subnet})", flush=True)
         password = secrets.token_urlsafe(32)
         api("/api/setup", "POST", {"username": "bots-admin", "password": password,
             "secret": (secret_dir / "bootstrap_secret").read_text().strip()}, 201)
@@ -283,7 +289,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
                 sent.append({"id": f"{scenario['id']}/{index}"})
             if scenario["client"] == "helper":
                 helper = f"{PROJECT}-{scenario['id']}"
-                run("docker", "run", "-d", "--name", helper, "--network", f"{PROJECT}_default", "node:22-alpine", "sleep", "7200")
+                run("docker", "run", "-d", "--name", helper, "--label",
+                    f"com.docker.compose.project={PROJECT}", "--network", f"{PROJECT}_default",
+                    "node:22-alpine", "sleep", "7200")
                 helpers.append(helper)
                 replies = helper_request(helper, prepared)
             else:
@@ -407,9 +415,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-bots-") as temp:
     finally:
         for helper in helpers:
             run("docker", "rm", "-f", helper, check=False)
-        dc("down", "--volumes", "--remove-orphans", check=False)
-        for key, value in old_publish.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        try:
+            dc("down", "--volumes", "--remove-orphans", check=False)
+        finally:
+            test_networks.cleanup_project(PROJECT)
+            for key, value in old_publish.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value

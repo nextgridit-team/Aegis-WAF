@@ -18,16 +18,18 @@ import tempfile
 import time
 import urllib.request
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = sys.argv[1] if len(sys.argv) > 1 else 'aegis-waf:ui-verification'
 PROJECT = 'aegis-acme-ui-' + secrets.token_hex(4)
 ARTIFACTS = Path(os.environ.get('BROWSER_ARTIFACT_DIR', '/tmp/aegis-ui-review')).resolve()
 ARTIFACTS.mkdir(parents=True, exist_ok=True)
-# Isolated network address for the local feed/GeoIP server. A public address
-# keeps the production rule-feed URL checks unchanged; the route stays inside
-# the disposable Compose network.
-FEED_ADDRESS = '93.184.216.34'
-FEED_SUBNET = '93.184.216.0/24'
+# Isolated public example address for the local feed/GeoIP server. The
+# application refuses private and documentation feed addresses, so the feed
+# network takes a free public range from the helper while the route stays
+# inside the disposable Compose network.
+FEED_HOST_LAST_OCTET = '34'
 
 
 def run(*args, check=True, **kwargs):
@@ -74,20 +76,50 @@ with tempfile.TemporaryDirectory(prefix='aegis-acme-ui-') as work:
     feed_server = work / 'local-feed-server.cjs'
     shutil.copyfile(ROOT / 'tests/local-feed-server.cjs', feed_server)
     feed_server.chmod(0o444)
-    feed_hosts = [f'api.github.com:{FEED_ADDRESS}', f'download.db-ip.com:{FEED_ADDRESS}']
+    network = test_networks.ComposeNetwork(PROJECT, work)
+    feed_network = test_networks.ComposeNetwork(
+        PROJECT, work, subnet=test_networks.pick_subnet(
+            candidates=test_networks.PUBLIC_EXAMPLE_SUBNETS, exclude={network.subnet}),
+        network='feednet', filename='network-feednet.json',
+        candidates=test_networks.PUBLIC_EXAMPLE_SUBNETS)
+    feed_address = feed_network.subnet.rsplit('.', 1)[0] + '.' + FEED_HOST_LAST_OCTET
+    feed_hosts = [f'api.github.com:{feed_address}', f'download.db-ip.com:{feed_address}']
     overrides = {'services': {
         'app': {'image': IMAGE, 'pull_policy': 'never', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'extra_hosts': feed_hosts, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro'], 'networks': {'default': {'priority': 100}, 'feednet': {}}},
         'app_alt': {'extends': {'file': str(ROOT / 'compose.yaml'), 'service': 'app'}, 'image': IMAGE, 'pull_policy': 'never', 'user': '23456:23456', 'environment': {'SSL_CERT_FILE': '/test-trust/pebble.pem'}, 'extra_hosts': feed_hosts, 'volumes': [f'{ca}:/test-trust/pebble.pem:ro'], 'networks': {'default': {'aliases': ['app.example.test', 'manual.example.test'], 'priority': 100}, 'feednet': {}}},
-        'feed': {'image': 'node:22-alpine', 'user': '10001:10001', 'cap_add': ['NET_BIND_SERVICE'], 'entrypoint': ['node'], 'command': ['/feed/local-feed-server.cjs'], 'environment': {'FEED_CERT': '/feed/feed.pem', 'FEED_KEY': '/feed/feed.key', 'FEED_STARTER': '/feed/starter.json', 'FEED_RELEASE_V1': '/feed/release.json', 'FEED_PACKAGE_V1': '/feed/community-rules.zip', 'FEED_RELEASE': '/feed/release-v5.json', 'FEED_PACKAGE': '/feed/community-rules-v5.zip', 'FEED_GEO': '/feed/dbip-country-lite.mmdb.gz'}, 'volumes': [f'{feed_server}:/feed/local-feed-server.cjs:ro', f'{feed_cert}:/feed/feed.pem:ro', f'{feed_key}:/feed/feed.key:ro', f'{feed_paths["starter.json"]}:/feed/starter.json:ro', f'{feed_paths["release.json"]}:/feed/release.json:ro', f'{feed_paths["community-rules.zip"]}:/feed/community-rules.zip:ro', f'{feed_paths["release-v5.json"]}:/feed/release-v5.json:ro', f'{feed_paths["community-rules-v5.zip"]}:/feed/community-rules-v5.zip:ro', f'{geo_database}:/feed/dbip-country-lite.mmdb.gz:ro'], 'read_only': True, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true'], 'networks': {'feednet': {'ipv4_address': FEED_ADDRESS}}, 'healthcheck': {'test': ['CMD', 'node', '-e', "require('net').connect(443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"], 'interval': '2s', 'timeout': '3s', 'retries': '30'}},
+        'feed': {'image': 'node:22-alpine', 'user': '10001:10001', 'cap_add': ['NET_BIND_SERVICE'], 'entrypoint': ['node'], 'command': ['/feed/local-feed-server.cjs'], 'environment': {'FEED_CERT': '/feed/feed.pem', 'FEED_KEY': '/feed/feed.key', 'FEED_STARTER': '/feed/starter.json', 'FEED_RELEASE_V1': '/feed/release.json', 'FEED_PACKAGE_V1': '/feed/community-rules.zip', 'FEED_RELEASE': '/feed/release-v5.json', 'FEED_PACKAGE': '/feed/community-rules-v5.zip', 'FEED_GEO': '/feed/dbip-country-lite.mmdb.gz'}, 'volumes': [f'{feed_server}:/feed/local-feed-server.cjs:ro', f'{feed_cert}:/feed/feed.pem:ro', f'{feed_key}:/feed/feed.key:ro', f'{feed_paths["starter.json"]}:/feed/starter.json:ro', f'{feed_paths["release.json"]}:/feed/release.json:ro', f'{feed_paths["community-rules.zip"]}:/feed/community-rules.zip:ro', f'{feed_paths["release-v5.json"]}:/feed/release-v5.json:ro', f'{feed_paths["community-rules-v5.zip"]}:/feed/community-rules-v5.zip:ro', f'{geo_database}:/feed/dbip-country-lite.mmdb.gz:ro'], 'read_only': True, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true'], 'networks': {'feednet': {'ipv4_address': feed_address}}, 'healthcheck': {'test': ['CMD', 'node', '-e', "require('net').connect(443,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"], 'interval': '2s', 'timeout': '3s', 'retries': '30'}},
         'pebble': {'image': 'ghcr.io/letsencrypt/pebble:latest', 'command': ['-config', '/test/pebble.json', '-strict=false'], 'environment': {'PEBBLE_VA_NOSLEEP': '1', 'PEBBLE_WFE_NONCEREJECT': '0'}, 'ports': ['127.0.0.1:0:15000'], 'volumes': [f'{config}:/test/pebble.json:ro', f'{ca}:/test/pebble.pem:ro', f'{key}:/test/pebble.key:ro']},
         'upstream': {'image': 'node:22-alpine', 'user': '10001:10001', 'entrypoint': ['node'], 'command': ['-e', "require('http').createServer((req,res)=>{if(req.url==='/v1/models'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({data:[{id:'test-chat-model'}]}))};res.setHeader('Server','test-upstream');res.setHeader('X-Seen-Client-IP',req.headers['x-forwarded-for']||'');res.setHeader('X-Seen-Test-Header',req.headers['x-aegis-test']||'');res.setHeader('X-Seen-Stripped-Header',req.headers['x-strip-me']||'');res.end('ACME verified application')}).listen(8000,'0.0.0.0')"], 'read_only': True, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true']},
-    }, 'networks': {'feednet': {'internal': True, 'ipam': {'config': [{'subnet': FEED_SUBNET}]}}}, 'secrets': {name: {'file': str(secret_dir / name)} for name in ('database_url', 'postgres_password', 'encryption_key', 'bootstrap_secret')}}
+    }, 'networks': {'feednet': {'internal': True}}, 'secrets': {name: {'file': str(secret_dir / name)} for name in ('database_url', 'postgres_password', 'encryption_key', 'bootstrap_secret')}}
     overlay = work / 'compose.json'
-    overlay.write_text(json.dumps(overrides))
+
+    def write_overrides():
+        """Write the overlay and refresh the feed address for the chosen subnet."""
+        current = feed_network.subnet.rsplit('.', 1)[0] + '.' + FEED_HOST_LAST_OCTET
+        overrides['services']['feed']['networks'] = {'feednet': {'ipv4_address': current}}
+        hosts = [f'api.github.com:{current}', f'download.db-ip.com:{current}']
+        overrides['services']['app']['extra_hosts'] = hosts
+        overrides['services']['app_alt']['extra_hosts'] = hosts
+        overlay.write_text(json.dumps(overrides))
+
+    write_overrides()
     env = dict(os.environ, HTTP_PUBLISH='127.0.0.1:0', HTTPS_PUBLISH='127.0.0.1:0', MANAGEMENT_PUBLISH='127.0.0.1:0')
-    compose = ['docker', 'compose', '-p', PROJECT, '-f', str(ROOT / 'compose.yaml'), '-f', str(overlay)]
+    compose = ['docker', 'compose', '-p', PROJECT, '-f', str(ROOT / 'compose.yaml'), '-f', str(overlay),
+               '-f', str(network.path), '-f', str(feed_network.path)]
+
+    def rewrite_networks():
+        """Pick new subnets for both test networks and rewrite their overrides."""
+        network.rewrite(exclude={feed_network.subnet})
+        feed_network.subnet = test_networks.pick_subnet(
+            candidates=test_networks.PUBLIC_EXAMPLE_SUBNETS,
+            exclude={network.subnet, feed_network.subnet})
+        feed_network.write()
+        write_overrides()
 
     def dc(*args, check=True):
+        if args and args[0] == 'up':
+            return test_networks.retry_on_overlap(
+                lambda: run(*compose, *args, check=check, env=env), rewrite_networks)
         return run(*compose, *args, check=check, env=env)
 
     def port(service, target):
@@ -130,4 +162,5 @@ with tempfile.TemporaryDirectory(prefix='aegis-acme-ui-') as work:
         print(dc('logs', '--no-color', '--tail', '35', 'app', 'app_alt', 'pebble', 'feed', check=False).stdout, file=sys.stderr)
         raise
     finally:
+        test_networks.cleanup_project(PROJECT)
         dc('down', '--volumes', '--remove-orphans', check=False)

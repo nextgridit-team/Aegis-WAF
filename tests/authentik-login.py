@@ -108,7 +108,7 @@ def run_harness(args: argparse.Namespace, report: dict[str, object]) -> int:
             lib.check_image_present(args.image)
         else:
             lib.build_image(args.image, root)
-        override, out_dir = lib.prepare_runtime(temp, args.image)
+        override, out_dir = lib.prepare_runtime(temp, args.image, project)
         run_phases(project, override, out_dir, report)
         return 0
     except (AssertionError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:

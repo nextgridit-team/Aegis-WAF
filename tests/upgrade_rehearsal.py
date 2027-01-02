@@ -35,6 +35,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 MISSING = object()
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) UpgradeRehearsal/1.0"
@@ -1314,9 +1316,14 @@ class UpgradeDataStep:
 
     def _pg_dump(self, project: str, overlay: Path, path: Path) -> None:
         """Write a custom-format database backup before the upgrade."""
-        command = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                   "-f", str(overlay), "exec", "-T", "db", "pg_dump", "-U", "aegis_waf",
-                   "-d", "aegis_waf", "-Fc"]
+        command = ["docker", "compose", "-p", project]
+        command += test_networks.compose_file(ROOT / "compose.yaml")
+        command += test_networks.compose_file(overlay)
+        network = getattr(self.harness, "networks", {}).get(project)
+        if network is not None:
+            command += test_networks.compose_file(network.path)
+        command += ["exec", "-T", "db", "pg_dump", "-U", "aegis_waf",
+                    "-d", "aegis_waf", "-Fc"]
         with path.open("wb") as handle:
             result = subprocess.run(command, stdout=handle, stderr=subprocess.PIPE,
                                     timeout=300, check=False)
@@ -1468,9 +1475,14 @@ class UpgradeDataStep:
 
     def _pg_restore(self, project: str, overlay: Path, dump: Path) -> None:
         """Restore the custom-format backup into the recreated database."""
-        command = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-                   "-f", str(overlay), "exec", "-T", "db", "pg_restore", "-U", "aegis_waf",
-                   "-d", "aegis_waf", "--no-owner", "--exit-on-error"]
+        command = ["docker", "compose", "-p", project]
+        command += test_networks.compose_file(ROOT / "compose.yaml")
+        command += test_networks.compose_file(overlay)
+        network = getattr(self.harness, "networks", {}).get(project)
+        if network is not None:
+            command += test_networks.compose_file(network.path)
+        command += ["exec", "-T", "db", "pg_restore", "-U", "aegis_waf",
+                    "-d", "aegis_waf", "--no-owner", "--exit-on-error"]
         with dump.open("rb") as handle:
             result = subprocess.run(command, stdin=handle, capture_output=True, text=True,
                                     timeout=300, check=False)

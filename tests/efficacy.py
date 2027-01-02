@@ -60,6 +60,7 @@ import detection_comparison
 import efficacy_heldout_status
 import image_capabilities
 import protection_variations
+import test_networks
 
 def positive_int(value):
     """Parse a positive integer option value."""
@@ -221,12 +222,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         }
     overlay = temp / "override.json"
     overlay.write_text(json.dumps(override))
+    network = test_networks.ComposeNetwork(PROJECT, temp)
     env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
     for key in env_old:
         os.environ[key] = "127.0.0.1:0"
-    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+               "-f", str(network.path)]
 
     def dc(*cmd, **kw):
+        if cmd and cmd[0] == "up":
+            return network.retry(lambda: run(*compose, *cmd, **kw))
         return run(*compose, *cmd, **kw)
 
     def container(service):
@@ -1015,9 +1020,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
         raise
     finally:
-        dc("down", "--volumes", "--remove-orphans", check=False)
-        for name, value in env_old.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        try:
+            dc("down", "--volumes", "--remove-orphans", check=False)
+        finally:
+            test_networks.cleanup_project(PROJECT)
+            for name, value in env_old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value

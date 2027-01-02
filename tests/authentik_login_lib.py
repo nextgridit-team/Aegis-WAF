@@ -16,6 +16,8 @@ import subprocess
 import sys
 from typing import Any
 
+import test_networks
+
 DEPENDENCIES = []
 
 AUTHENTIK_VERSION = "2026.11.1"
@@ -296,7 +298,7 @@ def compose_document(image: str, values: dict[str, str], paths: dict[str, Path])
     }
 
 
-def prepare_runtime(temp: Path, image: str) -> tuple[str, Path]:
+def prepare_runtime(temp: Path, image: str, project: str = "aegis-authentik") -> tuple[str, Path]:
     """Write certificates, proxy configs and the Compose override for one run."""
     values = generate_secrets()
     cert_dir, out_dir = temp / "certs", temp / "out"
@@ -315,12 +317,19 @@ def prepare_runtime(temp: Path, image: str) -> tuple[str, Path]:
     write_file(paths["haproxy_conf"], haproxy_config())
     write_file(paths["override"], json.dumps(compose_document(image, values, paths), indent=2),
                mode=0o600)
+    test_networks.ComposeNetwork(project, temp, filename="network.json")
     return str(paths["override"]), out_dir
 
 
 def compose_command(project: str, override: str, *arguments: str) -> list[str]:
     """Return the docker compose command line for one project and override."""
-    return ["docker", "compose", "-p", project, "-f", override, *arguments]
+    command = ["docker", "compose", "-p", project]
+    command += test_networks.compose_file(override)
+    network = Path(override).with_name("network.json")
+    if network.is_file():
+        command += test_networks.compose_file(network)
+    command += list(arguments)
+    return command
 
 
 def compose_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -333,8 +342,13 @@ def compose_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 def start_stack(project: str, override: str) -> None:
     """Start the base services and wait for their health checks."""
-    run_command(compose_command(project, override, "up", "-d", "--wait",
-                                "--wait-timeout", "300", *BASE_SERVICES), timeout=330)
+    command = compose_command(project, override, "up", "-d", "--wait",
+                              "--wait-timeout", "300", *BASE_SERVICES)
+    network = Path(override).with_name("network.json")
+    test_networks.retry_on_overlap(
+        lambda: run_command(command, timeout=330),
+        lambda: test_networks.rewrite_network_file(network),
+    )
 
 
 def run_driver(project: str, override: str, phase: str,
@@ -356,9 +370,13 @@ def run_driver(project: str, override: str, phase: str,
 def start_outpost(project: str, override: str, token: str) -> None:
     """Start the fixed-version Authentik proxy outpost with its generated token."""
     environment = compose_env({"OUTPOST_TOKEN": token})
-    run_command(compose_command(project, override, "up", "-d", "--wait",
-                                "--wait-timeout", "180", "outpost"),
-                timeout=200, env=environment)
+    command = compose_command(project, override, "up", "-d", "--wait",
+                              "--wait-timeout", "180", "outpost")
+    network = Path(override).with_name("network.json")
+    test_networks.retry_on_overlap(
+        lambda: run_command(command, timeout=200, env=environment),
+        lambda: test_networks.rewrite_network_file(network),
+    )
 
 
 def read_outpost_token(out_dir: Path) -> str:
@@ -385,6 +403,7 @@ def cleanup_project(project: str, override: str, temp: Path) -> None:
                                 timeout=60).stdout.split()
             if items:
                 try_command(["docker", kind, "rm", *items], timeout=120)
+        test_networks.cleanup_project(project)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 

@@ -55,6 +55,7 @@ import efficacy_heldout_status
 from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, ECHO, ROOT, SITE_HOST,
                           aegis_commit, aegis_dirty, corpus, corpus_headers, corpus_request_body,
                           eventually, heldout_expand, heldout_sets, run)
+import test_networks
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
@@ -158,12 +159,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
     }
     overlay = temp / "override.json"
     overlay.write_text(json.dumps(override))
+    network = test_networks.ComposeNetwork(PROJECT, temp)
     env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
     for key in env_old:
         os.environ[key] = "127.0.0.1:0"
-    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+               "-f", str(network.path)]
 
     def dc(*cmd, **kw):
+        if cmd and cmd[0] == "up":
+            return network.retry(lambda: run(*compose, *cmd, **kw))
         return run(*compose, *cmd, **kw)
 
     def container(service):
@@ -294,7 +299,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         # The second client: a helper container on the compose network with
         # its own IP (node:22-alpine, already present for the upstream).
         helper_name = f"{PROJECT}-client"
-        run("docker", "run", "-d", "--name", helper_name,
+        run("docker", "run", "-d", "--name", helper_name, "--label",
+            f"com.docker.compose.project={PROJECT}",
             "--network", f"{PROJECT}_default", "node:22-alpine", "sleep", "7200")
         helper_id = run("docker", "inspect", "-f", "{{.Id}}", helper_name).stdout.strip()
         password = secrets.token_urlsafe(32)
@@ -677,9 +683,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
     finally:
         if helper_name:
             run("docker", "rm", "-f", helper_name, check=False)
-        dc("down", "--volumes", "--remove-orphans", check=False)
-        for name, value in env_old.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+        try:
+            dc("down", "--volumes", "--remove-orphans", check=False)
+        finally:
+            test_networks.cleanup_project(PROJECT)
+            for name, value in env_old.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value

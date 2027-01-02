@@ -27,6 +27,8 @@ import time
 import urllib.error
 import urllib.request
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_ECHO = ROOT / "tests/resource_exhaustion_upstream.cjs"
 SITE_HOST = "exhaustion.example.com"
@@ -121,6 +123,7 @@ class Stack:
         self.secret_dir = temp / "secrets"
         self._env_old: dict[str, str | None] = {}
         self._ports: dict[tuple[str, int], int] = {}
+        self.networks = test_networks.ComposeNetwork(project, temp)
         self.compose = ["docker", "compose", "-p", project]
 
     def write_fixture(self) -> None:
@@ -161,11 +164,16 @@ class Stack:
         for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
             self._env_old[key] = os.environ.get(key)
             os.environ[key] = "127.0.0.1:0"
-        self.compose += ["-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+        self.compose += ["-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
+                         "-f", str(self.networks.path)]
 
     def dc(self, *args: str, timeout: int = 300) -> str:
         """Run one docker compose command against this project."""
-        return run_command(self.compose + list(args), timeout=timeout)
+        command = self.compose + list(args)
+        if args and args[0] == "up":
+            return self.networks.retry(
+                lambda: run_command(command, timeout=timeout))
+        return run_command(command, timeout=timeout)
 
     def container(self, service: str) -> str:
         """Return the container ID of one service in this project."""
@@ -249,12 +257,17 @@ class Stack:
 
     def close(self) -> None:
         """Remove only this project's containers, network and volumes; restore env."""
-        self.dc("--profile", "engines", "down", "--volumes", "--remove-orphans", timeout=180)
-        for key, value in self._env_old.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        try:
+            self.dc("--profile", "engines", "down", "--volumes", "--remove-orphans", timeout=180)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"cleanup warning: {error}", file=sys.stderr)
+        finally:
+            test_networks.cleanup_project(self.project)
+            for key, value in self._env_old.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 @contextlib.contextmanager

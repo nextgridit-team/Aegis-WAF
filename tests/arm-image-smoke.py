@@ -28,6 +28,7 @@ import urllib.request
 from typing import Callable, NoReturn
 
 import dashboard_assets
+import test_networks
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_BODY = b"arm verified upstream"
@@ -135,17 +136,21 @@ class ComposeStack:
         }
         self.overlay = self.temp / "override.json"
         self.overlay.write_text(json.dumps(overlay))
+        self.networks = test_networks.ComposeNetwork(self.project, self.temp)
 
     def compose(self, *args: str) -> subprocess.CompletedProcess:
         """Run one Compose command for this project, raising on failure."""
-        return run(
-            "docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"), "-f", str(self.overlay), *args,
-        )
+        command = ("docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"),
+                   "-f", str(self.overlay), "-f", str(self.networks.path), *args)
+        if args and args[0] == "up":
+            return self.networks.retry(lambda: run(*command))
+        return run(*command)
 
     def compose_result(self, *args: str) -> subprocess.CompletedProcess:
         """Run one best-effort Compose command, reporting failure without raising."""
         return try_run(
-            "docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"), "-f", str(self.overlay), *args,
+            "docker", "compose", "-p", self.project, "-f", str(ROOT / "compose.yaml"),
+            "-f", str(self.overlay), "-f", str(self.networks.path), *args,
         )
 
     def container(self, service: str) -> str:
@@ -164,12 +169,15 @@ class ComposeStack:
 
     def cleanup(self) -> None:
         """Remove only this project and restore publish variables."""
-        self.compose_result("down", "--volumes", "--remove-orphans")
-        for key, value in self.env_old.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        try:
+            self.compose_result("down", "--volumes", "--remove-orphans")
+        finally:
+            test_networks.cleanup_project(self.project)
+            for key, value in self.env_old.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
 
 class Management:

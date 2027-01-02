@@ -30,7 +30,6 @@ import argparse
 import base64
 import errno
 import hashlib
-import ipaddress
 import json
 import os
 import secrets
@@ -40,9 +39,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, NoReturn, Sequence
+
+import test_networks
 
 DEPENDENCIES: list[str] = []
 
@@ -190,6 +191,8 @@ class Session:
     password: str
     image: str = ""
     spki: str = ""
+    subnet: str = ""
+    tried_subnets: set[str] = field(default_factory=set)
     started: bool = False
     xvfb: XvfbProcess | None = None
 
@@ -297,38 +300,22 @@ def resolve_image(options: Options) -> Result:
     return Result(True, IMAGE, None)
 
 
+def choose_documentation_subnet(exclude: set[str] | None = None) -> str:
+    """Pick a free documentation subnet through the shared network helper."""
+    return test_networks.pick_subnet(candidates=DOCUMENTATION_SUBNETS, exclude=exclude or ())
+
+
 def pick_subnet() -> Result:
     """Return a documentation subnet no Docker network uses yet."""
-    listed = run(["docker", "network", "ls", "-q"], ROOT, 60)
-    if not listed.status:
-        return listed
-    used: list[str] = []
-    identifiers = [item for item in str(listed.output).split() if item]
-    if identifiers:
-        inspected = run(
-            ["docker", "network", "inspect", "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", *identifiers],
-            ROOT, 60,
-        )
-        if not inspected.status:
-            return inspected
-        used = [token for token in str(inspected.output).split() if token]
-    for candidate in DOCUMENTATION_SUBNETS:
-        if not conflicts(candidate, used):
-            return Result(True, candidate, None)
-    return Result(False, None, "every documentation subnet is already used by a Docker network")
+    try:
+        return Result(True, choose_documentation_subnet(), None)
+    except RuntimeError as error:
+        return Result(False, None, str(error))
 
 
 def conflicts(candidate: str, used: Sequence[str]) -> bool:
     """Return True when a candidate subnet overlaps a subnet Docker already uses."""
-    wanted = ipaddress.ip_network(candidate, strict=False)
-    for token in used:
-        try:
-            other = ipaddress.ip_network(token, strict=False)
-        except ValueError:
-            continue
-        if wanted.overlaps(other):
-            return True
-    return False
+    return test_networks.conflicts(candidate, used)
 
 
 def clear_stale_network() -> Result:
@@ -425,9 +412,21 @@ def stack_environment(image: str) -> dict[str, str]:
     }
 
 
-def start_stack(stack: Path, image: str) -> Result:
+def start_stack(session: Session, image: str) -> Result:
     """Start the throwaway installation and wait until its services are ready."""
-    return stream(compose_command(["up", "-d", "--wait"]), stack, 900, stack_environment(image))
+    result = Result(False, None, "no start attempted")
+    for _ in range(5):
+        result = stream(compose_command(["up", "-d", "--wait"]), session.stack, 900, stack_environment(image))
+        if result.status or not test_networks.is_overlap_error(str(result.error)):
+            return result
+        try:
+            session.subnet = choose_documentation_subnet(session.tried_subnets)
+        except RuntimeError as error:
+            return Result(False, None, str(error))
+        session.tried_subnets.add(session.subnet)
+        (session.stack / "compose.demo.yaml").write_text(
+            stack_override(image, session.subnet), encoding="utf-8")
+    return result
 
 
 def stop_stack(session: Session) -> Result:
@@ -534,7 +533,7 @@ def record_theme(session: Session, theme: str) -> Result:
 
 def install_and_record(session: Session, theme: str) -> Result:
     """Create a fresh installation, set it up, record one theme and take it down again."""
-    started = start_stack(session.stack, session.image)
+    started = start_stack(session, session.image)
     session.started = True
     if not started.status:
         return started
@@ -659,10 +658,15 @@ def cleanup(session: Session) -> None:
     if session.xvfb is not None:
         session.xvfb.stop()
     if session.started:
-        ended = stop_stack(session)
-        session.started = False
+        try:
+            ended = stop_stack(session)
+        finally:
+            session.started = False
+            test_networks.cleanup_project(PROJECT)
         if not ended.status:
             print(f"warning: removing the throwaway installation failed: {ended.error}", file=sys.stderr)
+    else:
+        test_networks.cleanup_project(PROJECT)
     if session.options.keep:
         print(f"kept: {session.stack}")
     else:
@@ -676,11 +680,14 @@ def cleanup(session: Session) -> None:
 def produce(options: Options) -> int:
     """Build the throwaway installation, record both themes and validate the files."""
     session = Session(options=options, stack=Path(tempfile.mkdtemp(prefix="aegis-demo-clip-")), password=secrets.token_urlsafe(24))
+    unregister = test_networks.register_cleanup(lambda: cleanup(session))
     try:
         need(preflight())
         need(clear_stale_network())
         session.image = str(need(resolve_image(options)))
-        need(prepare_stack(session.stack, session.image, str(need(pick_subnet()))))
+        session.subnet = str(need(pick_subnet()))
+        session.tried_subnets.add(session.subnet)
+        need(prepare_stack(session.stack, session.image, session.subnet))
         session.spki = str(need(generate_certificate(session.stack)))
         session.xvfb = need(start_xvfb())
         for theme in THEMES:
@@ -691,6 +698,7 @@ def produce(options: Options) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     finally:
+        unregister()
         cleanup(session)
     return 0
 

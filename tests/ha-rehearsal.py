@@ -36,7 +36,6 @@ import argparse
 import contextlib
 import http.client
 import http.cookiejar
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -53,6 +52,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+import test_networks
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "ha.example.com"
@@ -186,9 +187,13 @@ class HaRehearsal:
         return project
 
     def compose(self, *args, check=True):
-        return run("docker", "compose", "-p", self.project_name, "-f", str(ROOT / "compose.yaml"),
+        command = ("docker", "compose", "-p", self.project_name, "-f", str(ROOT / "compose.yaml"),
                    "-f", str(ROOT / "compose.redis.yaml"), "-f", str(ROOT / "compose.ha.yaml"),
-                   "-f", str(self.override), *args, check=check, env=self.env)
+                   "-f", str(self.override), "-f", str(self.networks.path), *args)
+        if args and args[0] == "up":
+            return self.networks.retry(
+                lambda: run(*command, check=check, env=self.env))
+        return run(*command, check=check, env=self.env)
 
     def docker(self, *args, check=True):
         return run("docker", *args, check=check)
@@ -208,26 +213,6 @@ class HaRehearsal:
     def psql(self, sql):
         return self.docker("exec", self.container("db"), "psql", "-U", "aegis_waf", "-d", "aegis_waf",
                            "-tAc", sql).stdout.strip()
-
-    def free_subnet(self):
-        """A /24 in a private range that overlaps no Docker network on this host.
-
-        Docker's default address pool can be exhausted when other projects
-        hold many bridge networks, so the rehearsal network states its subnet.
-        """
-        used = []
-        ids = self.docker("network", "ls", "-q").stdout.split()
-        if ids:
-            for network in json.loads(self.docker("network", "inspect", *ids).stdout):
-                for config in (network.get("IPAM") or {}).get("Config") or []:
-                    if config.get("Subnet"):
-                        used.append(ipaddress.ip_network(config["Subnet"], strict=False))
-        for base in ("172.30", "10.250"):
-            for octet in range(1, 250):
-                candidate = ipaddress.ip_network(f"{base}.{octet}.0/24")
-                if not any(candidate.overlaps(network) for network in used):
-                    return str(candidate)
-        raise RuntimeError("no free private /24 subnet for the rehearsal network")
 
     def override_for(self, secret_dir):
         upstream = {
@@ -257,7 +242,6 @@ class HaRehearsal:
                 "upstream": upstream,
             },
             "configs": {"haproxy_config": {"file": str(config)}},
-            "networks": {"default": {"ipam": {"config": [{"subnet": self.free_subnet()}]}}},
             "secrets": {name: {"file": str(secret_dir / name)} for name in
                         ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
         }
@@ -459,6 +443,7 @@ class HaRehearsal:
     def start(self):
         self.preflight()
         self.project_name = self.project("ref")
+        self.networks = test_networks.ComposeNetwork(self.project_name, self.temp)
         secret_dir = self.secrets_dir()
         self.secret_dir = secret_dir
         self.override = self.override_for(secret_dir)

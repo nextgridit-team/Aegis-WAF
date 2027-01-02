@@ -23,9 +23,12 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import test_networks
+
+DEPENDENCIES = ["test_networks"]
 ROOT = Path(__file__).resolve().parents[2]
 TRIAL_PATH = ROOT / "tests" / "ai-operator-trial.py"
-DOCUMENTATION_SUBNETS = ("198.51.100.0/24", "203.0.113.0/24", "192.0.2.0/24")
+DOCUMENTATION_SUBNETS = test_networks.DOCUMENTATION_SUBNETS
 CLIENT_SCRIPT = """\
 const fs = require("fs");
 const http = require("http");
@@ -86,47 +89,41 @@ def try_host_command(*args):
     return trial().run(*args, check=False)
 
 
-def _network_subnets(data):
-    subnets = set()
-    for network in data if isinstance(data, list) else []:
-        for config in (network.get("IPAM") or {}).get("Config") or []:
-            if config.get("Subnet"):
-                subnets.add(config["Subnet"])
-    return subnets
+def _execute_docker(arguments, timeout=60):
+    """Run one Docker command through the trial harness runner."""
+    return try_host_command("docker", *arguments)
 
 
 def used_subnets():
     """Subnets already claimed by Docker networks, e.g. other lanes' stacks."""
     try:
-        listed = try_host_command("docker", "network", "ls", "-q")
-        ids = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
-        if not ids:
-            return set()
-        inspected = try_host_command("docker", "network", "inspect", *ids)
-        if inspected.returncode != 0:
-            return set()
-        return _network_subnets(json.loads(inspected.stdout))
+        return test_networks.used_docker_subnets(_execute_docker)
     except (DrillError, ValueError, OSError):
         return set()
 
 
-def candidate_subnets():
+def _documentation_candidates():
     """Unused /24, /25 and /26 slices inside the three documentation ranges."""
-    used = used_subnets()
     candidates = []
     for base in DOCUMENTATION_SUBNETS:
         prefix = ".".join(base.split(".")[:3])
         candidates += [f"{prefix}.0/24", f"{prefix}.0/25", f"{prefix}.128/25",
             f"{prefix}.0/26", f"{prefix}.64/26", f"{prefix}.128/26", f"{prefix}.192/26"]
-    return [subnet for subnet in candidates if subnet not in used]
+    return candidates
+
+
+def candidate_subnets():
+    """Unused /24, /25 and /26 slices inside the three documentation ranges."""
+    return test_networks.available_subnets(_documentation_candidates(), used_subnets())
 
 
 def choose_subnet():
     """Pick and return an unused documentation-range subnet for the stack."""
-    candidates = candidate_subnets()
-    if not candidates:
-        raise DrillError("no unused documentation-range subnet is available for the drill stack")
-    return candidates[0]
+    try:
+        return test_networks.pick_subnet(
+            candidates=_documentation_candidates(), used=used_subnets())
+    except RuntimeError as error:
+        raise DrillError("no unused documentation-range subnet is available for the drill stack") from error
 
 
 class Stack:
@@ -188,8 +185,6 @@ class Stack:
             },
             "secrets": {name: {"file": str(secret_dir / name)} for name in
                 ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
-            "networks": {"default": {"ipam": {"driver": "default",
-                "config": [{"subnet": subnet}]}}},
         }
 
     @staticmethod
@@ -221,12 +216,16 @@ class Stack:
         secret_dir, chain, key = cls._material(state_dir, harness)
         overlay = state_dir / "compose.json"
         overlay.write_text(json.dumps(cls._overlay_document(image, subnet, secret_dir, harness)))
+        network_override = test_networks.ComposeNetwork(
+            project, state_dir, subnet=subnet, candidates=_documentation_candidates())
         for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
             os.environ[name] = "127.0.0.1:0"
         compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"),
-            "-f", str(overlay)]
+            "-f", str(overlay), "-f", str(network_override.path)]
 
         def dc(*cmd_args, **kw):
+            if cmd_args and cmd_args[0] == "up":
+                return network_override.retry(lambda: harness.run(*compose, *cmd_args, **kw))
             return harness.run(*compose, *cmd_args, **kw)
 
         def port(service, internal):
@@ -260,6 +259,7 @@ class Stack:
             "upstream": harness.UPSTREAM, "ca_path": str(chain),
             "admin_password": password, "admin_user": "drill-admin",
             "network": f"{project}_default", "subnet": actual_subnet,
+            "network_override": str(network_override.path),
         }
         state_file = state_dir / "state.json"
         state_file.write_text(json.dumps(state))
@@ -276,10 +276,13 @@ class Stack:
 
     @staticmethod
     def _teardown_project(project, state_dir):
-        try_host_command("docker", "compose", "-p", project, "down", "--volumes",
-            "--remove-orphans", "--timeout", "25")
-        if state_dir and Path(state_dir).exists():
-            shutil.rmtree(state_dir, ignore_errors=True)
+        try:
+            try_host_command("docker", "compose", "-p", project, "down", "--volumes",
+                "--remove-orphans", "--timeout", "25")
+        finally:
+            test_networks.cleanup_project(project, _execute_docker)
+            if state_dir and Path(state_dir).exists():
+                shutil.rmtree(state_dir, ignore_errors=True)
 
     def teardown(self, keep_state_dir=""):
         """Stop and remove this stack's containers, networks, volumes and state."""
@@ -288,10 +291,13 @@ class Stack:
         ids = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
         if ids:
             try_host_command("docker", "rm", "-f", *ids)
-        try_host_command("docker", "compose", "-p", project, "down", "--volumes",
-            "--remove-orphans", "--timeout", "25")
-        if self.state["state_dir"] != str(keep_state_dir or ""):
-            shutil.rmtree(self.state["state_dir"], ignore_errors=True)
+        try:
+            try_host_command("docker", "compose", "-p", project, "down", "--volumes",
+                "--remove-orphans", "--timeout", "25")
+        finally:
+            test_networks.cleanup_project(project, _execute_docker)
+            if self.state["state_dir"] != str(keep_state_dir or ""):
+                shutil.rmtree(self.state["state_dir"], ignore_errors=True)
 
 
 class Session:
@@ -419,8 +425,9 @@ class ContainerClient:
         self.dir = Path(stack.state["state_dir"]) / "clients" / label
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / "client.js").write_text(CLIENT_SCRIPT)
-        host_command("docker", "run", "-d", "--name", self.name, "--network",
-            stack.state["network"], "--user", f"{os.getuid()}:{os.getgid()}",
+        host_command("docker", "run", "-d", "--name", self.name,
+            "--label", f"com.docker.compose.project={stack.state['project']}",
+            "--network", stack.state["network"], "--user", f"{os.getuid()}:{os.getgid()}",
             "-v", f"{self.dir}:/data:ro", "--entrypoint", "sleep", "node:22-alpine", "3600")
         inspected = host_command("docker", "inspect", "-f",
             "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", self.name)

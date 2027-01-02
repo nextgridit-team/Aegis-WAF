@@ -25,6 +25,8 @@ import tempfile
 import urllib.error
 import urllib.request
 
+import test_networks
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
 IMAGE = "ghcr.io/nextgridit-team/aegis-waf"
@@ -249,17 +251,36 @@ def main():
     base = Path(tempfile.mkdtemp(prefix="aegis-install-e2e-"))
     installs = []
     orphan_volume = None
+
+    def cleanup():
+        """Remove the installations, volumes, dummy link and folder this run created."""
+        for directory in installs:
+            if directory.is_dir() and ((directory / "compose.yaml").is_file() or (directory / ".env").is_file()):
+                run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=directory, timeout=180)
+            test_networks.cleanup_project(directory.name)
+        if orphan_volume:
+            run(["docker", "volume", "rm", orphan_volume], timeout=60)
+        if dummy_created:
+            run(["sudo", "-n", "ip", "link", "del", "aegis-e2e0"], timeout=60)
+        shutil.rmtree(base, ignore_errors=True)
+
+    unregister = test_networks.register_cleanup(cleanup)
     try:
         p_http, p_https, p_mgmt, p2_http, p2_https, p2_mgmt, p3_http, p3_https = free_ports(8)
 
         directory = base / "install-one"
         installs.append(directory)
+        network_one = test_networks.ComposeNetwork(directory.name, base,
+                                                   filename="network-install-one.json")
+        env_one = test_networks.compose_environment(os.environ, network_one.path,
+                                                    "compose.yaml", "compose.management-tls.yaml")
         log("first installation (default: latest, dashboard on the local network over HTTPS)")
         first = install(
             "--dir", str(directory),
             "--http-port", str(p_http),
             "--https-port", str(p_https),
             "--management-port", str(p_mgmt),
+            env=env_one,
             timeout=900,
         )
         if first.returncode != 0:
@@ -328,7 +349,7 @@ def main():
             raise AssertionError(f"the update command is missing from the install output:\n{first.stdout}")
         before_update = snapshot(directory)
         settings_before = read_env(directory)
-        updated = run(["/bin/sh", "-c", update_line], timeout=900)
+        updated = run(["/bin/sh", "-c", update_line], env=env_one, timeout=900)
         if updated.returncode != 0:
             raise AssertionError(f"the update command failed:\nstdout:\n{updated.stdout}\nstderr:\n{updated.stderr}")
         if snapshot(directory) != before_update:
@@ -358,6 +379,7 @@ def main():
             "--http-port", str(p_http),
             "--https-port", str(p_https),
             "--management-port", str(p_mgmt),
+            env=env_one,
             timeout=180,
         )
         if second.returncode != 0:
@@ -397,12 +419,16 @@ def main():
         public_env["PATH"] = f"{fake_bin}{os.pathsep}{public_env.get('PATH', '')}"
         directory2 = base / "install-two"
         installs.append(directory2)
+        network_two = test_networks.ComposeNetwork(directory2.name, base,
+                                                   filename="network-install-two.json")
+        env_two = test_networks.compose_environment(public_env, network_two.path,
+                                                    "compose.yaml", "compose.management-tls.yaml")
         second_install = install(
             "--dir", str(directory2),
             "--http-port", str(p2_http),
             "--https-port", str(p2_https),
             "--management-port", str(p2_mgmt),
-            env=public_env,
+            env=env_two,
             timeout=900,
         )
         if second_install.returncode != 0:
@@ -483,14 +509,8 @@ def main():
         docker("volume", "inspect", orphan_volume)
         log("existing volume without keys stopped the install and stayed untouched")
     finally:
-        for directory in installs:
-            if directory.is_dir() and ((directory / "compose.yaml").is_file() or (directory / ".env").is_file()):
-                run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=directory, timeout=180)
-        if orphan_volume:
-            run(["docker", "volume", "rm", orphan_volume], timeout=60)
-        if dummy_created:
-            run(["sudo", "-n", "ip", "link", "del", "aegis-e2e0"], timeout=60)
-        shutil.rmtree(base, ignore_errors=True)
+        unregister()
+        cleanup()
 
     log("all end-to-end install checks passed")
 
