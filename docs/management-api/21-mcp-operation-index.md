@@ -149,6 +149,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/policies/{id}/canary/cancel` | enforce |
 | `POST /api/policies/{id}/canary/promote` | enforce |
 | `POST /api/policies/{id}/edits` | enforce |
+| `POST /api/policies/{id}/duplicate` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/switch` | enforce |

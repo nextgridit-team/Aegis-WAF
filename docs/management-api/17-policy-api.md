@@ -158,6 +158,10 @@ Import an independently verified CA when possible; pinning the shown server cert
 - `POST /api/policies/allow-private-network`: body `{site_id, network, policies:[{id, revision}]}` adds one local network (a private, loopback or link-local address or CIDR; anything else 400) to the CIDR allow list of one to eight policies assigned to that application, in one transaction, and audits `policy.private_network_allowed`; a policy changed since the offer returns 409 and a policy already covering the network is left unchanged.
   It requires the MCP `enforce` scope with a simulation receipt; see [private-address refusals](36-private-country-refusals.md).
 - `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.
+- `POST /api/policies/{id}/duplicate`: body `{revision}` copies one stored policy to a new custom policy named `<name> (copy)` with no applications, a revision-1 history row and a `policy.saved` audit entry; the source policy and its applications are unchanged.
+  A missing or stale `revision` returns 409 `policy changed; reload before saving` and an unknown id returns 404 `policy not found`.
+  The response is `{id, revision, name, applications}` with an empty `applications` array.
+  Requires the MCP `enforce` scope with a simulation receipt; a tighten-only key is refused.
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`.
   `revision` is the current stored revision (stale → 409 `policy changed; reload before rollback`); `target_revision` names the history snapshot to restore (absent → 404 `policy version not found`).
   The restored spec is re-validated, a community mitigation selection is pinned (`update_mode:"pinned"`) so a later feed sync cannot undo the deliberate rollback, the stored revision is bumped by one, a history row is recorded, assignment composition is re-checked (409) and `policy.rolled_back` is audited.

@@ -47,7 +47,7 @@ There is no generated single-page copy and nothing to regenerate.
 | `26-emergency-rules.md` | Emergency rules: attach a scoped native rule per application outside the policy budget, extend, make permanent, cancel, expiry warning and audit |
 | `27-ai-provider.md` | Legacy AI provider configuration and model discovery routes |
 | `28-declarative-rules.md` | Declarative rule lifecycle, traffic capture settings and replay |
-| `29-protection-settings.md` | Application protection settings |
+| `29-protection-settings.md` | Application protection settings and one-click protection fixes |
 | `30-refusals.md` | Refusal response shape, stable codes, field/limit detail and multi-problem reports |
 | `31-cloudflare-edge.md` | Cloudflare edge connection: token test, encrypted storage, application selection, shared blocklist and allowlist with preview, sync, automatic blocks, the emergency Under Attack switch and cleanup |
 | `31-suggestions.md` | Attack-stopping suggestions: list, dismiss and done decisions, prepared limit changes and content by type |
