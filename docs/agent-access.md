@@ -137,7 +137,7 @@ Its `input` is `{site_id}`.
 It requires Read permission and the application in the key's scope, and the default answer is at most 4 KB.
 See [posture summary](management-api/35-posture.md).
 
-`get_action_report` requires Evidence permission and returns what one blocking action stopped and whom it hit from the retained access logs for a `temporary_block`, `emergency_rule` or `activated_rule` named by `{"kind": ..., "id": ...}`: the action period, refused requests, distinct source addresses, applications and top stored path classes, sources that look like normal visitors with the reason, whether a refused source came back another way, which part of the period the logs no longer cover and a short keep, narrow or end result with its numbers. Nothing is changed. See [action report](management-api/36-action-report.md).
+`get_action_report` requires Evidence permission. It returns what one blocking action stopped and whom it hit, read from the retained access logs: refused requests, sources that look like normal visitors with the reason, whether a refused source came back another way, and a short keep, narrow or end result with its numbers. Name the action with `{"kind": ..., "id": ...}`, where the kind is `temporary_block`, `emergency_rule` or `activated_rule`. Nothing is changed. See [action report](management-api/36-action-report.md).
 
 ## Required simulation before live protection changes
 
