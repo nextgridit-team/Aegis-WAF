@@ -401,3 +401,7 @@ Hidden link injection (#247) rewrites eligible HTML responses after response ins
 | Option on (link injected) | 71,502 ns/op | 49,446–49,536 B/op | 255 |
 
 The before-and-after difference on that page is a median 9.4 µs/op (about 15% of the round trip in this fixture) and about 54 allocations, covering the bounded body read, the HTML scan and the rebuilt response body for the 3,507-byte page. The measurement uses a local `httptest` upstream and the task's request-path fixture, not a production deployment.
+
+## Attacker-view group-action overlay lookup (2027-01-02)
+
+The attacker-view group-action overlay (#1432) checks at most the active compiled actions for the application on each request. `BenchmarkActiveAttackerGroupAction` measures that per-request lookup with the largest allowed action active: 16 addresses on one application, the 16-address cap. Run with `go test ./internal/app -run '^$' -bench '^BenchmarkActiveAttackerGroupAction$' -benchmem -benchtime=200000x -count=1` (Linux/amd64, AMD Ryzen 9 7950X3D). One run measured 13.78 ns/op, 0 B/op and 0 allocations/op. The lookup walks a small precompiled slice and compares addresses in memory; it adds no per-request allocation.

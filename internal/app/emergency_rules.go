@@ -170,7 +170,11 @@ func (a *App) emergencyRuleAgentActiveCaps(ctx context.Context, tx pgx.Tx, i ide
 	if ownEmergency, e = agentActiveEmergencyRuleCount(ctx, tx, i.Username); e != nil {
 		return e
 	}
-	if ownBlocks+ownRules+ownEmergency >= i.AgentCaps.MaxActiveBlocks {
+	ownGroup, e := agentActiveGroupActionAddressCount(ctx, tx, i.Username)
+	if e != nil {
+		return e
+	}
+	if ownBlocks+ownRules+ownEmergency+ownGroup >= i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
 		return refused(message, refusalProblem{Code: codeCapExceeded, Limit: maxLimit(i.AgentCaps.MaxActiveBlocks, "active blocking rules"), Hint: "cancel one of this key's active blocking entries before adding another"})

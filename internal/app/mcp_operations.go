@@ -38,6 +38,9 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/protection-check" {
 		return "read"
 	}
+	if pattern == "POST /api/attacker-group-actions/preview" {
+		return "evidence"
+	}
 	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || pattern == "GET /api/attackers" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || pattern == "GET /api/action-report" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
 		return "evidence"
 	}
@@ -68,7 +71,7 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/rules" {
 		return "draft"
 	}
-	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {
+	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") || strings.HasPrefix(path, "/api/attacker-group-actions") {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/rules/") || strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/rule-feeds") || path == "/api/signature-sets" {
@@ -157,6 +160,7 @@ func agentOperations() []agentOperation {
 		"GET /api/saved-searches",
 		"GET /api/saved-searches/{id}/apply",
 		"GET /api/temporary-blocks",
+		"GET /api/attacker-group-actions",
 		"GET /api/suggestions",
 		"GET /api/signature-sets",
 		"GET /api/signature-sets/catalogue",
@@ -214,6 +218,12 @@ func agentOperations() []agentOperation {
 		"POST /api/sites",
 		"POST /api/temporary-blocks",
 		"POST /api/temporary-blocks/{id}/cancel",
+		"POST /api/attacker-group-actions/preview",
+		"POST /api/attacker-group-actions",
+		"POST /api/attacker-group-actions/{id}/extend",
+		"POST /api/attacker-group-actions/{id}/end",
+		"POST /api/attacker-group-actions/{id}/members",
+		"POST /api/attacker-group-actions/{id}/members/remove",
 		"POST /api/suggestions/{id}/dismiss",
 		"POST /api/suggestions/{id}/done",
 		"POST /api/sites/{id}/api-contract",

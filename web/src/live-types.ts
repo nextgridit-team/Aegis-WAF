@@ -282,3 +282,51 @@ export type LiveFeed = {
   events: LiveEvent[];
   shared_private_client?: string;
 };
+
+// Attacker-view group actions: slow down, check the browser or block an
+// explicit list of addresses with an end time.
+export type LiveGroupActionKind = "slow" | "challenge" | "block";
+export type LiveGroupActionSite = { site_id: number; name?: string };
+export type LiveGroupAction = {
+  id: number;
+  action: LiveGroupActionKind;
+  reason: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  extended_at?: string;
+  extended_by?: string;
+  ended_at?: string;
+  ended_by?: string;
+  status: "active" | "expired" | "ended";
+  remaining_seconds: number;
+  addresses: string[];
+  removed_addresses?: string[];
+  sites: LiveGroupActionSite[];
+  address_count: number;
+  group: { signs?: string[]; confidence?: string; why?: string };
+};
+export type LiveGroupPreviewAddress = {
+  address: string;
+  selected: boolean;
+  normal_use: boolean;
+  signed_in: boolean;
+  requests: number;
+  got_through: number;
+  blocked: number;
+};
+export type LiveGroupLeftOut = { address: string; reason: string; reason_text: string };
+export type LiveGroupPreview = {
+  action: LiveGroupActionKind;
+  minutes: number;
+  address_limit: number;
+  default_ttl_seconds: number;
+  max_ttl_seconds: number;
+  addresses: LiveGroupPreviewAddress[];
+  selected_count: number;
+  normal_use_count: number;
+  signed_in_count: number;
+  left_out: LiveGroupLeftOut[];
+  applications: Array<{ site_id: number; name?: string }>;
+  limit_exceeded: boolean;
+};

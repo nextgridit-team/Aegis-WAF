@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -21,6 +22,7 @@ const (
 	actionReportKindTemporaryBlock = "temporary_block"
 	actionReportKindEmergencyRule  = "emergency_rule"
 	actionReportKindActivatedRule  = "activated_rule"
+	actionReportKindGroupAction    = "group_action"
 
 	actionReportPathLimit    = 10
 	actionReportAddressLimit = 200
@@ -40,19 +42,22 @@ type actionReportQuery struct {
 
 // actionReportAction describes the action being reported on.
 type actionReportAction struct {
-	Kind        string     `json:"kind"`
-	ID          int64      `json:"id"`
-	SiteID      int64      `json:"site_id"`
-	SiteName    string     `json:"site_name"`
-	Status      string     `json:"status"`
-	StartedAt   time.Time  `json:"started_at"`
-	EndedAt     *time.Time `json:"ended_at"`
-	Reason      string     `json:"reason,omitempty"`
-	SourceCIDRs []string   `json:"source_cidrs,omitempty"`
-	PathPrefix  string     `json:"path_prefix,omitempty"`
-	RuleID      int64      `json:"rule_id,omitempty"`
-	RuleName    string     `json:"rule_name,omitempty"`
-	RuleAction  string     `json:"rule_action,omitempty"`
+	Kind           string     `json:"kind"`
+	ID             int64      `json:"id"`
+	SiteID         int64      `json:"site_id"`
+	SiteName       string     `json:"site_name"`
+	SiteIDs        []int64    `json:"site_ids,omitempty"`
+	AttackerAction string     `json:"attacker_action,omitempty"`
+	Addresses      []string   `json:"addresses,omitempty"`
+	Status         string     `json:"status"`
+	StartedAt      time.Time  `json:"started_at"`
+	EndedAt        *time.Time `json:"ended_at"`
+	Reason         string     `json:"reason,omitempty"`
+	SourceCIDRs    []string   `json:"source_cidrs,omitempty"`
+	PathPrefix     string     `json:"path_prefix,omitempty"`
+	RuleID         int64      `json:"rule_id,omitempty"`
+	RuleName       string     `json:"rule_name,omitempty"`
+	RuleAction     string     `json:"rule_action,omitempty"`
 }
 
 // actionReportPath is one stored path class and how many refused requests it
@@ -181,7 +186,7 @@ func init() {
 // validActionReportKind reports whether kind names one supported action kind.
 func validActionReportKind(kind string) bool {
 	switch kind {
-	case actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule:
+	case actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule, actionReportKindGroupAction:
 		return true
 	}
 	return false
@@ -197,10 +202,10 @@ func parseActionReportQuery(r *http.Request) (actionReportQuery, error) {
 	}
 	kind := strings.TrimSpace(values.Get("kind"))
 	if kind == "" {
-		return actionReportQuery{}, refused("kind is required", refusalProblem{Code: codeMissingField, Field: "kind", Hint: "set kind to temporary_block, emergency_rule or activated_rule"})
+		return actionReportQuery{}, refused("kind is required", refusalProblem{Code: codeMissingField, Field: "kind", Hint: "set kind to temporary_block, emergency_rule, activated_rule or group_action"})
 	}
 	if !validActionReportKind(kind) {
-		return actionReportQuery{}, refused("kind must be temporary_block, emergency_rule or activated_rule", refusalProblem{Code: codeInvalidValue, Field: "kind", Received: kind, Allowed: []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule}, Hint: "use temporary_block, emergency_rule or activated_rule"})
+		return actionReportQuery{}, refused("kind must be temporary_block, emergency_rule, activated_rule or group_action", refusalProblem{Code: codeInvalidValue, Field: "kind", Received: kind, Allowed: []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule, actionReportKindGroupAction}, Hint: "use temporary_block, emergency_rule, activated_rule or group_action"})
 	}
 	raw := strings.TrimSpace(values.Get("id"))
 	if raw == "" {
@@ -223,6 +228,8 @@ func actionReportSiteLookup(ctx context.Context, q rowQuerier, kind string, id i
 		query = "SELECT site_id FROM emergency_rules WHERE id=$1"
 	case actionReportKindActivatedRule:
 		query = "SELECT site_id FROM rules WHERE id=$1"
+	case actionReportKindGroupAction:
+		query = "SELECT site_id FROM attacker_group_action_sites WHERE action_id=$1 ORDER BY site_id LIMIT 1"
 	}
 	var site int64
 	e := q.QueryRow(ctx, query, id).Scan(&site)
@@ -233,6 +240,36 @@ func actionReportSiteLookup(ctx context.Context, q rowQuerier, kind string, id i
 		return 0, false, e
 	}
 	return site, true, nil
+}
+
+// actionReportSites resolves every application an action report names. A
+// group action spans its sites; every other kind has one site.
+func actionReportSites(ctx context.Context, q rowQuerier, kind string, id int64) ([]int64, bool, error) {
+	if kind != actionReportKindGroupAction {
+		site, ok, e := actionReportSiteLookup(ctx, q, kind, id)
+		if e != nil || !ok {
+			return nil, ok, e
+		}
+		return []int64{site}, true, nil
+	}
+	var exists bool
+	if e := q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM attacker_group_actions WHERE id=$1)", id).Scan(&exists); e != nil {
+		return nil, false, e
+	}
+	if !exists {
+		return nil, false, nil
+	}
+	var sites []int64
+	// The rowQuerier interface carries only QueryRow; the aggregate keeps the
+	// lookup on that surface.
+	var raw []byte
+	if e := q.QueryRow(ctx, "SELECT to_json(coalesce(array_agg(site_id ORDER BY site_id), '{}'::bigint[])) FROM attacker_group_action_sites WHERE action_id=$1", id).Scan(&raw); e != nil {
+		return nil, false, e
+	}
+	if e := json.Unmarshal(raw, &sites); e != nil {
+		return nil, false, e
+	}
+	return sites, len(sites) > 0, nil
 }
 
 // actionReportScopeTargets resolves the application an action report names
@@ -246,11 +283,11 @@ func (a *App) actionReportScopeTargets(ctx context.Context, r *http.Request) ([]
 	if e != nil {
 		return nil, true
 	}
-	site, ok, e := actionReportSiteLookup(ctx, a.db, q.Kind, q.ID)
+	sites, ok, e := actionReportSites(ctx, a.db, q.Kind, q.ID)
 	if e != nil || !ok {
 		return nil, false
 	}
-	return []int64{site}, true
+	return sites, true
 }
 
 // actionReportAdminScopeHook keeps a limited administrator inside its
@@ -268,14 +305,14 @@ func (a *App) actionReport(w http.ResponseWriter, r *http.Request, who identity)
 	if e != nil {
 		return e
 	}
-	site, ok, e := actionReportSiteLookup(r.Context(), a.db, q.Kind, q.ID)
+	sites, ok, e := actionReportSites(r.Context(), a.db, q.Kind, q.ID)
 	if e != nil {
 		return e
 	}
 	if !ok {
 		return refusedAt(404, "action report target not found", refusalProblem{Code: codeNotFound, Field: "id", Received: q.ID, Hint: "list actions of the named kind to find a current id"})
 	}
-	if who.ApplicationScope != nil && !scopeCovers(who.ApplicationScope, []int64{site}) {
+	if who.ApplicationScope != nil && !scopeCovers(who.ApplicationScope, sites) {
 		return apiError{403, "application is outside this caller's application scope"}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), actionReportReadTimeout)
@@ -329,6 +366,8 @@ func actionReportNotFound(kind string, id int64, message string) error {
 		hint = "list emergency rules to find a current id"
 	case actionReportKindActivatedRule:
 		hint = "list rules to find a current rule id"
+	case actionReportKindGroupAction:
+		hint = "list group actions to find a current group action id"
 	}
 	return refusedAt(404, message, refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: hint})
 }

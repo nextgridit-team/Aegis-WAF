@@ -1514,7 +1514,7 @@ const policyUI = makePolicyUI({
   refresh,
   notice,
 });
-const livePageUI = makeLivePage({ api, sites: () => state.sites, handleError });
+const livePageUI = makeLivePage({ api, sites: () => state.sites, handleError, openEditor, canManage: () => role !== "read_only" });
 const addressUI = makeAddressObjects({
   api,
   openEditor,

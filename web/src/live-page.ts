@@ -9,6 +9,8 @@ import type {
   LiveFeed,
   LiveEvent,
   LiveAttackers,
+  LiveGroupAction,
+  LiveGroupPreview,
   LivePrivateRefusal,
 } from "./live-types";
 import {
@@ -21,7 +23,12 @@ import {
   type LiveFilters,
   type LiveFilterState,
 } from "./live-query";
-import { renderAttackers } from "./live-attackers";
+import {
+  renderAttackers,
+  groupActionPreviewMarkup,
+} from "./live-attackers";
+import { confirmDialog } from "./confirm-dialog";
+import { showActionReport } from "./action-report";
 import { updateVerdict, copySummaryText } from "./live-status";
 import {
   privateRefusalNoticesMarkup,
@@ -63,6 +70,8 @@ type C = {
   ) => Promise<T>;
   sites: () => Site[];
   handleError: (e: unknown) => Promise<void>;
+  openEditor: (title: string, html: string) => void;
+  canManage: () => boolean;
 };
 
 type State = {
@@ -77,6 +86,7 @@ type State = {
   attackers: LiveAttackers | null;
   attackersAt: number;
   attackersDue: boolean;
+  actions: LiveGroupAction[];
   feed: LiveFeed | null;
   events: LiveEvent[];
   seen: Set<number>;
@@ -134,7 +144,7 @@ function shellMarkup(): string {
 </div>
 <section class="live-panel" id="live-trend" aria-label="Traffic trend"><div class="live-ph"><h2 id="live-trend-title">Last 30 minutes</h2><p id="live-trend-note"></p></div><div class="live-chart" id="live-chart"><svg id="live-bars" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Requests in each half minute. Allowed above the line, blocked below."></svg><div class="live-tip" id="live-tip" hidden></div><footer><span id="live-from"></span><span>Allowed above, blocked below</span><span id="live-to">Now</span></footer></div></section>
 <section class="live-panel live-tops-panel" id="live-top" aria-label="Who and what"><div class="live-ph"><h2>Who and what</h2><p>Select any line to filter everything</p></div><div class="live-tops" id="live-tops"></div></section>
-<section class="live-panel" id="live-attackers" aria-label="Addresses that belong together"><div class="live-ph"><h2>Addresses that belong together</h2><p id="live-attackers-state" role="status"></p></div><div id="live-attackers-body"><p class="live-none">Checking addresses&hellip;</p></div></section>
+<section class="live-panel" id="live-attackers" aria-label="Addresses that belong together"><div class="live-ph"><h2>Addresses that belong together</h2><p id="live-attackers-state" role="status"></p></div><div id="live-attackers-body"><p class="live-none">Checking addresses&hellip;</p></div><div id="live-attackers-editor" class="live-gact-editor" hidden></div></section>
 <section class="live-panel" id="live-log" aria-label="Live request log"><div class="live-ph"><h2>Live request log</h2><p id="live-log-state" role="status"></p><div class="live-seg" id="live-result" role="group" aria-label="Results shown"><button type="button" data-result="" aria-pressed="true">All</button><button type="button" data-result="blocked" aria-pressed="false">Blocked</button><button type="button" data-result="allowed" aria-pressed="false">Allowed</button></div></div><div class="live-scroll" id="live-scroll" tabindex="0" role="region" aria-label="Request log"><table><thead id="live-thead"></thead><tbody id="live-tbody"></tbody></table></div><p class="live-log-note">Each row records a bounded path class and no query string; open a row or View request details for the retained record.</p><div class="live-lf"><button type="button" class="live-btn" id="live-more">Show more</button><button type="button" class="live-btn pro" id="live-csv">Copy these rows as CSV</button><small id="live-copy-state" role="status"></small></div></section>
 ${HELP}
 </div><button type="button" class="live-btn live-exit" id="live-exit-wall" hidden>Exit wall view</button>`;
@@ -153,6 +163,7 @@ function initialState(): State {
     attackers: null,
     attackersAt: 0,
     attackersDue: true,
+    actions: [],
     feed: null,
     events: [],
     seen: new Set(),
@@ -404,18 +415,123 @@ export function makeLivePage(c: C) {
 
     const refreshAttackers = async (stamp: number, query: URLSearchParams) => {
       try {
-        const data = await readLive<LiveAttackers>(
-          "/attackers?" + query.toString(),
-        );
+        const [data, actions] = await Promise.all([
+          readLive<LiveAttackers>("/attackers?" + query.toString()),
+          readLive<LiveGroupAction[]>("/attacker-group-actions").catch(
+            () => state.actions,
+          ),
+        ]);
         if (!active || !root.isConnected || stamp !== attackerGeneration)
           return;
         state.attackers = data;
+        state.actions = actions;
         renderAttackers(
           root.querySelector<HTMLElement>("#live-attackers"),
           data,
+          state.actions,
+          c.canManage(),
         );
       } catch {
         /* The attacker view retries on a later poll without interrupting the page. */
+      }
+    };
+    const editor = root.querySelector<HTMLElement>("#live-attackers-editor")!;
+    let pendingGroupSiteIds: number[] = [];
+    const closeGroupActionEditor = () => {
+      editor.hidden = true;
+      editor.innerHTML = "";
+      pendingGroupSiteIds = [];
+    };
+    const reloadAttackers = async () => {
+      attackerGeneration++;
+      state.attackersDue = false;
+      state.attackersAt = Date.now();
+      await refreshAttackers(
+        attackerGeneration,
+        attackerParams({ filters: state.filters, q: state.q, range: state.range }),
+      );
+    };
+    const openGroupActionPreview = async (kind: string, index: number) => {
+      const group = state.attackers?.groups[index];
+      if (!group) return;
+      const siteIds = (group.applications || [])
+        .map((app) => app.site_id)
+        .filter((id) => id > 0);
+      if (!siteIds.length) return;
+      try {
+        const preview = await c.api<LiveGroupPreview>(
+          "/attacker-group-actions/preview",
+          "POST",
+          {
+            action: kind,
+            addresses: group.addresses || [],
+            site_ids: siteIds,
+            minutes: state.range,
+          },
+        );
+        pendingGroupSiteIds = siteIds;
+        editor.innerHTML = groupActionPreviewMarkup(preview);
+        editor.dataset.groupSigns = (group.signs || []).join(",");
+        editor.dataset.groupConfidence = group.confidence || "";
+        editor.dataset.groupWhy = group.why || "";
+        editor.hidden = false;
+        editor.querySelector<HTMLElement>("input, select, button")?.focus();
+      } catch (e) {
+        await c.handleError(e);
+      }
+    };
+    const submitGroupAction = async (form: HTMLFormElement) => {
+      const kind = form.dataset.actionKind || "";
+      const addresses = Array.from(
+        form.querySelectorAll<HTMLInputElement>('input[name="address"]:checked'),
+      ).map((input) => input.value);
+      if (!addresses.length) {
+        setText(message, "Select at least one address.");
+        return;
+      }
+      if (addresses.length > 16) {
+        setText(message, "Select at most 16 addresses.");
+        return;
+      }
+      const reason = String(
+        form.querySelector<HTMLInputElement>('input[name="reason"]')?.value || "",
+      ).trim();
+      if (!reason) {
+        setText(message, "Give a short reason.");
+        return;
+      }
+      const ttl = Number(
+        form.querySelector<HTMLSelectElement>('select[name="ttl_seconds"]')?.value || 3600,
+      );
+      try {
+        await c.api<LiveGroupAction>("/attacker-group-actions", "POST", {
+          action: kind,
+          addresses,
+          site_ids: pendingGroupSiteIds,
+          ttl_seconds: ttl,
+          reason,
+          signs: (editor.dataset.groupSigns || "").split(",").filter(Boolean),
+          confidence: editor.dataset.groupConfidence || "",
+          why: editor.dataset.groupWhy || "",
+        });
+        closeGroupActionEditor();
+        setText(message, "Group action created. It ends by itself at its end time.");
+        await reloadAttackers();
+      } catch (e) {
+        await c.handleError(e);
+      }
+    };
+    const changeGroupAction = async (
+      path: string,
+      body: unknown,
+      notice: string,
+    ) => {
+      try {
+        await c.api<unknown>(path, "POST", body);
+        setText(message, notice);
+        await reloadAttackers();
+      } catch (e) {
+        await c.handleError(e);
       }
     };
 
@@ -661,6 +777,97 @@ export function makeLivePage(c: C) {
       if (!button) return;
       const key = button.dataset.f as keyof LiveFilters;
       toggleFilter(key, button.dataset.v || "");
+    });
+    root.querySelector("#live-attackers")!.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("[data-group-action-cancel]")) {
+        closeGroupActionEditor();
+        return;
+      }
+      const previewButton = target.closest<HTMLElement>("[data-group-action]");
+      if (previewButton) {
+        void openGroupActionPreview(
+          previewButton.dataset.groupAction || "",
+          Number(previewButton.dataset.groupIndex || 0),
+        );
+        return;
+      }
+      const extendButton = target.closest<HTMLElement>("[data-group-action-extend]");
+      if (extendButton) {
+        void (async () => {
+          const id = Number(extendButton.dataset.groupActionExtend);
+          if (!id) return;
+          const ok = await confirmDialog({
+            title: "Extend group action",
+            body: "<p>Extend this group action by 1 hour? The 24-hour maximum still applies.</p>",
+            action: "Extend 1 hour",
+          });
+          if (ok) void changeGroupAction(`/attacker-group-actions/${id}/extend`, { ttl_seconds: 3600 }, "Group action extended.");
+        })();
+        return;
+      }
+      const endButton = target.closest<HTMLElement>("[data-group-action-end]");
+      if (endButton) {
+        void (async () => {
+          const id = Number(endButton.dataset.groupActionEnd);
+          if (!id) return;
+          const ok = await confirmDialog({
+            title: "End group action",
+            body: "<p>End this whole group action now? Every address in it is released at once.</p>",
+            action: "End group action",
+          });
+          if (ok) void changeGroupAction(`/attacker-group-actions/${id}/end`, {}, "Group action ended.");
+        })();
+        return;
+      }
+      const removeButton = target.closest<HTMLElement>("[data-group-action-remove]");
+      if (removeButton) {
+        void (async () => {
+          const id = Number(removeButton.dataset.groupActionRemove);
+          const address = removeButton.dataset.address || "";
+          if (!id || !address) return;
+          const ok = await confirmDialog({
+            title: "Take out one address",
+            body: `<p>Take <code>${esc(address)}</code> out of this group action? The other addresses stay in effect.</p>`,
+            action: "Take out address",
+          });
+          if (ok) void changeGroupAction(`/attacker-group-actions/${id}/members/remove`, { address }, "Address taken out.");
+        })();
+        return;
+      }
+      const addButton = target.closest<HTMLElement>("[data-group-action-add]");
+      if (addButton) {
+        void (async () => {
+          const id = Number(addButton.dataset.groupActionAdd);
+          const addresses = (addButton.dataset.addresses || "").split(",").filter(Boolean);
+          if (!id || !addresses.length) return;
+          const ok = await confirmDialog({
+            title: "Add addresses that joined",
+            body: `<p>Add ${esc(addresses.length)} new addresses to this group action? The 16-address limit and the exclusions apply.</p>`,
+            action: "Add addresses",
+          });
+          if (ok) void changeGroupAction(`/attacker-group-actions/${id}/members`, { addresses }, "Addresses added.");
+        })();
+        return;
+      }
+      const reportButton = target.closest<HTMLElement>("[data-group-action-report]");
+      if (reportButton) {
+        const id = Number(reportButton.dataset.groupActionReport);
+        if (id) {
+          void showActionReport(
+            { api: c.api, openEditor: c.openEditor },
+            esc,
+            "group_action",
+            id,
+          ).catch((e) => c.handleError(e));
+        }
+      }
+    });
+    editor.addEventListener("submit", (event) => {
+      const form = event.target as HTMLFormElement;
+      if (!form || form.id !== "live-group-action-form") return;
+      event.preventDefault();
+      void submitGroupAction(form);
     });
     bindLog(root, {
       onToggleRow: (id) => {

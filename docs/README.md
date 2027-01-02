@@ -56,6 +56,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Understand dashboard metrics and traffic views  | [Dashboard](dashboard.md)                                                               |
 | Inspect an individual request                   | [Request investigation](request-investigation.md)                                       |
 | See requests from many addresses that behave alike | [Attacker view](attacker-view.md)                                                     |
+| Slow, check or block a whole group with an end time | [Attacker-view group actions](attacker-group-actions.md)                          |
 | Collect structured security events              | [Logging and SIEM integration](logging.md) · [JSON Schema](security-events.schema.json) |
 | Control request-content retention and redaction | [Evidence privacy](evidence-privacy.md)                                                 |
 | Evaluate performance and review current scorecard measurements | [Benchmarks](benchmarks.md) · [Scorecard measurements](scorecard.md) · [Proxy comparison and its limits](proxy-comparison.md) |

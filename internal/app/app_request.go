@@ -158,7 +158,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.newResponseRecorder()
 	f.resolvePolicyContext(f.r)
 	f.evaluateTemporaryBlock()
+	f.evaluateGroupActions()
 	f.runProtection()
+	f.applyGroupSlow(f.r)
 	f.appendCloudflareBypassSignal()
 	f.appendClientHeaderUntrustedSignal()
 	f.checkCanaryCredentials()
@@ -186,6 +188,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	if f.answerBotEndpoint() {
 		return
 	}
+	f.applyGroupChallenge(f.r)
 	if f.requireBotChallenge() {
 		return
 	}
@@ -263,6 +266,10 @@ type requestFlow struct {
 	// matched this request; it is answered before any policy protection.
 	temporaryBlocked bool
 	temporaryBlock   *compiledTemporaryBlock
+	// groupSlow and groupChallenge carry the matching active attacker-view
+	// group actions for the request's address.
+	groupSlow      *compiledAttackerGroupAction
+	groupChallenge *compiledAttackerGroupAction
 
 	path    string
 	results []RuleResult

@@ -1,6 +1,6 @@
 export type ActionReport = {
   action: {
-    kind: "temporary_block" | "emergency_rule" | "activated_rule";
+    kind: "temporary_block" | "emergency_rule" | "activated_rule" | "group_action";
     id: number;
     site_id: number;
     site_name: string;
@@ -13,6 +13,9 @@ export type ActionReport = {
     rule_id?: number;
     rule_name?: string;
     rule_action?: string;
+    site_ids?: number[];
+    attacker_action?: string;
+    addresses?: string[];
   };
   refused: {
     requests: number;
@@ -68,6 +71,7 @@ const kindLabels: Record<string, string> = {
   temporary_block: "Temporary block",
   emergency_rule: "Emergency rule",
   activated_rule: "Activated rule",
+  group_action: "Group action",
 };
 
 const statusLabels: Record<string, string> = {
@@ -75,7 +79,14 @@ const statusLabels: Record<string, string> = {
   permanent: "Permanent",
   expired: "Expired",
   cancelled: "Cancelled",
+  ended: "Ended",
   disabled: "Disabled",
+};
+
+const attackerActionLabels: Record<string, string> = {
+  slow: "Slow down",
+  challenge: "Check the browser",
+  block: "Block",
 };
 
 const decisionLabels: Record<string, string> = {
@@ -179,6 +190,20 @@ function reportMarkup(r: ActionReport, esc: (v: unknown) => string) {
       ? `<dt>Rule</dt><dd>${esc(action.rule_name || `Rule #${action.rule_id}`)} (${esc(
           action.rule_action || "",
         )})</dd>`
+      : ""
+  }${
+    action.kind === "group_action"
+      ? `<dt>Group action</dt><dd>${esc(
+          attackerActionLabels[action.attacker_action || ""] || action.attacker_action || "",
+        )} on ${esc(
+          (action.site_ids || []).length
+            ? (action.site_ids || []).map((id) => `Application #${id}`).join(", ")
+            : "no application",
+        )}</dd><dt>Addresses</dt><dd class="domain">${esc(
+          (action.addresses || []).length
+            ? (action.addresses || []).join(", ")
+            : "No address left",
+        )}</dd>`
       : ""
   }<dt>Refused requests</dt><dd>${refused.requests} from ${refused.addresses} addresses</dd><dt>First / last refused</dt><dd>${esc(
     when(refused.first_at),

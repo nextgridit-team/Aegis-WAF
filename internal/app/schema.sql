@@ -1149,3 +1149,38 @@ INSERT INTO schema_version VALUES (74) ON CONFLICT DO NOTHING;
 -- empty for every other state; the last signed sync stays in last_success.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS notice text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (75) ON CONFLICT DO NOTHING;
+
+-- Version 76: attacker-view group actions (#1432). One row is one operator
+-- action (slow down, check the browser or block) on an explicit list of
+-- addresses and applications, with a reason, a person and an end time. Members
+-- carry their own removal so one address can be taken out, and sites bound the
+-- applications affected. Numbered 76 because the rule-source notice migration
+-- (#1278) claimed 75 on the default branch.
+CREATE TABLE IF NOT EXISTS attacker_group_actions(
+  id bigserial PRIMARY KEY,
+  action text NOT NULL CHECK(action IN ('slow','challenge','block')),
+  reason text NOT NULL,
+  group_summary text NOT NULL DEFAULT '',
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  cancelled_at timestamptz,
+  cancelled_by text,
+  extended_at timestamptz,
+  extended_by text
+);
+CREATE TABLE IF NOT EXISTS attacker_group_action_members(
+  action_id bigint NOT NULL REFERENCES attacker_group_actions(id) ON DELETE CASCADE,
+  address text NOT NULL,
+  removed_at timestamptz,
+  removed_by text,
+  PRIMARY KEY(action_id, address)
+);
+CREATE TABLE IF NOT EXISTS attacker_group_action_sites(
+  action_id bigint NOT NULL REFERENCES attacker_group_actions(id) ON DELETE CASCADE,
+  site_id bigint NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  PRIMARY KEY(action_id, site_id)
+);
+CREATE INDEX IF NOT EXISTS attacker_group_action_members_active ON attacker_group_action_members(action_id) WHERE removed_at IS NULL;
+CREATE INDEX IF NOT EXISTS attacker_group_action_sites_site ON attacker_group_action_sites(site_id, action_id);
+INSERT INTO schema_version VALUES (76) ON CONFLICT DO NOTHING;

@@ -89,8 +89,9 @@ func (f *requestFlow) answerBotEndpoint() bool {
 		http.NotFound(f.rec, f.r)
 		return true
 	}
-	f.botReq = f.app.botContext(f.policy, f.rt.site.ID, f.policyID, f.policyRevision, f.r, f.clientIP, f.secureResponse)
-	f.botDecision = f.app.serveBotEndpoint(f.rec, f.r, f.botReq, f.policy, f.reliableIdentity)
+	policy, _ := f.groupChallengePolicyForRequest()
+	f.botReq = f.app.botContext(policy, f.rt.site.ID, f.policyID, f.policyRevision, f.r, f.clientIP, f.secureResponse)
+	f.botDecision = f.app.serveBotEndpoint(f.rec, f.r, f.botReq, policy, f.reliableIdentity)
 	f.botBlocked = f.botDecision.Decision == "failed"
 	if f.botDecision.Decision == "passed" {
 		f.signals = append(f.signals, "bot_challenge_passed")

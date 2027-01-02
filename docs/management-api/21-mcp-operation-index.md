@@ -48,6 +48,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/application-presets` | read |
 | `GET /api/application-sessions` | read |
 | `GET /api/attackers` | evidence |
+| `GET /api/attacker-group-actions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
 | `GET /api/changes` | read |
@@ -123,6 +124,12 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |
 | `POST /api/application-access/{id}/revoke` | enforce |
+| `POST /api/attacker-group-actions/preview` | evidence |
+| `POST /api/attacker-group-actions` | enforce |
+| `POST /api/attacker-group-actions/{id}/extend` | enforce |
+| `POST /api/attacker-group-actions/{id}/end` | enforce |
+| `POST /api/attacker-group-actions/{id}/members` | enforce |
+| `POST /api/attacker-group-actions/{id}/members/remove` | enforce |
 | `POST /api/certificates` | certificates |
 | `POST /api/certificates/{id}/renew` | certificates |
 | `POST /api/client-risk/{id}/forgive` | enforce |

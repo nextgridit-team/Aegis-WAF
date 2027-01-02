@@ -55,6 +55,7 @@ type simulationSiteDocument struct {
 	Policies        []simulationSitePolicy        `json:"policies"`
 	EmergencyRules  []simulationEmergencyRuleRow  `json:"emergency_rules,omitempty"`
 	TemporaryBlocks []simulationTemporaryBlockRow `json:"temporary_blocks"`
+	GroupActions    []simulationAttackerGroupRow  `json:"group_actions,omitempty"`
 
 	ContractEnforcement json.RawMessage `json:"contract_enforcement,omitempty"`
 }
@@ -131,6 +132,19 @@ type simulationTemporaryBlockRow struct {
 	Reason      string    `json:"reason"`
 	CreatedBy   string    `json:"created_by"`
 	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// simulationAttackerGroupRow is one active attacker-view group action, so a
+// candidate that adds one marks each target application as changed and a
+// receipt depends on the action it evaluated.
+type simulationAttackerGroupRow struct {
+	ID        int64     `json:"id"`
+	Action    string    `json:"action"`
+	Reason    string    `json:"reason"`
+	CreatedBy string    `json:"created_by"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Sites     []int64   `json:"sites"`
+	Addresses []string  `json:"addresses"`
 }
 
 type simulationFeedRow struct {
@@ -216,6 +230,7 @@ type simulationConfigState struct {
 	Rules           []simulationRuleRow
 	EmergencyRules  []simulationEmergencyRuleRow
 	TemporaryBlocks []simulationTemporaryBlockRow
+	GroupActions    []simulationAttackerGroupRow
 	Feeds           []simulationFeedRow
 	FeedItems       []simulationFeedItemRow
 	Objects         map[int64]string
@@ -274,6 +289,7 @@ func loadSimulationConfigState(ctx context.Context, tx pgx.Tx) (simulationConfig
 		loadSimulationRuleRows,
 		loadSimulationEmergencyRuleRows,
 		loadSimulationTemporaryBlockRows,
+		loadSimulationAttackerGroupRows,
 		loadSimulationFeedRows,
 		loadSimulationFeedItemRows,
 		loadSimulationAddressCatalog,
@@ -480,6 +496,34 @@ func loadSimulationTemporaryBlockRows(ctx context.Context, tx pgx.Tx, state *sim
 	return rows.Err()
 }
 
+// loadSimulationAttackerGroupRows reads the active attacker-view group
+// actions with their sites and active addresses.
+func loadSimulationAttackerGroupRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
+	rows, e := tx.Query(ctx, `SELECT a.id,a.action,a.reason,a.created_by,a.expires_at,
+		COALESCE((SELECT array_agg(site_id ORDER BY site_id) FROM attacker_group_action_sites s WHERE s.action_id=a.id), '{}'::bigint[]),
+		COALESCE((SELECT array_agg(address ORDER BY address) FROM attacker_group_action_members m WHERE m.action_id=a.id AND m.removed_at IS NULL), '{}'::text[])
+		FROM attacker_group_actions a WHERE a.cancelled_at IS NULL AND a.expires_at>now() ORDER BY a.id`)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	state.GroupActions = []simulationAttackerGroupRow{}
+	for rows.Next() {
+		var row simulationAttackerGroupRow
+		if e = rows.Scan(&row.ID, &row.Action, &row.Reason, &row.CreatedBy, &row.ExpiresAt, &row.Sites, &row.Addresses); e != nil {
+			return e
+		}
+		if row.Sites == nil {
+			row.Sites = []int64{}
+		}
+		if row.Addresses == nil {
+			row.Addresses = []string{}
+		}
+		state.GroupActions = append(state.GroupActions, row)
+	}
+	return rows.Err()
+}
+
 func loadSimulationFeedRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
 	rows, e := tx.Query(ctx, "SELECT id,site_id,url,manifest_revision,manifest_digest FROM rule_feeds ORDER BY id")
 	if e != nil {
@@ -643,7 +687,7 @@ func loadSimulationPolicies(ctx context.Context, tx pgx.Tx, state *simulationCon
 // application. Absent rows stay nil or empty in a fixed shape so two states
 // with the same configuration always render the same bytes.
 func simulationSiteDocumentFor(state simulationConfigState, site int64) simulationSiteDocument {
-	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], ContractEnforcement: state.ContractEnforcement[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}, TemporaryBlocks: []simulationTemporaryBlockRow{}}
+	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], ContractEnforcement: state.ContractEnforcement[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}, TemporaryBlocks: []simulationTemporaryBlockRow{}, GroupActions: []simulationAttackerGroupRow{}}
 	for _, entry := range state.EmergencyRules {
 		if entry.SiteID == site {
 			doc.EmergencyRules = append(doc.EmergencyRules, entry)
@@ -652,6 +696,14 @@ func simulationSiteDocumentFor(state simulationConfigState, site int64) simulati
 	for _, entry := range state.TemporaryBlocks {
 		if entry.SiteID == site {
 			doc.TemporaryBlocks = append(doc.TemporaryBlocks, entry)
+		}
+	}
+	for _, entry := range state.GroupActions {
+		for _, target := range entry.Sites {
+			if target == site {
+				doc.GroupActions = append(doc.GroupActions, entry)
+				break
+			}
 		}
 	}
 	if row, ok := state.Sites[site]; ok {
@@ -718,6 +770,11 @@ func simulationStateSiteIDs(state simulationConfigState) []int64 {
 	}
 	for _, entry := range state.TemporaryBlocks {
 		seen[entry.SiteID] = true
+	}
+	for _, entry := range state.GroupActions {
+		for _, site := range entry.Sites {
+			seen[site] = true
+		}
 	}
 	return sortedSiteIDs(seen)
 }

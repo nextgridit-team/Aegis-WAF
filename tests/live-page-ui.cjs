@@ -30,6 +30,8 @@ let counter = 0;
 let addEvents = false;
 let mutateAttack = false;
 let lastRequests = [];
+let groupActionPreview = null;
+let groupActionPosts = [];
 
 const counts = (requests, allowed, blocked, observed) => ({
   requests,
@@ -757,6 +759,12 @@ function feedFrom(params) {
     else if (p === "/api/geolocation/local") json = { public_ip: "", country: "", region: "" };
     else if (p === "/api/live-traffic/summary") json = summaryFrom(params);
     else if (p === "/api/attackers") json = attackerFrom(params);
+    else if (p === "/api/attacker-group-actions" && route.request().method() === "GET") json = [];
+    else if (p === "/api/attacker-group-actions/preview" && route.request().method() === "POST") json = groupActionPreview || [];
+    else if (p === "/api/attacker-group-actions" && route.request().method() === "POST") {
+      groupActionPosts.push(route.request().postDataJSON());
+      json = { id: 9, action: "slow", reason: "live attack group", created_by: "live-test", created_at: NOW, expires_at: NOW, status: "active", remaining_seconds: 3600, addresses: ["198.51.100.5"], address_count: 1, sites: [{ site_id: 1, name: "Cloud" }] };
+    }
     else if (p === "/api/live-traffic") {
       counter++;
       json = feedFrom(params);
@@ -933,6 +941,36 @@ function feedFrom(params) {
     assert.match(attackerPanel, /198\.51\.100\.5/);
     assert.equal(await page.locator("#live-attackers .live-agroup").count(), 1);
     await waitForRequest((url) => url.includes("/api/attackers?minutes=30"), "the Live page reads the attacker view");
+    // Group actions: the preview marks normal use and leaves it unchecked,
+    // names what was left out, and only the selected addresses are applied.
+    groupActionPreview = {
+      action: "slow", minutes: 30, address_limit: 16, default_ttl_seconds: 3600, max_ttl_seconds: 86400,
+      selected_count: 1, normal_use_count: 1, signed_in_count: 1, limit_exceeded: false,
+      addresses: [
+        { address: "198.51.100.5", selected: true, normal_use: false, signed_in: false, requests: 50, got_through: 12, blocked: 38 },
+        { address: "198.51.100.6", selected: false, normal_use: true, signed_in: false, requests: 5, got_through: 5, blocked: 0 },
+        { address: "198.51.100.7", selected: false, normal_use: true, signed_in: true, requests: 4, got_through: 4, blocked: 0 },
+      ],
+      left_out: [{ address: "198.51.100.8", reason: "operator_address", reason_text: "the operator's own address" }],
+      applications: [{ site_id: 1, name: "Cloud" }],
+    };
+    await page.getByRole("button", { name: "Slow down (suggested)", exact: true }).click();
+    await page.locator("#live-group-action-form").waitFor();
+    assert.match(await page.locator("#live-group-action-form").textContent(), /Slow down \(suggested\): check first/);
+    assert.match(await page.locator("#live-group-action-form").textContent(), /198\.51\.100\.8 — the operator's own address/);
+    assert.equal(await page.locator('#live-group-action-form input[value="198.51.100.5"]').isChecked(), true, "the attacking address is selected");
+    assert.equal(await page.locator('#live-group-action-form input[value="198.51.100.6"]').isChecked(), false, "a normal-use address is not selected by default");
+    assert.equal(await page.locator('#live-group-action-form input[value="198.51.100.7"]').isChecked(), false, "a signed-in address is not selected by default");
+    assert.match(await page.locator('#live-group-action-form label:has(input[value="198.51.100.6"])').textContent(), /Normal use/);
+    await page.locator('#live-group-action-form input[name="reason"]').fill("live attack group");
+    await page.locator('#live-group-action-form button[type="submit"]').click();
+    await page.locator("#live-attackers-editor").waitFor({ state: "hidden" });
+    assert.equal(groupActionPosts.length, 1);
+    assert.equal(groupActionPosts[0].action, "slow");
+    assert.deepEqual(groupActionPosts[0].addresses, ["198.51.100.5"], "only the selected address is applied");
+    assert.deepEqual(groupActionPosts[0].site_ids, [1]);
+    assert.equal(groupActionPosts[0].ttl_seconds, 3600);
+    assert.equal(groupActionPosts[0].reason, "live attack group");
     // Idle applications fold away and open again.
     await page.locator("#live-idle summary").click();
     await page.locator("#live-idle .live-idle-btn", { hasText: "Notes" }).waitFor();
