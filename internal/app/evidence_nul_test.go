@@ -16,8 +16,9 @@ import (
 // failed the traffic_evidence CopyFrom inside storeAccessBatch's transaction
 // and rolled back the WHOLE batch — including the already-copied access_logs
 // rows of a valid sibling. Captured fact values must be NUL-free, mirroring
-// the #75 path_class strip: the %00 event and its valid sibling must both
-// store, and the evidence row must carry the path with the NUL stripped.
+// the #75 path_class rewrite: the %00 event and its valid sibling must both
+// store, and the evidence row keeps the path with the NUL stripped, marked
+// rewritten so it is never taken as the request's own path (#1401).
 func TestEvidenceNULPathFactStoresThroughBatch(t *testing.T) {
 	cfg := testDB(t)
 	aDB := newTestReplica(t, cfg)
@@ -82,8 +83,14 @@ func TestEvidenceNULPathFactStoresThroughBatch(t *testing.T) {
 	if e := json.Unmarshal(data, &evidence); e != nil {
 		t.Fatal(e)
 	}
-	if got := evidence.Facts[factKey("path", "")]; got.State != "present" || len(got.Values) != 1 || got.Values[0] != "/secretdata" {
-		t.Fatalf("captured path fact = %+v, want present values [\"/secretdata\"]", got)
+	if got := evidence.Facts[factKey("path", "")]; got.State != "rewritten" || len(got.Values) != 1 || got.Values[0] != "/secretdata" {
+		t.Fatalf("captured path fact = %+v, want rewritten values [\"/secretdata\"]", got)
+	}
+	// The rewritten spelling is readable for an operator but is not the path
+	// the request carried, so a recorded explanation must not take it as the
+	// recorded request's path.
+	if path, known := recordedPath(evidence); known || path != "" {
+		t.Fatalf("recordedPath = (%q, %v), want unknown for a rewritten path fact", path, known)
 	}
 	// The clean-path control from the issue's reproduction: the sibling's own
 	// evidence sample stores through the same batch.
@@ -103,8 +110,14 @@ func TestEvidenceNULPathFactStoresThroughBatch(t *testing.T) {
 func TestCapturedFactStripsNULFromEveryField(t *testing.T) {
 	for _, field := range []string{"method", "client_ip", "client_fingerprint", "path", "query", "header", "json_body"} {
 		fact := capturedFact(field, Fact{State: "present", Values: []string{"a\x00b", "\x00"}})
-		if fact.State != "present" || len(fact.Values) != 2 {
-			t.Fatalf("%s: fact = %+v", field, fact)
+		// A stripped path is marked rewritten so it is never read back as the
+		// request's own path; every other field keeps its present state.
+		wantState := "present"
+		if field == "path" {
+			wantState = "rewritten"
+		}
+		if fact.State != wantState || len(fact.Values) != 2 {
+			t.Fatalf("%s: fact = %+v, want state %q", field, fact, wantState)
 		}
 		for i, value := range fact.Values {
 			if strings.IndexByte(value, 0) >= 0 {
@@ -123,5 +136,46 @@ func TestCapturedFactStripsNULFromEveryField(t *testing.T) {
 	fact := p.captureFact("query", Fact{State: "present", Values: []string{"keep\x00me"}})
 	if len(fact.Values) != 1 || fact.Values[0] != "keepme" {
 		t.Fatalf("redactor path value = %q, want \"keepme\"", fact.Values)
+	}
+}
+
+// A path the capture cannot store as the request spelled it is marked
+// rewritten whatever rewrote it: capture strips NUL and jsonb replaces
+// invalid UTF-8 with the replacement rune, so the stored text is readable but
+// is not the recorded request's own path (#1401, #1414).
+func TestRewrittenPathFactIsNeverTheRecordedPath(t *testing.T) {
+	cases := []struct{ name, raw string }{
+		{"NUL stripped", "/api/admi\x00n"},
+		{"invalid UTF-8 at the end", "/api/admin\xff"},
+		{"invalid UTF-8 inside a segment", "/api/\xffadmin"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fact := capturedFact("path", Fact{State: "present", Values: []string{tc.raw}})
+			if fact.State != "rewritten" {
+				t.Fatalf("captured path fact = %+v, want state rewritten", fact)
+			}
+			data, e := json.Marshal(TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{factKey("path", ""): fact}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			var stored TrafficEvidence
+			if e := json.Unmarshal(data, &stored); e != nil {
+				t.Fatal(e)
+			}
+			if path, known := recordedPath(stored); known || path != "" {
+				t.Fatalf("recordedPath = (%q, %v), want unknown for %q", path, known, tc.raw)
+			}
+		})
+	}
+	// A path the capture stored as written keeps its present state and stays
+	// the recorded request's own path.
+	clean := capturedFact("path", Fact{State: "present", Values: []string{"/api/admin"}})
+	if clean.State != "present" || len(clean.Values) != 1 || clean.Values[0] != "/api/admin" {
+		t.Fatalf("clean path fact = %+v, want present [/api/admin]", clean)
+	}
+	stored := TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{factKey("path", ""): clean}}
+	if path, known := recordedPath(stored); !known || path != "/api/admin" {
+		t.Fatalf("recordedPath = (%q, %v), want (/api/admin, true)", path, known)
 	}
 }

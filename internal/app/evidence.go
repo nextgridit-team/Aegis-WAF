@@ -176,6 +176,21 @@ func hostField(raw string) string {
 	h := strings.ReplaceAll(requestHost(raw), "\x00", "")
 	return truncateUTF8(strings.ToValidUTF8(h, "\ufffd"), 253)
 }
+
+// pathFactRewrittenState marks a captured path fact whose stored text is not
+// the path the request carried: capture strips NUL and the jsonb write
+// replaces invalid UTF-8 with the replacement rune, so the retained value
+// names a path the visitor never spelled. It stays readable for an operator,
+// but nothing may take it as the recorded request's own path (#1401).
+const pathFactRewrittenState = "rewritten"
+
+// pathFactRewritten reports whether a captured path value had bytes
+// rewritten before it could be stored: NUL is stripped by capturedFact and
+// invalid UTF-8 is replaced on the way into jsonb.
+func pathFactRewritten(value string) bool {
+	return strings.IndexByte(value, 0) >= 0 || !utf8.ValidString(value)
+}
+
 func capturedFact(field string, f Fact) Fact {
 	if f.State != "present" {
 		return f
@@ -187,6 +202,9 @@ func capturedFact(field string, f Fact) Fact {
 	for i, v := range f.Values {
 		if i == 2 {
 			break
+		}
+		if field == "path" && pathFactRewritten(v) {
+			out.State = pathFactRewrittenState
 		}
 		// NUL is valid UTF-8, but json.Marshal escapes it as \u0000 and
 		// PostgreSQL jsonb rejects that escape (SQLSTATE 22P05): one
@@ -210,7 +228,7 @@ func capturedFact(field string, f Fact) Fact {
 		}
 		if len(clean) > 192 {
 			clean = truncateUTF8(clean, 192)
-			if out.State != "redacted" {
+			if out.State == "present" {
 				out.State = "truncated"
 			}
 		}

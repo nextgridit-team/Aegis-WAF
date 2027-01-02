@@ -133,6 +133,25 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	if dotDotPathExplanation.SuggestedException != nil {
 		t.Fatalf("dot-dot recorded suggestion was not withheld: %s", dotDotPathData)
 	}
+	// A retained path the capture marked rewritten (a NUL stripped or an
+	// invalid byte replaced before storage) names a path the request never
+	// spelled, so the suggestion is built from the stored path class instead.
+	var rewrittenPathLog int64
+	if e := a.db.QueryRow(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,host,blocked,path_class,managed_signatures,event_id) VALUES(now(),$1,'GET',403,1,'198.51.100.11','recorded.test',true,'/api/items/{id}','{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}','rec-rewritten-1') RETURNING id`, site).Scan(&rewrittenPathLog); e != nil {
+		t.Fatal(e)
+	}
+	rewrittenEvidence := `{"schema_version":1,"facts":{"path:":{"state":"rewritten","values":["/api/admin"]}}}`
+	if _, e := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('rec-rewritten-1',now(),$1,now()+interval '1 hour',$2)", site, rewrittenEvidence); e != nil {
+		t.Fatal(e)
+	}
+	rewrittenPathData := api.call("POST", "/api/request-explanations", map[string]any{"id": rewrittenPathLog}, 200)
+	var rewrittenPathExplanation requestExplanation
+	if e := json.Unmarshal(rewrittenPathData, &rewrittenPathExplanation); e != nil {
+		t.Fatal(e)
+	}
+	if got := rewrittenPathExplanation.SuggestedException; got == nil || got.PathPrefix != "/api/items/" {
+		t.Fatalf("rewritten retained path suggestion = %+v in %s, want path prefix /api/items/", got, rewrittenPathData)
+	}
 	// A row blocked by another layer while managed signatures ran in observe
 	// mode stores its matches but must carry no exception suggestion.
 	var observeLog int64

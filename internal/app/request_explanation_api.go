@@ -315,6 +315,11 @@ func recordedFacts(method, peer string, evidence TrafficEvidence) func(string, s
 	}
 }
 
+// recordedPath returns the request path the captured evidence retained. A
+// path fact the capture marked rewritten had a NUL byte stripped or an
+// invalid UTF-8 byte replaced before storage, so it names a path the request
+// never spelled and the path counts as unknown: the row's recorded path class
+// is then the only source a suggestion may derive a prefix from.
 func recordedPath(evidence TrafficEvidence) (string, bool) {
 	if evidence.SchemaVersion != 1 {
 		return "", false

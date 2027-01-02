@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -149,6 +150,59 @@ func TestExplainRecordedSuggestionNeverWidensPastRequestPath(t *testing.T) {
 			}
 			effective := matchPath(saved.PathPrefix)
 			if effective != "/" && strings.HasPrefix(matchPath("/unrelated/admin"), effective) {
+				t.Fatalf("saved suggestion %+v waives an unrelated path (effective %q)", saved, effective)
+			}
+		})
+	}
+}
+
+// TestExplainRecordedSuggestionNeverSplicesARewrittenCapturePath runs the
+// recorded flow end to end for the shapes whose stored path class no longer
+// carries the rewrite marker: the capture marks the retained path rewritten,
+// recordedPath reports the path unknown, the prefix is taken from the class
+// alone, and the suggestion saved unchanged as a scoped exclusion allows the
+// recorded request while waiving nothing on an unrelated path.
+func TestExplainRecordedSuggestionNeverSplicesARewrittenCapturePath(t *testing.T) {
+	blockRaw := []byte(`{"mode":"block","rule_ids":[942100],"targets":{"942100":["ARGS:q"]}}`)
+	full := &pathClassTracker{}
+	for i := 0; i < pathClassCapPerSite; i++ {
+		full.classify(1, fmt.Sprintf("/fill%d", i))
+	}
+	cutSegment := strings.Repeat("z.", 32) + "\x00b"
+	hashSegment := strings.Repeat("d", 70) + "\xff"
+	cases := []struct {
+		name, requestPath, class, wantClass, wantPrefix string
+	}{
+		{"overflow fold withholds", "/api/admi\x00n", full.classify(1, "/api/admi\x00n"), pathClassOverflow, ""},
+		{"rewrite past the segment cut ends the prefix", "/api/" + cutSegment, (&pathClassTracker{}).classify(2, "/api/"+cutSegment), "/api/" + strings.Repeat("z.", 32), "/api/"},
+		{"invalid byte cut into a bucket ends the prefix", "/files/" + hashSegment, (&pathClassTracker{}).classify(3, "/files/"+hashSegment), "/files/{hash}", "/files/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.class != tc.wantClass {
+				t.Fatalf("path class = %q, want %q", tc.class, tc.wantClass)
+			}
+			fact := capturedFact("path", Fact{State: "present", Values: []string{tc.requestPath}})
+			evidence := TrafficEvidence{SchemaVersion: 1, Facts: map[string]Fact{factKey("path", ""): fact}}
+			path, known := recordedPath(evidence)
+			if known {
+				t.Fatalf("recordedPath = %q, want unknown for a rewritten path", path)
+			}
+			got := recordedSuggestion(blockRaw, path, tc.class)
+			if tc.wantPrefix == "" {
+				if got != nil {
+					t.Fatalf("suggestion = %+v, want withheld", got)
+				}
+				return
+			}
+			if got == nil || got.PathPrefix != tc.wantPrefix {
+				t.Fatalf("suggestion = %+v, want path prefix %q", got, tc.wantPrefix)
+			}
+			saved := signatureException{RuleIDs: got.RuleIDs, PathPrefix: got.PathPrefix, Parameters: got.Parameters}
+			if !exceptionInScope(saved, matchPath(tc.requestPath), exceptionRequest{}, time.Now()) {
+				t.Fatalf("saved suggestion %+v does not allow the recorded request %q", saved, tc.requestPath)
+			}
+			if effective := matchPath(saved.PathPrefix); effective == "/" || strings.HasPrefix(matchPath("/unrelated/admin"), effective) {
 				t.Fatalf("saved suggestion %+v waives an unrelated path (effective %q)", saved, effective)
 			}
 		})
