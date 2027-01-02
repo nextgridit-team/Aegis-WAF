@@ -19,6 +19,13 @@ Installed in about 18 seconds: the median of ten fresh installs on a fast deskto
 
 Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/demo-clip-dark.gif">
+  <img src="docs/graphics/demo-clip-light.gif" alt="A short clip of a running Aegis. A visitor opens the Example Shop application and sees its page. A request to the same address with the test query ?test=&lt;script&gt;alert(1)&lt;/script&gt; gets the Aegis block page, Request blocked. The dashboard's Live traffic page then shows the stopped request, marked Blocked, with the reason Script injection and the rule that matched." width="100%">
+</picture>
+
+_A visitor opens the made-up Example Shop. An address with the test request `?test=<script>alert(1)</script>` gets the block page instead, and the Live traffic page shows the stopped request and why. About 12 seconds, no sound, repeats. Recorded from a fresh installation with made-up data; [still picture](docs/graphics/demo-clip-poster.png) · [how it is recorded](docs/graphics/README.md#demo-clip)._
+
 [Get started](#getting-started) · [See it](#see-it) · [How well it works](#how-well-it-works) · [Is it right for you?](#is-aegis-right-for-you) · [Guides](docs/README.md) · [Get help](#help-and-feedback)
 
 ## What is it?
@@ -26,11 +33,6 @@ Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis an
 If you run something at home or at work that people can open in a browser, such as a photo library, a shop or a company tool, strangers will test it for weak spots. Most of them are automated programs that never stop trying.
 
 A **web application firewall** (WAF) is the guard at the door. It looks at every request before your app sees it, and turns away the ones that look like an attack.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/request-path-dark.png">
-  <img src="docs/graphics/request-path-light.png" alt="A visitor and an attacker both reach Aegis, which checks that the request is valid, that the visitor is allowed in, the request rate, known attack patterns and your own rules. The visitor reaches your application. The attacker is blocked, and the reason is logged. Both show up in the live view, for you and for your agent." width="100%">
-</picture>
 
 Aegis is free, open source and runs on your own machine. You manage it in your browser.
 

@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal new-user-path production-test fmt lint management-api-check resource-test flood-test traffic-benchmark traffic-benchmark-long memory-check docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test unraid-test browser-test browser-suites rehearsal ha-rehearsal new-user-path production-test fmt lint management-api-check resource-test flood-test traffic-benchmark traffic-benchmark-long memory-check docs-check doc-screenshots demo-clip
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -60,3 +60,5 @@ docs-check:
 	python3 tests/check_docs_test.py
 doc-screenshots: dashboard
 	npm --prefix tests run screenshots
+demo-clip:
+	python3 tests/demo_clip.py record
