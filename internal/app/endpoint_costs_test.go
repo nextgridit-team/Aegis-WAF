@@ -175,7 +175,8 @@ func TestEndpointCostsAPI(t *testing.T) {
 // Garbage paths — invalid UTF-8, NUL bytes, cut multi-byte runes — must all
 // classify into a class PostgreSQL text accepts. One bad class fails the whole
 // access-log CopyFrom batch (issue #46 closed invalid UTF-8; issue #75 closed
-// the NUL byte, which is valid UTF-8 and so survived ToValidUTF8), dropping
+// the NUL byte, which is valid UTF-8 and so survived ToValidUTF8; it is
+// rewritten to the replacement rune like an invalid sequence), dropping
 // every row in the batch. Each garbage event stores in the same batch as a
 // valid sibling whose persistence proves the batch survived.
 func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
@@ -193,8 +194,8 @@ func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
 		want string
 	}{
 		{"/api/items/%ff%fe", "/api/items/\ufffd"},
-		{"/api/items/a%00b", "/api/items/ab"},
-		{"/api/items/%ff%fe%00", "/api/items/\ufffd"},
+		{"/api/items/a%00b", "/api/items/a" + string(utf8.RuneError) + "b"},
+		{"/api/items/%ff%fe%00", "/api/items/" + string(utf8.RuneError) + string(utf8.RuneError)},
 		{"/api/items/a%e2%82", "/api/items/a\ufffd"},
 	} {
 		// A fresh valid sibling rides the same CopyFrom batch as the
