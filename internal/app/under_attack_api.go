@@ -145,6 +145,7 @@ func (a *App) startUnderAttack(w http.ResponseWriter, r *http.Request, i identit
 	if e != nil {
 		return e
 	}
+	in.Reason = reason
 	id, e := resourceID(r)
 	if e != nil {
 		return e
@@ -154,7 +155,7 @@ func (a *App) startUnderAttack(w http.ResponseWriter, r *http.Request, i identit
 	var name, profile string
 	e = a.change(ctx, func(tx pgx.Tx) error {
 		var err error
-		name, profile, created, err = insertUnderAttack(ctx, tx, id, i.Username, reason, in.DurationSeconds)
+		name, profile, created, err = insertUnderAttack(ctx, tx, id, i.Username, in)
 		return err
 	})
 	if e != nil {
@@ -164,7 +165,7 @@ func (a *App) startUnderAttack(w http.ResponseWriter, r *http.Request, i identit
 	return nil
 }
 
-func insertUnderAttack(ctx context.Context, tx pgx.Tx, id int64, actor, reason string, seconds int) (string, string, underAttackActive, error) {
+func insertUnderAttack(ctx context.Context, tx pgx.Tx, id int64, actor string, in underAttackStartInput) (string, string, underAttackActive, error) {
 	var created underAttackActive
 	name, profile, e := underAttackSite(ctx, tx, id)
 	if e != nil {
@@ -177,14 +178,14 @@ func insertUnderAttack(ctx context.Context, tx pgx.Tx, id int64, actor, reason s
 	if exists {
 		return "", "", created, refusedAt(http.StatusConflict, "under attack is already on for this application", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "extend or end the active switch instead of starting a second one"})
 	}
-	if e = tx.QueryRow(ctx, "INSERT INTO site_under_attack(site_id,started_by,reason,expires_at) VALUES($1,$2,$3,now()+make_interval(secs=>$4)) RETURNING id,site_id,started_by,reason,started_at,expires_at", id, actor, reason, seconds).Scan(&created.ID, &created.SiteID, &created.StartedBy, &created.Reason, &created.StartedAt, &created.ExpiresAt); e != nil {
+	if e = tx.QueryRow(ctx, "INSERT INTO site_under_attack(site_id,started_by,reason,expires_at) VALUES($1,$2,$3,now()+make_interval(secs=>$4)) RETURNING id,site_id,started_by,reason,started_at,expires_at", id, actor, in.Reason, in.DurationSeconds).Scan(&created.ID, &created.SiteID, &created.StartedBy, &created.Reason, &created.StartedAt, &created.ExpiresAt); e != nil {
 		return "", "", created, e
 	}
-	created.RemainingSeconds = int64(seconds)
+	created.RemainingSeconds = int64(in.DurationSeconds)
 	if e = audit(ctx, tx, actor, "site.under_attack.started", underAttackAuditResource(created.ID, id)); e != nil {
 		return "", "", created, e
 	}
-	e = raiseUnderAttackAlert(ctx, tx, alertEvent{At: created.StartedAt, Kind: underAttackAlertStarted, Severity: "warning", SiteID: id, Title: "Under attack mode started: " + name, Details: fmt.Sprintf("Under attack mode is on for %s until %s. Started by %s. Reason: %s.", name, created.ExpiresAt.UTC().Format(time.RFC3339), actor, underAttackReasonText(reason)), Count: 1, WindowStart: created.StartedAt, WindowEnd: created.ExpiresAt})
+	e = raiseUnderAttackAlert(ctx, tx, alertEvent{At: created.StartedAt, Kind: underAttackAlertStarted, Severity: "warning", SiteID: id, Title: "Under attack mode started: " + name, Details: fmt.Sprintf("Under attack mode is on for %s until %s. Started by %s. Reason: %s.", name, created.ExpiresAt.UTC().Format(time.RFC3339), actor, underAttackReasonText(in.Reason)), Count: 1, WindowStart: created.StartedAt, WindowEnd: created.ExpiresAt})
 	return name, profile, created, e
 }
 
@@ -268,24 +269,32 @@ func endUnderAttackTx(ctx context.Context, tx pgx.Tx, id int64, actor string) (u
 	if e != nil {
 		return underAttackView{}, e
 	}
-	if e = recordEndedUnderAttack(ctx, tx, active, name, actor, summary, now); e != nil {
+	if e = recordEndedUnderAttack(ctx, tx, underAttackEnding{Active: active, SiteName: name, Actor: actor, Summary: summary, Now: now}); e != nil {
 		return underAttackView{}, e
 	}
 	return underAttackView{SiteID: id, SiteName: name, Last: &underAttackEnded{StartedBy: active.StartedBy, Reason: active.Reason, StartedAt: active.StartedAt, ExpiresAt: active.ExpiresAt, EndedAt: now, EndedBy: actor, Status: "ended", Summary: summary}, Limits: underAttackLimitsFor(profile == "api" || profile == "streaming")}, nil
 }
 
-func recordEndedUnderAttack(ctx context.Context, tx pgx.Tx, active underAttackActive, siteName, actor string, summary underAttackSummary, now time.Time) error {
-	raw, e := json.Marshal(summary)
+type underAttackEnding struct {
+	Active   underAttackActive
+	SiteName string
+	Actor    string
+	Summary  underAttackSummary
+	Now      time.Time
+}
+
+func recordEndedUnderAttack(ctx context.Context, tx pgx.Tx, ending underAttackEnding) error {
+	raw, e := json.Marshal(ending.Summary)
 	if e != nil {
 		return e
 	}
-	if _, e = tx.Exec(ctx, "UPDATE site_under_attack SET cancelled_at=now(),cancelled_by=$2,ended_at=now(),ended_by=$2,summary=$3 WHERE id=$1", active.ID, actor, raw); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE site_under_attack SET cancelled_at=now(),cancelled_by=$2,ended_at=now(),ended_by=$2,summary=$3 WHERE id=$1", ending.Active.ID, ending.Actor, raw); e != nil {
 		return e
 	}
-	if e = audit(ctx, tx, actor, "site.under_attack.ended", underAttackAuditResource(active.ID, active.SiteID)); e != nil {
+	if e = audit(ctx, tx, ending.Actor, "site.under_attack.ended", underAttackAuditResource(ending.Active.ID, ending.Active.SiteID)); e != nil {
 		return e
 	}
-	return raiseUnderAttackAlert(ctx, tx, alertEvent{At: now, Kind: underAttackAlertEnded, Severity: "info", SiteID: active.SiteID, Title: "Under attack mode ended: " + siteName, Details: fmt.Sprintf("Under attack mode was ended for %s by %s. %s", siteName, actor, underAttackSummaryText(summary)), Count: 1, WindowStart: active.StartedAt, WindowEnd: now})
+	return raiseUnderAttackAlert(ctx, tx, alertEvent{At: ending.Now, Kind: underAttackAlertEnded, Severity: "info", SiteID: ending.Active.SiteID, Title: "Under attack mode ended: " + ending.SiteName, Details: fmt.Sprintf("Under attack mode was ended for %s by %s. %s", ending.SiteName, ending.Actor, underAttackSummaryText(ending.Summary)), Count: 1, WindowStart: ending.Active.StartedAt, WindowEnd: ending.Now})
 }
 
 // previewUnderAttack estimates from the last 15 minutes of recorded traffic

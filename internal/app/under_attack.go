@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -170,7 +171,7 @@ func underAttackAuditResource(id, site int64) string {
 func underAttackSite(ctx context.Context, q underAttackQuerier, site int64) (string, string, error) {
 	var name, profile string
 	e := q.QueryRow(ctx, "SELECT name,traffic_profile FROM sites WHERE id=$1", site).Scan(&name, &profile)
-	if e == pgx.ErrNoRows {
+	if errors.Is(e, pgx.ErrNoRows) {
 		return "", "", refusedAt(http.StatusNotFound, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: site, Hint: "list applications to find a current application id"})
 	}
 	return name, profile, e

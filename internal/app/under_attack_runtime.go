@@ -20,7 +20,7 @@ func (f *requestFlow) applyUnderAttack() {
 	if !entry.active(now) {
 		return
 	}
-	effective, ok := underAttackEffectivePolicy(f.policy, f.rt.site.machineEndpoint())
+	effective, ok := underAttackEffectivePolicy(f.policy, f.rt.site.TrafficProfile)
 	if !ok {
 		return
 	}
@@ -32,7 +32,7 @@ func (f *requestFlow) applyUnderAttack() {
 // without saved protection or an assigned policy starts from the built-in
 // defaults, so the switch still lowers its limits and, for a website, adds the
 // existing browser check.
-func underAttackEffectivePolicy(base *protectionPolicy, machineEndpoint bool) (*protectionPolicy, bool) {
+func underAttackEffectivePolicy(base *protectionPolicy, trafficProfile string) (*protectionPolicy, bool) {
 	if base == nil {
 		compiled, e := compileProtection(defaultProtection())
 		if e != nil {
@@ -46,7 +46,7 @@ func underAttackEffectivePolicy(base *protectionPolicy, machineEndpoint bool) (*
 	effective.Burst = min(effective.Burst, underAttackClientBurst)
 	effective.SiteRequestsPerSecond = min(effective.SiteRequestsPerSecond, underAttackSiteRate)
 	effective.SiteBurst = min(effective.SiteBurst, underAttackSiteBurst)
-	if !machineEndpoint {
+	if trafficProfile != "api" && trafficProfile != "streaming" {
 		challenge := defaultBotChallenge(effective.BotChallenge)
 		challenge.Enabled = true
 		challenge.Threshold = min(challenge.Threshold, underAttackBotThreshold)

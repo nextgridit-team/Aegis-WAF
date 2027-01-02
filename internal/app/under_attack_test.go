@@ -13,11 +13,15 @@ import (
 	"time"
 )
 
-func underAttackProbe(t *testing.T, a *App, scheme, host, ip, path, agent string) (*httptest.ResponseRecorder, accessEvent) {
+type underAttackRequest struct {
+	scheme, host, ip, path, agent string
+}
+
+func underAttackProbe(t *testing.T, a *App, req underAttackRequest) (*httptest.ResponseRecorder, accessEvent) {
 	t.Helper()
-	r := httptest.NewRequestWithContext(context.Background(), "GET", scheme+"://"+host+path, nil)
-	r.RemoteAddr = ip + ":34567"
-	r.Header.Set("User-Agent", agent)
+	r := httptest.NewRequestWithContext(context.Background(), "GET", req.scheme+"://"+req.host+req.path, nil)
+	r.RemoteAddr = req.ip + ":34567"
+	r.Header.Set("User-Agent", req.agent)
 	r.Header.Set("Accept", "text/html")
 	w := httptest.NewRecorder()
 	a.Public(w, r)
@@ -81,8 +85,19 @@ func newUnderAttackFixture(t *testing.T) underAttackFixture {
 	return underAttackFixture{cfg, a, server, api, up, web, apiSite, strict, baseline}
 }
 
-func seedUnderAttackAccess(t *testing.T, a *App, site int64, at time.Time, peer string, signals []string, bot map[string]any, blocked bool, status int) {
+type underAttackAccess struct {
+	site    int64
+	at      time.Time
+	peer    string
+	signals []string
+	bot     map[string]any
+	blocked bool
+	status  int
+}
+
+func seedUnderAttackAccess(t *testing.T, a *App, row underAttackAccess) {
 	t.Helper()
+	site, at, peer, signals, bot, blocked, status := row.site, row.at, row.peer, row.signals, row.bot, row.blocked, row.status
 	rawSignals, e := json.Marshal(signals)
 	if e != nil {
 		t.Fatal(e)
@@ -167,10 +182,10 @@ func TestUnderAttackStartExtendEndAuditAndSummary(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Traffic recorded while the switch is on is summarized when it ends.
-	seedUnderAttackAccess(t, f.a, f.web, seen, "198.51.100.1", []string{underAttackSignalRate}, nil, true, http.StatusTooManyRequests)
-	seedUnderAttackAccess(t, f.a, f.web, seen, "198.51.100.2", []string{underAttackSignalRate}, nil, true, http.StatusTooManyRequests)
-	seedUnderAttackAccess(t, f.a, f.web, seen, "198.51.100.3", []string{underAttackSignalChallenge}, nil, true, http.StatusForbidden)
-	seedUnderAttackAccess(t, f.a, f.web, seen, "198.51.100.4", []string{}, nil, false, http.StatusOK)
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, seen, "198.51.100.1", []string{underAttackSignalRate}, nil, true, http.StatusTooManyRequests})
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, seen, "198.51.100.2", []string{underAttackSignalRate}, nil, true, http.StatusTooManyRequests})
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, seen, "198.51.100.3", []string{underAttackSignalChallenge}, nil, true, http.StatusForbidden})
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, seen, "198.51.100.4", []string{}, nil, false, http.StatusOK})
 	var ended underAttackView
 	if e := json.Unmarshal(f.api.call("POST", path+"/end", map[string]any{}, 200), &ended); e != nil {
 		t.Fatal(e)
@@ -230,35 +245,35 @@ func TestUnderAttackRateLimitsExemptionsAPIAndWatching(t *testing.T) {
 		t.Fatal(e)
 	}
 	for n := 0; n < 30; n++ {
-		if w, event := underAttackProbe(t, f.a, "http", "attack.test", "198.51.100.10", "/", "browser"); w.Code != 200 || event.blocked {
+		if w, event := underAttackProbe(t, f.a, underAttackRequest{"http", "attack.test", "198.51.100.10", "/", "browser"}); w.Code != 200 || event.blocked {
 			t.Fatalf("request %d blocked before the lower burst: %d %v", n+1, w.Code, event.signals)
 		}
 	}
-	blocked, event := underAttackProbe(t, f.a, "http", "attack.test", "198.51.100.10", "/", "browser")
+	blocked, event := underAttackProbe(t, f.a, underAttackRequest{"http", "attack.test", "198.51.100.10", "/", "browser"})
 	if blocked.Code != http.StatusTooManyRequests || !event.blocked || !containsSignal(event.signals, underAttackSignalRate) {
 		t.Fatalf("31st request not rate limited: code=%d signals=%v", blocked.Code, event.signals)
 	}
 	for n := 0; n < 40; n++ {
-		if w, event := underAttackProbe(t, f.a, "http", "attack.test", "203.0.113.5", "/", "browser"); w.Code != 200 || event.blocked {
+		if w, event := underAttackProbe(t, f.a, underAttackRequest{"http", "attack.test", "203.0.113.5", "/", "browser"}); w.Code != 200 || event.blocked {
 			t.Fatalf("exempt visitor %d blocked: %d %v", n+1, w.Code, event.signals)
 		}
 	}
 	// A website challenges a suspicious visitor with the existing browser check.
-	challenged, challengeEvent := underAttackProbe(t, f.a, "https", "attack.test", "198.51.100.20", "/", "sqlmap/1.7")
+	challenged, challengeEvent := underAttackProbe(t, f.a, underAttackRequest{"https", "attack.test", "198.51.100.20", "/", "sqlmap/1.7"})
 	if challenged.Code != http.StatusForbidden || !challengeEvent.blocked || !containsSignal(challengeEvent.signals, underAttackSignalChallenge) {
 		t.Fatalf("website suspicious visitor not challenged: code=%d signals=%v", challenged.Code, challengeEvent.signals)
 	}
 	// An API application gets only the lower limits, never a browser challenge.
-	apiAllowed, apiEvent := underAttackProbe(t, f.a, "https", "api.test", "198.51.100.30", "/", "sqlmap/1.7")
+	apiAllowed, apiEvent := underAttackProbe(t, f.a, underAttackRequest{"https", "api.test", "198.51.100.30", "/", "sqlmap/1.7"})
 	if apiAllowed.Code != 200 || apiEvent.blocked || containsSignal(apiEvent.signals, underAttackSignalChallenge) {
 		t.Fatalf("API application got a browser check: code=%d signals=%v", apiAllowed.Code, apiEvent.signals)
 	}
 	for n := 0; n < 30; n++ {
-		if w, _ := underAttackProbe(t, f.a, "https", "api.test", "198.51.100.31", "/", "browser"); w.Code != 200 {
+		if w, _ := underAttackProbe(t, f.a, underAttackRequest{"https", "api.test", "198.51.100.31", "/", "browser"}); w.Code != 200 {
 			t.Fatalf("API request %d blocked before the lower burst: %d", n+1, w.Code)
 		}
 	}
-	if w, event := underAttackProbe(t, f.a, "https", "api.test", "198.51.100.31", "/", "browser"); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
+	if w, event := underAttackProbe(t, f.a, underAttackRequest{"https", "api.test", "198.51.100.31", "/", "browser"}); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
 		t.Fatalf("API 31st request not rate limited: code=%d signals=%v", w.Code, event.signals)
 	}
 }
@@ -281,7 +296,7 @@ func TestUnderAttackKeepsStricterValueAndWatchingPolicy(t *testing.T) {
 	if e := f.a.db.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1", policyID).Scan(&revisionBefore, &specBefore); e != nil {
 		t.Fatal(e)
 	}
-	if w, event := underAttackProbe(t, f.a, "http", "attack.test", "198.51.100.50", "/observe-probe", "browser"); w.Code != 200 || event.blocked {
+	if w, event := underAttackProbe(t, f.a, underAttackRequest{"http", "attack.test", "198.51.100.50", "/observe-probe", "browser"}); w.Code != 200 || event.blocked {
 		t.Fatalf("watching policy blocked before the switch: %d %v", w.Code, event.signals)
 	}
 	f.api.call("POST", fmt.Sprintf("/api/sites/%d/under-attack", f.web), map[string]any{"duration_seconds": 900, "reason": "watching"}, 200)
@@ -289,7 +304,7 @@ func TestUnderAttackKeepsStricterValueAndWatchingPolicy(t *testing.T) {
 	if e := f.a.refresh(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if w, event := underAttackProbe(t, f.a, "http", "attack.test", "198.51.100.51", "/observe-probe", "browser"); w.Code != 200 || event.blocked {
+	if w, event := underAttackProbe(t, f.a, underAttackRequest{"http", "attack.test", "198.51.100.51", "/observe-probe", "browser"}); w.Code != 200 || event.blocked {
 		t.Fatalf("watching policy started blocking under the switch: %d %v", w.Code, event.signals)
 	}
 	var revisionAfter int64
@@ -301,11 +316,11 @@ func TestUnderAttackKeepsStricterValueAndWatchingPolicy(t *testing.T) {
 		t.Fatal("under attack changed the saved watching policy")
 	}
 	for n := 0; n < 5; n++ {
-		if w, _ := underAttackProbe(t, f.a, "http", "strict.test", "198.51.100.60", "/", "browser"); w.Code != 200 {
+		if w, _ := underAttackProbe(t, f.a, underAttackRequest{"http", "strict.test", "198.51.100.60", "/", "browser"}); w.Code != 200 {
 			t.Fatalf("stricter saved limit blocked request %d before its burst: %d", n+1, w.Code)
 		}
 	}
-	if w, event := underAttackProbe(t, f.a, "http", "strict.test", "198.51.100.60", "/", "browser"); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
+	if w, event := underAttackProbe(t, f.a, underAttackRequest{"http", "strict.test", "198.51.100.60", "/", "browser"}); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
 		t.Fatalf("stricter saved burst was widened: code=%d signals=%v", w.Code, event.signals)
 	}
 }
@@ -315,13 +330,13 @@ func TestUnderAttackPreview(t *testing.T) {
 	f := newUnderAttackFixture(t)
 	base := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
 	for n := 0; n < 40; n++ {
-		seedUnderAttackAccess(t, f.a, f.web, base, "198.51.100.40", nil, nil, false, http.StatusOK)
+		seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, base, "198.51.100.40", nil, nil, false, http.StatusOK})
 	}
 	for n := 0; n < 5; n++ {
-		seedUnderAttackAccess(t, f.a, f.web, base.Add(time.Duration(n)*time.Second), "198.51.100.41", nil, nil, false, http.StatusOK)
+		seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, base.Add(time.Duration(n) * time.Second), "198.51.100.41", nil, nil, false, http.StatusOK})
 	}
-	seedUnderAttackAccess(t, f.a, f.web, base.Add(10*time.Second), "198.51.100.42", nil, map[string]any{"score": 30, "threshold": 60}, false, http.StatusOK)
-	seedUnderAttackAccess(t, f.a, f.apiSite, base, "198.51.100.43", nil, map[string]any{"score": 30, "threshold": 60}, false, http.StatusOK)
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.web, base.Add(10 * time.Second), "198.51.100.42", nil, map[string]any{"score": 30, "threshold": 60}, false, http.StatusOK})
+	seedUnderAttackAccess(t, f.a, underAttackAccess{f.apiSite, base, "198.51.100.43", nil, map[string]any{"score": 30, "threshold": 60}, false, http.StatusOK})
 	var preview underAttackPreview
 	if e := json.Unmarshal(f.api.call("GET", fmt.Sprintf("/api/sites/%d/under-attack/preview", f.web), nil, 200), &preview); e != nil {
 		t.Fatal(e)
@@ -389,11 +404,11 @@ func TestUnderAttackTwoReplicasRestartAndOfflineEnd(t *testing.T) {
 			t.Fatal(e)
 		}
 		for n := 0; n < 30; n++ {
-			if w, _ := underAttackProbe(t, replica, "http", "attack.test", "198.51.100.70", "/", "browser"); w.Code != 200 {
+			if w, _ := underAttackProbe(t, replica, underAttackRequest{"http", "attack.test", "198.51.100.70", "/", "browser"}); w.Code != 200 {
 				t.Fatalf("replica request %d blocked before the lower burst: %d", n+1, w.Code)
 			}
 		}
-		if w, event := underAttackProbe(t, replica, "http", "attack.test", "198.51.100.70", "/", "browser"); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
+		if w, event := underAttackProbe(t, replica, underAttackRequest{"http", "attack.test", "198.51.100.70", "/", "browser"}); w.Code != http.StatusTooManyRequests || !containsSignal(event.signals, underAttackSignalRate) {
 			t.Fatalf("replica did not enforce the active switch: code=%d signals=%v", w.Code, event.signals)
 		}
 	}
@@ -416,7 +431,7 @@ func TestUnderAttackTwoReplicasRestartAndOfflineEnd(t *testing.T) {
 		t.Fatal(e)
 	}
 	for n := 0; n < 35; n++ {
-		if w, event := underAttackProbe(t, second, "http", "attack.test", "198.51.100.71", "/", "browser"); w.Code != 200 || event.blocked {
+		if w, event := underAttackProbe(t, second, underAttackRequest{"http", "attack.test", "198.51.100.71", "/", "browser"}); w.Code != 200 || event.blocked {
 			t.Fatalf("ended switch still applied on replica at request %d: %d %v", n+1, w.Code, event.signals)
 		}
 	}
@@ -430,7 +445,7 @@ func TestUnderAttackTwoReplicasRestartAndOfflineEnd(t *testing.T) {
 	offline.ruleClock = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	offline.db.Close()
 	for n := 0; n < 35; n++ {
-		if w, event := underAttackProbe(t, offline, "http", "attack.test", "198.51.100.72", "/", "browser"); w.Code != 200 || event.blocked {
+		if w, event := underAttackProbe(t, offline, underAttackRequest{"http", "attack.test", "198.51.100.72", "/", "browser"}); w.Code != 200 || event.blocked {
 			t.Fatalf("expired switch still applied without the database at request %d: %d %v", n+1, w.Code, event.signals)
 		}
 	}
