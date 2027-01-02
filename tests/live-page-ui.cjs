@@ -491,7 +491,7 @@ function attackerFrom(params) {
         first_seen: OLD, last_seen: NOW, got_through: 6, blocked: 9, observed: 1, requests: 16,
         tried: { rules: [{ rule_id: 942100, count: 9 }], paths: [{ path_class: "<b onclick=window.__xss=1>", count: 9 }], methods: ["POST"] },
         signs: ["rules", "paths"], confidence: "medium", confidence_text: "Medium confidence",
-        why: "Medium confidence: shares the same matched rules and the same path order.",
+        why: "Shares the same matched rules and the same path order.",
       }],
     };
   }
@@ -510,7 +510,7 @@ function attackerFrom(params) {
         methods: ["POST", "GET"],
       },
       signs: ["rules", "paths", "timing"], confidence: "high", confidence_text: "High confidence",
-      why: "High confidence: shares the same matched rules, the same path order and a similar request timing.",
+      why: "Shares the same matched rules, the same path order and a similar request timing.",
     }],
   };
 }
@@ -925,6 +925,8 @@ function feedFrom(params) {
     assert.match(attackerPanel, /12\s*got through/, "the group shows what got through first");
     assert.match(attackerPanel, /50 addresses/);
     assert.match(attackerPanel, /High confidence/);
+    assert.equal(attackerPanel.split("High confidence").length - 1, 1, "the confidence label renders once, in the badge");
+    assert.match(attackerPanel, /Shares the same matched rules, the same path order and a similar request timing\./, "the reason sentence carries no confidence prefix");
     assert.match(attackerPanel, /Cloud/);
     assert.match(attackerPanel, /\/login \(100\)/);
     assert.match(attackerPanel, /942100 \(140\)/);

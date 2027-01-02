@@ -692,7 +692,7 @@ const fixtures = {
         signs: ["rules", "paths"],
         confidence: "medium",
         confidence_text: "Medium confidence",
-        why: "Medium confidence: shares the same matched rules and the same path order.",
+        why: "Shares the same matched rules and the same path order.",
       },
     ],
   },

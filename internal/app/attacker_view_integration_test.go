@@ -105,8 +105,11 @@ func TestAttackerViewIntegration(t *testing.T) {
 	if len(group.Tried.Paths) != 2 || len(group.Tried.Methods) != 1 || group.Tried.Methods[0] != "GET" {
 		t.Fatalf("tried = %+v", group.Tried)
 	}
-	if group.Confidence != "high" || group.ConfidenceText != "High confidence" || group.Why == "" {
+	if group.Confidence != "high" || group.ConfidenceText != "High confidence" || !strings.HasPrefix(group.Why, "Shares ") {
 		t.Fatalf("confidence = %s %q %q", group.Confidence, group.ConfidenceText, group.Why)
+	}
+	if strings.Contains(group.Why, group.ConfidenceText) {
+		t.Fatalf("why repeats the confidence label: %q", group.Why)
 	}
 	// The application-scoped filter hides everything else and the invalid query
 	// is refused rather than silently widened.

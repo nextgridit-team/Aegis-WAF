@@ -75,8 +75,11 @@ func TestAttackerViewOneAttackerWithFiftyAddressesIsOneGroup(t *testing.T) {
 	if group.Confidence != "high" || group.ConfidenceText != "High confidence" {
 		t.Fatalf("confidence = %s %q", group.Confidence, group.ConfidenceText)
 	}
-	if !strings.Contains(group.Why, "High confidence") || !strings.Contains(group.Why, "matched rules") || !strings.Contains(group.Why, "path order") {
+	if group.Why != "Shares the same matched rules, the same path order and a similar request timing." {
 		t.Fatalf("why = %q", group.Why)
+	}
+	if strings.Contains(group.Why, group.ConfidenceText) {
+		t.Fatalf("why repeats the confidence label: %q", group.Why)
 	}
 	if len(got.reasons) != 0 {
 		t.Fatalf("incomplete reasons = %v", got.reasons)
@@ -136,7 +139,7 @@ func TestAttackerViewFingerprintSign(t *testing.T) {
 	if strings.Join(group.Signs, ",") != "fingerprint,paths" || group.Confidence != "high" {
 		t.Fatalf("fingerprint group signs=%v confidence=%s", group.Signs, group.Confidence)
 	}
-	if !strings.Contains(group.Why, "connection fingerprint") {
+	if group.Why != "Shares the connection fingerprint and the same path order." {
 		t.Fatalf("fingerprint why = %q", group.Why)
 	}
 	// A shared fingerprint alone, with distinct paths and no timing, is one

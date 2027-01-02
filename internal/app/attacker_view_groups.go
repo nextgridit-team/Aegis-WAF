@@ -533,8 +533,9 @@ func attackerConfidenceText(confidence string) string {
 }
 
 // attackerWhy explains in one bounded sentence why the members belong
-// together and how sure the grouping is.
-func attackerWhy(signs []string, confidenceText string) string {
+// together. The confidence label is carried by the badge beside it, never
+// repeated here.
+func attackerWhy(signs []string) string {
 	labels := map[string]string{
 		"fingerprint":    "the connection fingerprint",
 		"rules":          "the same matched rules",
@@ -548,7 +549,7 @@ func attackerWhy(signs []string, confidenceText string) string {
 			parts = append(parts, label)
 		}
 	}
-	return confidenceText + ": shares " + attackerJoinLabels(parts) + "."
+	return "Shares " + attackerJoinLabels(parts) + "."
 }
 
 // attackerJoinLabels joins labels with commas and a final "and".
@@ -596,7 +597,7 @@ func attackerGroupFromMembers(members []string, profiles map[string]*attackerPro
 	confidenceText := attackerConfidenceText(confidence)
 	group := attackerGroup{
 		Signs: shared, Confidence: confidence, ConfidenceText: confidenceText,
-		Why: attackerWhy(shared, confidenceText),
+		Why: attackerWhy(shared),
 	}
 	triedRules := map[int64]int64{}
 	triedPaths := map[string]int64{}
