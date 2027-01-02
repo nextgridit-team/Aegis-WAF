@@ -26,23 +26,21 @@ The official OWASP CRS regression tests are run against Aegis's real request pat
 
 The comparison covers the rule ids a case expects and forbids, the `match_regex` and `no_match_regex` log assertions, the expected status and whether the engines block. Two corpus assertion kinds have no in-process counterpart and are not compared: the `no_match_regex` alternative that forbids a ModSecurity v2 `PCRE limits exceeded` log line for rules 942330, 942360, 942361 and 942362 (Go's regex engine has no match limit, and their `expect_ids` still requires the match), and the go-ftw runner keys `retry_once` (a retry around its own log file) and `expect_error` (a transport error its test client sees).
 
-Measured at commit `356a31d6` (this change adds the test harness, documentation and workflow and changes no product code): 337 files (one is a commented placeholder without tests), 5,478 cases and 5,484 stages.
+Measured at commit `356a31d6` (this change adds the test harness, documentation and workflow and changes no product code): 337 files (one is a commented placeholder without tests), 5,478 cases and 5,484 stages. The case and difference figures below are re-measured after issue #1463 stopped refusing unparseable query strings and form bodies (#1463): at `356a31d6` the difference table held 244 records across 217 cases (186 explained Aegis decisions and 58 known Coraza and CRS-stack limits), 5,387 of 5,478 cases (98.3%) matched the expected result and 100 records sat in the default paranoia level 1 run; the two removed refusals produced 66 of those records.
 
 | Measure | Result |
 | --- | --- |
 | Cases | 5,478 (5,484 stages) |
-| Cases matching the expected result at the paranoia level each case needs | 5,387 of 5,478 (98.3%); 5,393 of 5,484 stages |
-| Recorded differences between test expectation, Coraza and Aegis | 244 difference records across 217 cases: 186 explained Aegis decisions and 58 known Coraza and CRS-stack limits |
-| Default paranoia level 1 run | 100 difference records; higher-paranoia rules and the same explained decisions |
+| Cases matching the expected result at the paranoia level each case needs | 5,413 of 5,478 (98.8%); 5,419 of 5,484 stages |
+| Recorded differences between test expectation, Coraza and Aegis | 179 difference records across 162 cases: 121 explained Aegis decisions and 58 known Coraza and CRS-stack limits |
+| Default paranoia level 1 run | 77 difference records; higher-paranoia rules and the same explained decisions |
 
 Differences by reason (a case can have more than one difference record):
 
 | Reason | Difference records |
 | --- | ---: |
 | text/plain and CSP bodies accepted and inspected instead of refused (#290) | 48 |
-| Unparseable form body refused before CRS evaluation (#511) | 37 |
 | Known Coraza and CRS-stack limits (missing REQUEST_PROTOCOL, unset policy limits, test-plugin rules, Go HTTP header handling, scoring and phase-5 rules) | 35 |
-| Unparseable query string refused before CRS evaluation (#641) | 29 |
 | Community detection pack rule crossed the threshold (#149) | 23 |
 | Extra argument inspection through path segments, headers or decoded values (#194, #169, #147) | 18 |
 | Prose and rule-specific confirmations in the blocking decision (#148 and sub-issues) | 18 |
@@ -53,7 +51,7 @@ Differences by reason (a case can have more than one difference record):
 | CRS scoring rule 959100 is not reported as a detection (#117) | 2 |
 | Upload-name confirmation (#252) | 1 |
 | Framing guard refusal (#513) | 1 |
-| Template placeholder confirmation (#305) | 1 |
+| Template placeholder confirmation (#305) | 2 |
 
 ### Which tests exist and where they run
 
