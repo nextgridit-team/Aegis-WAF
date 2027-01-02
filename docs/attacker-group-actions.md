@@ -1,6 +1,6 @@
 # Attacker-view group actions
 
-When many addresses behave alike, you can answer the whole group at once in the **Live** page under **Addresses that belong together**. Open that group and choose **Slow down**, **Check the browser** or **Block**. Slow down is the suggested choice because it is the easiest to live with for an ordinary visitor who happens to share an address with the attacker.
+When many addresses behave alike, you can answer the whole group at once in the **Live** page under **Addresses that belong together**. Find the group and choose **Slow down**, **Check the browser** or **Block**. Slow down is the suggested choice because it is the easiest to live with for an ordinary visitor who happens to share an address with the attacker.
 
 ![Answering a group of addresses at once](graphics/attacker-group-actions.svg)
 
