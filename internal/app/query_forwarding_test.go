@@ -28,62 +28,83 @@ func queryForwardingFixture(t *testing.T) (*App, chan string) {
 	return a, received
 }
 
-func TestUnparseableQueryRejected(t *testing.T) {
+// Every query reaches the upstream byte-for-byte, including the shapes Go's
+// url.ParseQuery rejects: a semicolon separator, an invalid percent escape,
+// an offending segment beside valid parameters and more parameters than the
+// parser accepts. The reverse proxy re-encodes such a query and drops the
+// affected segments, so the gateway keeps the raw query on the outbound
+// request and no longer refuses the input before the rules run (issues #510,
+// #1463).
+func TestQueryForwardedVerbatim(t *testing.T) {
 	overLimit := strings.Repeat("p=1&", 10000) + "p=1"
 	tests := []struct {
-		name           string
-		target         string
-		wantStatus     int
-		wantForwarded  bool
-		wantRawQuery   string
-		wantBodyMarker string
+		name     string
+		rawQuery string
 	}{
-		{name: "semicolon separator", target: "/probe?a=1;b=2", wantStatus: http.StatusBadRequest, wantBodyMarker: "unparseable_query"},
-		{name: "invalid percent escape", target: "/probe?q=%41%zz", wantStatus: http.StatusBadRequest, wantBodyMarker: "unparseable_query"},
-		{name: "offending segment beside valid parameters", target: "/probe?a=1&b=2;c=3&d=4", wantStatus: http.StatusBadRequest, wantBodyMarker: "unparseable_query"},
-		{name: "parameter limit exceeded", target: "/probe?" + overLimit, wantStatus: http.StatusBadRequest, wantBodyMarker: "unparseable_query"},
-		{name: "valid query forwarded verbatim", target: "/probe?q=hello+world%20again&a[]=1&a[]=2", wantStatus: http.StatusNoContent, wantForwarded: true, wantRawQuery: "q=hello+world%20again&a[]=1&a[]=2"},
-		{name: "encoded delimiter forwarded verbatim", target: "/probe?a=1%3Bb=2", wantStatus: http.StatusNoContent, wantForwarded: true, wantRawQuery: "a=1%3Bb=2"},
+		{name: "semicolon separator", rawQuery: "a=1;b=2"},
+		{name: "invalid percent escape", rawQuery: "q=%41%zz"},
+		{name: "offending segment beside valid parameters", rawQuery: "a=1&b=2;c=3&d=4"},
+		{name: "parameter limit exceeded", rawQuery: overLimit},
+		{name: "valid query", rawQuery: "q=hello+world%20again&a[]=1&a[]=2"},
+		{name: "encoded delimiter", rawQuery: "a=1%3Bb=2"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			a, received := queryForwardingFixture(t)
-			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com"+test.target, nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app.example.com/probe?"+test.rawQuery, nil)
 			r.RemoteAddr = "192.0.2.10:1234"
 			w := httptest.NewRecorder()
 			a.Public(w, r)
-			if w.Code != test.wantStatus {
-				t.Fatalf("status = %d, want %d (body %q)", w.Code, test.wantStatus, w.Body.String())
+			if w.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want %d (body %q)", w.Code, http.StatusNoContent, w.Body.String())
 			}
 			select {
 			case got := <-received:
-				if !test.wantForwarded {
-					t.Fatalf("request was forwarded with raw query %q", got)
-				}
-				if got != test.wantRawQuery {
-					t.Fatalf("forwarded raw query = %q, want %q", got, test.wantRawQuery)
+				if got != test.rawQuery {
+					t.Fatalf("forwarded raw query has %d bytes (%q...), want %d bytes",
+						len(got), got[:min(len(got), 60)], len(test.rawQuery))
 				}
 			default:
-				if test.wantForwarded {
-					t.Fatal("request was not forwarded")
-				}
-			}
-			if test.wantBodyMarker != "" && !strings.Contains(w.Body.String(), test.wantBodyMarker) {
-				t.Fatalf("body %q does not name %q", w.Body.String(), test.wantBodyMarker)
+				t.Fatal("request was not forwarded")
 			}
 			event := <-a.access
-			if test.wantForwarded {
-				if event.status != test.wantStatus || event.responseSource != "upstream" || event.blocked {
-					t.Fatalf("allowed event = %+v", event)
-				}
-				return
+			if event.status != http.StatusNoContent || event.responseSource != "upstream" || event.blocked {
+				t.Fatalf("allowed event = %+v", event)
 			}
-			if event.status != http.StatusBadRequest || event.responseSource != "waf" || !event.blocked {
-				t.Fatalf("rejected event status=%d source=%q blocked=%v", event.status, event.responseSource, event.blocked)
-			}
-			if !strings.Contains(strings.Join(event.signals, ","), "unparseable_query") {
-				t.Fatalf("rejected event signals = %v", event.signals)
+			if hasSignal(event.signals, "unparseable_query") {
+				t.Fatalf("unparseable_query signal recorded on an allowed row: %v", event.signals)
 			}
 		})
+	}
+}
+
+// A query string longer than the engine's argument limit is still bounded
+// after the removal of the unparseable-query refusal: the engine's argument
+// limit rule 200004 denies it before forwarding (issue #1463).
+func TestOverLimitQueryDeniedByArgumentLimit(t *testing.T) {
+	t.Parallel()
+	forwarded := make(chan string, 4)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded <- r.URL.RawQuery
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	a := managedPublicFixture(t, upstream.URL, managedSignatureOptions{Mode: "block"})
+	raw := formValues(1001)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://managed.test/search?"+raw, nil)
+	request.Header.Set("User-Agent", "curl/8")
+	response := httptest.NewRecorder()
+	a.Public(response, request)
+	event := <-a.access
+	if response.Code != http.StatusBadRequest || !event.blocked || event.responseSource != "waf" {
+		t.Fatalf("over-limit query not rejected: status=%d blocked=%v source=%q body=%q", response.Code, event.blocked, event.responseSource, response.Body.String())
+	}
+	if !hasRuleID(event, 200004) {
+		t.Fatalf("engine rule 200004 not recorded: rule_ids=%v", event.managed.RuleIDs)
+	}
+	select {
+	case got := <-forwarded:
+		t.Fatalf("over-limit query reached the upstream: %d bytes", len(got))
+	default:
 	}
 }

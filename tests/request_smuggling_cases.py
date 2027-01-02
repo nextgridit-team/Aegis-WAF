@@ -217,11 +217,11 @@ def field_cases():
     cases.append(http_case("field-dup-query", "field", "duplicate query parameters", lambda host, cid: single(
         "GET", "/probe?q=alpha&q=beta", host, cid), "normalised"))
     cases.append(http_case("field-semicolon-query", "field", "semicolon query separator", lambda host, cid: single(
-        "GET", "/probe?a=1;b=2", host, cid), "rejected"))
+        "GET", "/probe?a=1;b=2", host, cid), "differential", severity="low", finding="#1475"))
     cases.append(http_case("field-double-encoded-query", "field", "double percent-encoded query value", lambda host, cid: single(
         "GET", "/probe?q=%2527", host, cid), "normalised"))
     cases.append(http_case("field-mixed-percent-query", "field", "query with valid and invalid percent escapes", lambda host, cid: single(
-        "GET", "/probe?q=%41%zz", host, cid), "rejected"))
+        "GET", "/probe?q=%41%zz", host, cid), "differential", severity="low", finding="#1475"))
     cases.append(http_case("field-encoded-semicolon-query", "field", "percent-encoded semicolon in query value", lambda host, cid: single(
         "GET", "/probe?a=1%3Bb=2", host, cid), "normalised"))
     cases.append(http_case("field-plus-space-query", "field", "plus and percent space in query", lambda host, cid: single(
@@ -241,8 +241,8 @@ def field_cases():
         return lambda host, cid: single("POST", target_path, host, cid, headers=[f"Content-Type: {content_type}", f"Content-Length: {len(body)}"], body=body)
 
     cases.append(http_case("field-form-duplicate-params", "field", "duplicate form parameters", form("/probe", b"a=1&a=2"), "normalised"))
-    cases.append(http_case("field-form-semicolon", "field", "semicolon form separator is rejected", form("/probe", b"a=1;b=2"), "rejected"))
-    cases.append(http_case("field-form-invalid-percent", "field", "invalid percent escape in form body is rejected", form("/probe", b"a=%zz"), "rejected"))
+    cases.append(http_case("field-form-semicolon", "field", "semicolon form separator", form("/probe", b"a=1;b=2"), "differential", severity="low", finding="#1475"))
+    cases.append(http_case("field-form-invalid-percent", "field", "invalid percent escape in form body", form("/probe", b"a=%zz"), "differential", severity="low", finding="#1475"))
     cases.append(http_case("field-form-semicolon-markup", "field", "markup in a form value after a semicolon separator", form(
         "/probe", b"q=1;b=<script>alert(1)</script>"), "rejected"))
     cases.append(http_case("field-form-percent-markup", "field", "markup in a form value after an invalid percent escape", form(

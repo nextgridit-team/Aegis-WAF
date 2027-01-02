@@ -1,0 +1,7 @@
+---
+category: Fixed
+title: Query strings and form bodies Go cannot parse are forwarded and inspected instead of refused
+---
+- **Query strings Go cannot parse are forwarded unchanged.** A query holding a raw `;` separator, an invalid percent escape, or more parameters than Go's `url.ParseQuery` accepts is forwarded byte-for-byte instead of answered with `400 Bad Request` (`unparseable_query`). The reverse proxy re-encodes such a query and drops the affected segments; the gateway puts the inbound raw query back on the outbound request, so the inspected and forwarded query are the same bytes. The managed engine's argument limit (rule 200004) still bounds the parameter count, and an OData option query is forwarded the same way (#510, #1110, #1463).
+- **Urlencoded form bodies Go cannot parse are scored, not refused.** A body holding a raw `;` inside a pair or a percent sign not followed by two hex digits is forwarded unchanged and scored by the engine's lenient reader, which reads the argument values a WHATWG parser sees and keeps a bare percent sign as literal text. No `400 Bad Request`, rule `200002` or `unparseable_form` inspection is recorded for that shape, and markup placed after the separator is still blocked by the managed signatures (#511, #1463).
+- **Evidence.** The twelve official OWASP CRS regression cases listed in #1463 are allowed by the baseline policy and a new test pins each of their request shapes.

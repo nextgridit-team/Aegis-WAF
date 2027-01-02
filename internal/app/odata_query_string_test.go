@@ -31,8 +31,8 @@ func heldOutCase(t *testing.T, class, id string) map[string]any {
 
 // TestODataHeldOutQueryForwarded pins the recorded odata-options ben-expand
 // request (issue #1110): the semicolon separating nested $expand options is
-// valid OData syntax, so the gateway must forward the query verbatim instead
-// of refusing it as unparseable.
+// valid OData syntax, so the gateway forwards the query verbatim instead of
+// refusing it.
 func TestODataHeldOutQueryForwarded(t *testing.T) {
 	testCase := heldOutCase(t, "odata-options", "ben-expand")
 	target := testCaseString(testCase, "path")
@@ -56,34 +56,12 @@ func TestODataHeldOutQueryForwarded(t *testing.T) {
 }
 
 // TestODataHeldOutQueryInspection pins that the same recorded request passes
-// the engine's OData confirmation, so the gate it reaches after the query
-// guard allows it.
+// the engine's OData confirmation and is allowed by the rule set.
 func TestODataHeldOutQueryInspection(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	testCase := heldOutCase(t, "odata-options", "ben-expand")
 	verdict := inspectHeldOutCase(t, a, runtime, options, testCase)
 	if verdict.blocked {
 		t.Fatalf("ben-expand refused by rules %v", verdict.ruleIDs)
-	}
-}
-
-// TestODataQueryExceptionIsStrict pins that only a query made of valid OData
-// options takes the semicolon exception: every other semicolon shape keeps
-// the unparseable-query refusal.
-func TestODataQueryExceptionIsStrict(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"$expand=Items($select=Sku,Qty;$filter=Qty%20gt%201;$top=3),Customer": true,
-		"$filter=Name eq 'a;b'":                          true,
-		"$expand=Items($top=3),Customer":                 true,
-		"a=1;b=2":                                        false,
-		"$top=1;$filter=Name eq 'x'":                     false,
-		"$top=all;$expand=Items($top=3)":                 false,
-		"$expand=Items($top=3;$bad=1)":                   false,
-		"$expand=Items($top=%zz);$top=3":                 false,
-		"a=1&$expand=Items($top=3;$filter=Qty%20gt%201)": false,
-	} {
-		if got := odataQueryAcceptable(raw); got != want {
-			t.Errorf("odataQueryAcceptable(%q) = %v, want %v", raw, got, want)
-		}
 	}
 }

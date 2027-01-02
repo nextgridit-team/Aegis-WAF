@@ -49,11 +49,11 @@ class CatalogueTest(unittest.TestCase):
                 self.assertTrue(case.get("finding"), f"{case['id']} has no follow-up issue")
                 self.assertTrue(case.get("severity"), f"{case['id']} has no severity")
 
-    def test_unparseable_form_cases_are_rejected(self):
+    def test_unparseable_form_cases_record_the_parser_difference(self):
         by_id = {case["id"]: case for case in cases.all_cases()}
         for case_id in ("field-form-semicolon", "field-form-invalid-percent"):
-            self.assertEqual(by_id[case_id]["expected"], "rejected", case_id)
-            self.assertIsNone(by_id[case_id].get("finding"), case_id)
+            self.assertEqual(by_id[case_id]["expected"], "differential", case_id)
+            self.assertEqual((by_id[case_id]["severity"], by_id[case_id]["finding"]), ("low", "#1475"), case_id)
 
     def test_required_framing_cases_present(self):
         ids = {case["id"] for case in cases.all_cases()}
@@ -74,10 +74,11 @@ class CatalogueTest(unittest.TestCase):
         both = by_id["field-multipart-filename-both"]
         self.assertEqual((both["expected"], both["severity"], both["finding"]), ("differential", "low", "#512"))
 
-    def test_unparseable_query_cases_are_rejected(self):
+    def test_unparseable_query_cases_record_the_parser_difference(self):
         by_id = {case["id"]: case for case in cases.all_cases()}
         for case_id in ("field-semicolon-query", "field-mixed-percent-query"):
-            self.assertEqual(by_id[case_id]["expected"], "rejected", case_id)
+            self.assertEqual(by_id[case_id]["expected"], "differential", case_id)
+            self.assertEqual((by_id[case_id]["severity"], by_id[case_id]["finding"]), ("low", "#1475"), case_id)
         self.assertEqual(by_id["field-encoded-semicolon-query"]["expected"], "normalised")
 
 
