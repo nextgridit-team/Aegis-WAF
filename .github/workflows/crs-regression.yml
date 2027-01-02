@@ -1,0 +1,39 @@
+name: OWASP CRS regression tests
+on:
+  pull_request:
+    paths:
+      - 'internal/app/**'
+      - 'rules/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/crs-regression.yml'
+  merge_group:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
+  crs-regression:
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run the official OWASP CRS regression corpus
+        env:
+          CRS_REGRESSION_SHARDS: '4'
+          CRS_REGRESSION_SHARD: ${{ matrix.shard }}
+        run: go test -tags crsregression -count=1 -timeout=9m ./internal/app -run '^TestCRSRegression$' -v
