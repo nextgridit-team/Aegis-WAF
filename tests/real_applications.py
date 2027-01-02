@@ -448,10 +448,13 @@ def _wait_target_ready(module: Any, project: ComposeProject, timeout: float) -> 
 
 
 def _wait_behind_ready(module: Any, project: ComposeProject, settings: lib.AppSettings, timeout: float) -> None:
-    """Wait for the application and, with HTTPS, for Aegis to answer for the host certificate."""
+    """Wait for the application, Aegis route reload and, with HTTPS, the host certificate."""
     _wait_target_ready(module, project, timeout)
     if settings.base_url.startswith("https://"):
         lib.wait_tls(str(module.HOST), settings.port, timeout=min(timeout, 120))
+        return
+    lib.wait_http(f"http://127.0.0.1:{settings.port}{module.READY_PATH}", timeout=min(timeout, 120),
+                  headers={"Host": str(module.HOST)})
 
 
 def run_behind(ctx: RunContext) -> PhaseResult:

@@ -3,6 +3,26 @@
  * editor, search, change a setting, comment and use the REST API. */
 const assert = require("node:assert/strict");
 
+const restNonce = async (page) => {
+  let nonce = await page.evaluate(() => (window.wpApiSettings && window.wpApiSettings.nonce) || "");
+  if (!nonce) {
+    await page.goto("/wp-admin/", { waitUntil: "domcontentloaded" });
+    nonce = await page.evaluate(() => (window.wpApiSettings && window.wpApiSettings.nonce) || "");
+  }
+  return nonce;
+};
+
+const restGet = async (ctx, page, path, nonce) => {
+  const response = await ctx.inPage("GET", path, { headers: nonce ? { "X-WP-Nonce": nonce } : {} });
+  let json = null;
+  try {
+    json = JSON.parse(response.body);
+  } catch (error) {
+    json = null;
+  }
+  return { status: response.status, body: response.body, json };
+};
+
 const visible = async (page, selectors, timeout = 45000) => {
   const deadline = Date.now() + timeout;
   let last = null;
@@ -28,8 +48,8 @@ module.exports = async (ctx) => {
 
   await ctx.task("set up", async () => {
     await page.goto("/wp-admin/install.php", { waitUntil: "domcontentloaded" });
-    if (!(await page.locator("#weblog_title").count())) return;
-    await page.fill("#weblog_title", state.site_title);
+    const title = await visible(page, ["#weblog_title"]);
+    await title.fill(state.site_title);
     await page.fill("#user_login", state.admin_user);
     await page.fill("#pass1", state.admin_password);
     if (await page.locator("#pass2").isVisible().catch(() => false)) {
@@ -57,19 +77,19 @@ module.exports = async (ctx) => {
 
   await ctx.task("upload files", async () => {
     await page.goto("/wp-admin/media-new.php", { waitUntil: "domcontentloaded" });
+    const nonce = await restNonce(page);
+    if (!page.url().includes("media-new.php")) {
+      await page.goto("/wp-admin/media-new.php", { waitUntil: "domcontentloaded" });
+    }
     const picker = await visible(page, ['input[type="file"]']);
     await picker.setInputFiles([`${uploads}/photo.png`, `${uploads}/sample.txt`]);
     let items = [];
     const deadline = Date.now() + 90000;
     while (Date.now() < deadline) {
-      const list = await ctx.api("GET", "/index.php?rest_route=/wp/v2/media&per_page=20&media_type=image");
-      if (list.status === 200) {
-        try {
-          items = JSON.parse(list.body);
-        } catch (error) {
-          items = [];
-        }
-        if (Array.isArray(items) && items.length >= 1) break;
+      const list = await restGet(ctx, page, "/index.php?rest_route=/wp/v2/media&per_page=20&media_type=image", nonce);
+      if (list.status === 200 && Array.isArray(list.json)) {
+        items = list.json;
+        if (items.length >= 1) break;
       }
       await page.waitForTimeout(1000);
     }
@@ -143,8 +163,11 @@ module.exports = async (ctx) => {
     await confirm.click();
     await page.getByText("Your post has been published", { exact: false }).first()
       .waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
-    const posts = await ctx.api("GET", "/index.php?rest_route=/wp/v2/posts&per_page=5&status=publish");
-    const items = JSON.parse(posts.body);
+    const nonce = await restNonce(page);
+    const posts = await restGet(ctx, page, "/index.php?rest_route=/wp/v2/posts&per_page=5&status=publish", nonce);
+    assert.equal(posts.status, 200, "REST posts listing failed");
+    assert.ok(Array.isArray(posts.json), "REST posts listing returned no JSON list");
+    const items = posts.json;
     const found = items.find((item) => item.title && item.title.rendered.includes(state.post_title));
     assert.ok(found, "the published post was not found through the REST API");
     assert.ok(found.content.rendered.includes("<table") && found.content.rendered.includes("<img"),
@@ -174,9 +197,11 @@ module.exports = async (ctx) => {
     await page.click("#submit");
     await page.getByText("Permalink structure updated", { exact: false }).first()
       .waitFor({ state: "visible", timeout: 30000 }).catch(() => {});
-    const refreshed = await ctx.api("GET", `/index.php?rest_route=/wp/v2/posts/${postId}`);
+    const nonce = await restNonce(page);
+    const refreshed = await restGet(ctx, page, `/index.php?rest_route=/wp/v2/posts/${postId}`, nonce);
     assert.equal(refreshed.status, 200, "post lookup after the setting change failed");
-    postLink = JSON.parse(refreshed.body).link;
+    assert.ok(refreshed.json && refreshed.json.link, "post lookup returned no link");
+    postLink = refreshed.json.link;
   });
 
   await ctx.task("comment", async () => {

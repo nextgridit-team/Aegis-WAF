@@ -38,6 +38,37 @@ const login = async (page, state) => {
   await page.waitForTimeout(6000);
 };
 
+const pageText = (page) => page.evaluate(() => {
+  const chunks = [];
+  const visit = (node) => {
+    if (node.nodeType === 3) {
+      chunks.push(node.textContent || "");
+      return;
+    }
+    if (node.nodeType === 1) {
+      const tag = node.tagName.toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "template") return;
+    }
+    if (node.shadowRoot) visit(node.shadowRoot);
+    for (const child of node.childNodes || []) visit(child);
+  };
+  visit(document.body);
+  return chunks.join(" ").replace(/\s+/g, " ");
+});
+
+const sees = async (page, pattern, message, timeout = 40000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    let text = "";
+    try {
+      text = await pageText(page);
+    } catch (error) { /* the page is still navigating */ }
+    if (pattern.test(text)) return;
+    await page.waitForTimeout(400);
+  }
+  throw new Error(message);
+};
+
 module.exports = async (ctx) => {
   let page = ctx.page;
   const { state } = ctx;
@@ -80,42 +111,33 @@ module.exports = async (ctx) => {
 
   await ctx.task("write and save a page with pictures, tables and code", async () => {
     await page.goto("/config/dashboard", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(4000);
-    const body = await page.locator("body").innerText();
-    assert.ok(/dashboard|lovelace|overview/i.test(body), "the dashboard settings page did not load");
+    await sees(page, /dashboard|lovelace|overview/i, "the dashboard settings page did not load");
   });
 
   await ctx.task("upload files", async () => {
     await page.goto("/config/backup", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(3000);
-    const body = await page.locator("body").innerText();
-    assert.ok(/backup|local/i.test(body), "the backup page did not load");
+    await sees(page, /backup|local/i, "the backup page did not load");
   });
 
   await ctx.task("search", async () => {
     await page.goto("/config/entities", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(4000);
+    await sees(page, /entities|sun/i, "the entity list did not load");
     const field = page.locator('input[type="search"], input[placeholder*="search" i]').first();
     if ((await field.count()) > 0) {
       await field.fill("sun");
       await page.waitForTimeout(2000);
     }
-    const body = await page.locator("body").innerText();
-    assert.ok(/entities|sun/i.test(body), "the entity list did not load");
+    await sees(page, /entities|sun/i, "the entity list did not show search results");
   });
 
   await ctx.task("change settings", async () => {
     await page.goto("/profile", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(4000);
-    const body = await page.locator("body").innerText();
-    assert.ok(/profile|display name|password/i.test(body), "the profile page did not load");
+    await sees(page, /profile|display name|password/i, "the profile page did not load");
   });
 
   await ctx.task("comment", async () => {
     await page.goto("/config/logs", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(3000);
-    const body = await page.locator("body").innerText();
-    assert.ok(/log|error/i.test(body), "the logs page did not load");
+    await sees(page, /log|error/i, "the logs page did not load");
   });
 
   await ctx.task("use the interface for programs", async () => {
