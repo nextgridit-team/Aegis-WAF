@@ -33,11 +33,20 @@ jobs:
           cache: true
       - name: Install Helm, kustomize, kubeconform and chart-verifier
         run: |
-          go install helm.sh/helm/v3/cmd/helm@v3.22.2
+          set -euo pipefail
+          # The release binary carries Helm's default capability versions; a
+          # binary built with go install rejects the chart's kubeVersion.
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz
+          echo "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd  $RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          rm -rf "$RUNNER_TEMP/linux-amd64" "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz"
           go install sigs.k8s.io/kustomize/kustomize/v5@v5.7.1
-          go install github.com/redhat-certification/chart-verifier@1.16.2
+          GOTOOLCHAIN=auto go install github.com/redhat-certification/chart-verifier@1.16.2
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.7.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Helm lint
         run: helm lint deploy/helm/aegis-waf
       - name: Chart matches deploy/kubernetes and renders every setting
@@ -80,9 +89,16 @@ jobs:
           cache: true
       - name: Install Helm, kubectl and kind
         run: |
-          go install helm.sh/helm/v3/cmd/helm@v3.22.2
-          go install sigs.k8s.io/kind@v0.33.0
+          set -euo pipefail
+          # The release binary carries Helm's default capability versions; a
+          # binary built with go install rejects the chart's kubeVersion.
           mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz
+          echo "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd  $RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          rm -rf "$RUNNER_TEMP/linux-amd64" "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz"
+          go install sigs.k8s.io/kind@v0.33.0
           curl -fsSL -o "$RUNNER_TEMP/bin/kubectl" https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
           chmod +x "$RUNNER_TEMP/bin/kubectl"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
