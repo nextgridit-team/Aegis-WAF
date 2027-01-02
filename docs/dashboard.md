@@ -79,6 +79,8 @@ Client displays in Dashboard, Audit & requests, regional requests and request de
 
 Use the **Live traffic** button beside the Dashboard title (the traffic chart also links to it). It has no separate sidebar entry. The page answers, in order: is everything all right, where traffic comes from, what it reaches and what exactly happened. Every figure, status, label and advice comes from the shared live traffic summary in the [management API](management-api/08-dashboards.md).
 
+**Addresses that belong together** groups addresses that behave alike and puts what got through to the application first, with the shared signs and confidence beside them; the same answer is at `GET /api/attackers` and as `get_attacker_view`. See [attacker view](attacker-view.md).
+
 ![Live page in Simple view with status first, the world map, what traffic reaches, the trend, ranked lists and the request log](screenshots/live-page/live-page-simple-1440-light.png)
 
 ![Live page in Analyst view with copy summary, the rules that fired and the full request table](screenshots/live-page/live-page-analyst-1440-light.png)

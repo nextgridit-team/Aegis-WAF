@@ -133,6 +133,7 @@ var adminQuerySiteRoutes = map[string]bool{
 // to every part themselves. A named site_id must still be inside the scope;
 // an absent one reads the caller's own applications only.
 var adminScopedReadRoutes = map[string]bool{
+	"GET /api/attackers":            true,
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
 	"GET /api/posture":              true,
@@ -245,6 +246,9 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string, scope []int64) ([]int64, bool) {
 	if pattern == "POST /api/request-explanations" {
 		return a.scopeExplainRequestTargets(ctx, r)
+	}
+	if pattern == "GET /api/action-report" {
+		return a.actionReportScopeTargets(ctx, r)
 	}
 	if adminPathSiteRoutes[pattern] {
 		return scopePathSiteTargets(r)

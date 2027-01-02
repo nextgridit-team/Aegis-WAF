@@ -557,12 +557,24 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 					return agentRefusalError(err), nil
 				}
 				path = "/api/changes" + query
+			case "get_attacker_view":
+				query, err := attackerViewQueryFromInput(payload)
+				if err != nil {
+					return agentRefusalError(err), nil
+				}
+				path = "/api/attackers" + query
 			case "get_posture":
 				query, err := postureQueryFromInput(payload)
 				if err != nil {
 					return agentRefusalError(err), nil
 				}
 				path = "/api/posture" + query
+			case "get_action_report":
+				query, err := actionReportQueryFromInput(payload)
+				if err != nil {
+					return agentRefusalError(err), nil
+				}
+				path = "/api/action-report" + query
 			case "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints":
 				site, toolPath, err := contractToolPath(t.name, payload)
 				if err != nil {
@@ -636,6 +648,8 @@ func (a *App) agentTools() []agentTool {
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
 		{"get_posture", postureToolDescription(), "read", "GET", a.posture, false, true},
+		{"get_action_report", actionReportToolDescription(), "evidence", "GET", a.actionReport, false, true},
+		{"get_attacker_view", attackerToolDescription(), "evidence", "GET", a.attackerView, false, true},
 		{"get_attack_summary", "Read the live traffic summary for the last 1, 5, 15, 30 or 60 minutes (default 5): status, incidents, totals, applications, sources, timeline, top lists, grouped blocks and coverage. Input keys: minutes, site_id, country, source (lan or internet), client_ip, kind, rule_id, result (allowed, blocked or observed), q, exclude_local, parts (incidents, applications, sources, top, groups). Read this first, then open single requests with list_access_logs or get_request_details. Requires evidence permission because it includes client addresses.", "evidence", "GET", a.liveSummary, false, true},
 		{"list_applications", "Read protected applications. Returns a compact summary by default: id, name, hostnames, technologies, enabled, protection_status and policy assignments (id, name, mode, revision, source CIDRs, priority) per application, without settings, header or certificate objects. protection_status carries an untrusted_proxy notice (reason, hint, counts and window_minutes) when more than half of the newest requests carry a client address header that is not read as the visitor identity, from at most five source addresses. Pass {\"detail\":\"full\"} for the complete configuration list. Input keys: detail (summary or full) and technology (only applications carrying that label). The summary has one compact row per application; the full form mirrors GET /api/sites.", "read", "GET", a.listSites, false, true},
 		{"list_policies", "Read policy definitions. Returns a summary list by default: id, name, mode, revision, built_in, built_in_key, applications and counts of rules, exclusions and groups, with client_risk_zero_weights_notice, community_selection_notice, any compact community_selection_offer (recommended_count and rules_that_would_go_count only), created_by and updated_by. Pass {\"detail\":\"full\"} for the complete definitions (id, revision, spec, created_by, updated_by, applications, built_in, built_in_key, client_risk_zero_weights_notice, community_selection_notice and any compact community_selection_offer/rule_set_update/rule_set_rollback; large because each policy carries its rule snapshots), or read one policy with get_policy by id for the full offer fields. Policy count is bounded by hardware, not by a product cap; summary rows carry no specs. Mirrors GET /api/policies.", "read", "GET", a.listPolicies, false, true},
@@ -651,7 +665,7 @@ func (a *App) agentTools() []agentTool {
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, method, min_risk_tier, country, source, kind, result, q, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. At most 200 rows per page. Start with get_attack_summary for counts and groups; use this for individual rows. after_id reads rows newer than a known row id, oldest first, for polling: pass the greatest returned id on the next call, allowing a small overlap and deduplicating by id when replicas write concurrently. The same filters, plus a bounded CSV/JSON export, are available through management_read on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
 		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
 		{"get_changes", "Read what changed since the returned cursor, in time order: configuration changes from the audit trail with actor and action, new alerts as incidents, rule and feed updates, and certificate, ACME and geolocation state changes. Input keys: cursor, minutes (1–1440, default 60, only without a cursor), limit (1–200 per kind, default 20), site_id. Take the returned cursor on the next call; delivery is at least once while rows settle, so deduplicate on type and id. A cursor older than the retained history is refused with a clear message instead of an incomplete list. Requires read permission.", "read", "GET", a.listChanges, false, true},
-		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts, parts that are unknown offline (such as live rate state), and, for a block decided by managed signatures, the suggested scoped exception ready to simulate. Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
+		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts, parts that are unknown offline (such as live rate state), and, for a block decided by managed signatures or for matches only observed while the policy is watching, the suggested scoped exception ready to simulate. Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
 		{"check_protection", "Run the built-in protection check for one application. Input: {site_id}. A maintained set of harmless attack samples and ordinary requests is evaluated offline against the application's effective policy: nothing is sent to the application, stored or changed. Returns samples counts (attacks, ordinary, caught, missed, false_alarms), the caught, missed and false-alarm findings with each decision, deciding layer, rule ids and sample path, and warnings such as an application with no policy assigned or a disabled application. Compare the counts before and after a change. Requires read permission.", "read", "POST", a.protectionCheck, false, true},
 		{"list_evidence", "Read opt-in retained traffic samples, at most the 100 newest unexpired samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},

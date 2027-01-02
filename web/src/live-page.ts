@@ -4,16 +4,24 @@
 // event tail feeds the log and the moving dots.
 import type { ReadOptions } from "./data-store";
 import type { Site } from "./types";
-import type { LiveSummary, LiveFeed, LiveEvent, LivePrivateRefusal } from "./live-types";
+import type {
+  LiveSummary,
+  LiveFeed,
+  LiveEvent,
+  LiveAttackers,
+  LivePrivateRefusal,
+} from "./live-types";
 import {
   EMPTY_FILTERS,
   filterParams,
+  attackerParams,
   filterChips,
   hasFilter,
   incidentShortcut,
   type LiveFilters,
   type LiveFilterState,
 } from "./live-query";
+import { renderAttackers } from "./live-attackers";
 import { updateVerdict, copySummaryText } from "./live-status";
 import {
   privateRefusalNoticesMarkup,
@@ -66,6 +74,9 @@ type State = {
   connected: boolean;
   minute: LiveSummary | null;
   window: LiveSummary | null;
+  attackers: LiveAttackers | null;
+  attackersAt: number;
+  attackersDue: boolean;
   feed: LiveFeed | null;
   events: LiveEvent[];
   seen: Set<number>;
@@ -98,6 +109,7 @@ const HELP = `<details class="live-panel live-help"><summary>How to read this</s
 <li>Status compares the last minute with what is usual for the application: 10 or more blocked and more than twice usual is more than normal; 20 or more and more than six times is under attack. A device on your network with a blocked request is always flagged. Aegis learns what is usual from your own traffic.</li>
 <li>Amber means an application only watches: Aegis let the request in, but its rules would have blocked it.</li>
 <li>The log shows the newest requests from the last minute, up to 200. Each row records a short path class and never a query string. Open a row or View request details for the retained record.</li>
+<li>Addresses that belong together shows groups sharing the connection fingerprint or matched rules plus one more sign, with what got through to the application.</li>
 <li>Locations are approximate and appear from the local City database when it is installed. A country shows where traffic came from, not who sent it. Map shapes: Natural Earth. IP geolocation by DB-IP.</li>
 </ul></details>`;
 
@@ -122,6 +134,7 @@ function shellMarkup(): string {
 </div>
 <section class="live-panel" id="live-trend" aria-label="Traffic trend"><div class="live-ph"><h2 id="live-trend-title">Last 30 minutes</h2><p id="live-trend-note"></p></div><div class="live-chart" id="live-chart"><svg id="live-bars" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Requests in each half minute. Allowed above the line, blocked below."></svg><div class="live-tip" id="live-tip" hidden></div><footer><span id="live-from"></span><span>Allowed above, blocked below</span><span id="live-to">Now</span></footer></div></section>
 <section class="live-panel live-tops-panel" id="live-top" aria-label="Who and what"><div class="live-ph"><h2>Who and what</h2><p>Select any line to filter everything</p></div><div class="live-tops" id="live-tops"></div></section>
+<section class="live-panel" id="live-attackers" aria-label="Addresses that belong together"><div class="live-ph"><h2>Addresses that belong together</h2><p id="live-attackers-state" role="status"></p></div><div id="live-attackers-body"><p class="live-none">Checking addresses&hellip;</p></div></section>
 <section class="live-panel" id="live-log" aria-label="Live request log"><div class="live-ph"><h2>Live request log</h2><p id="live-log-state" role="status"></p><div class="live-seg" id="live-result" role="group" aria-label="Results shown"><button type="button" data-result="" aria-pressed="true">All</button><button type="button" data-result="blocked" aria-pressed="false">Blocked</button><button type="button" data-result="allowed" aria-pressed="false">Allowed</button></div></div><div class="live-scroll" id="live-scroll" tabindex="0" role="region" aria-label="Request log"><table><thead id="live-thead"></thead><tbody id="live-tbody"></tbody></table></div><p class="live-log-note">Each row records a bounded path class and no query string; open a row or View request details for the retained record.</p><div class="live-lf"><button type="button" class="live-btn" id="live-more">Show more</button><button type="button" class="live-btn pro" id="live-csv">Copy these rows as CSV</button><small id="live-copy-state" role="status"></small></div></section>
 ${HELP}
 </div><button type="button" class="live-btn live-exit" id="live-exit-wall" hidden>Exit wall view</button>`;
@@ -137,6 +150,9 @@ function initialState(): State {
     connected: true,
     minute: null,
     window: null,
+    attackers: null,
+    attackersAt: 0,
+    attackersDue: true,
     feed: null,
     events: [],
     seen: new Set(),
@@ -153,6 +169,7 @@ export function makeLivePage(c: C) {
     c.api<T>(path, "GET", undefined, { fresh: true, remember: false });
   let active = false;
   let generation = 0;
+  let attackerGeneration = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dispose = () => {};
   let state = initialState();
@@ -165,6 +182,7 @@ export function makeLivePage(c: C) {
   const stop = () => {
     active = false;
     generation++;
+    attackerGeneration++;
     clearTimeout(timer);
     clearTimeout(searchTimer);
     dispose();
@@ -219,6 +237,8 @@ export function makeLivePage(c: C) {
     };
     const resetAndPoll = () => {
       resetLog();
+      state.attackersDue = true;
+      attackerGeneration++;
       if (state.paused) {
         // Restart the paused poll rather than leaving it to its pending tick:
         // the generation bump drops any tick in flight, and the fresh tick
@@ -382,6 +402,23 @@ export function makeLivePage(c: C) {
       }
     };
 
+    const refreshAttackers = async (stamp: number, query: URLSearchParams) => {
+      try {
+        const data = await readLive<LiveAttackers>(
+          "/attackers?" + query.toString(),
+        );
+        if (!active || !root.isConnected || stamp !== attackerGeneration)
+          return;
+        state.attackers = data;
+        renderAttackers(
+          root.querySelector<HTMLElement>("#live-attackers"),
+          data,
+        );
+      } catch {
+        /* The attacker view retries on a later poll without interrupting the page. */
+      }
+    };
+
     const poll = async () => {
       if (!active || !root.isConnected || state.paused) return;
       if (document.hidden) {
@@ -439,6 +476,18 @@ export function makeLivePage(c: C) {
         state.feed = feed;
         state.events = feedEvents;
         paint(false);
+        if (state.attackersDue || Date.now() - state.attackersAt >= 10000) {
+          state.attackersDue = false;
+          state.attackersAt = Date.now();
+          void refreshAttackers(
+            attackerGeneration,
+            attackerParams({
+              filters: state.filters,
+              q: state.q,
+              range: state.range,
+            }),
+          );
+        }
         const fresh = feedEvents.filter((event) => !state.seen.has(event.id));
         feedEvents.forEach((event) => state.seen.add(event.id));
         while (state.seen.size > 2000) {
