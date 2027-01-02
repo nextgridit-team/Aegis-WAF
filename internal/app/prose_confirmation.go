@@ -46,8 +46,9 @@ import (
 // removes HTML-shape weight from a request argument that is one complete,
 // well-formed XML document and inspects its element text and attribute values
 // on their own. 930120 does not count on text that mentions a file (issue
-// #371, file_mentions.go), and 932280 not on the counts of regular
-// expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
+// #371, file_mentions.go) or on a request argument that is one complete
+// e-mail address (issue #1471, email_address.go), and 932280 not on the
+// counts of regular expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
 // 932230, 932235 and 932250 do not count on a directory distinguished name or
 // configurable filter (issue #570, directory_settings.go). 942100, 942151 and 933160 do not
 // count on calculations (issue #432, calculation_confirmation.go), 942100
@@ -372,7 +373,9 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case id == fileNameRule:
-		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
+		check = func() bool {
+			return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) || emailAddressArgument(state, data)
+		}
 	case id == braceRule:
 		check = func() bool {
 			values := argumentValues(state, data)

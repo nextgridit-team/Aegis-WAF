@@ -822,18 +822,6 @@
   "issue": "#148, #434"
  },
  {
-  "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932180.yaml",
-  "test": 19,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Aegis inspects request header values as arguments (header inspection, issue #169), matching an extra rule and crossing the block threshold",
-  "issue": "#169"
- },
- {
   "file": "REQUEST-932-APPLICATION-ATTACK-RCE/932200.yaml",
   "test": 1,
   "stage": 0,

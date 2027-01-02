@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "pack": false,
+  "reason": "#1471 complete e-mail addresses that 930120 reads as file names, not pack rules"
+}
