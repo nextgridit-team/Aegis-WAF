@@ -25,6 +25,7 @@ const (
 // that would carry it out.
 type liveSummaryAdvice struct {
 	Code      string `json:"code"`
+	Reason    string `json:"reason,omitempty"`
 	Text      string `json:"text"`
 	Operation string `json:"operation,omitempty"`
 }
