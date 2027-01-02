@@ -1,0 +1,16 @@
+---
+schema: olm.template.basic
+entries:
+  - schema: olm.package
+    name: aegis-waf-operator
+    defaultChannel: stable
+    icon:
+      base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcm9sZT0iaW1nIj4KICA8dGl0bGU+QWVnaXMgV0FGPC90aXRsZT4KICA8cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI0IiBmaWxsPSIjMGQxMTE3Ii8+CiAgPHBhdGggZD0iTTY0IDE4IEwxMDIgMzIgVjYyIEMxMDIgODYgODYgMTAzIDY0IDExMCBDNDIgMTAzIDI2IDg2IDI2IDYyIFYzMiBaIiBmaWxsPSIjMDk2OWRhIi8+CiAgPHBhdGggZD0iTTY0IDMwIEw5MCA0MCBWNjIgQzkwIDgwIDc4IDkzIDY0IDk4IEM1MCA5MyAzOCA4MCAzOCA2MiBWNDAgWiIgZmlsbD0iIzBkMTExNyIvPgogIDxwYXRoIGQ9Ik02NCA0MiBMODIgODIgSDcyIEw2OCA3MiBINjAgTDU2IDgyIEg0NiBaIE02MiA2NCBINjYgTDY0IDU2IFoiIGZpbGw9IiNmZmZmZmYiLz4KPC9zdmc+Cg==
+      mediatype: image/svg+xml
+  - schema: olm.channel
+    name: stable
+    package: aegis-waf-operator
+    entries:
+      - name: aegis-waf-operator.v0.1.0
+  - schema: olm.bundle
+    image: quay.io/community-operator-pipeline-prod/aegis-waf-operator:0.1.0

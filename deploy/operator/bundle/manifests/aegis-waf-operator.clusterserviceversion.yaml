@@ -1,0 +1,240 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "aegis.nextgridit.com/v1alpha1",
+          "kind": "AegisWAF",
+          "metadata": {
+            "name": "aegis-waf"
+          },
+          "spec": {
+            "image": {
+              "tag": "latest"
+            },
+            "postgres": {
+              "enabled": true,
+              "storage": "10Gi"
+            },
+            "service": {
+              "type": "LoadBalancer"
+            }
+          }
+        }
+      ]
+    capabilities: Basic Install, Seamless Upgrades
+    categories: Security
+    containerImage: ghcr.io/nextgridit-team/aegis-waf-operator:v0.1.0
+    createdAt: "2027-01-02T03:54:14Z"
+    description: Installs Aegis WAF, a reverse proxy web application firewall, with
+      PostgreSQL in OKD, OpenShift and Kubernetes.
+    operators.operatorframework.io/builder: operator-sdk-v1.42.3
+    operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
+    repository: https://github.com/nextgridit-team/Aegis-WAF
+    support: https://github.com/nextgridit-team/Aegis-WAF/issues
+  name: aegis-waf-operator.v0.1.0
+  namespace: placeholder
+spec:
+  apiservicedefinitions: {}
+  customresourcedefinitions:
+    owned:
+    - kind: AegisWAF
+      name: aegiswafs.aegis.nextgridit.com
+      version: v1alpha1
+  description: |
+    Aegis WAF is a reverse proxy web application firewall. This Operator installs it with PostgreSQL in the project you choose, from the same Helm chart that is published for Kubernetes, OKD and OpenShift, so there is one description of the installation.
+
+    Create one AegisWAF resource to install. Its status says when the installation is ready and where the dashboard is reachable. Removing the resource removes the installation and keeps the Secret with the encryption key and the database volume, so a later install over the same data keeps saved certificates and passwords.
+
+    The Aegis WAF image follows latest by default; spec.image.tag selects stable or a version tag such as v1.0.0. The Operator itself is pinned to the version of this package. The Operator works only in the project it is installed in and holds no cluster-wide right.
+  displayName: Aegis WAF Operator
+  icon:
+  - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcm9sZT0iaW1nIj4KICA8dGl0bGU+QWVnaXMgV0FGPC90aXRsZT4KICA8cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI0IiBmaWxsPSIjMGQxMTE3Ii8+CiAgPHBhdGggZD0iTTY0IDE4IEwxMDIgMzIgVjYyIEMxMDIgODYgODYgMTAzIDY0IDExMCBDNDIgMTAzIDI2IDg2IDI2IDYyIFYzMiBaIiBmaWxsPSIjMDk2OWRhIi8+CiAgPHBhdGggZD0iTTY0IDMwIEw5MCA0MCBWNjIgQzkwIDgwIDc4IDkzIDY0IDk4IEM1MCA5MyAzOCA4MCAzOCA2MiBWNDAgWiIgZmlsbD0iIzBkMTExNyIvPgogIDxwYXRoIGQ9Ik02NCA0MiBMODIgODIgSDcyIEw2OCA3MiBINjAgTDU2IDgyIEg0NiBaIE02MiA2NCBINjYgTDY0IDU2IFoiIGZpbGw9IiNmZmZmZmYiLz4KPC9zdmc+Cg==
+    mediatype: image/svg+xml
+  install:
+    spec:
+      deployments:
+      - label:
+          app.kubernetes.io/managed-by: kustomize
+          app.kubernetes.io/name: aegis-waf-operator
+          control-plane: controller-manager
+        name: aegis-waf-operator-controller-manager
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/name: aegis-waf-operator
+              control-plane: controller-manager
+          strategy:
+            type: Recreate
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/name: aegis-waf-operator
+                control-plane: controller-manager
+            spec:
+              automountServiceAccountToken: false
+              containers:
+              - args:
+                - --chart-path=/opt/aegis-waf/chart
+                - --health-probe-bind-address=:8081
+                image: ghcr.io/nextgridit-team/aegis-waf-operator:v0.1.0
+                imagePullPolicy: IfNotPresent
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: 8081
+                  initialDelaySeconds: 15
+                  periodSeconds: 20
+                name: manager
+                ports:
+                - containerPort: 8081
+                  name: health
+                readinessProbe:
+                  httpGet:
+                    path: /readyz
+                    port: 8081
+                  initialDelaySeconds: 5
+                  periodSeconds: 10
+                resources:
+                  limits:
+                    cpu: 500m
+                    memory: 256Mi
+                  requests:
+                    cpu: 10m
+                    memory: 64Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                    - ALL
+                  readOnlyRootFilesystem: true
+              enableServiceLinks: false
+              securityContext:
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
+              serviceAccountName: aegis-waf-operator-controller-manager
+              terminationGracePeriodSeconds: 10
+      permissions:
+      - rules:
+        - apiGroups:
+          - aegis.nextgridit.com
+          resources:
+          - aegiswafs
+          verbs:
+          - get
+          - list
+          - watch
+          - update
+          - patch
+        - apiGroups:
+          - aegis.nextgridit.com
+          resources:
+          - aegiswafs/status
+          verbs:
+          - get
+          - update
+          - patch
+        - apiGroups:
+          - ""
+          resources:
+          - secrets
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - ""
+          resources:
+          - services
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - apps
+          resources:
+          - deployments
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - apps
+          resources:
+          - statefulsets
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - networking.k8s.io
+          resources:
+          - networkpolicies
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - ""
+          resources:
+          - events
+          verbs:
+          - create
+          - patch
+        serviceAccountName: aegis-waf-operator-controller-manager
+    strategy: deployment
+  installModes:
+  - supported: true
+    type: OwnNamespace
+  - supported: true
+    type: SingleNamespace
+  - supported: false
+    type: MultiNamespace
+  - supported: false
+    type: AllNamespaces
+  keywords:
+  - waf
+  - security
+  - reverse-proxy
+  - coraza
+  - owasp-crs
+  links:
+  - name: Operator guide
+    url: https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/operator.md
+  - name: Helm chart guide
+    url: https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/helm-chart.md
+  - name: Source code
+    url: https://github.com/nextgridit-team/Aegis-WAF
+  maintainers:
+  - email: sparksbenjamin@users.noreply.github.com
+    name: NextGrid IT
+  maturity: alpha
+  minKubeVersion: 1.27.0
+  provider:
+    name: NextGrid IT
+    url: https://github.com/nextgridit-team
+  version: 0.1.0

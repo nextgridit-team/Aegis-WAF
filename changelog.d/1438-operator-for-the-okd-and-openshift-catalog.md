@@ -1,0 +1,10 @@
+---
+category: Added
+title: An Operator for the OKD and OpenShift catalog, built on the Helm chart
+---
+- **A Helm-based Operator in `deploy/operator`.** One `AegisWAF` resource installs Aegis WAF with PostgreSQL by rendering the chart in `deploy/helm/aegis-waf`, which the image carries from that folder, so there is one description of the installation. The settings are `image.tag` (`latest` by default, `stable` or a version tag), `service.type`, `postgres.enabled`, `postgres.storage`, `postgres.storageClassName` and `secrets.existingSecret`; wrong settings are refused by the CRD schema and with a message in the status.
+- **Status.** The `Ready` condition names what the Operator installed, which workload it waits for, or the Helm error; it also names the `port-forward` command for the dashboard and the Secret that holds the setup code. `status.version`, `status.secretName` and `status.platform` repeat the image tag, the Secret and the platform.
+- **OKD and OpenShift.** The Operator detects the platform through API discovery and sets the chart's `okd.enabled` itself, leaving the fixed PostgreSQL user and group unset under `restricted-v2`. A namespaced Role carries only the rights the chart needs, with no cluster-wide right and no wildcard.
+- **Keys and removal.** The Operator never generates or replaces the encryption key or a password; the chart's Secret is reused on every update, restart and Operator update. Removing the resource removes the release and keeps `aegis-waf-secrets` and the data volume.
+- **OLM package and catalog submission.** `deploy/operator/bundle` is the bundle (`aegis-waf-operator` 0.1.0, channel `stable`, `OwnNamespace` and `SingleNamespace`), validated with `operator-sdk bundle validate`, and `deploy/operator/submission` is the ready-to-copy package and pull-request text for `community-operators-prod` and OperatorHub.io.
+- **Guide.** [Operator](operator.md) covers installing, the settings, the status messages, the rights table with the reason for each, upgrades, and the list of checks that need a real OKD or OpenShift cluster.

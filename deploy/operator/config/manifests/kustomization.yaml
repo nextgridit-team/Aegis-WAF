@@ -1,0 +1,6 @@
+# Resources the OLM bundle is generated from: the ClusterServiceVersion base
+# plus the Operator's own manifests (CRD, Role, Deployment).
+resources:
+  - bases/aegis-waf-operator.clusterserviceversion.yaml
+  - ../default
+  - ../samples

@@ -1,0 +1,226 @@
+name: Aegis WAF Operator
+# The Helm-based Operator in deploy/operator: its Go tests and formatting, the
+# generated CRD and deepcopy code, the OLM bundle validators, the Operator
+# image built from the repository root (which carries the chart from
+# deploy/helm/aegis-waf), a vulnerability scan of that image, and a real
+# installation through the Operator Lifecycle Manager on a throwaway kind
+# cluster: install from a test catalog, create Aegis, block an attack, update,
+# remove. The multi-architecture image is published and signed with cosign.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: operator-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
+  verify:
+    name: Operator tests and bundle checks
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPERATOR_SDK_VERSION: v1.42.3
+      CONTROLLER_TOOLS_VERSION: v0.23.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Operator formatting and vet
+        working-directory: deploy/operator
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l .)"
+          go vet ./...
+      - name: Operator tests
+        working-directory: deploy/operator
+        run: go test -count=1 -v ./...
+      - name: Reachable vulnerabilities in the Operator module
+        working-directory: deploy/operator
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Generated deepcopy code and CRD are current
+        working-directory: deploy/operator
+        run: |
+          set -euo pipefail
+          go run sigs.k8s.io/controller-tools/cmd/controller-gen@${{ env.CONTROLLER_TOOLS_VERSION }} object paths=./api/...
+          go run sigs.k8s.io/controller-tools/cmd/controller-gen@${{ env.CONTROLLER_TOOLS_VERSION }} crd paths=./api/... output:crd:artifacts:config=config/crd/bases
+          git diff --exit-code -- api config/crd
+      - name: Install operator-sdk
+        run: |
+          set -euo pipefail
+          go install -ldflags "-X github.com/operator-framework/operator-sdk/internal/version.Version=${OPERATOR_SDK_VERSION} -X github.com/operator-framework/operator-sdk/internal/version.GitVersion=${OPERATOR_SDK_VERSION}" \
+            github.com/operator-framework/operator-sdk/cmd/operator-sdk@${OPERATOR_SDK_VERSION}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Bundle validates with the operatorframework validators
+        working-directory: deploy/operator
+        run: operator-sdk bundle validate ./bundle
+      - name: Bundle validates with the community validators
+        working-directory: deploy/operator
+        run: operator-sdk bundle validate ./bundle --select-optional name=community
+      - name: Submission package matches the bundle
+        run: go test -count=1 ./tests -run 'TestOperator'
+  image:
+    name: Operator image, vulnerability scan, sign and publish
+    needs: [scope, verify]
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' && needs.verify.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/nextgridit-team/aegis-waf-operator
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - name: Build tag
+        id: image
+        run: echo "build_tag=sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Operator version from the bundle
+        id: operator
+        run: |
+          set -euo pipefail
+          version="$(python3 - deploy/operator/bundle/manifests/aegis-waf-operator.clusterserviceversion.yaml <<'PY'
+          import re
+          import sys
+
+          text = open(sys.argv[1], encoding="utf-8").read()
+          match = re.search(r"containerImage:\s*\S+:(\S+)", text)
+          if not match:
+              raise SystemExit("the CSV names no Operator image version")
+          print(match.group(1))
+          PY
+          )"
+          case "$version" in
+            v[0-9]*) ;;
+            *)
+              echo "::error::the CSV Operator image version '$version' is not a fixed version tag"
+              exit 1
+              ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build the Operator image for the vulnerability scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/operator/Dockerfile
+          load: true
+          push: false
+          pull: true
+          platforms: linux/amd64
+          tags: ${{ env.IMAGE }}:scan
+          labels: |
+            org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha,scope=operator
+      - name: Check the Operator image for known vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:scan
+          format: table
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the multi-architecture Operator image
+        id: publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BUILD_TAG: ${{ steps.image.outputs.build_tag }}
+          OPERATOR_VERSION: ${{ steps.operator.outputs.version }}
+        run: |
+          set -euo pipefail
+          tags=(-t "$IMAGE:$BUILD_TAG")
+          # The fixed version tag is published once: the first build of an
+          # Operator version publishes it and later builds never move it. The
+          # CSV of that version keeps naming the same bytes.
+          if docker buildx imagetools inspect "$IMAGE:$OPERATOR_VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$OPERATOR_VERSION already exists and stays unchanged"
+          else
+            tags+=(-t "$IMAGE:$OPERATOR_VERSION")
+          fi
+          digest="$(docker buildx build \
+            --push \
+            --platform linux/amd64,linux/arm64 \
+            --file deploy/operator/Dockerfile \
+            --label org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=AGPL-3.0-only \
+            --metadata-file "$RUNNER_TEMP/metadata.json" \
+            "${tags[@]}" \
+            . >/dev/null && python3 -c "import json; print(json.load(open('$RUNNER_TEMP/metadata.json'))['containerimage.digest'])")"
+          case "$digest" in
+            sha256:*) ;;
+            *)
+              echo "::error::the Operator image publish reported no digest (got '$digest')"
+              exit 1
+              ;;
+          esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Sign the published Operator image digest keyless
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign verify --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/operator\.yml@' \
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+            "$IMAGE@$DIGEST"
+  olm-install:
+    name: Install from a test catalog with the Operator Lifecycle Manager
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: deploy/operator/go.mod
+          cache: true
+      - name: Install Helm, kubectl, kind and operator-sdk
+        run: |
+          set -euo pipefail
+          # The release binary carries Helm's default capability versions; a
+          # binary built with go install rejects the chart's kubeVersion.
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz
+          echo "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd  $RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          rm -rf "$RUNNER_TEMP/linux-amd64" "$RUNNER_TEMP/helm-v3.22.2-linux-amd64.tar.gz"
+          go install sigs.k8s.io/kind@v0.33.0
+          curl -fsSL -o "$RUNNER_TEMP/bin/kubectl" https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
+          chmod +x "$RUNNER_TEMP/bin/kubectl"
+          go install github.com/operator-framework/operator-sdk/cmd/operator-sdk@v1.42.3
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install from a test catalog, create Aegis, block an attack, update and remove
+        run: python3 tests/operator_olm_e2e.py
