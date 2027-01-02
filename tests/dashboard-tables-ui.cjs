@@ -316,7 +316,8 @@ const fixture = (p) => {
     });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message.slice(0, 200)));
-    const deletes = [];
+    const deletes = [],
+      duplicateWrites = [];
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const url = new URL(request.url());
@@ -327,6 +328,17 @@ const fixture = (p) => {
           (item) => item.id === Number(detail[1]),
         );
         return route.fulfill({ json: row ? detailFor(row) : {} });
+      }
+      if (request.method() === "POST" && p === "/api/policies/7/duplicate") {
+        duplicateWrites.push(request.postDataJSON());
+        return route.fulfill({
+          json: {
+            id: 8,
+            revision: 1,
+            name: "External traffic baseline (copy)",
+            applications: [],
+          },
+        });
       }
       if (request.method() === "DELETE") deletes.push(p);
       return route.fulfill({ json: fixture(p) });
@@ -482,7 +494,7 @@ const fixture = (p) => {
     const menuLabels = await policyRow
       .locator(".row-menu .row-menu-item")
       .allInnerTexts();
-    assert.deepEqual(menuLabels, ["Assign applications", "History", "Delete"]);
+    assert.deepEqual(menuLabels, ["Assign applications", "History", "Duplicate", "Delete"]);
     await deleteItem.click();
     const deleteDialog = page.getByRole("dialog", { name: "Delete policy" });
     await deleteDialog
@@ -511,6 +523,13 @@ const fixture = (p) => {
     await page.waitForFunction(
       () => document.querySelector(".row-menu")?.hidden === true,
     );
+    // Duplicate sends the current revision and keeps the page on the list.
+    await policyRow.locator("[data-row-menu]").click();
+    await policyRow.locator('.row-menu [data-action="duplicate-policy"]').click();
+    await page.waitForFunction(
+      () => document.querySelector("#toast, .notice")?.textContent?.includes("Policy duplicated"),
+    );
+    assert.deepEqual(duplicateWrites, [{ revision: 12 }]);
 
     // Activity: request rows show path on the default view; one-line audit
     // rows are compact on the audit trail view.

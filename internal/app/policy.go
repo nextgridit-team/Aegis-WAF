@@ -605,6 +605,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/policies/{id}/client-risk-zero-weights/keep-off", a.wrap(true, a.keepClientRiskZeroWeightsOff))
 	m.HandleFunc("POST /api/policies/{id}/community-selection-notice/keep-recommended", a.wrap(true, a.keepCommunitySelectionRecommended))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
+	m.HandleFunc("POST /api/policies/{id}/duplicate", a.wrap(true, a.duplicatePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/edits", a.wrap(true, a.editPolicy))
 	policyRuleSetAPI(a, m)

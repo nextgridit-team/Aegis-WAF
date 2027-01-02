@@ -481,6 +481,50 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
         }
         json = { id: 99 };
       }
+      if (p.match(/^\/api\/sites\/\d+\/protection\/fix$/) && req.method() === "GET") {
+        const sid = Number(p.split("/")[3]);
+        const site = sites.find((s) => s.id === sid);
+        const scopes = (site?.protection_status?.scopes || []).filter(
+          (scope) => scope.level === "watching",
+        );
+        json = {
+          action: "block",
+          scopes: scopes.map((scope) => {
+            const watching = scope.policies[0] || { id: 0, name: "" };
+            const full = policies.find((policy) => policy.id === watching.id);
+            const others = [
+              ...new Set(
+                (full?.applications || [])
+                  .filter((a) => a.site_id !== sid)
+                  .map(
+                    (a) =>
+                      sites.find((s) => s.id === a.site_id)?.name ||
+                      `Application ${a.site_id}`,
+                  ),
+              ),
+            ];
+            if (!others.length) {
+              return {
+                addresses: scope.addresses,
+                policy_id: watching.id,
+                policy_name: watching.name,
+                outcome: "switch",
+                target_id: watching.id,
+                target_name: watching.name,
+              };
+            }
+            const suffix = ` for ${site.name}${scope.addresses.length ? ` · ${scope.addresses.join(",")}` : ""}`;
+            return {
+              addresses: scope.addresses,
+              policy_id: watching.id,
+              policy_name: watching.name,
+              outcome: "create",
+              target_name: `${watching.name}${suffix}`,
+              other_applications: others,
+            };
+          }),
+        };
+      }
       if (p.match(/^\/api\/sites\/\d+\/protection\/fix$/) && req.method() === "POST") {
         const sid = Number(p.split("/")[3]);
         const site = sites.find((s) => s.id === sid);
@@ -1489,6 +1533,11 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     const confirmText = await page.getByRole("dialog").innerText();
     assert.match(confirmText, /Public baseline is shared/);
     assert.match(confirmText, /Customer portal/);
+    assert.match(
+      confirmText,
+      /moves to a new blocking policy Public baseline for Legacy console/,
+      "the confirmation names the blocking copy it will create",
+    );
     await page.getByRole("dialog").getByRole("button", { name: "Close dialog", exact: true }).click();
     // A scoped watching policy names its client ranges in the confirmation.
     const scopedSite = app(
@@ -1522,6 +1571,11 @@ const helpTopicIDs = new Set(helpTopics.map((topic) => topic.id));
     const scopedConfirm = await page.getByRole("dialog").innerText();
     assert.match(scopedConfirm, /clients in 10\.0\.0\.0\/8/);
     assert.doesNotMatch(scopedConfirm, /for every client/);
+    assert.match(
+      scopedConfirm,
+      /Public baseline for Scoped watching · 10\.0\.0\.0\/8/,
+      "the scoped confirmation names the copy for those clients",
+    );
     await page.getByRole("dialog").getByRole("button", { name: "Close dialog", exact: true }).click();
     sites.pop();
     await page.goto(url + "#applications");

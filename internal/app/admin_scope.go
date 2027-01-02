@@ -44,6 +44,7 @@ var adminSelfRoutes = map[string]bool{
 var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
 	"POST /api/sites/{id}/protection/fix": true,
+	"GET /api/sites/{id}/protection/fix":  true,
 	"POST /api/sites/{id}/recovery/waive": true,
 	"PUT /api/protection-settings/{id}":   true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
@@ -78,6 +79,7 @@ var adminObjectSiteRoutes = map[string]string{
 	"POST /api/policies/{id}/canary/promote":                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/canary/cancel":                     "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/edits":                             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/duplicate":                         "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/policies/{id}/rule-set-update":                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rule-set/switch":                   "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rule-set/rollback":                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
