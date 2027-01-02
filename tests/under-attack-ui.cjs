@@ -269,6 +269,25 @@ const { createFixtures } = require("./accessibility-fixtures.cjs");
         }
       }
     }
+    // The Live notice panel keeps the same inner inset as its neighbouring panels.
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await go("live-map", "#live-under-attack .under-attack-notices");
+    const liveInset = await page.evaluate(() => {
+      const panel = document.querySelector("#live-under-attack .under-attack-notices");
+      const heading = panel && panel.querySelector(".section-heading");
+      if (!panel || !heading) return null;
+      const outer = panel.getBoundingClientRect();
+      const inner = heading.getBoundingClientRect();
+      return {
+        left: Math.round(inner.left - outer.left),
+        right: Math.round(outer.right - inner.right),
+        top: Math.round(inner.top - outer.top),
+      };
+    });
+    assert.ok(
+      liveInset && liveInset.left >= 16 && liveInset.right >= 16 && liveInset.top >= 8,
+      `Live Under attack notice lacks panel padding: ${JSON.stringify(liveInset)}`,
+    );
     assert.deepEqual(errors, [], "no page errors");
     console.log("PASS: Under attack application page preview, start, extend, end summary, dashboard and Live notes, escaped reason text, and 1440/390 light/dark layout without sideways scrolling.");
   } finally {
