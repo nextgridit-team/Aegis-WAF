@@ -43,7 +43,7 @@ The management API's refusal body is additive: existing clients that read only `
 | `not_permitted` | The operation is outside this key's catalog or needs a scope it lacks. |
 | `not_a_guarded_mutation` | The route is a read or draft that needs no simulation receipt. |
 | `out_of_scope` | The target application is outside the key's `application_scope`. |
-| `tighten_only_refused` | A tighten-only key tried to loosen protection, widen or extend an exclusion, or change another key's rule. |
+| `tighten_only_refused` | A tighten-only key tried to loosen protection, widen or extend an exclusion, change another key's rule, or change a rule another actor attached as an emergency entry. |
 | `cap_exceeded` | A key cap on active blocks or exclusion lifetime was reached. |
 | `receipt_required` | A live mutation arrived without `simulation_id`; simulate the exact operation first. |
 | `receipt_stale` | The receipt expired, was used, or does not match this key, operation or configuration. |
