@@ -47,6 +47,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/application-declarations` | read |
 | `GET /api/application-presets` | read |
 | `GET /api/application-sessions` | read |
+| `GET /api/attackers` | evidence |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
 | `GET /api/changes` | read |
