@@ -80,8 +80,8 @@ class HarnessTest(unittest.TestCase):
 
     def test_olm_install_waits_for_the_operators_it_uses(self):
         source = inspect.getsource(e2e.install_olm)
-        self.assertIn("deployment/olm-operator", source)
-        self.assertIn("deployment/catalog-operator", source)
+        self.assertIn('("olm-operator", "catalog-operator")', source)
+        self.assertIn("deployment/{deployment}", source)
         self.assertNotIn('"--all"', source)
 
 
