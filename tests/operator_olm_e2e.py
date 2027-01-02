@@ -557,8 +557,8 @@ def install_olm():
     kubectl("--namespace", "olm", "wait", "--for=condition=Ready", "pod", "--all", "--timeout=300s", timeout=360)
 
 
-def start_operator(catalog_ref):
-    catalog = f"""apiVersion: operators.coreos.com/v1alpha1
+def catalog_manifest(catalog_ref):
+    return f"""apiVersion: operators.coreos.com/v1alpha1
 kind: CatalogSource
 metadata:
   name: {CATALOG_NAME}
@@ -579,7 +579,9 @@ kind: OperatorGroup
 metadata:
   name: {NAMESPACE}
   namespace: {NAMESPACE}
-spec: {{}}
+spec:
+  targetNamespaces:
+    - {NAMESPACE}
 ---
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
@@ -593,7 +595,10 @@ spec:
   sourceNamespace: {NAMESPACE}
   installPlanApproval: Automatic
 """
-    kubectl("apply", "-f", "-", input_text=catalog)
+
+
+def start_operator(catalog_ref):
+    kubectl("apply", "-f", "-", input_text=catalog_manifest(catalog_ref))
     return wait_csv_succeeded()
 
 

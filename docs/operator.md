@@ -7,10 +7,12 @@ of the installation. One `AegisWAF` resource installs it; its status reports
 what the Operator did.
 
 **Status: experimental.** The Operator was tested on a throwaway Kubernetes
-cluster (kind) with the Operator Lifecycle Manager: installed from a test
-catalog, created Aegis WAF, blocked an attack, updated, and removed the
-resource. A real OKD or OpenShift cluster was not available; what only such a
-cluster can show is listed under [Checks on a real OKD or OpenShift](#checks-on-a-real-okd-or-openshift).
+cluster (kind) deployed with `kustomize build deploy/operator/config/default`:
+created Aegis WAF, blocked an attack, updated, and removed the resource. An
+installation from a test catalog with the Operator Lifecycle Manager (the
+harness in [`tests/operator_olm_e2e.py`](../tests/operator_olm_e2e.py)) was not
+run, and neither was a real OKD or OpenShift cluster. What only such a cluster
+can show is listed under [Checks on a real OKD or OpenShift](#checks-on-a-real-okd-or-openshift).
 
 ## Install from the catalog
 

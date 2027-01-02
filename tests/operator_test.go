@@ -364,6 +364,35 @@ func operatorCheckCSVDeployment(t *testing.T, csv map[string]any) {
 	if got := operatorPath(t, pod, "serviceAccountName"); got != operatorPackage+"-controller-manager" {
 		t.Fatalf("serviceAccountName = %v", got)
 	}
+	operatorCheckCSVWatchNamespace(t, container)
+}
+
+// operatorCheckCSVWatchNamespace requires the OLM-projected namespace list:
+// OLM sets no WATCH_NAMESPACE variable itself and instead projects the
+// OperatorGroup's target namespaces onto the pod template annotation.
+func operatorCheckCSVWatchNamespace(t *testing.T, container map[string]any) {
+	t.Helper()
+	env, ok := container["env"].([]any)
+	if !ok {
+		t.Fatal("the Operator container has no env; WATCH_NAMESPACE must come from the olm.targetNamespaces annotation")
+	}
+	var found map[string]any
+	for _, entry := range env {
+		item, ok := entry.(map[string]any)
+		if !ok {
+			t.Fatalf("container env entry is not an object: %v", entry)
+		}
+		if item["name"] == "WATCH_NAMESPACE" {
+			found = item
+		}
+	}
+	if found == nil {
+		t.Fatal("the Operator container has no WATCH_NAMESPACE env")
+	}
+	fieldPath := operatorPath(t, found, "valueFrom", "fieldRef", "fieldPath")
+	if fieldPath != "metadata.annotations['olm.targetNamespaces']" {
+		t.Fatalf("WATCH_NAMESPACE fieldPath = %v, want the olm.targetNamespaces annotation", fieldPath)
+	}
 }
 
 // operatorCheckPodSecurity requires the restricted pod profile on the Operator.
@@ -580,6 +609,12 @@ func TestOperatorWorkflowPinsItsActionsAndChecks(t *testing.T) {
 	}
 	if !strings.Contains(text, "permissions:") {
 		t.Fatal("the Operator workflow declares no permissions")
+	}
+	if got := strings.Count(text, "go-version: 1.26.x"); got != 2 {
+		t.Fatalf("the Operator workflow pins the latest 1.26 patch in %d setup-go steps, want 2 (operator-sdk v1.42.3 needs go >= 1.26.3)", got)
+	}
+	if strings.Contains(text, "go-version-file:") {
+		t.Fatal("the Operator workflow pins setup-go to a go.mod directive; operator-sdk v1.42.3 needs go >= 1.26.3")
 	}
 }
 

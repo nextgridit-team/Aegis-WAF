@@ -46,6 +46,15 @@ spec:
           args:
             - --chart-path=/opt/aegis-waf/chart
             - --health-probe-bind-address=:8081
+          # OLM projects the namespaces an OperatorGroup targets onto the CSV's
+          # pod template as the olm.targetNamespaces annotation. Outside OLM the
+          # annotation is absent, the variable is empty and the Operator falls
+          # back to its own ServiceAccount namespace.
+          env:
+            - name: WATCH_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['olm.targetNamespaces']
           ports:
             - name: health
               containerPort: 8081

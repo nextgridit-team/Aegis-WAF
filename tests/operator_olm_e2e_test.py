@@ -40,6 +40,18 @@ class CatalogTest(unittest.TestCase):
     def test_bundle_version_is_the_csv_image_version(self):
         self.assertEqual(e2e.bundle_version(), "v0.1.0")
 
+    def test_operator_group_targets_the_install_namespace(self):
+        documents = [
+            document
+            for document in e2e.catalog_manifest("localhost:5001/aegis-waf-operator-bundle:v0.1.0").split("\n---\n")
+            if "kind: OperatorGroup" in document
+        ]
+        self.assertEqual(len(documents), 1)
+        group = documents[0]
+        self.assertNotIn("spec: {}", group)
+        self.assertIn(f"  targetNamespaces:\n    - {e2e.NAMESPACE}\n", group + "\n")
+        self.assertIn(f"  namespace: {e2e.NAMESPACE}\n", group + "\n")
+
 
 if __name__ == "__main__":
     unittest.main()

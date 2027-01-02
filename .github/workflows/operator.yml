@@ -33,9 +33,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The latest 1.26 patch, not the bare go directive: the Operator module's
+      # dependencies and operator-sdk need a current 1.26 toolchain, and the
+      # bare floor would report an unpatched standard library as vulnerable.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: 1.26.x
           cache: true
       - name: Operator formatting and vet
         working-directory: deploy/operator
@@ -201,9 +204,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # operator-sdk v1.42.3 needs go >= 1.26.3; pin the latest 1.26 patch rather
+      # than the bare go directive.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: deploy/operator/go.mod
+          go-version: 1.26.x
           cache: true
       - name: Install Helm, kubectl, kind and operator-sdk
         run: |
