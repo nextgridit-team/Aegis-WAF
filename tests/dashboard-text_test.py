@@ -21,6 +21,7 @@ ALLOWED_MONO_SELECTORS = {
     ".json-editor",
     ".json-view",
     ".live-scroll code",
+    ".live-agaddrs code",
 }
 CONTROL_PATTERN = re.compile(r"(?:^|[\s>+~])(input|select|textarea)(?=$|[\s\[.#:])")
 PLACEHOLDER_SELECTOR = "input::placeholder, textarea::placeholder"
