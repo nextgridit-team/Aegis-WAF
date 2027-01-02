@@ -56,7 +56,6 @@ func newProposalFixture(t *testing.T) proposalFixture {
 	t.Helper()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	a.simulationTimeout = 30 * time.Second
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)
 	jar, e := cookiejar.New(nil)

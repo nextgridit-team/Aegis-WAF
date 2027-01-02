@@ -190,7 +190,7 @@ Then continue with step 3 of the manual instructions.
 <details>
 <summary><b>Use a Raspberry Pi or a Mac</b></summary>
 
-The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker. This is experimental until we have measured it ([#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708)).
+The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 5 with a 64-bit system has been measured, while Raspberry Pi 4 with a 64-bit system and Macs with Apple silicon through Docker are still experimental because they have not been tried yet. A Raspberry Pi 5 used about 210 MiB of memory for Aegis and PostgreSQL together; allow at least 1 GB of free memory. [Measured results and conditions](docs/deployment.md#raspberry-pi-and-64-bit-arm).
 
 </details>
 

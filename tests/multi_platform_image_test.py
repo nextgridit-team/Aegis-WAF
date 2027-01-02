@@ -278,26 +278,43 @@ class MultiPlatformReleaseTests(unittest.TestCase):
 
 
 class ArmDocumentationTests(unittest.TestCase):
-    """The README and installation guide promise 64-bit ARM as experimental."""
+    """The README and guides report the measured Raspberry Pi 5 support."""
 
     def assert_arm_note(self, text, where):
-        for marker in ("64-bit ARM", "linux/arm64", "Raspberry Pi 4 and 5", "Apple silicon", "experimental", "#708"):
-            self.assertIn(marker, text, f"{where} is missing {marker!r}")
+        flat = " ".join(text.split())
+        for marker in ("64-bit ARM", "linux/arm64", "Raspberry Pi 5", "Raspberry Pi 4", "Apple silicon"):
+            self.assertIn(marker, flat, f"{where} is missing {marker!r}")
+        self.assertNotIn("#708", flat, f"{where} still points at the measurement issue")
 
-    def test_readme_quickstart_names_arm_platforms_as_experimental(self):
+    def test_readme_quickstart_reports_the_measured_raspberry_pi(self):
         quickstart = README.read_text(encoding="utf-8").split("## Getting started", 1)[1].split("## Protect", 1)[0]
         self.assert_arm_note(quickstart, "README quickstart")
+        flat = " ".join(quickstart.split())
+        self.assertIn("Raspberry Pi 5 with a 64-bit system has been measured", flat)
+        self.assertIn("docs/deployment.md#raspberry-pi-and-64-bit-arm", flat)
 
-    def test_installation_guide_names_arm_platforms_as_experimental(self):
-        deployment = DEPLOYMENT.read_text(encoding="utf-8")
+    def test_installation_guide_reports_the_measured_raspberry_pi(self):
+        deployment = " ".join(DEPLOYMENT.read_text(encoding="utf-8").split())
         self.assert_arm_note(deployment, "docs/deployment.md")
         self.assertNotIn("currently builds Linux/amd64 images", deployment)
-        self.assert_arm_note(GETTING_STARTED.read_text(encoding="utf-8"), "docs/getting-started.md")
+        self.assertIn("### Raspberry Pi and 64-bit ARM", deployment)
+        self.assertIn("Raspberry Pi 5 Model B (8 GB, 64-bit system) is measured and supported", deployment)
+        for marker in (
+            "106 MiB", "127 MiB", "70 MiB", "79 MiB", "565, no errors", "6.0 ms, 13.8 ms",
+            "4,708 requests per second", "49 °C", "at least 1 GB", "an SSD", "16 KB pages",
+            "two of the four processor cores",
+        ):
+            self.assertIn(marker, deployment, f"docs/deployment.md is missing {marker!r}")
+        started = " ".join(GETTING_STARTED.read_text(encoding="utf-8").split())
+        self.assert_arm_note(started, "docs/getting-started.md")
+        self.assertIn("Raspberry Pi 5 with a 64-bit system (measured)", started)
+        self.assertIn("at least 1 GB", started)
+        self.assertIn("deployment.md#raspberry-pi-and-64-bit-arm", started)
 
     def test_image_build_guide_describes_the_multi_platform_index(self):
-        guide = IMAGE_DOC.read_text(encoding="utf-8")
-        self.assertIn("linux/arm64", guide)
-        self.assertIn("experimental", guide)
+        guide = " ".join(IMAGE_DOC.read_text(encoding="utf-8").split())
+        self.assert_arm_note(guide, "docs/image-builds.md")
+        self.assertIn("Raspberry Pi 5 with a 64-bit system has been measured", guide)
 
 
 if __name__ == "__main__":

@@ -48,9 +48,10 @@ is started with PostgreSQL on an ARM runner and checked for health, sign-in, a
 proxied request and a blocked attack, and the attack regression suite runs
 there. Publishing waits for the amd64 and ARM checks and a failure stops
 publishing; ARM builds and checks never run on pull requests. The same tag and
-installation steps work on 64-bit ARM hosts (Raspberry Pi 4 and 5 with a
-64-bit system, and Macs with Apple silicon through Docker), which is
-experimental until #708 has measured it on a Raspberry Pi.
+installation steps work on 64-bit ARM hosts. Raspberry Pi 5 with a 64-bit
+system has been measured; Raspberry Pi 4 with a 64-bit system and Macs with
+Apple silicon through Docker are still experimental. See the
+[deployment requirements](deployment.md#raspberry-pi-and-64-bit-arm).
 
 ## Tag choices
 
