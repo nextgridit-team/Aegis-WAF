@@ -18,7 +18,7 @@ Open the **Live** page and read **Addresses that belong together**. Each group l
 
 Groups are ordered by what got through, then blocks and address count.
 
-The same answer is in the management API at `GET /api/attackers` and as the agent tool `get_attacker_view`; see [the API entry](management-api/36-attacker-view.md).
+The same answer is in the management API at `GET /api/attackers` and as the agent tool `get_attacker_view`; see [the API entry](management-api/37-attacker-view.md).
 Keys and administrators limited to certain applications see only those applications.
 
 ## How addresses are grouped

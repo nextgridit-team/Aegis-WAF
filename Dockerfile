@@ -39,7 +39,8 @@ RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOHOS
     go build -trimpath -ldflags='-s -w' -o /out/aegis-waf ./cmd/aegis-waf
 
 FROM alpine:3.23
-RUN mkdir -p /var/cache/aegis && chmod 0777 /var/cache/aegis && apk add --no-cache ca-certificates && addgroup -g 10001 aegis-waf && adduser -D -u 10001 -G aegis-waf aegis-waf
+RUN mkdir -p /var/cache/aegis && chmod 0777 /var/cache/aegis && apk add --no-cache ca-certificates && addgroup -g 10001 aegis-waf && adduser -D -u 10001 -G aegis-waf aegis-waf \
+    && mkdir -p /config && chown 10001:10001 /config && chmod 0700 /config
 COPY --from=backend /out/aegis-waf /usr/local/bin/aegis-waf
 COPY third_party_licenses/ /usr/share/licenses/aegis/dependencies/
 COPY LICENSE NOTICE.md /usr/share/licenses/aegis/

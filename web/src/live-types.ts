@@ -49,8 +49,35 @@ export type LiveCounts = {
 };
 export type LiveAdvice = {
   code: string;
+  reason?: string;
   text: string;
   operation?: string;
+};
+// LiveRemedy is the fix a private-address refusal notice offers: adding the
+// network to the allow entries of the policies that refused it.
+export type LiveRemedyPolicy = { id: number; revision: number; name?: string };
+export type LiveRemedy = {
+  code: string;
+  text: string;
+  operation?: string;
+  allow_scope?: string;
+  policies?: LiveRemedyPolicy[];
+  addable?: boolean;
+};
+export type LivePrivateRefusal = {
+  network: string;
+  name?: string;
+  site_id: number;
+  site_name?: string;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  reason: string;
+  remedy: LiveRemedy;
+};
+export type LivePrivateRefusals = {
+  items: LivePrivateRefusal[];
+  omitted?: number;
 };
 export type LiveStatus = {
   state: string;
@@ -214,6 +241,7 @@ export type LiveSummary = {
   sources: LiveSources;
   timeline: LiveTimeline;
   top: LiveTop;
+  private_refusals?: LivePrivateRefusals;
   coverage: LiveCoverage;
   shared_private_client?: string;
 };

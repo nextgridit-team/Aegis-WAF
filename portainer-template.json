@@ -1,0 +1,49 @@
+{
+  "version": "3",
+  "templates": [
+    {
+      "type": 3,
+      "title": "Aegis WAF",
+      "name": "aegis-waf",
+      "description": "Aegis stands between the internet and the web apps you run yourself: it blocks attacks, limits floods, handles HTTPS certificates and shows what it stopped and why. Source: https://github.com/nextgridit-team/Aegis-WAF",
+      "categories": [
+        "Security",
+        "Proxy",
+        "Networking"
+      ],
+      "platform": "linux",
+      "logo": "https://raw.githubusercontent.com/nextgridit-team/unraid-templates/main/images/aegis-waf.png",
+      "restart_policy": "unless-stopped",
+      "repository": {
+        "url": "https://github.com/nextgridit-team/Aegis-WAF",
+        "stackfile": "deploy/portainer/compose.yaml"
+      },
+      "env": [
+        {
+          "name": "DATABASE_PASSWORD",
+          "label": "Database password (required)",
+          "description": "A long password for the PostgreSQL database that this stack creates. Use the same one when you redeploy. Generate one with: openssl rand -hex 32"
+        },
+        {
+          "name": "AEGIS_HTTP_PORT",
+          "label": "HTTP port for visitors",
+          "description": "Host port for HTTP visitors. Forward port 80 on your router to this port.",
+          "default": "80"
+        },
+        {
+          "name": "AEGIS_HTTPS_PORT",
+          "label": "HTTPS port for visitors",
+          "description": "Host port for HTTPS visitors. Forward port 443 on your router to this port.",
+          "default": "443"
+        },
+        {
+          "name": "AEGIS_MANAGEMENT_PORT",
+          "label": "Dashboard port",
+          "description": "Host port for the Aegis dashboard. Keep it on your own network: do not forward it on your router.",
+          "default": "9090"
+        }
+      ],
+      "note": "Enter a <b>database password</b> before you deploy; the stack stops with a clear message if it is empty. The stack starts Aegis and PostgreSQL 18 together and keeps their data in named volumes. When it is running, open <code>https://&lt;your-host&gt;:9090</code> and accept the certificate warning. Read the setup code in Portainer: open <b>Containers</b>, open the Aegis container's <b>Console</b> (choose /bin/sh) and run <code>cat /config/bootstrap_secret</code>. Then create the administrator account. The dashboard uses HTTPS from the first start; never forward its port on your router. Guide: <a href=\"https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/portainer.md\" target=\"_blank\">docs/portainer.md</a>"
+    }
+  ]
+}
