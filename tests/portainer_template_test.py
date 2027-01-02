@@ -5,8 +5,8 @@ The real template and stack file must pass, and small mutations must each fail
 with the matching reason: invalid JSON or YAML, a wrong field or type, a form
 field other than the database password and ports, a default password, a wrong
 image tag, a port or setting that differs from compose.yaml, privileged mode,
-a published database port, a host-path volume, a missing password message and
-an image without its /config directory.
+a user override, a published database port, a host-path volume, a missing
+password message and an image without its /config directory.
 """
 from pathlib import Path
 import tempfile
@@ -205,6 +205,18 @@ class PortainerTemplateTest(unittest.TestCase):
             "volumes:\n  aegis-config:",
         )
         self.assertTrue(any("not declared under top-level volumes" in problem for problem in problems), problems)
+
+    def test_rejects_app_user_override(self) -> None:
+        problems = self.mutate_stack(
+            "    read_only: true",
+            "    read_only: true\n    user: \"0:0\"",
+        )
+        self.assertTrue(any("app must not set user" in problem for problem in problems), problems)
+        problems = self.mutate_stack(
+            "    read_only: true",
+            "    read_only: true\n    user: \"10001:10001\"",
+        )
+        self.assertTrue(any("app must not set user" in problem for problem in problems), problems)
 
     def test_requires_clear_password_refusal(self) -> None:
         problems = self.mutate_stack(

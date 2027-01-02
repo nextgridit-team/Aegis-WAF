@@ -673,7 +673,7 @@ def truthy(value: object) -> bool:
 def check_app_isolation(
     app: dict[str, object], base_app: dict[str, object],
 ) -> list[str]:
-    """Compare the isolation settings and refuse privileged or added capabilities."""
+    """Compare the isolation settings and refuse privileged, added capabilities or a user override."""
     problems: list[str] = []
     if not truthy(app.get("read_only")):
         problems.append("app must set read_only: true")
@@ -694,7 +694,7 @@ def check_app_isolation(
         problems.append(f"app restart must match compose.yaml ({base_app.get('restart')})")
     if app.get("pull_policy") != base_app.get("pull_policy"):
         problems.append(f"app pull_policy must match compose.yaml ({base_app.get('pull_policy')})")
-    for forbidden in ("devices", "volumes_from", "pid", "ipc", "userns_mode"):
+    for forbidden in ("devices", "volumes_from", "pid", "ipc", "userns_mode", "user"):
         if app.get(forbidden):
             problems.append(f"app must not set {forbidden}")
     if app.get("network_mode") == "host":
