@@ -7,6 +7,11 @@ project or creates a network gives it its own private /24 instead, passed in a
 small Compose override file, and retries another range when Docker reports an
 overlap. The helper also cleans a project's containers, networks and volumes
 when the test ends, fails or is interrupted.
+
+A fixed project name is shared with every installation on the host that uses
+the same folder name, so a cleanup that names its own installation directory
+(``owner_root``) removes only the resources whose Compose ownership labels
+place them under that directory. A resource without those labels is kept.
 """
 from __future__ import annotations
 
@@ -32,6 +37,12 @@ OVERLAP_MARKERS = (
     "overlaps with other one",
     "all predefined address pools have been fully subnetted",
 )
+# Compose labels that name the project a resource belongs to and the files it
+# was created from; they decide whether a scoped cleanup may remove it.
+PROJECT_LABEL = "com.docker.compose.project"
+WORKING_DIR_LABEL = "com.docker.compose.project.working_dir"
+CONFIG_FILES_LABEL = "com.docker.compose.project.config_files"
+RESOURCE_IDENTIFIER = {"container": "Id", "network": "Id", "volume": "Name"}
 
 _lock = threading.Lock()
 _cleanup_callbacks: list[Callable[[], None]] = []
@@ -208,7 +219,12 @@ class ComposeNetwork:
         self.subnet = selected
         self.path = self.directory / (filename or f"network-{project}.json")
         self.write()
-        self._unregister = register_cleanup(lambda: cleanup_project(project, self.execute))
+        self._unregister = register_cleanup(self.cleanup)
+
+    def cleanup(self) -> list[str]:
+        """Remove this project's resources created from this object's directory and unregister."""
+        self._unregister()
+        return cleanup_project(self.project, self.execute, owner_root=self.directory)
 
     @property
     def gateway(self) -> str:
@@ -236,7 +252,6 @@ class ComposeNetwork:
 
 def retry_on_overlap(call: Callable[[], object], rewrite: Callable[[], object], *, attempts: int = 5) -> object:
     """Retry call() on a Docker subnet overlap after rewrite() chooses another range."""
-    raised = False
     last_error: BaseException | None = None
     last_result: object | None = None
     for attempt in range(attempts):
@@ -245,33 +260,126 @@ def retry_on_overlap(call: Callable[[], object], rewrite: Callable[[], object], 
         except Exception as error:  # noqa: BLE001 - a command wrapper raises its own error type.
             if not is_overlap_error(str(error)):
                 raise
-            raised, last_error = True, error
+            last_error = error
         else:
             text = f"{getattr(result, 'stderr', '')}\n{getattr(result, 'stdout', '')}"
             if getattr(result, "returncode", 0) == 0 or not is_overlap_error(text):
                 return result
-            raised, last_result = False, result
+            last_result = result
         if attempt + 1 < attempts:
             rewrite()
     detail = last_error if last_error is not None else getattr(last_result, "stderr", "")
     raise RuntimeError(f"docker reported an overlapping network subnet after {attempts} attempts: {detail}")
 
 
+def _is_under(path: Path, root: Path) -> bool:
+    """Return True when path is root itself or a directory below it."""
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _ownership_paths(labels: dict[str, object]) -> list[Path]:
+    """Return the directories a resource's Compose ownership labels name."""
+    working = str(labels.get(WORKING_DIR_LABEL) or "").strip()
+    paths = [Path(working)] if working else []
+    for entry in str(labels.get(CONFIG_FILES_LABEL) or "").split(","):
+        name = entry.strip()
+        if not name:
+            continue
+        path = Path(name)
+        if not path.is_absolute() and working:
+            path = Path(working) / path
+        paths.append(path)
+    return paths
+
+
+def owned_by(labels: object, project: str, owner_root: Path | str) -> bool:
+    """Return True when Compose labels prove a resource came from owner_root."""
+    if not isinstance(labels, dict) or labels.get(PROJECT_LABEL) != project:
+        return False
+    root = Path(owner_root)
+    return any(_is_under(path, root) for path in _ownership_paths(labels))
+
+
+def _inspect_items(result: subprocess.CompletedProcess[str]) -> list[dict]:
+    """Return the resource documents one docker inspect answered; empty when unreadable."""
+    if result.returncode:
+        return []
+    try:
+        data = json.loads(result.stdout)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _labels_from_item(kind: str, item: dict) -> tuple[str, object]:
+    """Return one inspected resource's identifier and its labels."""
+    identifier = str(item.get(RESOURCE_IDENTIFIER[kind]) or "")
+    labels = (item.get("Config") or {}).get("Labels") if kind == "container" else item.get("Labels")
+    return identifier, labels
+
+
+def _resource_labels(kind: str, identifiers: Sequence[str],
+                     execute: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]]) -> dict[str, object]:
+    """Return the labels Docker reports per resource identifier; empty when unreadable."""
+    if not identifiers:
+        return {}
+    arguments = ["inspect", *identifiers] if kind == "container" else [kind, "inspect", *identifiers]
+    found: dict[str, object] = {}
+    for item in _inspect_items(execute(arguments, 60)):
+        identifier, labels = _labels_from_item(kind, item)
+        if identifier:
+            found[identifier] = labels
+    return found
+
+
+def _listed_resources(kind: str, label: str,
+                      execute: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]]) -> list[str]:
+    """Return the identifiers of the Docker resources that carry one label filter."""
+    command = ["ps", "-aq"] if kind == "container" else [kind, "ls", "-q"]
+    listed = execute([*command, "--filter", label], 60)
+    return listed.stdout.split() if listed.returncode == 0 else []
+
+
+def _owned_resources(kind: str, identifiers: Sequence[str], project: str, owner_root: Path | str,
+                     execute: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]]) -> list[str]:
+    """Keep only the identifiers whose Compose ownership labels place them under owner_root."""
+    labels = _resource_labels(kind, identifiers, execute)
+    return [identifier for identifier in identifiers
+            if owned_by(labels.get(identifier), project, owner_root)]
+
+
 def cleanup_project(
     project: str, execute: Callable[[Sequence[str], int], subprocess.CompletedProcess[str]] | None = None,
-) -> None:
-    """Remove every container, network and volume labelled for one Compose project."""
+    *, owner_root: Path | str | None = None,
+) -> list[str]:
+    """Remove the containers, networks and volumes labelled for one Compose project.
+
+    With owner_root, a resource is removed only when its Compose ownership
+    labels place its files under that directory, so a fixed project name such
+    as the documented default aegis-waf leaves another installation on the same
+    host alone. A resource without readable ownership labels is kept.
+    """
     execute = execute or _execute_docker
-    label = f"label=com.docker.compose.project={project}"
-    containers = execute(["ps", "-aq", "--filter", label], 60)
-    identifiers = containers.stdout.split() if containers.returncode == 0 else []
-    if identifiers:
-        execute(["rm", "-f", *identifiers], 120)
-    for kind in ("network", "volume"):
-        listed = execute([kind, "ls", "-q", "--filter", label], 60)
-        items = listed.stdout.split() if listed.returncode == 0 else []
-        if items:
-            execute([kind, "rm", *items], 120)
+    label = f"label={PROJECT_LABEL}={project}"
+    removed: list[str] = []
+    for kind in ("container", "network", "volume"):
+        identifiers = _listed_resources(kind, label, execute)
+        if owner_root is not None:
+            identifiers = _owned_resources(kind, identifiers, project, owner_root, execute)
+        if not identifiers:
+            continue
+        if kind == "container":
+            execute(["rm", "-f", *identifiers], 120)
+        else:
+            execute([kind, "rm", *identifiers], 120)
+        removed.extend(identifiers)
+    return removed
 
 
 def cleanup_resources(names: Iterable[str], *, containers: Iterable[str] = (), volumes: Iterable[str] = ()) -> None:

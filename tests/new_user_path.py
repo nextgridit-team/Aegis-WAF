@@ -983,7 +983,10 @@ def _cleanup_deployments(scratch: Path) -> None:
         result = run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=directory, timeout=300)
         if result.returncode != 0:
             print(f"[new-user-path] cleanup: docker compose down failed in {directory.name}: {result.stderr.strip()[-200:]}", file=sys.stderr)
-    test_networks.cleanup_project(INSTALL_PROJECT)
+    # Only the deployments this run installed under its scratch directory are
+    # removed: the default project name aegis-waf is shared with every
+    # installation on the host that uses the documented folder name.
+    test_networks.cleanup_project(INSTALL_PROJECT, owner_root=scratch)
 
 
 def _cleanup_upstream(name: str) -> None:

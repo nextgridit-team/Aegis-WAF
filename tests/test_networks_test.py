@@ -6,6 +6,11 @@ Run with: python3 tests/test_networks_test.py
 
 No Docker daemon is needed: the helper's command runner is stood in, and the
 static guard scans the test harness sources on disk.
+
+The guard exempts a `*_test.py` file only while a Go wrapper `<name>_test.go`
+sits beside it: such a self-test embeds command strings as assertion data and
+never starts a container, while a Python file without that wrapper is graded
+like any harness, so a harness named like a self-test is still caught.
 """
 from __future__ import annotations
 
@@ -32,6 +37,9 @@ HELPER_FUNCTIONS = {
 }
 DIRECT_NETWORK_CREATE = re.compile(
     r"""["']network["']\s*,\s*["']create["']|\bnetwork\s+create\b""")
+# A command starts a string or follows a shell separator; prose such as
+# "(docker compose stack)" in a message is not a command the file runs.
+COMPOSE_COMMAND = re.compile(r"(?:^|[;&|]|\n)\s*(?:docker\s+)?compose\s+\w+")
 
 
 class FakeDocker:
@@ -61,23 +69,29 @@ def helper_calls(source):
 
 
 def mentions_compose(tree):
-    """Return True when one source file runs a docker compose command."""
+    """Return True when one source file runs a docker compose command.
+
+    Any verb counts, not a fixed list: `docker compose create` builds the
+    project's networks too, so a guard that names verbs misses the next one.
+    """
     for node in ast.walk(tree):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
             continue
-        text = node.value
-        commands = r"(?:up|down|run|ps|config|pull|logs|exec|port|inspect|restart|stop|start|kill|rm)"
-        if text == "compose" or re.search(r"\bdocker\s+compose\s+" + commands + r"\b", text) \
-                or re.search(r"\bcompose\s+" + commands + r"\b", text):
+        if node.value == "compose" or COMPOSE_COMMAND.search(node.value):
             return True
     return False
+
+
+def is_self_test(path):
+    """Return True for a Python self-test that a Go wrapper runs under go test."""
+    return path.name.endswith("_test.py") and path.with_suffix(".go").is_file()
 
 
 def network_violations(directory):
     """Return files that create a Docker network without the shared helper."""
     problems = []
     for path in sorted(Path(directory).rglob("*.py")):
-        if path.name.endswith("_test.py") or path.name == "test_networks.py":
+        if path.name == "test_networks.py" or is_self_test(path):
             continue
         source = path.read_text(encoding="utf-8")
         if DIRECT_NETWORK_CREATE.search(source):
@@ -182,6 +196,30 @@ class ComposeOverrideTests(unittest.TestCase):
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(document["networks"]["default"]["ipam"]["config"][0]["subnet"], chosen)
 
+    def test_compose_network_cleanup_is_scoped_to_its_directory(self):
+        docker = FakeDocker([
+            completed(stdout="container-1\ncontainer-2\n"),
+            completed(stdout=json.dumps([
+                {"Id": "container-1", "Config": {"Labels": {
+                    networks.PROJECT_LABEL: "aegis-example",
+                    networks.WORKING_DIR_LABEL: str(self.temp / "install")}}},
+                {"Id": "container-2", "Config": {"Labels": {
+                    networks.PROJECT_LABEL: "aegis-example",
+                    networks.WORKING_DIR_LABEL: str(self.temp.parent / "other-run" / "aegis-waf")}}},
+            ])),
+            completed(0),
+            completed(stdout=""),
+            completed(stdout=""),
+            completed(stdout=""),
+        ])
+        network = networks.ComposeNetwork(
+            "aegis-example", self.temp, subnet="10.213.30.0/24", execute=docker)
+        removed = network.cleanup()
+        self.assertEqual(removed, ["container-1"])
+        flat = [" ".join(call) for call in docker.calls]
+        self.assertIn("rm -f container-1", flat)
+        self.assertNotIn("rm -f container-2", flat)
+
     def test_compose_environment_appends_the_network_file_last(self):
         environment = networks.compose_environment(
             {"HOME": "/home/example"}, "/tmp/network.json", "compose.yaml", "compose.tls.yaml")
@@ -229,6 +267,10 @@ class RetryTests(unittest.TestCase):
 
 
 class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = Path(tempfile.mkdtemp(prefix="network-owner-"))
+        self.addCleanup(shutil.rmtree, self.owner, ignore_errors=True)
+
     def test_cleanup_project_removes_containers_networks_and_volumes_by_label(self):
         docker = FakeDocker([
             completed(stdout="container-1\n"),
@@ -238,12 +280,69 @@ class CleanupTests(unittest.TestCase):
             completed(stdout="volume-1\n"),
             completed(0),
         ])
-        networks.cleanup_project("aegis-example", docker)
+        removed = networks.cleanup_project("aegis-example", docker)
         flat = [" ".join(call) for call in docker.calls]
         self.assertEqual(flat[1], "rm -f container-1")
         self.assertEqual(flat[3], "network rm network-1")
         self.assertEqual(flat[5], "volume rm volume-1")
         self.assertIn("label=com.docker.compose.project=aegis-example", flat[0])
+        self.assertEqual(removed, ["container-1", "network-1", "volume-1"])
+
+    def test_scoped_cleanup_removes_only_resources_under_the_owner_root(self):
+        bystander = "/home/example/aegis-waf"
+        installed = self.owner / "aegis-waf"
+        containers = json.dumps([
+            {"Id": "container-1", "Config": {"Labels": {
+                networks.PROJECT_LABEL: "aegis-waf",
+                networks.WORKING_DIR_LABEL: str(installed)}}},
+            {"Id": "container-2", "Config": {"Labels": {
+                networks.PROJECT_LABEL: "aegis-waf",
+                networks.WORKING_DIR_LABEL: bystander}}},
+        ])
+        nets = json.dumps([
+            {"Id": "network-1", "Labels": {
+                networks.PROJECT_LABEL: "aegis-waf",
+                networks.CONFIG_FILES_LABEL: f"{installed}/compose.yaml,{installed}/compose.management-tls.yaml"}},
+            {"Id": "network-2", "Labels": {
+                networks.PROJECT_LABEL: "aegis-waf",
+                networks.WORKING_DIR_LABEL: bystander}},
+        ])
+        volumes = json.dumps([
+            {"Name": "volume-1", "Labels": {networks.PROJECT_LABEL: "aegis-waf"}},
+        ])
+        docker = FakeDocker([
+            completed(stdout="container-1\ncontainer-2\n"),
+            completed(stdout=containers),
+            completed(0),
+            completed(stdout="network-1\nnetwork-2\n"),
+            completed(stdout=nets),
+            completed(0),
+            completed(stdout="volume-1\n"),
+            completed(stdout=volumes),
+        ])
+        removed = networks.cleanup_project("aegis-waf", docker, owner_root=self.owner)
+        self.assertEqual(removed, ["container-1", "network-1"])
+        flat = [" ".join(call) for call in docker.calls]
+        self.assertIn("rm -f container-1", flat)
+        self.assertIn("network rm network-1", flat)
+        self.assertNotIn("rm -f container-2", flat)
+        self.assertNotIn("network rm network-2", flat)
+        self.assertFalse(any(call.startswith("volume rm") for call in flat))
+        self.assertIn(f"label={networks.PROJECT_LABEL}=aegis-waf", flat[0])
+
+    def test_scoped_cleanup_keeps_resources_whose_labels_cannot_be_read(self):
+        docker = FakeDocker([
+            completed(stdout="container-1\n"),
+            completed(1, stderr="Error response from daemon: No such container"),
+            completed(stdout="network-1\n"),
+            completed(1, stderr="Error response from daemon: No such network"),
+            completed(stdout="volume-1\n"),
+            completed(1, stderr="Error response from daemon: No such volume"),
+        ])
+        removed = networks.cleanup_project("aegis-waf", docker, owner_root=self.owner)
+        self.assertEqual(removed, [])
+        flat = [" ".join(call) for call in docker.calls]
+        self.assertFalse(any(call.startswith(("rm ", "network rm", "volume rm")) for call in flat))
 
     def test_cleanup_resources_removes_helper_containers_and_network(self):
         docker = FakeDocker()
@@ -279,6 +378,33 @@ class StaticGuardTests(unittest.TestCase):
         problems = network_violations(temp)
         self.assertEqual(len(problems), 1)
         self.assertIn("starts Compose without test_networks", problems[0])
+
+    def test_guard_rejects_a_compose_string_with_any_verb(self):
+        temp = Path(tempfile.mkdtemp(prefix="network-guard-"))
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        (temp / "bad.py").write_text(
+            'command = "docker compose create"\n', encoding="utf-8")
+        problems = network_violations(temp)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("starts Compose without test_networks", problems[0])
+
+    def test_guard_rejects_a_test_named_file_without_a_go_wrapper(self):
+        temp = Path(tempfile.mkdtemp(prefix="network-guard-"))
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        (temp / "sneaky_test.py").write_text(
+            'import subprocess\nsubprocess.run(["docker", "network", "create", "x"])\n',
+            encoding="utf-8")
+        problems = network_violations(temp)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("creates a network without test_networks", problems[0])
+
+    def test_guard_exempts_a_self_test_that_a_go_wrapper_runs(self):
+        temp = Path(tempfile.mkdtemp(prefix="network-guard-"))
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        (temp / "sneaky_test.py").write_text(
+            'notice = "docker compose up -d"\n', encoding="utf-8")
+        (temp / "sneaky_test.go").write_text("package tests\n", encoding="utf-8")
+        self.assertEqual(network_violations(temp), [])
 
     def test_guard_accepts_a_compose_harness_that_uses_the_helper(self):
         temp = Path(tempfile.mkdtemp(prefix="network-guard-"))

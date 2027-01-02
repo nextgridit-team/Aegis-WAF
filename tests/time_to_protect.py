@@ -290,7 +290,7 @@ def main():
     upstream_name = None
     install_dir = None
     steps = []
-    network = test_networks.ComposeNetwork("aegis-waf", fixture_dir, filename="network.json")
+    network = test_networks.ComposeNetwork("aegis-waf", home_dir, filename="network.json")
 
     def cleanup():
         """Remove the installation, upstream and temporary folders this run created."""
@@ -298,7 +298,10 @@ def main():
             run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=install_dir, timeout=180)
         if upstream_name:
             run(["docker", "rm", "-f", upstream_name], timeout=120)
-        test_networks.cleanup_project("aegis-waf")
+        # Only resources installed from this run's temporary home are removed:
+        # the default project name aegis-waf is shared with every installation
+        # on the host that uses the documented folder name.
+        test_networks.cleanup_project("aegis-waf", owner_root=home_dir)
 
     unregister = test_networks.register_cleanup(cleanup)
     try:

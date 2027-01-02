@@ -257,7 +257,10 @@ def main():
         for directory in installs:
             if directory.is_dir() and ((directory / "compose.yaml").is_file() or (directory / ".env").is_file()):
                 run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=directory, timeout=180)
-            test_networks.cleanup_project(directory.name)
+            # The project names come from the folder names install-one and so
+            # on, so only resources installed under this run's base folder are
+            # removed.
+            test_networks.cleanup_project(directory.name, owner_root=base)
         if orphan_volume:
             run(["docker", "volume", "rm", orphan_volume], timeout=60)
         if dummy_created:
