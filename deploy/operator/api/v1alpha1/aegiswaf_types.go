@@ -22,7 +22,10 @@ const (
 
 // AegisWAFSpec defines the settings a user chooses for one Aegis WAF
 // installation. Everything else follows the chart in deploy/helm/aegis-waf.
-// +kubebuilder:validation:XValidation:rule="!has(self.postgres) || !has(self.postgres.enabled) || self.postgres.enabled || (has(self.secrets) && has(self.secrets.existingSecret) && self.secrets.existingSecret != ”)",message="spec.postgres.enabled is false: set spec.secrets.existingSecret to a Secret that holds database_url, or leave postgres.enabled true to use the bundled PostgreSQL"
+// The empty-string check uses size(...) > 0 rather than an empty literal
+// because gofmt rewrites two single quotes in a doc comment into a typographic
+// quote, which the CEL parser rejects.
+// +kubebuilder:validation:XValidation:rule="!has(self.postgres) || !has(self.postgres.enabled) || self.postgres.enabled || (has(self.secrets) && has(self.secrets.existingSecret) && size(self.secrets.existingSecret) > 0)",message="spec.postgres.enabled is false: set spec.secrets.existingSecret to a Secret that holds database_url, or leave postgres.enabled true to use the bundled PostgreSQL"
 type AegisWAFSpec struct {
 	// Image selects the Aegis WAF image tag.
 	// +optional

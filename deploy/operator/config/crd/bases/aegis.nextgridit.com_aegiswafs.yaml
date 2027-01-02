@@ -131,8 +131,8 @@ spec:
                 to a Secret that holds database_url, or leave postgres.enabled true
                 to use the bundled PostgreSQL'
               rule: '!has(self.postgres) || !has(self.postgres.enabled) || self.postgres.enabled
-                || (has(self.secrets) && has(self.secrets.existingSecret) && self.secrets.existingSecret
-                != '''')'
+                || (has(self.secrets) && has(self.secrets.existingSecret) && size(self.secrets.existingSecret)
+                > 0)'
           status:
             description: Status reports what the Operator did.
             properties:
