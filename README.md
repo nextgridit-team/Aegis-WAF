@@ -188,6 +188,19 @@ Then continue with step 3 of the manual instructions.
 </details>
 
 <details>
+<summary><b>Install with Portainer</b></summary>
+
+In Portainer, open **Settings**, find **App Templates**, and add this list address:
+
+```text
+https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/portainer-template.json
+```
+
+Click **Save application settings**, open your environment's **App Templates**, choose **Aegis WAF**, enter a database password and deploy. Aegis creates its key and setup code in its `/config` volume. [Portainer guide](docs/portainer.md).
+
+</details>
+
+<details>
 <summary><b>Use a Raspberry Pi or a Mac</b></summary>
 
 The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 5 with a 64-bit system has been measured, while Raspberry Pi 4 with a 64-bit system and Macs with Apple silicon through Docker are still experimental because they have not been tried yet. A Raspberry Pi 5 used about 210 MiB of memory for Aegis and PostgreSQL together; allow at least 1 GB of free memory. [Measured results and conditions](docs/deployment.md#raspberry-pi-and-64-bit-arm).
