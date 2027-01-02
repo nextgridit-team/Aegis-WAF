@@ -88,12 +88,12 @@ func TestManagedEngineScalingEndToEnd(t *testing.T) {
 	// Two policies whose managed options differ only in compile-relevant
 	// fields (paranoia), so they mint two distinct engine keys: scoped
 	// posture one and the site default posture two.
-	one := capacityPolicy("Posture one", setID, site, 21, false)
+	one := capacityScopedPolicy("Posture one", setID, site, 21)
 	one.Spec.Mode = "block"
 	one.Spec.ManagedSignatures.Paranoia = 1
 	one.Spec.ManagedSignatures.Mode = "block"
 	one.Spec.ManagedSignatures.Threshold = 5
-	two := capacityPolicy("Posture two", setID, site, 22, true)
+	two := capacityPolicy("Posture two", setID, site, 22)
 	two.Spec.Mode = "block"
 	two.Spec.ManagedSignatures.Paranoia = 2
 	two.Spec.ManagedSignatures.Mode = "block"
