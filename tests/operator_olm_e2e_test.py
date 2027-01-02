@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Self-test for tests/operator_olm_e2e.py."""
 import importlib.util
+import inspect
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPT = Path(__file__).resolve().parent / "operator_olm_e2e.py"
 _spec = importlib.util.spec_from_file_location("operator_olm_e2e", _SCRIPT)
@@ -51,6 +53,30 @@ class CatalogTest(unittest.TestCase):
         self.assertNotIn("spec: {}", group)
         self.assertIn(f"  targetNamespaces:\n    - {e2e.NAMESPACE}\n", group + "\n")
         self.assertIn(f"  namespace: {e2e.NAMESPACE}\n", group + "\n")
+
+
+class HarnessTest(unittest.TestCase):
+    """The harness starts its registry before the images are pushed to it."""
+
+    def test_registry_starts_before_images_are_built(self):
+        source = inspect.getsource(e2e.main)
+        self.assertIn("start_registry()", source)
+        self.assertIn("build_images(temp)", source)
+        self.assertLess(source.index("start_registry()"), source.index("build_images(temp)"),
+                        "main() pushes images before it starts the registry they go to")
+
+    def test_start_registry_refuses_when_the_port_is_in_use(self):
+        with mock.patch.object(e2e.socket, "create_connection", return_value=mock.MagicMock()), \
+                mock.patch.object(e2e, "checked") as checked:
+            with self.assertRaises(AssertionError) as caught:
+                e2e.start_registry()
+        self.assertIn(str(e2e.REGISTRY_PORT), str(caught.exception))
+        checked.assert_not_called()
+
+    def test_catalog_image_serves_its_configs(self):
+        dockerfile = e2e.catalog_dockerfile()
+        self.assertIn("FROM quay.io/operator-framework/opm:", dockerfile)
+        self.assertIn('CMD ["serve", "/configs"]', dockerfile)
 
 
 if __name__ == "__main__":

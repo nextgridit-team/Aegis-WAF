@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OPERATOR_DIR = ROOT / "deploy" / "operator"
 BUNDLE_DIR = OPERATOR_DIR / "bundle"
 NAMESPACE = "aegis-waf-operator"
+REGISTRY_PORT = 5001
 CATALOG_NAME = "aegis-test-catalog"
 PACKAGE = "aegis-waf-operator"
 OPERATOR_IMAGE = "ghcr.io/nextgridit-team/aegis-waf-operator"
@@ -501,17 +502,47 @@ def wait_csv_succeeded():
     return eventually(succeeded, timeout=420)
 
 
+def registry_port_in_use():
+    try:
+        with socket.create_connection(("127.0.0.1", REGISTRY_PORT), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
 def start_registry():
+    if registry_port_in_use():
+        raise AssertionError(
+            f"something already listens on 127.0.0.1:{REGISTRY_PORT}; "
+            "stop the leftover registry container before running"
+        )
     name = f"aegis-operator-e2e-registry-{os.getpid()}"
-    checked(["docker", "run", "-d", "--name", name, "-p", "127.0.0.1:5001:5000", "registry:2"], timeout=300)
+    checked(
+        ["docker", "run", "-d", "--name", name, "-p", f"127.0.0.1:{REGISTRY_PORT}:5000", "registry:2"],
+        timeout=300,
+    )
     return name
+
+
+def catalog_dockerfile():
+    """Return the Dockerfile of the test catalog image.
+
+    The opm image carries no default command, so the Dockerfile must run the
+    serve subcommand over the catalog directory the image copies in.
+    """
+    return (
+        "FROM quay.io/operator-framework/opm:latest\n"
+        "COPY catalog.json /configs/catalog.json\n"
+        'ENTRYPOINT ["/bin/opm"]\n'
+        'CMD ["serve", "/configs"]\n'
+    )
 
 
 def build_images(temp):
     version = bundle_version()
     operator_ref = f"{OPERATOR_IMAGE}:{version}"
     checked(["docker", "build", "-f", str(OPERATOR_DIR / "Dockerfile"), "-t", operator_ref, str(ROOT)], timeout=1200)
-    bundle_ref = f"localhost:5001/aegis-waf-operator-bundle:{version}"
+    bundle_ref = f"localhost:{REGISTRY_PORT}/aegis-waf-operator-bundle:{version}"
     bundle_context = temp / "bundle"
     bundle_context.mkdir()
     shutil.copyfile(OPERATOR_DIR / "bundle.Dockerfile", bundle_context / "Dockerfile")
@@ -523,12 +554,8 @@ def build_images(temp):
     catalog_context.mkdir()
     (catalog_context / "catalog.json").write_text(build_catalog(BUNDLE_DIR, bundle_ref), encoding="utf-8")
     dockerfile = catalog_context / "Dockerfile"
-    dockerfile.write_text(
-        "FROM quay.io/operator-framework/opm:latest\n"
-        "COPY catalog.json /configs/catalog.json\n",
-        encoding="utf-8",
-    )
-    catalog_ref = f"localhost:5001/aegis-waf-catalog:{version}"
+    dockerfile.write_text(catalog_dockerfile(), encoding="utf-8")
+    catalog_ref = f"localhost:{REGISTRY_PORT}/aegis-waf-catalog:{version}"
     checked(["docker", "build", "-t", catalog_ref, str(catalog_context)], timeout=600)
     checked(["docker", "push", catalog_ref], timeout=600)
     return operator_ref, catalog_ref
@@ -540,7 +567,7 @@ def cluster_config(registry_name, path):
 apiVersion: kind.x-k8s.io/v1alpha4
 containerdConfigPatches:
   - |-
-    [plugins."io.containerd.grpc.v1.cri".registry.mirrors."localhost:5001"]
+    [plugins."io.containerd.grpc.v1.cri".registry.mirrors."localhost:{REGISTRY_PORT}"]
       endpoint = ["http://{registry_name}:5000"]
 nodes:
   - role: control-plane
@@ -615,9 +642,11 @@ def main():
     registry = ""
     cluster_created = False
     try:
+        log("starting the local image registry")
+        registry = start_registry()
+
         log("building the Operator, bundle and test catalog images")
         operator_ref, catalog_ref = build_images(temp)
-        registry = start_registry()
 
         log(f"creating kind cluster {cluster_name}")
         checked(["kind", "create", "cluster", "--name", cluster_name,
