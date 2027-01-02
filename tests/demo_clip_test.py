@@ -156,7 +156,8 @@ class RecorderHelperTest(unittest.TestCase):
         self.assertIn("image: aegis-waf:test", text)
         self.assertIn("name: aegis-demo-clip-net", text)
         self.assertIn("subnet: 203.0.113.0/24", text)
-        self.assertIn("pull_policy: never", text)
+        self.assertEqual(text.count("pull_policy: never"), 1, "only the locally built image may refuse a pull")
+        self.assertIn("image: node:22-alpine\n    restart:", text)
 
     def test_options_default_to_docs_graphics_and_refuse_an_unknown_option(self) -> None:
         defaults = demo_clip.parse_options(["record"])

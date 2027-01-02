@@ -341,7 +341,6 @@ def stack_override(image: str, subnet: str) -> str:
     pull_policy: never
   shop:
     image: node:22-alpine
-    pull_policy: never
     restart: "no"
     command: ["node", "/shop/shop.js"]
     volumes:
