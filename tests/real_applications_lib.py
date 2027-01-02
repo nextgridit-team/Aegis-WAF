@@ -140,11 +140,18 @@ def wait_http(url: str, timeout: float = 180.0,
     raise AssertionError(f"timed out waiting for {url}: {last}")
 
 
-def wait_tls(host: str, port: int, timeout: float = 60.0) -> None:
-    """Wait until a TLS listener answers a handshake for host on loopback port."""
+def unverified_tls_context() -> ssl.SSLContext:
+    """Return a client TLS context for loopback readiness checks with a TLS 1.2 floor."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def wait_tls(host: str, port: int, timeout: float = 60.0) -> None:
+    """Wait until a TLS listener answers a handshake for host on loopback port."""
+    context = unverified_tls_context()
     deadline = time.monotonic() + timeout
     last = "no handshake"
     while time.monotonic() < deadline:

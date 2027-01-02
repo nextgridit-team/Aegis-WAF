@@ -411,7 +411,7 @@ def run_direct(ctx: RunContext) -> PhaseResult:
         upstream = urllib.parse.urlsplit(str(module.UPSTREAM))
         forward = PortForward(port, project.container_ip("target"), int(upstream.port or 80))
         wait_application_ready(settings.base_url, str(module.READY_PATH), timeout,
-                               tls_context=ssl._create_unverified_context() if https else None)
+                               tls_context=lib.unverified_tls_context() if https else None)
         run = BrowserRun(lib.APPS_DIR / module.SCENARIO, settings.base_url, run_dir / "direct.json", uploads, state)
         if getattr(module, "SECURE_ORIGIN", False):
             run.secure_origin = settings.base_url

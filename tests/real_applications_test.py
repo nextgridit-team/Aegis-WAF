@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import ssl
 import sys
 import unittest
 from pathlib import Path
@@ -63,6 +64,14 @@ class SanitiseTest(unittest.TestCase):
 
     def test_text_body_is_kept(self):
         self.assertEqual(lib.sanitize_body("text/plain", b"ordinary note")["body"], "ordinary note")
+
+
+class TlsContextTest(unittest.TestCase):
+    def test_readiness_context_refuses_tls_below_1_2(self):
+        context = lib.unverified_tls_context()
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(context.verify_mode, ssl.CERT_NONE)
+        self.assertFalse(context.check_hostname)
 
 
 class HeadersTest(unittest.TestCase):
