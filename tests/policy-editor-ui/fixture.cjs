@@ -174,9 +174,20 @@ async function openFixture() {
       json = [
         { id: 1, name: "Office", value: "192.0.2.0/24" },
         { id: 2, name: "Remote team", value: "203.0.113.0/24" },
+        { id: 3, name: "Branch office", value: "10.0.0.0/8" },
+        { id: 4, name: "Office LAN", value: "172.16.0.0/12" },
+        { id: 5, name: "Lab LAN", value: "192.168.0.0/16" },
+        { id: 6, name: "Local IPv4 loopback", value: "127.0.0.0/8" },
+        { id: 7, name: "Local IPv4 link", value: "169.254.0.0/16" },
+        { id: 8, name: "Local IPv6 unique", value: "fc00::/7" },
+        { id: 9, name: "Local IPv6 loopback", value: "::1/128" },
+        { id: 10, name: "Local IPv6 link", value: "fe80::/10" },
       ];
     if (p === "/api/address-groups")
-      json = [{ id: 1, name: "Trusted team", object_ids: [1, 2] }];
+      json = [
+        { id: 1, name: "Trusted team", object_ids: [1, 2] },
+        { id: 2, name: "Owner networks", object_ids: [3, 4, 5, 6, 7, 8, 9, 10] },
+      ];
     if (p === "/api/signature-sets")
       json = [
         {

@@ -4,7 +4,7 @@
 // event tail feeds the log and the moving dots.
 import type { ReadOptions } from "./data-store";
 import type { Site } from "./types";
-import type { LiveSummary, LiveFeed, LiveEvent } from "./live-types";
+import type { LiveSummary, LiveFeed, LiveEvent, LivePrivateRefusal } from "./live-types";
 import {
   EMPTY_FILTERS,
   filterParams,
@@ -15,6 +15,11 @@ import {
   type LiveFilterState,
 } from "./live-query";
 import { updateVerdict, copySummaryText } from "./live-status";
+import {
+  privateRefusalNoticesMarkup,
+  confirmAllowNetwork,
+  allowNetworkBody,
+} from "./live-notices";
 import { mountLiveMap } from "./live-world";
 import { mountLiveReach } from "./live-reach";
 import {
@@ -38,7 +43,7 @@ import {
   windowPhrase,
   copyText,
 } from "./live-format";
-import { setText } from "./live-dom";
+import { setText, swapHtml } from "./live-dom";
 import { esc } from "./ui";
 
 type C = {
@@ -103,7 +108,7 @@ function shellMarkup(): string {
 <button type="button" class="live-btn" id="live-pause" aria-pressed="false">Pause</button>
 <button type="button" class="live-btn" id="live-wall">Wall view</button>
 </header>
-<section class="live-verdict" id="live-verdict" aria-label="Status now"><div class="live-say"><svg class="live-vicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="live-vi" d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 12l2 2 4-4"/></svg><div><h2 id="live-vh" role="status" aria-live="polite" aria-atomic="true"></h2><p id="live-vp"></p><p class="live-do" id="live-vd"></p><div class="live-acts" id="live-va"></div></div></div><dl class="live-figs" id="live-figs"></dl></section>
+<section class="live-verdict" id="live-verdict" aria-label="Status now"><div class="live-say"><svg class="live-vicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="live-vi" d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 12l2 2 4-4"/></svg><div><h2 id="live-vh" role="status" aria-live="polite" aria-atomic="true"></h2><p id="live-vp"></p><p class="live-do" id="live-vd"></p><div class="live-acts" id="live-va"></div><div class="live-notices" id="live-notices" hidden></div></div></div><dl class="live-figs" id="live-figs"></dl></section>
 <p class="live-conn" id="live-conn" role="status" hidden>Connection interrupted · retrying</p>
 <div class="live-tools"><input id="live-q" type="search" placeholder="Find an app, country, address or rule" aria-label="Find an app, country, address or rule" autocomplete="off">
 <div class="live-seg" id="live-range" role="group" aria-label="Time shown"><button type="button" data-range="1" aria-pressed="false">1 min</button><button type="button" data-range="5" aria-pressed="false">5 min</button><button type="button" data-range="30" aria-pressed="true">30 min</button></div>
@@ -301,6 +306,13 @@ export function makeLivePage(c: C) {
         });
     };
 
+    const noticesBox = root.querySelector<HTMLElement>("#live-notices")!;
+    const renderNotices = (summary: LiveSummary) => {
+      const notices = privateRefusalNoticesMarkup(summary);
+      noticesBox.hidden = notices.hidden;
+      swapHtml(noticesBox, notices.markup);
+    };
+
     const paint = (force = false) => {
       if (!state.window || !state.minute) return;
       const windowSummary = state.window;
@@ -313,6 +325,7 @@ export function makeLivePage(c: C) {
         at: minute.coverage.at,
         window: windowSummary,
       });
+      renderNotices(windowSummary);
       const chips = filterChips(
         {
           filters: state.filters,
@@ -539,8 +552,35 @@ export function makeLivePage(c: C) {
       pressResult();
       resetAndPoll();
     });
+    // One confirmed click adds the refused network to the allow entries of
+    // the policies the notice named. Nothing changes until the operator
+    // confirms, and a failed save leaves the notice in place.
+    const allowPrivateNetworkNotice = async (notice: LivePrivateRefusal) => {
+      if (!notice.remedy.addable || !notice.remedy.policies?.length) return;
+      if (!(await confirmAllowNetwork(notice))) return;
+      try {
+        await c.api<unknown>(
+          "/policies/allow-private-network",
+          "POST",
+          allowNetworkBody(notice),
+        );
+        setText(message, `${notice.network} added to the allow entries.`);
+        await poll();
+      } catch (e) {
+        await c.handleError(e);
+      }
+    };
     root.querySelector("#live-verdict")!.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      const allowButton = target.closest<HTMLElement>("button[data-allow-network]");
+      if (allowButton && state.window) {
+        const notice =
+          state.window.private_refusals?.items[
+            Number(allowButton.dataset.allowNetwork)
+          ];
+        if (notice) void allowPrivateNetworkNotice(notice);
+        return;
+      }
       const incident = target.closest<HTMLElement>("[data-incident-kind]");
       if (incident) {
         state.filters = incidentShortcut(
