@@ -68,6 +68,18 @@ Click **Apply** and wait until the container shows as started. The template alre
 3. Enter the setup code, choose an administrator name and a unique password of 14–72 bytes, and create the account. The setup code only works while there is no administrator; keep the file somewhere safe as part of your backup, but it cannot reset a forgotten password.
 4. Sign out and sign in again to check that the browser stays signed in.
 
+The setup screen asks for the setup code, an administrator name and a password of 14–72 bytes:
+
+![First-start setup screen with the Setup code, Username and Password fields](screenshots/first-start/setup-1440-light.png)
+
+[Dark theme](screenshots/first-start/setup-1440-dark.png) · [390 px](screenshots/first-start/setup-390-light.png) · [390 px dark](screenshots/first-start/setup-390-dark.png)
+
+After signing in, a new installation has no application yet. The dashboard then shows one next step, **Add your first application**:
+
+![First dashboard with Add your first application and the three setup steps](screenshots/first-start/dashboard-1440-light.png)
+
+[Dark theme](screenshots/first-start/dashboard-1440-dark.png) · [390 px](screenshots/first-start/dashboard-390-light.png) · [390 px dark](screenshots/first-start/dashboard-390-dark.png)
+
 To replace the self-signed certificate, upload a certificate that covers the name or IP address you use for the dashboard under **Certificates** in the dashboard. A matching certificate takes over on the next connection. See [HTTPS for the dashboard](deployment.md#remote-https-management).
 
 ## 5. Protect your first application
@@ -77,6 +89,10 @@ To replace the self-signed certificate, upload a certificate that covers the nam
 3. **Get a certificate.** In the dashboard open **Certificates → Request certificate** and follow the form. Cloudflare DNS-01 needs no inbound port 80; HTTP-01 needs port 80 to reach Aegis. If you have an existing certificate and key, use **Upload PEM** instead. See [Add certificates, routing and protection](getting-started.md#add-certificates-routing-and-protection).
 4. **Add the application.** Open **Applications** and add an application. Use your DNS name in **Hostnames**, choose the certificate, and enter the upstream address your app answers on. If the app runs in another Docker container on Unraid's bridge network, use the Unraid server's address and the port you published for that app (for example `http://192.0.2.10:8081` in these documentation examples). Do not use `localhost`: inside the Aegis container it means Aegis itself. If the app is on the `aegis` network, use its container name and internal port. Leave **Initial protection policy** at **Baseline protection (Observe)** so it records matches without blocking, then save.
 5. **Watch first, then block.** Open the application's traffic page and check that ordinary visitors get through and attacks are recorded. When the list looks right, switch the policy from Observe to Block. See [Guides](README.md) for policies, signatures and tuning.
+
+Each application appears on the **Applications** page with the certificate it uses and its protection state:
+
+![Applications overview with routing, TLS, protection and attention items, using synthetic fixture data](screenshots/applications-overview.png)
 
 Visitors reach Aegis directly through the published HTTP and HTTPS ports, so Aegis records their own addresses in request logs. Do not put another reverse proxy in front of Aegis unless you configure that proxy as a trusted address; otherwise the log shows the proxy's address instead. See [Headers and client identity](headers-and-cidrs.md).
 
