@@ -516,6 +516,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 			continue
 		}
 		id := match.Rule().ID()
+		pathRule := pathDuplicateMatch(match.MatchedDatas())
 		for _, data := range match.MatchedDatas() {
 			if w.waiveDeclaration(state, id, data, weight) {
 				continue
@@ -523,7 +524,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 			if !w.statementWaivable(state, id, data) {
 				continue
 			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveXMLDocument(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waivePathDuplicate(id, data, weight, pathRule) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveXMLDocument(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}

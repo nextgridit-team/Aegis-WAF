@@ -20,7 +20,8 @@ import (
 // 1-based for an origin-form path and 0 for a target such as "*"), so
 // the same detectors, threshold, prose confirmation and exclusions apply (a
 // scoped exclusion's parameters can name path.<n>), at no extra transaction.
-// CRS rules that already read the path count once per rule, not twice.
+// CRS rules that already read the path count once per rule, not twice
+// (path_duplicate_confirmation.go).
 const (
 	pathArgumentPrefix         = "path."
 	pathInspectMaxSegments     = 32
