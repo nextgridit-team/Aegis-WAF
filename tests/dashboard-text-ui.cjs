@@ -664,6 +664,7 @@ const fixtures = {
   ],
   "/api/signature-sets/catalogue": [],
   "/api/live-traffic/summary": liveSummary,
+  "/api/attacker-group-actions": [],
   "/api/attackers": {
     minutes: 30,
     at: "2026-12-22T15:05:00Z",
