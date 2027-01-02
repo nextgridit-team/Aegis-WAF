@@ -192,7 +192,3 @@ type AegisWAFList struct {
 	// Items are the AegisWAF resources in the list.
 	Items []AegisWAF `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&AegisWAF{}, &AegisWAFList{})
-}

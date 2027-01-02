@@ -23,7 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -71,7 +71,7 @@ type AegisWAFReconciler struct {
 	// Platform reports whether the cluster is OKD or OpenShift.
 	Platform PlatformProbe
 	// Recorder records events on the resource; nil records none.
-	Recorder record.EventRecorder
+	Recorder events.EventRecorder
 }
 
 // SetupWithManager registers the controller and watches the objects the chart
@@ -445,5 +445,5 @@ func (r *AegisWAFReconciler) event(instance *aegisv1alpha1.AegisWAF, eventType, 
 	if r.Recorder == nil {
 		return
 	}
-	r.Recorder.Eventf(instance, eventType, reason, message, args...)
+	r.Recorder.Eventf(instance, nil, eventType, reason, reason, message, args...)
 }

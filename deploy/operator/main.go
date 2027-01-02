@@ -126,7 +126,7 @@ func newReconciler(mgr ctrl.Manager, helmChart *chart.Chart) (*controller.AegisW
 		Chart:    helmChart,
 		Releases: releases,
 		Platform: platform,
-		Recorder: mgr.GetEventRecorderFor("aegis-waf-operator"),
+		Recorder: mgr.GetEventRecorder("aegis-waf-operator"),
 	}, nil
 }
 
