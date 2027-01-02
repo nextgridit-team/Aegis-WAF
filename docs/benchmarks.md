@@ -24,6 +24,8 @@ Measured on main at commit `93deb99e` with the bundled baseline policy (CRS para
 
 The official OWASP CRS regression tests are run against Aegis's real request path with the bundled v4.32.0 rules. The check runs every case once at paranoia level 1 with the default policy and once at the level the case needs, and compares the test expectation, Coraza with the unchanged rules and Aegis. Every difference is recorded with its reason in `internal/app/testdata/crs_regression_explained.json`; a new or no-longer-occurring difference fails the check.
 
+The comparison covers the rule ids a case expects and forbids, the `match_regex` and `no_match_regex` log assertions, the expected status and whether the engines block. Two corpus assertion kinds have no in-process counterpart and are not compared: the `no_match_regex` alternative that forbids a ModSecurity v2 `PCRE limits exceeded` log line for rules 942330, 942360, 942361 and 942362 (Go's regex engine has no match limit, and their `expect_ids` still requires the match), and the go-ftw runner keys `retry_once` (a retry around its own log file) and `expect_error` (a transport error its test client sees).
+
 Measured at commit `356a31d6` (this change adds the test harness, documentation and workflow and changes no product code): 337 files (one is a commented placeholder without tests), 5,478 cases and 5,484 stages.
 
 | Measure | Result |

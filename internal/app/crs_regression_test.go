@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,14 +32,12 @@ import (
 )
 
 type probeDoc struct {
-	RuleID int            `yaml:"rule_id"`
-	Tests  []probeCase    `yaml:"tests"`
-	Meta   map[string]any `yaml:"meta"`
+	RuleID int         `yaml:"rule_id"`
+	Tests  []probeCase `yaml:"tests"`
 }
 
 type probeCase struct {
 	TestID int          `yaml:"test_id"`
-	Desc   string       `yaml:"desc"`
 	Stages []probeStage `yaml:"stages"`
 }
 
@@ -48,9 +47,7 @@ type probeStage struct {
 }
 
 type probeInput struct {
-	DestAddr            string         `yaml:"dest_addr"`
 	Method              *string        `yaml:"method"`
-	Port                int            `yaml:"port"`
 	Headers             map[string]any `yaml:"headers"`
 	URI                 string         `yaml:"uri"`
 	Version             *string        `yaml:"version"`
@@ -60,10 +57,8 @@ type probeInput struct {
 }
 
 type probeOutput struct {
-	Log         *probeLog `yaml:"log"`
-	Status      *int      `yaml:"status"`
-	ExpectError *bool     `yaml:"expect_error"`
-	RetryOnce   *bool     `yaml:"retry_once"`
+	Log    *probeLog `yaml:"log"`
+	Status *int      `yaml:"status"`
 }
 
 type probeLog struct {
@@ -565,7 +560,6 @@ type crsStageResult struct {
 	ExpectStatus *int
 	MatchRegex   string
 	NoMatchRegex string
-	ParseErr     string
 	Framing      bool
 	AegisPL1     probeAegisResult
 	AegisNeeds   probeAegisResult
@@ -697,6 +691,30 @@ func crsParseErrorAccepted(r crsStageResult) bool {
 	return strings.Contains(r.MatchRegex, "Multipart parsing error")
 }
 
+// crsNoMatchExpectation lists the rule ids a no_match_regex log assertion
+// forbids. The "PCRE limits exceeded" alternative of the SQL-injection tests
+// forbids no rule here: ModSecurity v2 writes the rule id into a limit-error
+// log, which neither Aegis nor its Coraza engine can report because Go's regex
+// engine has no match limits, and expect_ids already checks the genuine match.
+func crsNoMatchExpectation(text string) []int {
+	if text == "" || strings.Contains(text, "PCRE limits exceeded") {
+		return nil
+	}
+	ids := crsRuleIDsFromRegex(text)
+	out := make([]int, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// crsNoMatchParseError reports a no_match_regex alternative that forbids a
+// multipart parsing error.
+func crsNoMatchParseError(text string) bool {
+	return strings.Contains(text, "Multipart parsing error")
+}
+
 func crsAegisParseSignal(r probeAegisResult) bool {
 	for _, s := range r.Signals {
 		if s == "request_body_parse_error" {
@@ -730,6 +748,9 @@ func crsHasRule(runes []int, id int) bool {
 
 func crsDiffForStage(r crsStageResult, run string, aegisRules map[int]bool, corazaRules map[int]bool, aegisBlocked, corazaBlocked bool, aegisStatus int) []crsDiff {
 	exp, forb := crsStageExpectation(r)
+	for _, id := range crsNoMatchExpectation(r.NoMatchRegex) {
+		forb[id] = true
+	}
 	parseAccepted := crsParseErrorAccepted(r)
 	var out []crsDiff
 	for id := range exp {
@@ -762,6 +783,9 @@ func crsDiffForStage(r crsStageResult, run string, aegisRules map[int]bool, cora
 		}
 		out = append(out, crsDiff{File: r.File, Test: r.TestID, Stage: r.Stage, Run: run, Kind: "forbid", RuleID: id, Expected: strconv.FormatBool(cb), Actual: strconv.FormatBool(ab)})
 	}
+	if crsNoMatchParseError(r.NoMatchRegex) {
+		out = append(out, crsNoMatchParseErrorDiff(r, run)...)
+	}
 	if !r.Framing && aegisBlocked != corazaBlocked {
 		out = append(out, crsDiff{File: r.File, Test: r.TestID, Stage: r.Stage, Run: run, Kind: "block", Expected: strconv.FormatBool(corazaBlocked), Actual: strconv.FormatBool(aegisBlocked)})
 	}
@@ -769,6 +793,82 @@ func crsDiffForStage(r crsStageResult, run string, aegisRules map[int]bool, cora
 		out = append(out, crsDiff{File: r.File, Test: r.TestID, Stage: r.Stage, Run: run, Kind: "status", Expected: strconv.Itoa(*r.ExpectStatus), Actual: strconv.Itoa(aegisStatus)})
 	}
 	return out
+}
+
+// crsNoMatchParseErrorDiff compares a no_match_regex prohibition of a
+// multipart parsing error. The default run records the difference between the
+// two engines; the run at the case's level records it unless both engines
+// satisfy the prohibition, the same rule the forbidden rule ids follow.
+func crsNoMatchParseErrorDiff(r crsStageResult, run string) []crsDiff {
+	aegis, coraza := r.AegisNeeds, r.CorazaNeeds
+	if run == "default" {
+		aegis, coraza = r.AegisPL1, r.CorazaPL1
+	}
+	ab := crsAegisParseSignal(aegis)
+	cb := crsCorazaHasParseError(coraza)
+	if run == "default" && ab == cb {
+		return nil
+	}
+	if run != "default" && !ab && !cb {
+		return nil
+	}
+	return []crsDiff{{File: r.File, Test: r.TestID, Stage: r.Stage, Run: run, Kind: "parse_error", Expected: strconv.FormatBool(cb), Actual: strconv.FormatBool(ab)}}
+}
+
+// crsLogAssertions pins how a no_match_regex assertion is read: an alternative
+// naming a rule forbids that rule, one naming a multipart parsing error
+// forbids that signal, and the ModSecurity v2 "PCRE limits exceeded"
+// alternative, which no Go regex engine reports, forbids no rule. It also
+// checks that a forbidden rule match and a forbidden parse error observed at
+// the case's level each become a difference, and that a stage satisfying them
+// records none.
+func crsLogAssertions(t *testing.T) {
+	t.Helper()
+	const parseOrRule = `Multipart parsing error: Multipart: Invalid part header \(contains invalid character\)|\[id "922130"\].*\[msg "Multipart header contains characters outside of valid range"\]`
+	tests := []struct {
+		name       string
+		text       string
+		forbid     []int
+		parseError bool
+	}{
+		{name: "no assertion"},
+		{name: "parse error or rule", text: parseOrRule, forbid: []int{922130}, parseError: true},
+		{name: "pcre limit log", text: `\[id "942330"\].*PCRE limits exceeded`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := crsNoMatchExpectation(tc.text); !slices.Equal(got, tc.forbid) {
+				t.Errorf("crsNoMatchExpectation = %v, want %v", got, tc.forbid)
+			}
+			if got := crsNoMatchParseError(tc.text); got != tc.parseError {
+				t.Errorf("crsNoMatchParseError = %v, want %v", got, tc.parseError)
+			}
+		})
+	}
+	t.Run("forbidden rule reports a difference", func(t *testing.T) {
+		r := crsStageResult{File: "case.yaml", TestID: 1, NoMatchRegex: parseOrRule}
+		r.AegisNeeds = probeAegisResult{RuleIDs: []int{922130}}
+		diffs := crsDiffForStage(r, "needs", crsRuleSet(r.AegisNeeds.RuleIDs), map[int]bool{}, false, false, http.StatusOK)
+		want := crsDiff{File: "case.yaml", Test: 1, Run: "needs", Kind: "forbid", RuleID: 922130, Expected: "false", Actual: "true"}
+		if !slices.Contains(diffs, want) {
+			t.Errorf("crsDiffForStage = %v, want it to hold %v", diffs, want)
+		}
+	})
+	t.Run("forbidden parse error reports a difference", func(t *testing.T) {
+		r := crsStageResult{File: "case.yaml", TestID: 1, NoMatchRegex: parseOrRule}
+		r.AegisNeeds = probeAegisResult{Signals: []string{"request_body_parse_error"}}
+		diffs := crsDiffForStage(r, "needs", map[int]bool{}, map[int]bool{}, false, false, http.StatusOK)
+		want := crsDiff{File: "case.yaml", Test: 1, Run: "needs", Kind: "parse_error", Expected: "false", Actual: "true"}
+		if !slices.Contains(diffs, want) {
+			t.Errorf("crsDiffForStage = %v, want it to hold %v", diffs, want)
+		}
+	})
+	t.Run("satisfied assertion reports no difference", func(t *testing.T) {
+		r := crsStageResult{File: "case.yaml", TestID: 1, NoMatchRegex: parseOrRule}
+		if diffs := crsDiffForStage(r, "needs", map[int]bool{}, map[int]bool{}, false, false, http.StatusOK); len(diffs) != 0 {
+			t.Errorf("crsDiffForStage = %v, want none", diffs)
+		}
+	})
 }
 
 func crsLoadExplained(t *testing.T) []crsExplained {
@@ -831,6 +931,9 @@ func crsCheckAllowlist(t *testing.T, cfg crsConfig, observed []crsDiff, rows []c
 
 func TestCRSRegression(t *testing.T) {
 	cfg := crsConfigFromEnv(t)
+	if !t.Run("log assertions", crsLogAssertions) {
+		t.Fatal("corpus log assertions are read wrongly")
+	}
 	started := time.Now()
 	cases := loadProbeCases(t)
 	set, err := bundledSignatureSet()
@@ -853,21 +956,8 @@ func TestCRSRegression(t *testing.T) {
 			continue
 		}
 		totalCases++
-		lvl := paranoia[c.Doc.RuleID]
 		for _, st := range c.Test.Stages {
 			totalStages++
-			if st.Output.Log != nil {
-				for _, id := range st.Output.Log.ExpectIDs {
-					if p := paranoia[id]; p > lvl {
-						lvl = p
-					}
-				}
-				for _, id := range st.Output.Log.NoExpectIDs {
-					if p := paranoia[id]; p > lvl {
-						lvl = p
-					}
-				}
-			}
 			if h := probeHosts(st.Input); h != "" {
 				hosts[requestHost(h)] = true
 			}
@@ -876,9 +966,6 @@ func TestCRSRegression(t *testing.T) {
 					hosts[h] = true
 				}
 			}
-		}
-		if lvl < 1 {
-			lvl = 1
 		}
 	}
 
@@ -923,9 +1010,6 @@ func TestCRSRegression(t *testing.T) {
 			if st.Output.Log != nil {
 				base.Expect = st.Output.Log.ExpectIDs
 				base.NoExpect = st.Output.Log.NoExpectIDs
-			}
-			if br.parseErr != nil {
-				base.ParseErr = br.parseErr.Error()
 			}
 			base.AegisPL1, base.CorazaPL1 = crsRunStagePair(t, apps, refs, reps, crsPairInput{raw: raw, br: br, pl: 1, response: false})
 			if lvl == 1 && !isResponse {
