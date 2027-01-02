@@ -182,6 +182,10 @@
         },
         "bypass_waf": {
           "type": "boolean"
+        },
+        "identity_unreliable": {
+          "type": "boolean",
+          "description": "Present and true when the decision ran on an unreliable client identity, so allow entries could not apply to it."
         }
       }
     },

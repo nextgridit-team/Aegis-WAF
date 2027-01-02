@@ -132,10 +132,16 @@ func clientRiskPeerObject(t *testing.T, api testAPI) int64 {
 func TestClientRiskAgentScopesAndForgive(t *testing.T) {
 	f := newManagementReadFixture(t)
 	key := strings.Repeat("ab", 32)
+	// Seed the score in the middle of the log band (thresholds 10, 25, 50,
+	// 100) with a long half-life: the score decays lazily at read time, so a
+	// score on the threshold, or one with a short half-life, can fall below
+	// threshold-riskEpsilon between the contribution and the forgive call
+	// under the race detector, and the tier then reads none while the rounded
+	// score still equals the threshold.
 	var counts [riskSignalCount]int
-	counts[riskSignalScannerPaths] = 10
+	counts[riskSignalScannerPaths] = 20
 	f.a.riskScores.contribute(time.Now(), riskOperation{
-		site: f.siteA, ip: "198.51.100.7", halfLife: time.Hour, thresholds: [4]int{10, 25, 50, 100},
+		site: f.siteA, ip: "198.51.100.7", halfLife: 24 * time.Hour, thresholds: [4]int{10, 25, 50, 100},
 		weights: defaultClientRiskWeights().array(), writes: []riskWrite{{key: key, kind: "ip", counts: counts}},
 	})
 	id := base64.RawURLEncoding.EncodeToString([]byte(key))
@@ -149,12 +155,12 @@ func TestClientRiskAgentScopesAndForgive(t *testing.T) {
 	var listing struct {
 		Clients []riskEvidence `json:"clients"`
 	}
-	if e := json.Unmarshal([]byte(listed), &listing); e != nil || len(listing.Clients) != 1 || listing.Clients[0].ID != id || listing.Clients[0].Score != 10 || listing.Clients[0].Tier != "log" {
+	if e := json.Unmarshal([]byte(listed), &listing); e != nil || len(listing.Clients) != 1 || listing.Clients[0].ID != id || listing.Clients[0].Score != 20 || listing.Clients[0].Tier != "log" {
 		t.Fatalf("management_read client risk listing = %v %s", e, listed)
 	}
 	explained := f.full.mustCall("management_read", map[string]any{"method": "GET", "path": explainPath})
 	var evidence riskEvidence
-	if e := json.Unmarshal([]byte(explained), &evidence); e != nil || evidence.IdentityKind != "ip" || evidence.ClientIP != "198.51.100.7" || evidence.Contributions["scanner_paths"].Count != 10 || evidence.Contributions["scanner_paths"].Points != 10 || evidence.ExpiresAt.IsZero() || evidence.BlockedUntil != nil {
+	if e := json.Unmarshal([]byte(explained), &evidence); e != nil || evidence.IdentityKind != "ip" || evidence.ClientIP != "198.51.100.7" || evidence.Contributions["scanner_paths"].Count != 20 || evidence.Contributions["scanner_paths"].Points != 20 || evidence.ExpiresAt.IsZero() || evidence.BlockedUntil != nil {
 		t.Fatalf("management_read client risk explain = %v %s", e, explained)
 	}
 
@@ -185,7 +191,7 @@ func TestClientRiskAgentScopesAndForgive(t *testing.T) {
 		PriorScore int    `json:"prior_score"`
 		PriorTier  string `json:"prior_tier"`
 	}
-	if e := json.Unmarshal([]byte(forgiven), &response); e != nil || !response.Forgiven || response.PriorScore != 10 || response.PriorTier != "log" {
+	if e := json.Unmarshal([]byte(forgiven), &response); e != nil || !response.Forgiven || response.PriorScore != 20 || response.PriorTier != "log" {
 		t.Fatalf("management_operation forgive = %v %s", e, forgiven)
 	}
 	f.full.mustRefuse("management_read", map[string]any{"method": "GET", "path": explainPath}, "no such client risk record")
@@ -197,7 +203,7 @@ func TestClientRiskAgentScopesAndForgive(t *testing.T) {
 	if e := f.a.db.QueryRow(context.Background(), "SELECT actor, resource FROM audit_events WHERE action='risk.client_forgiven'").Scan(&actor, &resource); e != nil {
 		t.Fatal(e)
 	}
-	if !strings.HasPrefix(actor, "agent-key:") || !strings.Contains(resource, id) || !strings.Contains(resource, "prior_score=10") || !strings.Contains(resource, "prior_tier=log") {
+	if !strings.HasPrefix(actor, "agent-key:") || !strings.Contains(resource, id) || !strings.Contains(resource, "prior_score=20") || !strings.Contains(resource, "prior_tier=log") {
 		t.Fatalf("forgive audit row = actor %q resource %q", actor, resource)
 	}
 	f.full.mustRefuse("management_operation", map[string]any{"method": "POST", "path": forgivePath, "input": map[string]any{}}, "no such client risk record")
