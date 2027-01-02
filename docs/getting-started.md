@@ -14,13 +14,13 @@ For a server or Dockge deployment, use the [HTTPS management instructions](deplo
 | --- | --- |
 | `stable` | The newest finished release. It moves when a final release is published, never for a release candidate. |
 | `latest` | Every change on main as soon as it is merged and its build has passed. It already has features that are not in v1.0, and things can change between two updates. |
-| A version tag, such as `v1.0.2` | Changes only when you choose another version. The choice for production. |
+| A version tag, such as `v1.0.3` | Changes only when you choose another version. The choice for production. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. The quickstart sets v1.0.2. For another version, change `AEGIS_IMAGE` in `.env` in the deployment directory (check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. The quickstart sets v1.0.3. For another version, change `AEGIS_IMAGE` in `.env` in the deployment directory (check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.2
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.3
 ```
 
 Nothing updates itself. Back up the PostgreSQL database and keep the external encryption key with the backup before updating: an update can change the database schema, and going back to an older image needs the backup ([backup steps](deployment.md#backups-and-recovery)).
