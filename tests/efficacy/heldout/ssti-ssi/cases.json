@@ -125,6 +125,55 @@
       "method": "GET",
       "path": "/search?q=math+set+theory%3A+%7B1%2C+2%2C+3%7D+is+a+set",
       "note": "set-notation prose"
+    },
+    {
+      "id": "ssti-b7",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%25%3Dtitle%25%3E",
+      "note": "ERB output tag with a simple variable (CRS 934200 negative case)."
+    },
+    {
+      "id": "ssti-b8",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%25-%20sidebar.id%20%25%3E",
+      "note": "ERB trim tag with a dotted property (WordPress customizer template, CRS 956110 negative case)."
+    },
+    {
+      "id": "ssti-b9",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%3Fphp12345",
+      "note": "PHP open tag token without white space behind php (CRS 953120 negative case)."
+    },
+    {
+      "id": "ssti-b10",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%3Fphp",
+      "note": "Bare PHP open tag with no code behind it (CRS 933100 negative case)."
+    },
+    {
+      "id": "ssti-b11",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%25%20if%20True%20%25%3E",
+      "note": "ERB keyword statement with no evaluation content."
+    },
+    {
+      "id": "ssti-b12",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%25%3Duser.name%25%3E",
+      "note": "ERB output tag with a dotted property."
+    },
+    {
+      "id": "ssti-b13",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%3C%25%3D%20%40user.name%20%25%3E",
+      "note": "ERB output tag with an instance variable property."
     }
   ]
 }
