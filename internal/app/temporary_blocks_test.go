@@ -49,10 +49,6 @@ func newTemporaryFixture(t *testing.T) temporaryFixture {
 	t.Helper()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	// The full parallel suite loads the database harder than a single run, so
-	// the temporary-block fixture leaves room above the product's ten-second
-	// simulation limit, as the refusal, proposal and tighten fixtures do.
-	a.simulationTimeout = 30 * time.Second
 	server := httptest.NewServer(a.Management())
 	t.Cleanup(server.Close)
 	jar, e := cookiejar.New(nil)
