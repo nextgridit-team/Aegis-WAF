@@ -15,7 +15,10 @@
  * answer 403 with the block page, and the dashboard must list the stopped
  * request with its reason before the run succeeds. The browser's automatic
  * favicon request is answered locally with 204 so the clip shows one stopped
- * request and not the browser's own follow-up. */
+ * request and not the browser's own follow-up. The visitor act and the
+ * dashboard act are captured separately; tests/demo_clip.py crops and enlarges
+ * the dashboard recording to the table region so the reason and matched rules
+ * stay readable at phone width (DEMO_DASH_CROP names that crop as x,y,width,height). */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -184,12 +187,66 @@ function stopCapture(capture) {
   });
 }
 
+async function viewportSize(page) {
+  return page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+}
+
+async function wheelBy(page, distance) {
+  if (Math.abs(distance) < 2) return;
+  const steps = Math.min(12, Math.max(2, Math.ceil(Math.abs(distance) / 120)));
+  const size = await viewportSize(page);
+  await page.mouse.move(Math.round(size.width / 2), Math.round(size.height / 2));
+  for (let step = 0; step < steps; step++) {
+    await page.mouse.wheel(0, Math.round(distance / steps));
+    await sleep(70);
+  }
+  await sleep(250);
+}
+
+async function scrollElementTo(page, selector, viewportTop) {
+  const target = await page.evaluate(
+    ([sel, top]) => {
+      const element = document.querySelector(sel);
+      if (!element) return null;
+      return Math.max(0, Math.round(window.scrollY + element.getBoundingClientRect().top - top));
+    },
+    [selector, viewportTop],
+  );
+  assert.notEqual(target, null, `the page has no ${selector}`);
+  const start = await page.evaluate(() => window.scrollY);
+  await wheelBy(page, target - start);
+}
+
+function dashCrop() {
+  const values = required("DEMO_DASH_CROP").split(",").map(Number);
+  assert.equal(values.length, 4, "DEMO_DASH_CROP must hold x,y,width,height");
+  assert.ok(values.every((value) => Number.isFinite(value)), "DEMO_DASH_CROP must hold numbers");
+  return { x: values[0], y: values[1], width: values[2], height: values[3] };
+}
+
+async function visitSite(page, url, expectedStatus) {
+  let lastError = new Error(`${url} was not requested`);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      const response = await page.goto(url, { waitUntil: "load" });
+      if (response && response.status() === expectedStatus) return response;
+      lastError = new Error(`${url} answered ${response ? response.status() : "no response"}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(500);
+  }
+  throw lastError;
+}
+
 async function record(theme) {
   const display = required("DEMO_DISPLAY");
   const spki = required("DEMO_CERT_SPKI");
   const outDir = required("DEMO_OUT_DIR");
   fs.mkdirSync(outDir, { recursive: true });
-  const raw = path.join(outDir, `rec-${theme}.mkv`);
+  const crop = dashCrop();
+  const mainRaw = path.join(outDir, `rec-${theme}-main.mkv`);
+  const dashRaw = path.join(outDir, `rec-${theme}-dash.mkv`);
   const instance = await chromium.launch(launchOptions({
     headless: false,
     ignoreDefaultArgs: ["--enable-automation"],
@@ -229,7 +286,7 @@ async function record(theme) {
     await visitor.route("**/favicon.ico", (route) => route.fulfill({ status: 204, body: "" }));
 
     // The everyday request answers from the application before the capture starts.
-    const ordinary = await visitor.goto(`${site}/`, { waitUntil: "load" });
+    const ordinary = await visitSite(visitor, `${site}/`, 200);
     assert.equal(ordinary.status(), 200, `the ordinary request answered ${ordinary.status()}`);
     assert.ok((await visitor.content()).includes("Welcome to the shop"), "the application page is missing");
     passed(`${theme}: an ordinary request reaches the application`);
@@ -243,7 +300,7 @@ async function record(theme) {
     await visitor.bringToFront();
     await sleep(600);
 
-    capture = startCapture(raw);
+    capture = startCapture(mainRaw);
     await waitForCapture(capture);
     await sleep(300);
     await sleep(1500);
@@ -254,6 +311,9 @@ async function record(theme) {
     passed(`${theme}: the marked test request gets the Aegis block page`);
     await sleep(2600);
 
+    await stopCapture(capture);
+    capture = null;
+
     await dashboard.bringToFront();
     await dashboard.waitForFunction(() => {
       const body = document.querySelector("#live-tbody");
@@ -263,14 +323,20 @@ async function record(theme) {
     const verdict = await dashboard.locator("#live-vp").innerText();
     assert.match(verdict, /blocked/i, "the live status does not name the blocked request");
     passed(`${theme}: the dashboard lists the blocked request with its reason`);
-    await sleep(1600);
 
-    await dashboard.mouse.move(Math.round(width * 0.5), Math.round(height * 0.55));
-    for (let step = 0; step < 4; step++) {
-      await dashboard.mouse.wheel(0, 220);
-      await sleep(180);
-    }
-    await sleep(600);
+    const chrome = await dashboard.evaluate(() => window.outerHeight - window.innerHeight);
+    assert.ok(chrome >= 0 && chrome < height / 3, `unexpected browser chrome height ${chrome}`);
+    const cropTop = crop.y - chrome;
+    const view = await viewportSize(dashboard);
+    assert.ok(cropTop >= 0 && cropTop + crop.height <= view.height, `the dashboard crop ${JSON.stringify(crop)} lies outside the page`);
+    await scrollElementTo(dashboard, "#live-log", cropTop + 2);
+    await sleep(300);
+
+    capture = startCapture(dashRaw);
+    await waitForCapture(capture);
+    await sleep(300);
+    await sleep(1100);
+
     const row = dashboard.locator("#live-tbody tr").filter({ hasText: "Script injection" }).first();
     await row.locator("button[data-row-toggle]").click();
     const detail = dashboard.locator(".live-det");
@@ -278,17 +344,20 @@ async function record(theme) {
     const detailText = await detail.innerText();
     assert.match(detailText, /Aegis stopped it before it reached the app\./, "the open row does not explain the stop");
     assert.match(detailText, /Script injection/, "the open row does not name the reason");
+    await sleep(700);
+    await scrollElementTo(dashboard, ".live-det", cropTop + 1);
     await sleep(500);
-    await dashboard.mouse.wheel(0, 260);
-    await dashboard.mouse.move(width - 40, 110);
+    await dashboard.mouse.move(Math.round(view.width - 12), 12);
     passed(`${theme}: the blocked row opens with the reason and the matched rules`);
-    await sleep(3100);
+    await sleep(2200);
 
     await stopCapture(capture);
     capture = null;
     assert.deepEqual(pageErrors, [], `the recorded pages reported errors: ${pageErrors.join("; ")}`);
-    assert.ok(fs.existsSync(raw) && fs.statSync(raw).size > 0, "the capture file is empty");
-    console.log(`RECORDED: ${raw}`);
+    for (const file of [mainRaw, dashRaw]) {
+      assert.ok(fs.existsSync(file) && fs.statSync(file).size > 0, `the capture file ${path.basename(file)} is empty`);
+      console.log(`RECORDED: ${file}`);
+    }
   } finally {
     if (capture) await stopCapture(capture);
     await instance.close();

@@ -7,7 +7,10 @@ small made-up shop application on localhost ports 80, 443 and 9090, creates an
 administrator and the Example Shop application, records a headed browser, and
 encodes the clip as a GIF. Each theme gets its own fresh installation, so both
 clips show the same two requests only; one still picture of the dashboard is
-kept from the light recording.
+kept from the light recording. The visitor act and the dashboard act are
+recorded separately, and the dashboard recording is cropped to the live traffic
+table and enlarged, so the row, its reason and the matched rules stay readable
+at phone width.
 
 Only example.com and documentation addresses appear: the throwaway network uses
 one of the documentation subnets, so the visitor address the dashboard shows is
@@ -54,6 +57,12 @@ THEMES = ("light", "dark")
 PORTS = (80, 443, 9090)
 DOCUMENTATION_SUBNETS = ("203.0.113.0/24", "198.51.100.0/24", "192.0.2.0/24")
 WIDTH, HEIGHT = 800, 512
+DASH_CROP_X, DASH_CROP_Y, DASH_CROP_WIDTH, DASH_CROP_HEIGHT = 250, 200, 485, 310
+DASH_CROP = f"{DASH_CROP_X},{DASH_CROP_Y},{DASH_CROP_WIDTH},{DASH_CROP_HEIGHT}"
+DASH_CROP_FILTER = (
+    f"crop={DASH_CROP_WIDTH}:{DASH_CROP_HEIGHT}:{DASH_CROP_X}:{DASH_CROP_Y},"
+    f"scale={WIDTH}:{HEIGHT}:flags=lanczos"
+)
 MIN_SECONDS, MAX_SECONDS = 10.0, 20.0
 MAX_GIF_BYTES = 5_000_000
 GIF_FILTER = (
@@ -509,14 +518,18 @@ def record_theme(session: Session, theme: str) -> Result:
         "DEMO_WIDTH": str(WIDTH),
         "DEMO_HEIGHT": str(HEIGHT),
         "DEMO_CERT_SPKI": session.spki,
+        "DEMO_DASH_CROP": DASH_CROP,
     }
     recorded = stream(["node", str(BROWSER_SCRIPT), "record", theme], ROOT, 300, env)
     if not recorded.status:
         return recorded
-    raw = session.stack / "raw" / f"rec-{theme}.mkv"
-    if not raw.is_file() or raw.stat().st_size == 0:
-        return Result(False, None, f"the {theme} recording left no video file")
-    return Result(True, raw, None)
+    raws: list[Path] = []
+    for part in ("main", "dash"):
+        raw = session.stack / "raw" / f"rec-{theme}-{part}.mkv"
+        if not raw.is_file() or raw.stat().st_size == 0:
+            return Result(False, None, f"the {theme} {part} recording left no video file")
+        raws.append(raw)
+    return Result(True, tuple(raws), None)
 
 
 def install_and_record(session: Session, theme: str) -> Result:
@@ -555,11 +568,13 @@ def probe_media(path: Path) -> Result:
     return Result(True, info, None)
 
 
-def encode_gif(raw: Path, target: Path) -> Result:
-    """Encode one recorded video as a looping GIF."""
+def encode_gif(main_raw: Path, dash_raw: Path, target: Path) -> Result:
+    """Encode the visitor and cropped dashboard recordings as one looping GIF."""
+    graph = f"[1:v]{DASH_CROP_FILTER}[dash];[0:v][dash]concat=n=2:v=1:a=0,{GIF_FILTER}"
     encoded = run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw),
-         "-vf", GIF_FILTER, "-loop", "0", str(target)],
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+         "-i", str(main_raw), "-i", str(dash_raw),
+         "-filter_complex", graph, "-loop", "0", str(target)],
         ROOT, 600,
     )
     if not encoded.status:
@@ -586,9 +601,9 @@ def validate_gif(target: Path) -> Result:
     return Result(True, info, None)
 
 
-def extract_poster(raw: Path, target: Path) -> Result:
+def extract_poster(dash_raw: Path, target: Path) -> Result:
     """Save one still picture of the dashboard from the end of the light recording."""
-    probed = probe_media(raw)
+    probed = probe_media(dash_raw)
     if not probed.status:
         return probed
     info = probed.output
@@ -596,7 +611,7 @@ def extract_poster(raw: Path, target: Path) -> Result:
     moment = max(0.0, info.duration - 1.5)
     extracted = run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{moment:.2f}",
-         "-i", str(raw), "-frames:v", "1", str(target)],
+         "-i", str(dash_raw), "-vf", DASH_CROP_FILTER, "-frames:v", "1", str(target)],
         ROOT, 120,
     )
     if not extracted.status:
@@ -615,7 +630,9 @@ def encode_outputs(session: Session, out: Path) -> Result:
     measured: list[MediaInfo] = []
     for theme in THEMES:
         target = out / f"demo-clip-{theme}.gif"
-        encoded = encode_gif(session.stack / "raw" / f"rec-{theme}.mkv", target)
+        main_raw = session.stack / "raw" / f"rec-{theme}-main.mkv"
+        dash_raw = session.stack / "raw" / f"rec-{theme}-dash.mkv"
+        encoded = encode_gif(main_raw, dash_raw, target)
         if not encoded.status:
             return encoded
         checked = validate_gif(target)
@@ -624,7 +641,7 @@ def encode_outputs(session: Session, out: Path) -> Result:
         assert isinstance(checked.output, MediaInfo)
         measured.append(checked.output)
     poster = out / "demo-clip-poster.png"
-    extracted = extract_poster(session.stack / "raw" / "rec-light.mkv", poster)
+    extracted = extract_poster(session.stack / "raw" / "rec-light-dash.mkv", poster)
     if not extracted.status:
         return extracted
     return Result(True, (measured, poster), None)
