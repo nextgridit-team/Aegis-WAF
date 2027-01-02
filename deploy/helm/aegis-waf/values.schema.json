@@ -1,0 +1,203 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Aegis WAF Helm chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "description": "Application image. The default follows latest.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "image.repository must be a non-empty image name",
+          "pattern": "^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?$"
+        },
+        "tag": {
+          "type": "string",
+          "description": "image.tag must be latest, stable or a version tag such as v1.0.0",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "description": "image.pullPolicy must be Always, IfNotPresent or Never",
+          "enum": ["Always", "IfNotPresent", "Never"]
+        }
+      }
+    },
+    "service": {
+      "description": "Public traffic Service for the http and https listeners.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "service.type must be LoadBalancer, NodePort or ClusterIP",
+          "enum": ["LoadBalancer", "NodePort", "ClusterIP"]
+        },
+        "externalTrafficPolicy": {
+          "type": "string",
+          "description": "service.externalTrafficPolicy must be Local or Cluster",
+          "enum": ["Local", "Cluster"]
+        },
+        "httpPort": {
+          "type": "integer",
+          "description": "service.httpPort must be a port number from 1 to 65535",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "httpsPort": {
+          "type": "integer",
+          "description": "service.httpsPort must be a port number from 1 to 65535",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "annotations": {
+          "type": "object",
+          "description": "service.annotations maps annotation names to string values",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "okd": {
+      "description": "OKD and OpenShift settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "okd.enabled must be true or false"
+        }
+      }
+    },
+    "secrets": {
+      "description": "Secret settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "description": "secrets.existingSecret must be empty or a Kubernetes Secret name",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "maxLength": 253
+        }
+      }
+    },
+    "postgres": {
+      "description": "Bundled PostgreSQL 18 settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "postgres.enabled must be true or false"
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string",
+              "description": "postgres.image.repository must be a non-empty image name",
+              "pattern": "^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?$"
+            },
+            "tag": {
+              "type": "string",
+              "description": "postgres.image.tag must be a non-empty image tag",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+            },
+            "pullPolicy": {
+              "type": "string",
+              "description": "postgres.image.pullPolicy must be Always, IfNotPresent or Never",
+              "enum": ["Always", "IfNotPresent", "Never"]
+            }
+          }
+        },
+        "storage": {
+          "type": "string",
+          "description": "postgres.storage must be a size such as 10Gi or 500Mi",
+          "pattern": "^[1-9][0-9]*(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei)$"
+        },
+        "storageClassName": {
+          "type": "string",
+          "description": "postgres.storageClassName must be empty or a storage class name",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "resources": {
+          "description": "postgres.resources requests and limits for the PostgreSQL container",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": { "$ref": "#/definitions/containerResources" },
+            "limits": { "$ref": "#/definitions/containerResources" }
+          }
+        }
+      }
+    },
+    "externalDatabase": {
+      "description": "Existing PostgreSQL settings used when postgres.enabled is false.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "externalDatabase.url must be empty or a postgres:// or postgresql:// URL"
+        }
+      }
+    },
+    "resources": {
+      "description": "Aegis WAF container requests and limits.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "$ref": "#/definitions/containerResources" },
+        "limits": { "$ref": "#/definitions/containerResources" }
+      }
+    },
+    "extraEnv": {
+      "description": "Extra environment variables for the Aegis WAF container.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "extraEnv name must be a valid environment variable name",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "value": {
+            "type": "string",
+            "description": "extraEnv value must be a string"
+          },
+          "valueFrom": {
+            "type": "object",
+            "description": "extraEnv valueFrom selects the value from a Kubernetes object"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "containerResources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "description": "cpu must be a Kubernetes CPU quantity such as 250m or 1",
+          "pattern": "^[0-9]+(\\.[0-9]+)?m?$"
+        },
+        "memory": {
+          "type": "string",
+          "description": "memory must be a Kubernetes memory quantity such as 768Mi or 1Gi",
+          "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,119 @@
+{{- include "aegis-waf.validate" . -}}
+# Mirrors deploy/kubernetes/app.yaml. The Secret holds the files the
+# application reads, so no secret is stored here.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aegis-waf
+  labels:
+    app.kubernetes.io/name: aegis-waf
+spec:
+  replicas: 1
+  # An update can change the database schema, so the old version stops before
+  # the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-waf
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aegis-waf
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-database
+          image: {{ include "aegis-waf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.postgres.enabled }}
+          command: ["sh", "-c", "until nc -z -w 2 db 5432; do echo waiting for the database; sleep 2; done"]
+          {{- else }}
+          command: ["sh", "-c", "until nc -z -w 2 {{ include "aegis-waf.externalDatabaseWait" . }}; do echo waiting for the database; sleep 2; done"]
+          {{- end }}
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: aegis-waf
+          image: {{ include "aegis-waf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: DATABASE_URL_FILE
+              value: /run/secrets/aegis-waf/database_url
+            - name: ENCRYPTION_KEY_FILE
+              value: /run/secrets/aegis-waf/encryption_key
+            - name: BOOTSTRAP_SECRET_FILE
+              value: /run/secrets/aegis-waf/bootstrap_secret
+            - name: ENCRYPTION_KEY_ID
+              value: primary
+            - name: HTTP_ADDR
+              value: ":8080"
+            - name: HTTPS_ADDR
+              value: ":8443"
+            # Only reachable from inside the pod and through port-forward.
+            - name: MANAGEMENT_ADDR
+              value: 127.0.0.1:9090
+            - name: TMPDIR
+              value: /tmp
+            {{- range .Values.extraEnv }}
+            - name: {{ .name }}
+              {{- if .valueFrom }}
+              valueFrom:
+                {{- toYaml .valueFrom | nindent 16 }}
+              {{- else }}
+              value: {{ default "" .value | quote }}
+              {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: https
+              containerPort: 8443
+          startupProbe:
+            exec: &ready
+              command: [aegis-waf, healthcheck]
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 90
+          readinessProbe:
+            exec: *ready
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:9090/livez"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: *locked-down
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/aegis-waf
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ include "aegis-waf.secretName" . }}
+            defaultMode: 0444
+            items:
+              - key: database_url
+                path: database_url
+              - key: encryption_key
+                path: encryption_key
+              - key: bootstrap_secret
+                path: bootstrap_secret
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

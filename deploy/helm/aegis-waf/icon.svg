@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img">
+  <title>Aegis WAF</title>
+  <rect width="128" height="128" rx="24" fill="#0d1117"/>
+  <path d="M64 18 L102 32 V62 C102 86 86 103 64 110 C42 103 26 86 26 62 V32 Z" fill="#0969da"/>
+  <path d="M64 30 L90 40 V62 C90 80 78 93 64 98 C50 93 38 80 38 62 V40 Z" fill="#0d1117"/>
+  <path d="M64 42 L82 82 H72 L68 72 H60 L56 82 H46 Z M62 64 H66 L64 56 Z" fill="#ffffff"/>
+</svg>
