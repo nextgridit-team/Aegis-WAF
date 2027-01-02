@@ -397,54 +397,6 @@
   "reason": "Both engines match the CRS rule and answer 403; the test expects Apache-level 400 for the malformed request"
  },
  {
-  "file": "REQUEST-920-PROTOCOL-ENFORCEMENT/920271.yaml",
-  "test": 6,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Aegis inspects URL path segments as arguments (path inspection, issue #194), matching an extra rule or weight and crossing the block threshold",
-  "issue": "#194"
- },
- {
-  "file": "REQUEST-920-PROTOCOL-ENFORCEMENT/920271.yaml",
-  "test": 6,
-  "stage": 0,
-  "run": "needs",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Aegis inspects URL path segments as arguments (path inspection, issue #194), matching an extra rule or weight and crossing the block threshold",
-  "issue": "#194"
- },
- {
-  "file": "REQUEST-920-PROTOCOL-ENFORCEMENT/920272.yaml",
-  "test": 5,
-  "stage": 0,
-  "run": "default",
-  "kind": "block",
-  "expected": "false",
-  "actual": "true",
-  "category": "aegis-decision",
-  "reason": "Aegis inspects URL path segments as arguments (path inspection, issue #194), matching an extra rule or weight and crossing the block threshold",
-  "issue": "#194"
- },
- {
-  "file": "REQUEST-920-PROTOCOL-ENFORCEMENT/920272.yaml",
-  "test": 5,
-  "stage": 0,
-  "run": "default",
-  "kind": "status",
-  "expected": "200",
-  "actual": "403",
-  "category": "aegis-decision",
-  "reason": "Aegis path inspection adds path segments as arguments (issue #194), producing an extra rule match that crosses the block threshold at paranoia level 1; the test expects 200",
-  "issue": "#194"
- },
- {
   "file": "REQUEST-920-PROTOCOL-ENFORCEMENT/920272.yaml",
   "test": 5,
   "stage": 0,
