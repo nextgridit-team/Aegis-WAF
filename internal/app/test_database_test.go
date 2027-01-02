@@ -209,6 +209,10 @@ func newTestReplica(t *testing.T, cfg Config) *App {
 	}
 	// testDB hands out a copy of the initialized template database.
 	a.initialized.Store(true)
+	// Every test replica that runs a real simulation gets a longer limit than
+	// the product's ten seconds, which the full suite under the race detector
+	// can outlast while it compiles an engine for one simulation (#1407).
+	a.simulationTimeout = 30 * time.Second
 	if e = a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
