@@ -246,6 +246,10 @@ type waiverModes struct {
 	// jsonSQL is the stored rule 942550 expression for placeholder
 	// confirmation; nil falls back to the bundled expression.
 	jsonSQL *regexp.Regexp
+	// pathArguments names the path.<n> arguments path inspection added for
+	// this request; path duplicate scoring waives only those exact names
+	// (path_duplicate_confirmation.go).
+	pathArguments map[string]bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -328,6 +332,10 @@ type waiverContext struct {
 	quoted       waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
+	// pathWaived records the (rule, added path argument name) pairs that
+	// already had their duplicate path weight left out
+	// (path_duplicate_confirmation.go).
+	pathWaived map[pathWaiverKey]bool
 	sentences  sentenceArguments
 	// javaExceptions is the per-argument memo of java_exceptions.go.
 	javaExceptions javaArguments

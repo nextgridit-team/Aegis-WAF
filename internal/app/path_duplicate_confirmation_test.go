@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -38,7 +39,8 @@ func TestPathDuplicateWeightNotCounted(t *testing.T) {
 }
 
 // TestPathDuplicateKeepsOtherWeight pins what keeps its weight: the native
-// match of the rule, a match on another argument of the same request, and a
+// match of the rule, a match on another argument of the same request, a
+// match under a path argument name that path inspection did not add, and a
 // path.<n> match of a rule that matched no path variable.
 func TestPathDuplicateKeepsOtherWeight(t *testing.T) {
 	t.Parallel()
@@ -54,6 +56,36 @@ func TestPathDuplicateKeepsOtherWeight(t *testing.T) {
 	result, blocked = inspectPath(a, runtime, options, "/api/items/9%27union+all")
 	if !blocked || len(result.ProseWaived) > 0 || !slices.Contains(result.PathFields, "path.3") {
 		t.Errorf("path-only match must keep its weight: blocked=%v ids=%v waived=%v paths=%v", blocked, result.RuleIDs, result.ProseWaived, result.PathFields)
+	}
+}
+
+// TestPathArgumentNameKeepsOwnWeight pins that a value the request supplies
+// under a path argument name keeps its weight: the waiver applies only to the
+// path arguments this request's path inspection added, and at most once per
+// rule and argument name, so the request's own value under the same name is
+// still counted on GET and POST.
+func TestPathArgumentNameKeepsOwnWeight(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.Paranoia = 2 })
+	for _, tc := range []struct {
+		name   string
+		method string
+		target string
+		form   string
+	}{
+		{name: "GET registered name", method: "GET", target: "/%FFindex.html?path.1=%FFpayload"},
+		{name: "GET other index", method: "GET", target: "/%FFindex.html?path.2=%FFpayload"},
+		{name: "POST form", method: "POST", target: "/%FFindex.html", form: "path.1=%FFpayload"},
+		{name: "GET ordinary name", method: "GET", target: "/%FFindex.html?q=%FFpayload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := proseRequest(tc.method, tc.target, tc.form)
+			defer func() { _ = r.Body.Close() }()
+			result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
+			if !blocked || !slices.Contains(result.RuleIDs, 920250) || !slices.Contains(result.RuleIDs, 949110) {
+				t.Errorf("%s %s: blocked=%v ids=%v waived=%v; want the request value counted and blocked", tc.method, tc.target, blocked, result.RuleIDs, result.ProseWaived)
+			}
+		})
 	}
 }
 
@@ -93,7 +125,8 @@ func (m pathVariableMatch) Key() string                      { return m.key }
 
 // TestWaivePathDuplicateDirect pins the waiver's own guards: a path segment
 // match is waived only with prose confirmation on, only when the rule matched
-// a request-path variable, and never for another argument.
+// a request-path variable, only for a name path inspection added, and only
+// once per rule and name.
 func TestWaivePathDuplicateDirect(t *testing.T) {
 	t.Parallel()
 	native := []types.MatchData{
@@ -105,20 +138,24 @@ func TestWaivePathDuplicateDirect(t *testing.T) {
 	}
 	segment := pathVariableMatch{variable: variables.Args, key: "path.1"}
 	query := pathVariableMatch{variable: variables.Args, key: "q"}
+	added := map[string]bool{"path.1": true}
 	for name, tc := range map[string]struct {
 		prose  bool
 		data   types.MatchData
+		added  map[string]bool
 		native pathDuplicateRule
 		want   bool
 	}{
-		"waived":           {prose: true, data: segment, native: pathDuplicateRule{native: true}, want: true},
-		"prose off":        {data: segment, native: pathDuplicateRule{native: true}},
-		"no native match":  {prose: true, data: segment},
-		"query argument":   {prose: true, data: query, native: pathDuplicateRule{native: true}},
-		"namespaced path":  {prose: true, data: pathVariableMatch{variable: variables.Args, key: "xpath.1"}, native: pathDuplicateRule{native: true}},
-		"request filename": {prose: true, data: pathVariableMatch{variable: variables.RequestFilename}, native: pathDuplicateRule{native: true}},
+		"waived":           {prose: true, data: segment, added: added, native: pathDuplicateRule{native: true}, want: true},
+		"prose off":        {data: segment, added: added, native: pathDuplicateRule{native: true}},
+		"no native match":  {prose: true, data: segment, added: added},
+		"query argument":   {prose: true, data: query, added: added, native: pathDuplicateRule{native: true}},
+		"namespaced path":  {prose: true, data: pathVariableMatch{variable: variables.Args, key: "xpath.1"}, added: added, native: pathDuplicateRule{native: true}},
+		"request filename": {prose: true, data: pathVariableMatch{variable: variables.RequestFilename}, added: added, native: pathDuplicateRule{native: true}},
+		"not added":        {prose: true, data: pathVariableMatch{variable: variables.Args, key: "path.2"}, added: added, native: pathDuplicateRule{native: true}},
+		"no added set":     {prose: true, data: segment, native: pathDuplicateRule{native: true}},
 	} {
-		w := waiverContext{modes: waiverModes{prose: tc.prose}, prose: waiverFamily{seen: map[int]bool{}}}
+		w := waiverContext{modes: waiverModes{prose: tc.prose, pathArguments: tc.added}, prose: waiverFamily{seen: map[int]bool{}}}
 		if got := w.waivePathDuplicate(920250, tc.data, 3, tc.native); got != tc.want {
 			t.Errorf("%s: waived=%v, want %v", name, got, tc.want)
 		}
@@ -128,5 +165,19 @@ func TestWaivePathDuplicateDirect(t *testing.T) {
 		if !tc.want && w.removed != 0 {
 			t.Errorf("%s: removed %d", name, w.removed)
 		}
+	}
+	w := waiverContext{modes: waiverModes{prose: true, pathArguments: added}, prose: waiverFamily{seen: map[int]bool{}}}
+	rule := pathDuplicateRule{native: true}
+	if !w.waivePathDuplicate(920250, segment, 3, rule) {
+		t.Fatal("first match under an added name must be waived")
+	}
+	if w.waivePathDuplicate(920250, segment, 3, rule) {
+		t.Error("second match under the same rule and name must keep its weight")
+	}
+	if !w.waivePathDuplicate(920251, segment, 3, rule) {
+		t.Error("another rule under the same name has its own duplicate")
+	}
+	if w.removed != 6 {
+		t.Errorf("removed=%d, want 6", w.removed)
 	}
 }

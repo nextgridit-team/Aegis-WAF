@@ -59,6 +59,10 @@ type managedInspection struct {
 	// the transaction, in order, for the repeated-header-value cache
 	// (header_result_cache.go).
 	fedHeaders []fedRequestHeader
+	// pathArguments names the path.<n> arguments path inspection added for
+	// this request, which path duplicate scoring identifies by exact name
+	// (path_duplicate_confirmation.go).
+	pathArguments map[string]bool
 }
 
 // inspectManaged runs one request through the shared managed-signature

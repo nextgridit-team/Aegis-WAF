@@ -1,8 +1,6 @@
 package app
 
 import (
-	"strings"
-
 	"github.com/corazawaf/coraza/v3/types"
 )
 
@@ -17,12 +15,16 @@ import (
 // 942160 scores 5 twice.
 //
 // The weight of the path.<n> match is not counted when the same rule also
-// matched a request-path variable; the native match keeps the weight CRS
-// counts for it. A path.<n> match of a rule that matched no path variable
-// keeps its weight, and so does every other matched value of the request (a
-// query argument, a cookie, another segment that natively matched nowhere).
-// The rule ids whose path weight was left out stay in the evidence and are
-// listed in prose_waived_rule_ids with the prose_unconfirmed signal;
+// matched a request-path variable and the matched name is one of the path.<n>
+// arguments path inspection added for this request; the native match keeps
+// the weight CRS counts for it. At most one match per rule and added name is
+// left out, since a segment name carries one engine-added value, so another
+// value the request supplies under the same name keeps its weight. A path.<n>
+// match of a rule that matched no path variable keeps its weight, and so does
+// every other matched value of the request (a query argument, a cookie,
+// another segment that natively matched nowhere). The rule ids whose path
+// weight was left out stay in the evidence and are listed in
+// prose_waived_rule_ids with the prose_unconfirmed signal;
 // prose_confirmation off restores the double count with the rest of prose
 // confirmation.
 
@@ -54,22 +56,38 @@ func pathDuplicateMatch(datas []types.MatchData) pathDuplicateRule {
 }
 
 // pathArgumentMatch reports whether a matched value is one of the path segment
-// arguments path inspection added.
-func pathArgumentMatch(data types.MatchData) bool {
+// arguments path inspection added for this request.
+func pathArgumentMatch(data types.MatchData, added map[string]bool) bool {
 	switch data.Variable().Name() {
 	case "ARGS", "ARGS_GET":
-		return strings.HasPrefix(data.Key(), pathArgumentPrefix)
+		return added[data.Key()]
 	}
 	return false
 }
 
+// pathWaiverKey identifies one path duplicate waiver: a rule and the added
+// argument name it matched. One segment name carries one engine-added value,
+// so a second matched value under the same name is not a duplicate.
+type pathWaiverKey struct {
+	rule int
+	key  string
+}
+
 // waivePathDuplicate removes the weight of one path segment match of rule id
-// when the same rule already matched the request path, and reports whether it
-// did.
+// when the same rule already matched the request path and the name is a path
+// argument path inspection added for this request, and reports whether it did.
 func (w *waiverContext) waivePathDuplicate(id int, data types.MatchData, weight int, rule pathDuplicateRule) bool {
-	if !w.modes.prose || !rule.native || !pathArgumentMatch(data) {
+	if !w.modes.prose || !rule.native || !pathArgumentMatch(data, w.modes.pathArguments) {
 		return false
 	}
+	key := pathWaiverKey{rule: id, key: data.Key()}
+	if w.pathWaived[key] {
+		return false
+	}
+	if w.pathWaived == nil {
+		w.pathWaived = map[pathWaiverKey]bool{}
+	}
+	w.pathWaived[key] = true
 	w.removed += weight
 	w.prose.add(id)
 	return true
