@@ -194,6 +194,13 @@ The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with 
 
 </details>
 
+<details>
+<summary><b>Use Unraid instead</b></summary>
+
+On Unraid, install PostgreSQL 18 first and then Aegis from **Community Apps**. Click **WebUI** to open the dashboard over HTTPS. [Unraid template and guide](docs/unraid.md). The guide is marked beta because nobody has followed it on a real Unraid server yet.
+
+</details>
+
 ## Protect your first app
 
 1. **Add a certificate**, so visitors get a secure connection. In **Certificates**, request a free one or upload your own. [Help with certificates](docs/certificates.md).

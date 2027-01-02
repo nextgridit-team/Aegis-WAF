@@ -37,7 +37,9 @@ func TestAttackRegressionMatrix(t *testing.T) {
 			if blocked != test.attack {
 				t.Fatalf("blocked=%v want=%v", blocked, test.attack)
 			}
-			r.Body.Close()
+			if e := r.Body.Close(); e != nil {
+				t.Fatal(e)
+			}
 		})
 	}
 	// Prompt injection has no general CRS detector. This tests only an explicitly
@@ -80,7 +82,9 @@ func TestScopedSignatureExceptions(t *testing.T) {
 		if found == test.excluded {
 			t.Fatalf("%+v result %+v", test, result)
 		}
-		r.Body.Close()
+		if e := r.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 	}
 	for _, bad := range []signatureException{{RuleIDs: []int{942100}}, {RuleIDs: []int{949110}, PathPrefix: "/"}, {RuleIDs: []int{942100}, Parameters: []string{"q;ctl:ruleEngine=Off"}}} {
 		if _, e = normalizeSignatureExceptions([]signatureException{bad}); e == nil {
@@ -106,7 +110,10 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 func TestBodyInspectionBoundsAndReplay(t *testing.T) {
-	set, _ := bundledSignatureSet()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
 	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
 	if e != nil {
 		t.Fatal(e)
@@ -126,7 +133,9 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 		t.Fatalf("read=%d result=%+v", reader.read, result)
 	}
 	forwarded, e := io.ReadAll(r.Body)
-	r.Body.Close()
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
 	if e != nil || !bytes.Equal(original, forwarded) || len(a.managedSlots) != 0 {
 		t.Fatal("body changed or inspection slot leaked")
 	}
@@ -136,7 +145,9 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("User-Agent", "Regression client")
 	result, _, _ = a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
-	r.Body.Close()
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
 	if len(result.RuleIDs) == 0 {
 		t.Fatal("chunk boundary bypass")
 	}
@@ -145,20 +156,26 @@ func TestSecurityTelemetryPrivacy(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
 	event := accessEvent{blocked: true, peer: "198.51.100.1", status: 403, managed: managedSignatureResult{RuleIDs: []int{942100}}, evidence: &evidenceEvent{id: "sample", data: []byte(`{"facts":{"query:q":{"state":"present","values":["private sample"]}}}`)}}
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	var record map[string]any
 	if e := json.Unmarshal(output.Bytes(), &record); e != nil || record["event"] != "waf_block" || strings.Contains(output.String(), "private sample") {
 		t.Fatalf("metadata privacy %s %v", output.String(), e)
 	}
 	output.Reset()
 	event.securitySamples = true
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(output.String(), "private sample") {
 		t.Fatal("explicit sample omitted")
 	}
 	output.Reset()
 	event.securityDisabled = true
-	emitSecurityEvent(logger, event)
+	if e := emitSecurityEvent(logger, event); e != nil {
+		t.Fatal(e)
+	}
 	if !strings.Contains(output.String(), `"event":"waf_block"`) || strings.Contains(output.String(), "private sample") {
 		t.Fatal("legacy disable setting must retain metadata but suppress payload context")
 	}
@@ -181,7 +198,9 @@ func FuzzRequestBodyReplay(f *testing.F) {
 			t.Fatal("read bound exceeded")
 		}
 		forwarded, e := io.ReadAll(r.Body)
-		r.Body.Close()
+		if e := r.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 		if e != nil || !bytes.Equal(forwarded, data) {
 			t.Fatal("body changed")
 		}

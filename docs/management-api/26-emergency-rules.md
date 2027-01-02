@@ -5,6 +5,9 @@ It applies over the application's assigned policy without changing the policy re
 Each application may hold at most 5 active or permanent emergency rules, a fixed limit outside the policy's 100-rule budget; reaching it answers 409 `emergency rule limit reached for this application (5 active)`.
 `ttl_seconds` is 60–86400 (24 hours), `reason` is required (1–500 bytes after trimming), and the rule must belong to the named application.
 While an entry is active, moving the rule to another application, rolling it back to a revision that names another application, or deleting it answers 409 `rule is attached to an active emergency rule`; cancel the emergency rule first.
+While an entry another actor created is active or permanent, a tighten-only key may not change the attached rule's stored specification: the rule edit, rollback, inline policy-save change and spec-changing activation routes answer 403 with code `tighten_only_refused`, and the hint tells the key to create a rule of its own.
+An activation that repeats the stored specification only tends the rule's own activation and stays allowed.
+A key that created the entry itself, keys without `tighten_only` and administrators keep their editing freedom: the entry enforces whatever the stored rule says.
 A cancelled or expired attachment is removed with the rule.
 
 - `GET /api/emergency-rules` (optional `site_id` filter): newest rows first, active entries ahead of ended history — `{id, site_id, rule_id, rule_name, rule_action, reason, created_by, created_at, expires_at, permanent, cancelled_at, cancelled_by, extended_at, extended_by, made_permanent_at, made_permanent_by, status, remaining_seconds, warning}`.
