@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +129,35 @@ func explanationLayerObserved(explanation requestExplanation) bool {
 		}
 	}
 	return false
+}
+
+// TestSimulatePayloadSuggestionWhileWatching proves a simulation test payload
+// whose managed layer only observed carries the scoped-exclusion suggestion,
+// and that a payload no rule matches carries none (#1446).
+func TestSimulatePayloadSuggestionWhileWatching(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	defer up.Close()
+	watching := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "observe"})
+	snap := watching.active.Load()
+	payload := simulationPayload{Host: "managed.test", Method: "GET", Path: "/?q=1%27%20UNION%20SELECT%20password%20FROM%20users--", ClientIP: "192.0.2.1"}
+	explained, e := simulatePayloadExplanation(context.Background(), watching, snap, payload)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if explained.Decision != "allow" || !explanationLayerObserved(explained) {
+		t.Fatalf("simulation explanation = %+v, want allow with the managed layer observing", explained)
+	}
+	suggestion := explained.SuggestedException
+	if suggestion == nil || len(suggestion.RuleIDs) == 0 || suggestion.PathPrefix != "/" || len(suggestion.Parameters) != 1 || suggestion.Parameters[0] != "q" {
+		t.Fatalf("simulation suggestion = %+v, want rule ids, path / and parameter q", suggestion)
+	}
+	clean, e := simulatePayloadExplanation(context.Background(), watching, snap, simulationPayload{Host: "managed.test", Method: "GET", Path: "/?q=hello", ClientIP: "192.0.2.1"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if clean.SuggestedException != nil {
+		t.Fatalf("simulation suggestion for a non-matching payload = %+v, want none", clean.SuggestedException)
+	}
 }
 
 // TestExceptionAppliesOnlyToManagedSignatures proves a scoped exclusion is
