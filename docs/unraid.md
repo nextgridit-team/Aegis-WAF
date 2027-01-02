@@ -68,6 +68,18 @@ Click **Apply** and wait until the container shows as started. The template alre
 3. Enter the setup code, choose an administrator name and a unique password of 14–72 bytes, and create the account. The setup code only works while there is no administrator; keep the file somewhere safe as part of your backup, but it cannot reset a forgotten password.
 4. Sign out and sign in again to check that the browser stays signed in.
 
+The setup screen asks for the setup code, an administrator name and a password of 14–72 bytes:
+
+![First-start setup screen with the Setup code, Username and Password fields](screenshots/first-start/setup-1440-light.png)
+
+[Dark theme](screenshots/first-start/setup-1440-dark.png) · [390 px](screenshots/first-start/setup-390-light.png) · [390 px dark](screenshots/first-start/setup-390-dark.png)
+
+After signing in, a new installation has no application yet. The dashboard then shows one next step, **Add your first application**:
+
+![First dashboard with Add your first application and the three setup steps](screenshots/first-start/dashboard-1440-light.png)
+
+[Dark theme](screenshots/first-start/dashboard-1440-dark.png) · [390 px](screenshots/first-start/dashboard-390-light.png) · [390 px dark](screenshots/first-start/dashboard-390-dark.png)
+
 To replace the self-signed certificate, upload a certificate that covers the name or IP address you use for the dashboard under **Certificates** in the dashboard. A matching certificate takes over on the next connection. See [HTTPS for the dashboard](deployment.md#remote-https-management).
 
 ## 5. Protect your first application
@@ -78,17 +90,30 @@ To replace the self-signed certificate, upload a certificate that covers the nam
 4. **Add the application.** Open **Applications** and add an application. Use your DNS name in **Hostnames**, choose the certificate, and enter the upstream address your app answers on. If the app runs in another Docker container on Unraid's bridge network, use the Unraid server's address and the port you published for that app (for example `http://192.0.2.10:8081` in these documentation examples). Do not use `localhost`: inside the Aegis container it means Aegis itself. If the app is on the `aegis` network, use its container name and internal port. Leave **Initial protection policy** at **Baseline protection (Observe)** so it records matches without blocking, then save.
 5. **Watch first, then block.** Open the application's traffic page and check that ordinary visitors get through and attacks are recorded. When the list looks right, switch the policy from Observe to Block. See [Guides](README.md) for policies, signatures and tuning.
 
+Each application appears on the **Applications** page with the certificate it uses and its protection state:
+
+![Applications overview with routing, TLS, protection and attention items, using synthetic fixture data](screenshots/applications-overview.png)
+
 Visitors reach Aegis directly through the published HTTP and HTTPS ports, so Aegis records their own addresses in request logs. Do not put another reverse proxy in front of Aegis unless you configure that proxy as a trusted address; otherwise the log shows the proxy's address instead. See [Headers and client identity](headers-and-cidrs.md).
 
 ## 6. Update
 
 Back up first, as described in the next section. An update can change the database layout, and going back to an older version needs the backup.
 
-1. On the Unraid **Docker** tab, click **Update** beside `aegis-waf` when it offers a newer image. The template follows the `stable` tag, which changes when Aegis publishes a finished release.
+1. On the Unraid **Docker** tab, click **Update** beside `aegis-waf` when it offers a newer image. The template follows `latest`, so you get every new feature and security fix as soon as it has passed the tests. If you would rather have finished releases only, see [Choose finished releases](#choose-finished-releases) below.
 2. Wait for the container to start and check that you can sign in and that your applications still work.
 3. Leave the database container running. Do not move PostgreSQL to a different major version without taking a backup first.
 
 Nothing updates itself. If you have automatic updates enabled for other containers, keep Aegis and its database out of that schedule or review the backup first. More detail is in [Update and recover](updating.md).
+
+### Choose finished releases
+
+The image is set in the template's **Repository** field (turn on **Advanced View** to see it). Besides `latest` you can use:
+
+- `ghcr.io/nextgridit-team/aegis-waf:stable`, which moves only when a finished release comes out;
+- a version such as `ghcr.io/nextgridit-team/aegis-waf:v1.1.0`, which never changes by itself.
+
+Unraid needs **v1.1.0 or newer**; v1.0 does not know the template's database settings. Decide before the first start, or change only to a version that is newer than the one you run: an older version cannot open a database that a newer one has already changed.
 
 ## 7. Backup and restore
 

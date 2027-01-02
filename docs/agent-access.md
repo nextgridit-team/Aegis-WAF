@@ -333,6 +333,9 @@ The first release has no previous report, so that option is optional until a rep
 
 The [agent defence drills](agent-defence-drills.md) apply the same harness pattern to five time-pressured scenarios — a new CVE with no rule, a new CVE with a community rule, a live attack campaign, a false-positive storm after an agent change, and an unattended deployment — with the rerunnable drivers checked in at `tests/agent-defence-drills.py`.
 
+The [MCP-only agent management workflow suite](agent-access-workflows.md) uses the same harness classes for routine management workflows with separately constrained keys: blocked-request investigation, false-positive tuning and rollback, application creation and certificate issuance and renewal through the local Pebble test CA, plus single-application, multi-application, tighten-only and receipt/evidence boundary scenarios.
+The deterministic drivers are checked in at `tests/agent-access-workflows.py`; each scenario records its documented goal, key permissions, fixture dependencies, MCP calls, readback, expected and observed outcomes and gaps.
+
 ## Configure application identity providers
 
 OIDC and LDAP setup is fully available through the management catalog.

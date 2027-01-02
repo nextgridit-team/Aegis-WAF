@@ -1,0 +1,7 @@
+---
+category: Added
+title: Bundled agent skill playbook for investigating and forgiving client risk
+---
+- **The bundled `aegis-waf` agent skill now carries a client-risk playbook.** It covers discovering the application and its `client_risk` settings, reading the record with `GET /api/client-risk` and `GET /api/client-risk/{id}` (Evidence), reading the contributions, tier, expiry and standing block, separating accumulated risk from a rule match, a temporary block or a CIDR allow, and forgiving with `POST /api/client-risk/{id}/forgive` (Enforce) only within the operator's grant.
+- **The playbook and the management contract state the real rules of the route.** Forgiveness zeroes the record and clears any standing block, is audited as `risk.client_forgiven`, is not an exemption or allowlist, and the client can accumulate again. The route needs no simulation receipt (only simulation-gated operations can be proposed), the client-risk routes are workspace-wide so application-scoped and tighten-only keys are refused, and a record expires at its `expires_at` while an unavailable shared backend answers 503 and fails closed for enforcing applications.
+- **Tests pin the playbook section and the boundary claims.** A playbook regression test checks the routes, permissions, evidence fields, uncertainty, readback, expiry and failure handling, and an integration test drives the reads and the forgive through the MCP tools with read-only, application-scoped and tighten-only keys, the simulation refusal, readback and the audit row.
