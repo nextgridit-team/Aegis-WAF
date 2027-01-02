@@ -105,11 +105,14 @@ func growthAdmin(t *testing.T, cfg Config, a *App) testAPI {
 	t.Helper()
 	server := httptest.NewServer(a.Management())
 	t.Cleanup(server.Close)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "long password for growth test", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long password for growth test"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long password for growth test"}, 200), &login)
 	api.csrf = login["csrf"]
 	return api
 }
@@ -171,8 +174,12 @@ func TestFeedSourceRuleCapRefusesGrowth(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_catalog WHERE feed_id=$1", id).Scan(&stored); e != nil {
 		t.Fatal(e)
 	}
-	a.db.QueryRow(ctx, "SELECT count(*) FROM rule_feeds WHERE id=$1 AND error LIKE '%per-source rule cap%'", id).Scan(&recorded)
-	a.db.QueryRow(ctx, "SELECT error FROM rule_feeds WHERE id=$1", id).Scan(&failure)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_feeds WHERE id=$1 AND error LIKE '%per-source rule cap%'", id).Scan(&recorded); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.db.QueryRow(ctx, "SELECT error FROM rule_feeds WHERE id=$1", id).Scan(&failure); e != nil {
+		t.Fatal(e)
+	}
 	if stored != 0 || recorded != 1 || failure == "" {
 		t.Fatal("over-cap import applied rows or hid the failure", stored, recorded, failure)
 	}
@@ -333,7 +340,7 @@ func TestFeedGrowthVisibilitySurfaces(t *testing.T) {
 	api := growthAdmin(t, cfg, a)
 	bundled := bundledCatalogueRules(t)
 	var sources []map[string]any
-	json.Unmarshal(api.call("GET", "/api/rule-feeds", nil, 200), &sources)
+	mustDecode(t, api.call("GET", "/api/rule-feeds", nil, 200), &sources)
 	official := map[string]any{}
 	for _, source := range sources {
 		if source["url"] == communityFeedURL {
@@ -352,7 +359,7 @@ func TestFeedGrowthVisibilitySurfaces(t *testing.T) {
 			Sources        int `json:"sources"`
 		} `json:"community_rules"`
 	}
-	json.Unmarshal(api.call("GET", "/api/policy-capacity", nil, 200), &capacity)
+	mustDecode(t, api.call("GET", "/api/policy-capacity", nil, 200), &capacity)
 	if capacity.CommunityRules.Limit != defaultCommunityRuleBudget || capacity.CommunityRules.Stored != bundled || capacity.CommunityRules.PerSourceLimit != defaultFeedSourceRuleLimit || capacity.CommunityRules.Sources < 1 || capacity.CommunityRules.Remaining != defaultCommunityRuleBudget-bundled {
 		t.Fatalf("policy-capacity missing community rule budget: %+v", capacity.CommunityRules)
 	}
@@ -361,7 +368,7 @@ func TestFeedGrowthVisibilitySurfaces(t *testing.T) {
 	cfg2.FeedSourceRuleLimit = 5
 	b := newTestReplica(t, cfg2)
 	api2 := growthAdmin(t, cfg2, b)
-	json.Unmarshal(api2.call("GET", "/api/rule-feeds", nil, 200), &sources)
+	mustDecode(t, api2.call("GET", "/api/rule-feeds", nil, 200), &sources)
 	for _, source := range sources {
 		if source["rule_limit"] != float64(5) {
 			t.Fatalf("lowered per-source cap not surfaced: %+v", source)

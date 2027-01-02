@@ -886,6 +886,18 @@ class WorkflowBindingTests(unittest.TestCase):
             "only the final-release steps may be conditioned on the release kind",
         )
 
+    def test_chart_is_published_from_the_resolved_commit_only_for_a_final_release(self):
+        self.assertContains(self.release, "  chart:\n", "the chart publishing job")
+        self.assertContains(self.release, "if: needs.resolve.outputs.prerelease == 'false'",
+                            "the final-release guard on the chart job")
+        self.assertContains(self.release, "CHART_REGISTRY: ghcr.io/nextgridit-team/aegis-waf-chart",
+                            "the chart registry")
+        self.assertContains(self.release, "scripts/publish-helm-chart.py", "the chart publisher")
+        self.assertContains(self.release, "packages: write", "the chart push permission")
+        self.assertContains(self.release, "id-token: write", "the keyless signing permission")
+        self.assertContains(self.release, "ref: ${{ needs.resolve.outputs.sha }}", "the chart checkout")
+        self.assertContains(self.release, "release\\.yml@refs/tags/", "the cosign identity")
+
     def test_remote_tag_is_re_verified_before_the_release_is_created(self):
         step = "Re-verify the remote tag still names the release commit"
         self.assertContains(self.release, step, "the remote tag re-verification step")

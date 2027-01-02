@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -46,15 +45,23 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	ctx := context.Background()
 	bootstrap := httptest.NewServer(a.Management())
 	defer bootstrap.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	c := testAPI{t, client, bootstrap.URL, ""}
 	credentials := map[string]string{"username": "tls-admin", "password": "strong TLS management password", "secret": cfg.BootstrapSecret}
 	c.call("POST", "/api/setup", credentials, 201)
 	var login map[string]string
 	c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200)
-	json.Unmarshal(c.call("GET", "/api/me", nil, 200), &login)
-	c.csrf = login["csrf"]
+	// The session status carries a boolean beside its strings, so it decodes
+	// into its own shape rather than the login map.
+	var session struct {
+		CSRF string `json:"csrf"`
+	}
+	mustDecode(t, c.call("GET", "/api/me", nil, 200), &session)
+	c.csrf = session.CSRF
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"*.example.test"}, 7, now.Add(-time.Hour), now.Add(time.Hour))
 	c.call("POST", "/api/certificates", map[string]string{"name": "Management wildcard", "chain_pem": chain, "private_key_pem": key}, 200)
@@ -75,10 +82,13 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	if !roots.AppendCertsFromPEM([]byte(chain)) {
 		t.Fatal("invalid test trust")
 	}
-	tlsJar, _ := cookiejar.New(nil)
+	tlsJar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	secure := &http.Client{Jar: tlsJar, Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "manage.example.test"}}}
 	c = testAPI{t, secure, one.URL, ""}
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200), &login)
+	mustDecode(t, c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200), &login)
 	c.csrf = login["csrf"]
 	c.call("GET", "/api/me", nil, 200)
 	other := testAPI{t, secure, two.URL, c.csrf}
