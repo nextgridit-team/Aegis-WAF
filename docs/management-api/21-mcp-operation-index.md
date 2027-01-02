@@ -47,6 +47,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/application-declarations` | read |
 | `GET /api/application-presets` | read |
 | `GET /api/application-sessions` | read |
+| `GET /api/attackers` | evidence |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
 | `GET /api/changes` | read |
@@ -148,6 +149,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/policies/{id}/canary/cancel` | enforce |
 | `POST /api/policies/{id}/canary/promote` | enforce |
 | `POST /api/policies/{id}/edits` | enforce |
+| `POST /api/policies/{id}/duplicate` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/rollback` | enforce |
 | `POST /api/policies/{id}/rule-set/switch` | enforce |

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -355,50 +354,62 @@ func blockFixUnavailable(scopes []protectionScopeStatus, addresses *[]string) er
 	return apiError{409, "No watching client scope needs blocking."}
 }
 
-func (f *protectionFixer) blockWatchingScope(scope protectionScopeStatus) error {
-	key := scopeKey(scope.Addresses)
+// watchingScopeMemberInput resolves one watching scope's single assigned
+// policy and member, refusing a scope that is missing or stacks policies the
+// one-click fix does not switch.
+func watchingScopeMemberInput(inputs []protectionScopeInput, addresses []string) (*protectionScopeInput, error) {
+	key := scopeKey(addresses)
 	var input *protectionScopeInput
-	for n := range f.inputs {
-		if scopeKey(f.inputs[n].cidrs) == key {
-			input = &f.inputs[n]
+	for n := range inputs {
+		if scopeKey(inputs[n].cidrs) == key {
+			input = &inputs[n]
 			break
 		}
 	}
 	if input == nil || len(input.members) == 0 {
-		return apiError{409, "The watching scope no longer has a policy; reload before applying the fix."}
+		return nil, apiError{409, "The watching scope no longer has a policy; reload before applying the fix."}
 	}
 	if len(input.members) > 1 {
-		return apiError{409, "This client scope stacks several policies; open the policy to switch them to Block."}
+		return nil, apiError{409, "This client scope stacks several policies; open the policy to switch them to Block."}
 	}
 	if input.members[0].err != nil {
-		return apiError{409, input.members[0].err.Error()}
+		return nil, apiError{409, input.members[0].err.Error()}
 	}
-	member := input.members[0].member
-	others, names, e := policyShares(f.ctx, f.tx, member.ID, f.site.id)
+	return input, nil
+}
+
+func (f *protectionFixer) blockWatchingScope(scope protectionScopeStatus) error {
+	input, e := watchingScopeMemberInput(f.inputs, scope.Addresses)
 	if e != nil {
 		return e
 	}
-	if others == 0 {
+	member := input.members[0].member
+	shares, e := policyShareNames(f.ctx, f.tx, member.ID, f.site.id)
+	if e != nil {
+		return e
+	}
+	if len(shares) == 0 {
 		return f.switchPolicyToBlock(member.ID)
 	}
-	return f.moveToBlockingPolicy(scope, member, names)
+	return f.moveToBlockingPolicy(scope, member)
 }
 
-func policyShares(ctx context.Context, tx pgx.Tx, policyID, siteID int64) (int, string, error) {
-	var names []string
+// policyShareNames lists up to five other applications assigned to a policy.
+func policyShareNames(ctx context.Context, tx pgx.Tx, policyID, siteID int64) ([]string, error) {
+	names := []string{}
 	rows, e := tx.Query(ctx, "SELECT s.name FROM policy_assignments b JOIN sites s ON s.id=b.site_id WHERE b.policy_id=$1 AND b.site_id<>$2 ORDER BY s.name LIMIT 5", policyID, siteID)
 	if e != nil {
-		return 0, "", e
+		return names, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name string
 		if e = rows.Scan(&name); e != nil {
-			return 0, "", e
+			return names, e
 		}
 		names = append(names, name)
 	}
-	return len(names), strings.Join(names, ", "), rows.Err()
+	return names, rows.Err()
 }
 
 func (f *protectionFixer) switchPolicyToBlock(policyID int64) error {
@@ -454,26 +465,22 @@ func blockingSpec(spec policySpec) policySpec {
 	return spec
 }
 
-func (f *protectionFixer) moveToBlockingPolicy(scope protectionScopeStatus, member scopeMember, names string) error {
-	var raw []byte
-	if e := f.tx.QueryRow(f.ctx, "SELECT spec FROM policies WHERE id=$1", member.ID).Scan(&raw); e != nil {
-		return e
-	}
-	var spec policySpec
-	if e := json.Unmarshal(raw, &spec); e != nil {
-		return e
-	}
-	targetID, e := f.findBlockingMatch(blockingSpec(spec), member.ID)
+func (f *protectionFixer) moveToBlockingPolicy(scope protectionScopeStatus, member scopeMember) error {
+	spec, e := loadPolicySpecTx(f.ctx, f.tx, member.ID)
 	if e != nil {
 		return e
 	}
-	if targetID == 0 {
-		return apiError{409, fmt.Sprintf("Policy %q is shared with %s. Open the policy to switch it to Block for every assigned application, or create a matching blocking policy.", member.Name, names)}
-	}
-	if e = f.verifyMoveRevisions(targetID, member.ID); e != nil {
+	target, e := findBlockingMatch(f.ctx, f.tx, f.site, blockingSpec(spec), member.ID)
+	if e != nil {
 		return e
 	}
-	return f.replaceAssignment(scope, member, targetID)
+	if target.id == 0 {
+		return f.createBlockingCopy(scope, member, spec)
+	}
+	if e = f.verifyMoveRevisions(target.id, member.ID); e != nil {
+		return e
+	}
+	return f.replaceAssignment(scope, member, target.id)
 }
 
 func (f *protectionFixer) verifyMoveRevisions(targetID, memberID int64) error {
@@ -505,31 +512,39 @@ func removeAssignment(ctx context.Context, tx pgx.Tx, policyID, siteID int64) er
 	return e
 }
 
+// blockingTarget names an existing policy that matches the watching policy
+// raised to blocking.
+type blockingTarget struct {
+	id   int64
+	name string
+}
+
 // findBlockingMatch looks for an existing blocking policy that matches the
 // watching policy raised to blocking, judged with the application's own
 // technology labels.
-func (f *protectionFixer) findBlockingMatch(target policySpec, excluding int64) (int64, error) {
+func findBlockingMatch(ctx context.Context, tx pgx.Tx, site statusSite, target policySpec, excluding int64) (blockingTarget, error) {
 	want, e := json.Marshal(comparablePolicySpec(target))
 	if e != nil {
-		return 0, e
+		return blockingTarget{}, e
 	}
-	preferred, e := builtInPolicyID(f.ctx, f.tx, baselinePolicyKey)
+	preferred, e := builtInPolicyID(ctx, tx, baselinePolicyKey)
 	if e != nil {
-		return 0, e
+		return blockingTarget{}, e
 	}
-	candidates, e := blockingCandidates(f.ctx, f.tx, excluding, f.site.id, f.site.technologies)
+	candidates, e := blockingCandidates(ctx, tx, excluding, site.id, site.technologies)
 	if e != nil {
-		return 0, e
+		return blockingTarget{}, e
 	}
-	match := int64(0)
+	match := blockingTarget{}
 	for _, candidate := range candidates {
-		if candidate.matches(string(want)) {
-			if preferred != nil && candidate.id == *preferred {
-				return candidate.id, nil
-			}
-			if match == 0 {
-				match = candidate.id
-			}
+		if !candidate.matches(string(want)) {
+			continue
+		}
+		if preferred != nil && candidate.id == *preferred {
+			return candidate.target(), nil
+		}
+		if match.id == 0 {
+			match = candidate.target()
 		}
 	}
 	return match, nil
@@ -546,6 +561,7 @@ func builtInPolicyID(ctx context.Context, tx pgx.Tx, key string) (*int64, error)
 
 type blockingCandidate struct {
 	id   int64
+	name string
 	spec string
 }
 
@@ -553,28 +569,33 @@ func (c blockingCandidate) matches(want string) bool {
 	return c.spec == want
 }
 
+func (c blockingCandidate) target() blockingTarget {
+	return blockingTarget{id: c.id, name: c.name}
+}
+
 func blockingCandidates(ctx context.Context, tx pgx.Tx, excluding, siteID int64, siteLabels []string) ([]blockingCandidate, error) {
-	rows, e := tx.Query(ctx, `SELECT p.id,p.spec FROM policies p WHERE p.id<>$1 AND NOT EXISTS(SELECT 1 FROM policy_assignments b WHERE b.policy_id=p.id AND b.site_id=$2) ORDER BY p.id`, excluding, siteID)
+	rows, e := tx.Query(ctx, `SELECT p.id,coalesce(p.spec->>'name',''),p.spec FROM policies p WHERE p.id<>$1 AND NOT EXISTS(SELECT 1 FROM policy_assignments b WHERE b.policy_id=p.id AND b.site_id=$2) ORDER BY p.id`, excluding, siteID)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	out := []blockingCandidate{}
 	for rows.Next() {
-		var id int64
+		var candidate blockingCandidate
 		var raw []byte
-		if e = rows.Scan(&id, &raw); e != nil {
+		if e = rows.Scan(&candidate.id, &candidate.name, &raw); e != nil {
 			return nil, e
 		}
-		var candidate policySpec
-		if e = json.Unmarshal(raw, &candidate); e != nil || !policyBlocksAttacks(candidate, siteLabels) {
+		var spec policySpec
+		if e = json.Unmarshal(raw, &spec); e != nil || !policyBlocksAttacks(spec, siteLabels) {
 			continue
 		}
-		got, e := json.Marshal(comparablePolicySpec(blockingSpec(candidate)))
+		got, e := json.Marshal(comparablePolicySpec(blockingSpec(spec)))
 		if e != nil {
 			return nil, e
 		}
-		out = append(out, blockingCandidate{id: id, spec: string(got)})
+		candidate.spec = string(got)
+		out = append(out, candidate)
 	}
 	return out, rows.Err()
 }
