@@ -18,6 +18,23 @@ TEST_DATABASE_URL='postgres://user:password@localhost:5432/testdb?sslmode=disabl
 
 The dashboard bundle is generated at build time and is not stored in the repository; see [Dashboard assets](#dashboard-assets) for the list of generated and committed files. `make build`, `make test`, `make integration` and `make doc-screenshots` build the dashboard first. `make lint` runs the strict golangci-lint profile and `govulncheck` ratcheted to the lines you changed; the rules are written in the [engineering standard](engineering-standards.md). See [verification evidence](verification.md) for checks performed in the implementation environment and remaining deployment checks.
 
+## Real applications false alarm measurement
+
+`python3 tests/real_applications.py --all` measures false alarms with real self-hosted applications instead of invented requests. It starts one application after another in throwaway containers on a closed-off network, with a fixed image version and made-up data, and drives a real browser through the everyday tasks: set up, sign in, write and save a page with pictures, tables and code, upload files, search, change settings, comment, and use the application's own interface for programs. Every application runs twice with fresh data: once directly, without Aegis, so a fault of the application itself is not counted, and then behind Aegis with the default policy. Every request Aegis refuses or would refuse in watch mode is reported with the application, the action, the rule and the part of the request, grouped by cause. One stack runs at a time under 4 GB, and everything is removed at the end; this is a measurement tool and not a required check on every pull request. Use `--app NAME` for one application, `--phase direct|behind` for one phase, `--artifacts DIR` to copy the browser's recorded traffic, and `--save-recorded tests/efficacy/legit/real-applications.json` to keep the false-alarm requests, without secrets, in the legitimate test set that `tests/efficacy.py` measures. The prerequisites are Docker with Compose v2, Node 22 with `npm --prefix tests ci`, and the application images pulled once.
+
+Measured at commit `ec08c1d0` in January 2027 (browser tasks that passed without Aegis out of the eight everyday tasks; false alarms counted against the control run):
+
+| Application | Tasks tested | False alarms | Setting needed |
+| --- | --- | ---: | --- |
+| WordPress | 8 (4 passed without Aegis) | 0 counted (4 requests excluded because their task also failed without Aegis) | MariaDB service, generated administrator |
+| Nextcloud | 8 (5 passed without Aegis) | 17 (3 causes) | MariaDB service, generated administrator |
+| Gitea | 8 (8 passed without Aegis) | 1 | SQLite built in, generated administrator |
+| Vaultwarden | 8 (8 passed without Aegis) | 0 | HTTPS site certificate (self-signed, uploaded to Aegis) |
+| Grafana | 8 (7 passed without Aegis) | 0 | generated administrator environment |
+| Home Assistant | 8 (3 passed without Aegis) | 0 | trusted proxy range for `X-Forwarded-For` |
+| Paperless-ngx | 8 (8 passed without Aegis) | 0 | Redis service, SQLite store, OCR skipped |
+| Jellyfin | 8 (8 passed without Aegis) | 4 (1 cause) | none |
+
 ## Comparing detection between two builds
 
 `python3 tests/compare-detection.py --before-image <before> --after-image <after> --out <dir>` runs the attack, legitimate and held-out sets of `tests/efficacy.py` against both images (GoTestWAF cases included) and writes `before-requests.json` and `after-requests.json`: decision, matched rules, anomaly score and inspection state of every request under a stable name (`legit/<id>`, `heldout/<set>/<id>` or `gotestwaf/<test hash>`). It compares the snapshots request by request, writes `detection-comparison.json` and `detection-comparison.md`, and exits 1 on any difference not named in the file passed with `--intended` (one stable request name per line). The run fails when the recording did not capture every request GoTestWAF itself counted as sent, so an incomplete snapshot is never compared. The script and test data come from the current checkout for both isolated stacks, so only the images differ; `--before-file` and `--after-file` compare two saved snapshots without running a stack. Before the runs it probes each image's management capabilities (`tests/image_capabilities.py`), intersects them, and passes the same capability file to both `tests/efficacy.py` runs, so a release image and a newest main build receive the same input. A held-out set whose declarations the image does not support (for example a theme-css field with `import_hosts`) is left out on both builds and listed in the request snapshots and the comparison report as left out, never counted as passed.

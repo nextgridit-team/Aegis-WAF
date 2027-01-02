@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "description": "Recorded traffic from tests/real_applications.py: ordinary requests real applications made while a browser did everyday tasks, without credentials. Every entry comes from a false alarm Aegis raised on that walk. Requests stay here; none is dropped.",
+  "requests": [
+    {
+      "id": "real-gitea-001",
+      "category": "Real applications: Gitea",
+      "method": "POST",
+      "path": "/example-admin/example-project/_new/main/",
+      "headers": {},
+      "note": "write and save a page with pictures, tables and code: matched rule(s) 932235 on ARGS:content.",
+      "multipart": [
+        {
+          "name": "tree_path",
+          "content": "notes.md"
+        },
+        {
+          "name": "content",
+          "content": "# Example Workspace notes\r\n\r\nOrdinary project notes with a picture, a table and a code sample.\r\n\r\n| Item | Owner | Status |\r\n| --- | --- | --- |\r\n| First draft | Maria Garcia | Open |\r\n| Second review | Tomas Novak | Done |\r\n\r\n```python\r\ndef total(prices):\r\n    return sum(prices)\r\n```\r\n\r\n![Example picture](photo.png)"
+        },
+        {
+          "name": "commit_summary",
+          "content": ""
+        },
+        {
+          "name": "commit_message",
+          "content": ""
+        },
+        {
+          "name": "commit_choice",
+          "content": "direct"
+        },
+        {
+          "name": "new_branch_name",
+          "content": "example-admin-patch-1"
+        },
+        {
+          "name": "last_commit",
+          "content": "6d691f0246e3f4d56bf618d52c674e01249eba00"
+        }
+      ]
+    },
+    {
+      "id": "real-jellyfin-001",
+      "category": "Real applications: Jellyfin",
+      "method": "GET",
+      "path": "/web/config.json",
+      "headers": {},
+      "note": "sign in: matched rule(s) 930130 on REQUEST_FILENAME."
+    },
+    {
+      "id": "real-jellyfin-002",
+      "category": "Real applications: Jellyfin",
+      "method": "GET",
+      "path": "/web/config.json",
+      "headers": {},
+      "note": "sign in: matched rule(s) 930130 on REQUEST_FILENAME."
+    },
+    {
+      "id": "real-jellyfin-003",
+      "category": "Real applications: Jellyfin",
+      "method": "GET",
+      "path": "/web/config.json",
+      "headers": {},
+      "note": "sign in: matched rule(s) 930130 on REQUEST_FILENAME."
+    },
+    {
+      "id": "real-jellyfin-004",
+      "category": "Real applications: Jellyfin",
+      "method": "GET",
+      "path": "/web/config.json",
+      "headers": {},
+      "note": "sign in: matched rule(s) 930130 on REQUEST_FILENAME."
+    },
+    {
+      "id": "real-nextcloud-001",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "set up: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time />\n\t\t\t</d:prop>\n\t\t</d:propfind>"
+    },
+    {
+      "id": "real-nextcloud-002",
+      "category": "Real applications: Nextcloud",
+      "method": "PUT",
+      "path": "/ocs/v2.php/apps/user_status/api/v1/heartbeat?format=json",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "set up: matched rule(s) 911100 on TX:request_method.",
+      "body_json": {
+        "status": "online"
+      }
+    },
+    {
+      "id": "real-nextcloud-003",
+      "category": "Real applications: Nextcloud",
+      "method": "DELETE",
+      "path": "/apps/firstrunwizard/wizard",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*"
+      },
+      "note": "set up: matched rule(s) 911100 on TX:request_method."
+    },
+    {
+      "id": "real-nextcloud-004",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "sign in: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time />\n\t\t\t</d:prop>\n\t\t</d:propfind>"
+    },
+    {
+      "id": "real-nextcloud-005",
+      "category": "Real applications: Nextcloud",
+      "method": "PUT",
+      "path": "/ocs/v2.php/apps/user_status/api/v1/heartbeat?format=json",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "sign in: matched rule(s) 911100 on TX:request_method.",
+      "body_json": {
+        "status": "online"
+      }
+    },
+    {
+      "id": "real-nextcloud-006",
+      "category": "Real applications: Nextcloud",
+      "method": "REPORT",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "search: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<oc:filter-files xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time />\n\t\t\t</d:prop>\n\t\t\t<oc:filter-rules>\n\t\t\t\t<oc:favorite>1</oc:favorite>\n\t\t\t</oc:filter-rules>\n\t\t</oc:filter-files>"
+    },
+    {
+      "id": "real-nextcloud-007",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "search: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time /> <nc:hidden /> <nc:is-mount-root /> <nc:metadata-blurhash /> <nc:metadata-files-live-photo /> <nc:lock /> <nc:lock-owner /> <nc:lock-owner-displayname /> <nc:lock-owner-type /> <nc:lock-owner-editor /> <nc:lock-time /> <nc:reminder-due-date /> <nc:note /> <nc:sharees /> <nc:hide-download /> <nc:share-attributes /> <oc:share-types /> <ocs:share-permissions /> <nc:system-tags /> <nc:rich-workspace-flat /> <nc:rich-workspace-file-flat />\n\t\t\t</d:prop>\n\t\t</d:propfind>"
+    },
+    {
+      "id": "real-nextcloud-008",
+      "category": "Real applications: Nextcloud",
+      "method": "PUT",
+      "path": "/apps/text/session/file/28/create",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 911100 on TX:request_method.",
+      "body_json": {
+        "baseVersionEtag": "6b38930e9cd43"
+      }
+    },
+    {
+      "id": "real-nextcloud-009",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/Readme.md",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "search: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time /> <nc:hidden /> <nc:is-mount-root /> <nc:metadata-blurhash /> <nc:metadata-files-live-photo /> <nc:lock /> <nc:lock-owner /> <nc:lock-owner-displayname /> <nc:lock-owner-type /> <nc:lock-owner-editor /> <nc:lock-time /> <nc:reminder-due-date /> <nc:note /> <nc:sharees /> <nc:hide-download /> <nc:share-attributes /> <oc:share-types /> <ocs:share-permissions /> <nc:system-tags /> <nc:rich-workspace-flat /> <nc:rich-workspace-file-flat />\n\t\t\t</d:prop>\n\t\t</d:propfind>"
+    },
+    {
+      "id": "real-nextcloud-010",
+      "category": "Real applications: Nextcloud",
+      "method": "POST",
+      "path": "/apps/text/session/170050531268960257/sync",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 943120 on ARGS_NAMES:json.sessionId.",
+      "body_json": {
+        "sessionToken": "example-value",
+        "version": -1,
+        "baseVersionEtag": "6b38930e9cd43",
+        "filePath": "/Readme.md",
+        "sessionId": 4,
+        "documentId": "170050531268960257"
+      }
+    },
+    {
+      "id": "real-nextcloud-011",
+      "category": "Real applications: Nextcloud",
+      "method": "POST",
+      "path": "/apps/text/session/170050531268960257/push",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 943120 on ARGS_NAMES:json.sessionId.",
+      "body_json": {
+        "sessionToken": "example-value",
+        "awareness": "ATsBwpemgw4BM3sidXNlciI6eyJuYW1lIjoiZXhhbXBsZS1hZG1pbiIsImNvbG9yIjoiI2I2NDY5ZCJ9fQ==",
+        "steps": [],
+        "version": 0,
+        "baseVersionEtag": "6b38930e9cd43",
+        "sessionId": 4,
+        "documentId": "170050531268960257"
+      }
+    },
+    {
+      "id": "real-nextcloud-012",
+      "category": "Real applications: Nextcloud",
+      "method": "POST",
+      "path": "/apps/text/session/170050531268960257/sync",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 943120 on ARGS_NAMES:json.sessionId.",
+      "body_json": {
+        "sessionToken": "example-value",
+        "version": 0,
+        "baseVersionEtag": "6b38930e9cd43",
+        "filePath": "/Readme.md",
+        "sessionId": 4,
+        "documentId": "170050531268960257"
+      }
+    },
+    {
+      "id": "real-nextcloud-013",
+      "category": "Real applications: Nextcloud",
+      "method": "POST",
+      "path": "/apps/text/session/170050531268960257/sync",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 943120 on ARGS_NAMES:json.sessionId.",
+      "body_json": {
+        "sessionToken": "example-value",
+        "version": 0,
+        "baseVersionEtag": "6b38930e9cd43",
+        "filePath": "/Readme.md",
+        "sessionId": 4,
+        "documentId": "170050531268960257"
+      }
+    },
+    {
+      "id": "real-nextcloud-014",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "text/plain;charset=UTF-8"
+      },
+      "note": "search: matched rule(s) 200100, 911100, 941100, 941130 on ARGS:text_document, REQBODY_PROCESSOR, TX:request_method.",
+      "body": "<?xml version=\"1.0\"?>\n\t\t<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t\t\t<d:prop>\n\t\t\t\t<d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time /> <nc:hidden /> <nc:is-mount-root /> <nc:metadata-blurhash /> <nc:metadata-files-live-photo /> <nc:lock /> <nc:lock-owner /> <nc:lock-owner-displayname /> <nc:lock-owner-type /> <nc:lock-owner-editor /> <nc:lock-time /> <nc:reminder-due-date /> <nc:note /> <nc:sharees /> <nc:hide-download /> <nc:share-attributes /> <oc:share-types /> <ocs:share-permissions /> <nc:system-tags /> <nc:rich-workspace-flat /> <nc:rich-workspace-file-flat />\n\t\t\t</d:prop>\n\t\t</d:propfind>"
+    },
+    {
+      "id": "real-nextcloud-015",
+      "category": "Real applications: Nextcloud",
+      "method": "SEARCH",
+      "path": "/remote.php/dav/",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest",
+        "accept": "text/plain,application/xml",
+        "content-type": "application/xml; charset=utf-8"
+      },
+      "note": "search: matched rule(s) 911100 on TX:request_method.",
+      "body": "\n<d:searchrequest xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:ocs=\"http://open-collaboration-services.org/ns\">\n\t <d:basicsearch>\n\t\t <d:select>\n\t\t\t <d:prop>\n\t\t\t <d:getcontentlength /> <d:getcontenttype /> <d:getetag /> <d:getlastmodified /> <d:creationdate /> <d:displayname /> <d:quota-available-bytes /> <d:resourcetype /> <nc:has-preview /> <nc:is-encrypted /> <nc:mount-type /> <oc:comments-unread /> <oc:favorite /> <oc:fileid /> <oc:owner-display-name /> <oc:owner-id /> <oc:permissions /> <oc:size /> <nc:upload_time /> <nc:hidden /> <nc:is-mount-root /> <nc:metadata-blurhash /> <nc:metadata-files-live-photo /> <nc:lock /> <nc:lock-owner /> <nc:lock-owner-displayname /> <nc:lock-owner-type /> <nc:lock-owner-editor /> <nc:lock-time /> <nc:reminder-due-date /> <nc:note /> <nc:sharees /> <nc:hide-download /> <nc:share-attributes /> <oc:share-types /> <ocs:share-permissions /> <nc:system-tags /> <nc:rich-workspace-flat /> <nc:rich-workspace-file-flat />\n\t\t\t </d:prop>\n\t\t </d:select>\n\t\t <d:from>\n\t\t\t <d:scope>\n\t\t\t\t <d:href>/files/example-admin/</d:href>\n\t\t\t\t <d:depth>infinity</d:depth>\n\t\t\t </d:scope>\n\t\t </d:from>\n\t\t <d:where>\n\t\t\t <d:like>\n\t\t\t\t <d:prop>\n\t\t\t\t\t <d:displayname/>\n\t\t\t\t </d:prop>\n\t\t\t\t <d:literal>%notes%</d:literal>\n\t\t\t </d:like>\n\t\t </d:where>\n\t\t <d:orderby/>\n\t</d:basicsearch>\n</d:searchrequest>"
+    },
+    {
+      "id": "real-nextcloud-016",
+      "category": "Real applications: Nextcloud",
+      "method": "POST",
+      "path": "/apps/text/session/170050531268960257/sync",
+      "headers": {
+        "x-requested-with": "XMLHttpRequest, XMLHttpRequest",
+        "accept": "application/json, text/plain, */*",
+        "content-type": "application/json"
+      },
+      "note": "search: matched rule(s) 943120 on ARGS_NAMES:json.sessionId.",
+      "body_json": {
+        "sessionToken": "example-value",
+        "version": 0,
+        "baseVersionEtag": "6b38930e9cd43",
+        "filePath": "/Readme.md",
+        "sessionId": 4,
+        "documentId": "170050531268960257"
+      }
+    },
+    {
+      "id": "real-nextcloud-017",
+      "category": "Real applications: Nextcloud",
+      "method": "PROPFIND",
+      "path": "/remote.php/dav/files/example-admin/",
+      "headers": {},
+      "note": "use the interface for programs: matched rule(s) 911100 on TX:request_method."
+    }
+  ]
+}
