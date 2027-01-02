@@ -140,10 +140,10 @@ There are three supported paths:
    ```sh
    openssl s_client -connect <management-host>:9090 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
    ```
-   Accept the warning once per browser to reach setup and sign in. Plain HTTP on that port answers with a redirect to HTTPS on the same host and port; it never serves the sign-in page or accepts a password. To replace the self-signed certificate, upload or request a certificate covering the management hostname under Certificates; a matching stored certificate takes over on the next connection without a restart, and the self-signed one remains only as the fallback for addresses and names it does not cover. Setting `MANAGEMENT_TLS=true` afterwards requires stored certificate coverage on every connection.
+   Accept the warning once per browser to reach setup and sign in. To replace the self-signed certificate, upload or request a certificate covering the management hostname under Certificates; a matching stored certificate takes over on the next connection without a restart, and the self-signed one remains only as the fallback for addresses and names it does not cover. Setting `MANAGEMENT_TLS=true` afterwards serves stored certificates only and stops minting the self-signed one.
 3. **Native management HTTPS with a stored certificate (`MANAGEMENT_TLS=true`).** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
 
-Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. `MANAGEMENT_TLS=true` does not mint an automatic certificate and needs a matching stored certificate before it serves HTTPS; `MANAGEMENT_TLS=auto` adds the self-signed fallback described above. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
+Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. A connection without a server name prefers a stored certificate covering the listener's local address or a loopback name; when none does, `MANAGEMENT_TLS=true` serves the newest currently valid stored certificate, while `MANAGEMENT_TLS=auto` falls back to the self-signed certificate described above. A server name that no stored certificate covers is refused in both modes. `MANAGEMENT_TLS=true` does not mint an automatic certificate and needs a stored certificate before it serves HTTPS. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
 
 Create a deployment-local overlay named `compose.management-tls.yaml`:
 
@@ -166,7 +166,7 @@ Point your management DNS hostname, for example `waf.example.com`, at that addre
 docker compose -f compose.yaml -f compose.management-tls.yaml up -d --wait app
 ```
 
-Open `https://waf.example.com:9090` using the hostname covered by the stored certificate. A certificate for a domain does not validate an IP-address URL. Certificate replacements refresh without restarting the application. Continue using the overlay and `.env` when updating. In Dockge, apply the equivalent environment/binding changes to its deployment configuration and use its pull/recreate controls.
+Open `https://waf.example.com:9090` using the hostname covered by the stored certificate. A certificate for a domain does not validate an IP-address URL: opening the listener by IP address still reaches the dashboard when a stored certificate exists, but the browser shows a certificate warning unless that certificate covers the address. Certificate replacements refresh without restarting the application. Continue using the overlay and `.env` when updating. In Dockge, apply the equivalent environment/binding changes to its deployment configuration and use its pull/recreate controls.
 
 ## MCP agents and the Docker bridge network
 
