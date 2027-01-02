@@ -3,6 +3,8 @@
 Rule writes accept a `RuleSpec`: `schema_version:1`, `name` (1–120 bytes), `scope:{site_id,path_prefix?}`, `all` with 1–12 conditions (`field`, optional `key`, `op`, `value`), `action` (`observe` or `block`; policy-group rules may also use `divert`, `tarpit` or `decoy` when the policy enables deception actions), `ttl_seconds` (60–86400) and optional `evidence_ids` (at most 20).
 See the [rule format and limits](../rules.md#version-1-format).
 New and edited rules are disabled drafts; activation applies protection for a bounded lifetime.
+While a rule is attached to an active or permanent emergency entry another actor created, a tighten-only key may not change its stored specification: the edit, rollback, inline `rule_updates` change in a policy save and an activation that would change the stored specification answer 403 with code `tighten_only_refused` (see 26-emergency-rules.md); an activation that repeats the stored specification stays allowed.
+A tighten-only key may only strengthen a rule's action on every rule operation: activation, edit and rollback answer 403 with code `tighten_only_refused` when the new action is weaker (observe may not replace another action, and block may not be replaced by a different action), while changes between the deception actions and strengthenings stay allowed.
 MCP protection changes also require the simulation gate (09-mcp-simulation-gate.md).
 
 - `POST /api/rules`: validate and save a new `RuleSpec` as a disabled draft; returns `{id}`.

@@ -19,15 +19,15 @@ func TestAgentKeyTightenWriteRoutesGuarded(t *testing.T) {
 	t.Parallel()
 	guards := map[string][]string{
 		"POST /api/rules":                               {}, // creates a disabled draft; nothing is in effect yet
-		"PUT /api/rules/{id}":                           {"agentOwnRule", "tightenRuleEdit"},
+		"PUT /api/rules/{id}":                           {"agentOwnRule", "refuseRuleChangeUnderForeignEntry", "tightenRuleEdit"},
 		"DELETE /api/rules/{id}":                        {"agentOwnRule"},
 		"POST /api/rules/replay":                        {}, // read-only evaluation over retained samples
 		"POST /api/protection-check":                    {}, // read-only evaluation over maintained samples
-		"POST /api/rules/{id}/activate":                 {"tightenRuleActivation", "agentCheckActivationCaps"},
+		"POST /api/rules/{id}/activate":                 {"tightenRuleActivation", "refuseActivationSpecChangeUnderForeignEntry", "agentCheckActivationCaps"},
 		"POST /api/rules/{id}/disable":                  {"agentOwnRule"},
-		"POST /api/rules/{id}/rollback":                 {"agentOwnRule"}, // the weaker-action refusal is inline in rollbackRule
-		"PUT /api/policies/{id}":                        {"tightenPolicySave"},
-		"POST /api/policies/{id}/edits":                 {"tightenPolicySave"},
+		"POST /api/rules/{id}/rollback":                 {"agentOwnRule", "refuseRuleChangeUnderForeignEntry"}, // the weaker-action refusal is inline in rollbackRule
+		"PUT /api/policies/{id}":                        {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
+		"POST /api/policies/{id}/edits":                 {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
 		"POST /api/temporary-blocks":                    {"temporaryBlockAgentPolicy"},
 		"POST /api/temporary-blocks/{id}/cancel":        {"agentOwnsRow"},
 		"POST /api/emergency-rules":                     {"emergencyRuleAgentTTLPolicy", "emergencyRuleAgentActiveCaps"},

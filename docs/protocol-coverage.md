@@ -26,7 +26,7 @@ backend that logs or executes frame content, exfiltration over the reverse direc
 CVE-style exploit strings against the application behind the socket. Today a client that sees a
 blocking request response can open a socket and send the same payload as a text frame — the
 frames are forwarded uninspected (the body inspection releases its reservation at the handshake;
-`internal/app/managed_inspection.go`'s `bufferedSignatureBody` comment states the invariant:
+`internal/app/managed_inspection_reader.go`'s `bufferedSignatureBody` comment states the invariant:
 "WebSocket lifetime and response streaming never hold an inspection slot").
 
 ### What inspection would need

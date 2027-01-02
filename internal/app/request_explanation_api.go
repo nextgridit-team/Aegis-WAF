@@ -231,10 +231,10 @@ func buildExplanationRequest(ctx context.Context, spec explainRequestSpec, host,
 
 func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id int64) (requestExplanation, error) {
 	var siteID int64
-	var host, method, peer string
-	var blocked bool
+	var host, method, pathClass, peer string
+	var blocked, identityUnreliable bool
 	var managedRaw, evidenceData []byte
-	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),coalesce(l.peer,''),l.blocked,l.managed_signatures,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &peer, &blocked, &managedRaw, &evidenceData)
+	e := a.db.QueryRow(ctx, `SELECT l.site_id,coalesce(l.host,''),coalesce(l.method,''),l.path_class,coalesce(l.peer,''),l.blocked,coalesce(l.network_access->>'identity_unreliable','false')='true',l.managed_signatures,CASE WHEN e.expires_at>now() AND e.at>now()-`+evidenceRetentionWindowSQL+` THEN e.data END FROM access_logs l LEFT JOIN traffic_evidence e ON e.id=l.event_id AND e.site_id=l.site_id WHERE l.id=$1`, id).Scan(&siteID, &host, &method, &pathClass, &peer, &blocked, &identityUnreliable, &managedRaw, &evidenceData)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return requestExplanation{}, apiError{404, "request log not found"}
 	}
@@ -255,18 +255,15 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 	ev := requestEvaluation{
 		snapshot: snapshot, app: a, mode: stateUnknown, route: route, host: host,
 		method: method, path: path, pathKnown: pathKnown, clientIP: ip,
-		botRequest: botReq, facts: recordedFacts(method, peer, evidence), recorded: true, recordedID: id,
+		identityUnreliable: identityUnreliable,
+		botRequest:         botReq, facts: recordedFacts(method, peer, evidence), recorded: true, recordedID: id,
 	}
 	explanation, e := evaluateRequestDecision(ctx, ev)
 	if e != nil {
 		return requestExplanation{}, e
 	}
 	if blocked {
-		knownPath := ""
-		if pathKnown {
-			knownPath = path
-		}
-		explanation.SuggestedException = recordedManagedSuggestion(managedRaw, knownPath)
+		explanation.SuggestedException = recordedSuggestion(managedRaw, path, pathClass)
 	}
 	return explanation, nil
 }
@@ -319,6 +316,11 @@ func recordedFacts(method, peer string, evidence TrafficEvidence) func(string, s
 	}
 }
 
+// recordedPath returns the request path the captured evidence retained. A
+// path fact the capture marked rewritten had a NUL byte stripped or an
+// invalid UTF-8 byte replaced before storage, so it names a path the request
+// never spelled and the path counts as unknown: the row's recorded path class
+// is then the only source a suggestion may derive a prefix from.
 func recordedPath(evidence TrafficEvidence) (string, bool) {
 	if evidence.SchemaVersion != 1 {
 		return "", false

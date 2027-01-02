@@ -29,10 +29,13 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 0. After a pause, call `get_changes` with the cursor you kept: configuration edits with actor and object, new alerts, rule and feed updates and certificate or geolocation changes since then, in time order. A refusal naming the retained window means the cursor is too old; read without a cursor and keep the new one.
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through (8 KB default; name a part in `parts` for more).
 2. Read the dashboard and latest access logs; identify the application and request ID. The summary, `list_access_logs` and event tail share filters (site, country or LAN, address, kind, rule, result, text search).
+   For an application's posture, `get_posture` (Read) returns its policy, current 15-minute counts and upstream health, trailing 4-hour baseline and deltas, top rule ids and open alerts in one bounded answer; `get_dashboard` gives workspace aggregates.
 3. With Evidence permission call `get_request_details` for that ID. Separate the recorded policy/version and matches from any current-library fallback.
 4. With Evidence permission call `explain_request` for whether that recorded request (by `{id}`) or a described request would be blocked now and by which layer/rule; review its `unknowns` (live rate state, client risk, connection limits, response, missing retained facts) instead of treating an allow as proof.
 5. Explain the rule/signature, decision, verified identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
 6. Without samples, report metadata and uncertainty; never enable broader collection or claim to have seen the raw request.
+
+Traffic logs and samples keep 24 hours by default on new installations (existing installations keep their value) and audits keep 720 hours. Check `GET /api/log-settings` before an unattended window or lookback: when the window is shorter than the period to cover, ask the operator to raise it or rely on the exported stdout/SIEM stream.
 
 ## Review an API contract
 
@@ -57,7 +60,7 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 3. Path and client predicates combine; parameter targets exempt only those arguments for those IDs.
 4. For custom rules, replay suspicious and benign retained samples first; missing facts yield unknown. For CRS settings use approved isolated tests; fact replay cannot reconstruct a full CRS transaction.
 5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and current revision; for one scoped exclusion, mode, threshold, paranoia level, body limit and action, flood limits, detection pack or group rule use `edit_policy` with `{revision, edit}`, or `{revision, edits}` for 1–20 changes applied together under one revision and receipt, instead of the full save (`set_enforcement_mode` sets the policy and managed-signature modes together). When the answer carries `warnings` about another client scope on the same application leaving the same rule unexcluded after its policies compose, review whether that scope's policies need the same exception. Verify readback, observe later traffic and retain rollback information.
-6. Compare the before and after with `check_protection` (`{site_id}`): it runs the built-in protection check, evaluating maintained attack samples and ordinary requests offline against the application's effective policy and returning `caught`, `missed` and `false_alarms`; neither side sends traffic to the application.
+6. Compare the before and after with `check_protection` (`{site_id}`): it runs the built-in protection check, evaluating a maintained set of harmless attack samples and ordinary requests offline against the application's effective policy and returning `samples` counts (`attacks`, `ordinary`, `caught`, `missed`, `false_alarms`) and the `caught`, `missed` and `false_alarms` findings with each deciding layer and rule ids; neither side sends traffic to the application.
 
 ## Declare an application's content fields
 

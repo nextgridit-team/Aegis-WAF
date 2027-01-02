@@ -1,0 +1,70 @@
+# Defaults install the same resources as deploy/kubernetes. Resource names are
+# fixed (aegis-waf, aegis-waf-db, db, aegis-waf-secrets) so the chart agrees
+# with the plain manifests; use one release per namespace.
+
+image:
+  # The image follows latest. Set tag to stable for the newest finished
+  # release, or to a version tag such as v1.0.0 to stay on it. pullPolicy
+  # Always makes any pod restart fetch the newest build of the chosen tag.
+  repository: ghcr.io/nextgridit-team/aegis-waf
+  tag: latest
+  pullPolicy: Always
+
+service:
+  type: LoadBalancer
+  # Local keeps the visitor's address, which rate limits and blocks depend on.
+  # Ignored when type is ClusterIP.
+  externalTrafficPolicy: Local
+  httpPort: 80
+  httpsPort: 443
+  annotations: {}
+
+# OKD and OpenShift assign their own user IDs under the restricted-v2 policy.
+# Enabling this leaves the fixed PostgreSQL user and group unset, as
+# deploy/okd does.
+okd:
+  enabled: false
+
+secrets:
+  # Name of an existing Secret that holds database_url, encryption_key and
+  # bootstrap_secret, plus postgres_password when postgres.enabled is true.
+  # When empty the chart creates aegis-waf-secrets once, keeps it on uninstall
+  # and reuses it on upgrade and reinstall.
+  existingSecret: ""
+
+postgres:
+  # PostgreSQL 18 with a volume from your default storage class is included by
+  # default. Set enabled to false and externalDatabase.url (or
+  # secrets.existingSecret) to use an existing database instead.
+  enabled: true
+  image:
+    repository: postgres
+    tag: 18-alpine
+    pullPolicy: IfNotPresent
+  storage: 10Gi
+  # Empty uses your cluster's default storage class.
+  storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+externalDatabase:
+  # PostgreSQL connection URL used when postgres.enabled is false and
+  # secrets.existingSecret is empty. It contains the password, and every value
+  # set here is stored in the Helm release data in the cluster, so prefer
+  # secrets.existingSecret for a password you want to keep out of Helm.
+  url: ""
+
+# Requests for the Aegis WAF container; add limits below if you set them.
+resources:
+  requests:
+    cpu: 250m
+    memory: 768Mi
+
+# Extra environment variables for the Aegis WAF container (runtime settings).
+# Names set by the chart (DATABASE_URL_FILE, ENCRYPTION_KEY_FILE,
+# BOOTSTRAP_SECRET_FILE, ENCRYPTION_KEY_ID, HTTP_ADDR, HTTPS_ADDR,
+# MANAGEMENT_ADDR, TMPDIR) are refused. Values here are stored in the Helm
+# release data, so put secrets in the Secret instead.
+extraEnv: []

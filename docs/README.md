@@ -14,8 +14,10 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Install with one line and protect your first application                    | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
-| Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
+| Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) · [Helm chart](helm-chart.md) |
 | Install on Unraid with Community Apps | [Unraid template and guide](unraid.md) |
+| Install on a Proxmox VE host in its own container | [Proxmox VE guide](proxmox.md) |
+| Install on Portainer from its template list | [Portainer template and guide](portainer.md) |
 | Choose a finished release or pin a signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |

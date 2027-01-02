@@ -52,13 +52,18 @@ func TestAgentIntegration(t *testing.T) {
 	srv := httptest.NewTLSServer(a.Management())
 	defer srv.Close()
 	client := srv.Client()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	client.Jar = jar
 	c := testAPI{t, client, srv.URL, ""}
 	c.call("GET", "/api/agent-access/skill", nil, 401)
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "agent access long test password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "agent access long test password"}, 200), &login)
+	if e := json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "agent access long test password"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	c.csrf = login["csrf"]
 	c.call("GET", "/mcp", nil, 404)
 	c.call("GET", "/api/agent-access/skill", nil, 200)
@@ -68,7 +73,9 @@ func TestAgentIntegration(t *testing.T) {
 		ID     int64  `json:"id"`
 		Secret string `json:"api_key"`
 	}
-	json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &key)
+	if e := json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &key); e != nil {
+		t.Fatal(e)
+	}
 	if key.Secret == "" {
 		t.Fatal("missing one-time key")
 	}
@@ -134,7 +141,9 @@ func TestAgentIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	res.Body.Close()
+	if e := res.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
 	if res.StatusCode != 403 {
 		t.Fatalf("origin status %d", res.StatusCode)
 	}
@@ -183,7 +192,9 @@ func TestAgentIntegration(t *testing.T) {
 	var fullKey struct {
 		Secret string `json:"api_key"`
 	}
-	json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &fullKey)
+	if e := json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &fullKey); e != nil {
+		t.Fatal(e)
+	}
 	fullSession := connect(fullKey.Secret)
 	result, e = mcpCallTool(fullSession, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "POST", "path": "/api/address-objects", "input": map[string]any{"name": "Agent-created subnet", "value": "10.20.30.45/24"}}})
 	if e != nil || result.IsError {
@@ -200,7 +211,9 @@ func TestAgentIntegration(t *testing.T) {
 	var draftKey struct {
 		Secret string `json:"api_key"`
 	}
-	json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &draftKey)
+	if e := json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &draftKey); e != nil {
+		t.Fatal(e)
+	}
 	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Agent test", "hostnames": []string{"agent.test"}, "upstream": "http://127.0.0.1:18080", "enabled": true}, 200))
 	rule := probeRule("path", "", "equals", "/.env")
 	rule.Scope.SiteID = site
@@ -218,7 +231,9 @@ func TestAgentIntegration(t *testing.T) {
 	var enforceKey struct {
 		Secret string `json:"api_key"`
 	}
-	json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &enforceKey)
+	if e := json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &enforceKey); e != nil {
+		t.Fatal(e)
+	}
 	enforceSession := connect(enforceKey.Secret)
 	var ruleID int64
 	if e = a.db.QueryRow(t.Context(), "SELECT id FROM rules ORDER BY id DESC LIMIT 1").Scan(&ruleID); e != nil {
@@ -235,8 +250,12 @@ func TestAgentIntegration(t *testing.T) {
 		if err != nil || result.IsError {
 			t.Fatalf("simulation: %v %s", err, temporaryToolError(result))
 		}
+		content, ok := result.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("simulation returned %T instead of text content", result.Content[0])
+		}
 		var summary simulationSummary
-		if err = json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &summary); err != nil || summary.ID == "" {
+		if err = json.Unmarshal([]byte(content.Text), &summary); err != nil || summary.ID == "" {
 			t.Fatalf("simulation receipt: %v %+v", err, summary)
 		}
 		return summary.ID

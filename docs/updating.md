@@ -1,5 +1,15 @@
 # Update and recover
 
+## Check what an update changes first
+
+Before you update, check what the new image would change in this installation. Pull the new application image and run its `update-check` command against the running database:
+
+```sh
+cd ~/aegis-waf && docker compose pull app && docker compose run --rm --no-deps app update-check
+```
+
+The check commits nothing: it reads the database in a read-only transaction, then tries the start-up database steps, the first community rule sync and the configuration load in one transaction that is always rolled back. It holds the same migration lock a start takes until that rollback. It reports in plain words the pending database steps and their expected time, each policy whose rules or settings would change with before and after, settings this build no longer knows, a PostgreSQL version that is too old, and missing rights or free space, and ends with one overall result: **fine**, **look at this first** or **do not update**. It prints no secrets, addresses or host names. Exit codes for scripts: `0` fine, `1` look at this first, `2` do not update, `3` the check could not run. The check is a recommendation; the update below still makes the change.
+
 Nothing updates itself. The one-line install uses `latest`, the newest build: it follows every change on main as soon as it is merged and its build has passed. To update a script installation, run this one command in `~/aegis-waf`:
 
 ```sh

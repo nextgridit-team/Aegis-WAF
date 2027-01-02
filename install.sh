@@ -67,6 +67,24 @@ set_defaults() {
     AEGIS_DOWNLOAD_ATTEMPTS=4
     AEGIS_DOWNLOAD_FIRST_WAIT=1
     AEGIS_IMAGE_ATTEMPTS=4
+    AEGIS_PROXMOX_VMID=""
+    AEGIS_PROXMOX_STORAGE=""
+    AEGIS_PROXMOX_BRIDGE=""
+    AEGIS_PROXMOX_MEMORY_MB=2048
+    AEGIS_PROXMOX_CORES=2
+    AEGIS_PROXMOX_DISK_GB=10
+    AEGIS_PROXMOX_SCRIPT=""
+    AEGIS_GUEST_INSTALLER=""
+    AEGIS_GUEST_VERSION=""
+    AEGIS_PROXMOX_VMID_MIN=100
+    AEGIS_PROXMOX_VMID_MAX=999999999
+    AEGIS_PROXMOX_OPTION_SET=0
+    AEGIS_PROXMOX_MEMORY_MIN_MB=512
+    AEGIS_PROXMOX_MEMORY_MAX_MB=1048576
+    AEGIS_PROXMOX_CORES_MIN=1
+    AEGIS_PROXMOX_CORES_MAX=128
+    AEGIS_PROXMOX_DISK_MIN_GB=8
+    AEGIS_PROXMOX_DISK_MAX_GB=4096
 }
 
 usage() {
@@ -77,13 +95,19 @@ usage() {
         "" \
         "  --dir <folder>            Install folder (default: ~/aegis-waf)" \
         "  --version <tag>           Image tag to install: latest, stable or a release tag (default: latest)" \
-        "  --target <platform>       docker, kubernetes, okd or openshift (default: Docker when available)" \
-        "  --yes                     Do not ask before installing into a cluster" \
+        "  --target <platform>       docker, kubernetes, okd, openshift or proxmox (default: Docker when available, Proxmox on a Proxmox VE host)" \
+        "  --yes                     Do not ask before creating a Proxmox container or installing into a cluster" \
         "  --http-port <port>        Host port for web traffic, Docker only (default: 80)" \
         "  --https-port <port>       Host port for secure web traffic, Docker only (default: 443)" \
         "  --management-port <port>  Host port for the dashboard, Docker only (default: 9090)" \
         "  --local-only              Keep the docker dashboard on this computer (default: on the local network)" \
         "  --dry-run                 Show what would happen and change nothing" \
+        "  --vmid <id>               Proxmox: container ID (default: the next free ID)" \
+        "  --storage <name>          Proxmox: storage for the container disk (default: a storage with room)" \
+        "  --bridge <name>           Proxmox: network bridge (default: vmbr0)" \
+        "  --memory <MB>             Proxmox: guest memory in MB (default: 2048)" \
+        "  --cores <count>           Proxmox: guest CPU cores (default: 2)" \
+        "  --disk <GB>               Proxmox: guest disk size in GB (default: 10)" \
         "  -h, --help                Show this help" \
         "" \
         "With Docker it downloads compose.yaml for one build into the folder, downloads the Aegis and" \
@@ -94,7 +118,9 @@ usage() {
         "automatic HTTPS; it is never published on a public address." \
         "With --target kubernetes, --target okd or --target openshift it installs the" \
         "deploy/kubernetes or deploy/okd files into the current cluster context, creates the" \
-        "keys in the folder and in a cluster Secret, and keeps the dashboard private for port-forward."
+        "keys in the folder and in a cluster Secret, and keeps the dashboard private for port-forward." \
+        "On a Proxmox VE host it creates one unprivileged container of its own, installs Docker and" \
+        "this same installer inside it, and changes nothing on the host itself."
 }
 
 usage_error() {
@@ -124,11 +150,37 @@ validate_port() {
 
 validate_target() {
     case "$1" in
-        docker | kubernetes | okd | openshift) ;;
+        docker | kubernetes | okd | openshift | proxmox) ;;
         *)
-            usage_error "The target \"$1\" is not one Aegis supports. Use docker, kubernetes, okd or openshift."
+            usage_error "The target \"$1\" is not one Aegis supports. Use docker, kubernetes, okd or openshift, or proxmox."
             ;;
     esac
+}
+
+validate_proxmox_integer() {
+    # $1 option name, $2 value, $3 minimum, $4 maximum.
+    AEGIS_PROXMOX_OPTION_SET=1
+    case "$2" in
+        '' | 0* | *[!0-9]*)
+            usage_error "$1 needs a whole number between $3 and $4."
+            ;;
+    esac
+    if [ "$2" -lt "$3" ] || [ "$2" -gt "$4" ]; then
+        usage_error "$1 needs a whole number between $3 and $4."
+    fi
+}
+
+validate_proxmox_name() {
+    # $1 option name, $2 value, $3 maximum length.
+    AEGIS_PROXMOX_OPTION_SET=1
+    case "$2" in
+        '' | -* | .* | *[!A-Za-z0-9._-]*)
+            usage_error "$1 needs a name made of letters, digits, dots, hyphens and underscores."
+            ;;
+    esac
+    if [ "${#2}" -gt "$3" ]; then
+        usage_error "$1 is too long; use at most $3 characters."
+    fi
 }
 
 parse_args() {
@@ -153,7 +205,7 @@ parse_args() {
                 shift
                 ;;
             --target)
-                [ "$#" -ge 2 ] || usage_error "--target needs a platform: docker, kubernetes, okd or openshift."
+                [ "$#" -ge 2 ] || usage_error "--target needs a platform: docker, kubernetes, okd, openshift or proxmox."
                 validate_target "$2"
                 AEGIS_TARGET=$2
                 shift 2
@@ -161,6 +213,72 @@ parse_args() {
             --target=*)
                 validate_target "${1#*=}"
                 AEGIS_TARGET=${1#*=}
+                shift
+                ;;
+            --vmid)
+                [ "$#" -ge 2 ] || usage_error "--vmid needs a container ID."
+                validate_proxmox_integer "--vmid" "$2" "$AEGIS_PROXMOX_VMID_MIN" "$AEGIS_PROXMOX_VMID_MAX"
+                AEGIS_PROXMOX_VMID=$2
+                shift 2
+                ;;
+            --vmid=*)
+                validate_proxmox_integer "--vmid" "${1#*=}" "$AEGIS_PROXMOX_VMID_MIN" "$AEGIS_PROXMOX_VMID_MAX"
+                AEGIS_PROXMOX_VMID=${1#*=}
+                shift
+                ;;
+            --storage)
+                [ "$#" -ge 2 ] || usage_error "--storage needs a storage name."
+                validate_proxmox_name "--storage" "$2" 64
+                AEGIS_PROXMOX_STORAGE=$2
+                shift 2
+                ;;
+            --storage=*)
+                validate_proxmox_name "--storage" "${1#*=}" 64
+                AEGIS_PROXMOX_STORAGE=${1#*=}
+                shift
+                ;;
+            --bridge)
+                [ "$#" -ge 2 ] || usage_error "--bridge needs a bridge name."
+                validate_proxmox_name "--bridge" "$2" 15
+                AEGIS_PROXMOX_BRIDGE=$2
+                shift 2
+                ;;
+            --bridge=*)
+                validate_proxmox_name "--bridge" "${1#*=}" 15
+                AEGIS_PROXMOX_BRIDGE=${1#*=}
+                shift
+                ;;
+            --memory)
+                [ "$#" -ge 2 ] || usage_error "--memory needs a size in MB."
+                validate_proxmox_integer "--memory" "$2" "$AEGIS_PROXMOX_MEMORY_MIN_MB" "$AEGIS_PROXMOX_MEMORY_MAX_MB"
+                AEGIS_PROXMOX_MEMORY_MB=$2
+                shift 2
+                ;;
+            --memory=*)
+                validate_proxmox_integer "--memory" "${1#*=}" "$AEGIS_PROXMOX_MEMORY_MIN_MB" "$AEGIS_PROXMOX_MEMORY_MAX_MB"
+                AEGIS_PROXMOX_MEMORY_MB=${1#*=}
+                shift
+                ;;
+            --cores)
+                [ "$#" -ge 2 ] || usage_error "--cores needs a count."
+                validate_proxmox_integer "--cores" "$2" "$AEGIS_PROXMOX_CORES_MIN" "$AEGIS_PROXMOX_CORES_MAX"
+                AEGIS_PROXMOX_CORES=$2
+                shift 2
+                ;;
+            --cores=*)
+                validate_proxmox_integer "--cores" "${1#*=}" "$AEGIS_PROXMOX_CORES_MIN" "$AEGIS_PROXMOX_CORES_MAX"
+                AEGIS_PROXMOX_CORES=${1#*=}
+                shift
+                ;;
+            --disk)
+                [ "$#" -ge 2 ] || usage_error "--disk needs a size in GB."
+                validate_proxmox_integer "--disk" "$2" "$AEGIS_PROXMOX_DISK_MIN_GB" "$AEGIS_PROXMOX_DISK_MAX_GB"
+                AEGIS_PROXMOX_DISK_GB=$2
+                shift 2
+                ;;
+            --disk=*)
+                validate_proxmox_integer "--disk" "${1#*=}" "$AEGIS_PROXMOX_DISK_MIN_GB" "$AEGIS_PROXMOX_DISK_MAX_GB"
+                AEGIS_PROXMOX_DISK_GB=${1#*=}
                 shift
                 ;;
             --yes)
@@ -331,6 +449,39 @@ detect_reachable_cluster() {
     return 1
 }
 
+is_pve_guest() {
+    if command -v systemd-detect-virt >/dev/null 2>&1; then
+        case "$(systemd-detect-virt 2>/dev/null || true)" in
+            none | '') ;;
+            *) return 0 ;;
+        esac
+    fi
+    return 1
+}
+
+has_proxmox_tools() {
+    if ! command -v pveversion >/dev/null 2>&1 || ! command -v pct >/dev/null 2>&1; then
+        return 1
+    fi
+    if ! pveversion >/dev/null 2>&1; then
+        return 1
+    fi
+    if ! ls -d /etc/pve >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+
+is_proxmox_host() {
+    if ! has_proxmox_tools; then
+        return 1
+    fi
+    if is_pve_guest; then
+        return 1
+    fi
+    return 0
+}
+
 select_platform() {
     case "$AEGIS_OS" in
         Linux | Darwin) ;;
@@ -348,7 +499,17 @@ select_platform() {
         okd | openshift)
             AEGIS_PLATFORM="okd"
             ;;
+        proxmox)
+            if ! has_proxmox_tools; then
+                die "This computer is not a Proxmox VE host. --target proxmox creates a container on a Proxmox VE host, so run this command on the host itself, or use --target docker."
+            fi
+            AEGIS_PLATFORM="proxmox"
+            ;;
         "")
+            if is_proxmox_host; then
+                AEGIS_PLATFORM="proxmox"
+                return 0
+            fi
             if command -v docker >/dev/null 2>&1; then
                 AEGIS_PLATFORM="docker"
                 return 0
@@ -368,6 +529,11 @@ check_platform() {
             ;;
         kubernetes | okd)
             # Cluster checks run after the tools and install folder are resolved.
+            ;;
+        proxmox)
+            if ! command -v pct >/dev/null 2>&1; then
+                die "The pct command is missing, so this is not a Proxmox VE host. Run this command on the Proxmox VE host itself, or use --target docker."
+            fi
             ;;
         *)
             die "No checks are implemented for the ${AEGIS_PLATFORM:-unknown} platform."
@@ -575,6 +741,7 @@ existing_endpoint() {
 
 print_existing_commands() {
     printf 'Dashboard: %s://%s:%s/\n\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    printf 'To check what an update would change first:\n  cd %s && docker compose pull app && docker compose run --rm --no-deps app update-check\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To update Aegis to the newest build of this tag:\n  cd %s && docker compose up -d --pull always --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
     printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
@@ -1998,6 +2165,113 @@ run_cluster_install() {
     print_cluster_finish
 }
 
+check_proxmox_options() {
+    if [ "$AEGIS_PORTS_SET" = 1 ] || [ "$AEGIS_LOCAL_ONLY" = 1 ] || [ -n "$AEGIS_DIR_ARG" ]; then
+        usage_error "The port, folder and --local-only options apply to Docker. Remove them for a Proxmox install; the container gets the installer's defaults."
+    fi
+}
+
+check_no_proxmox_options() {
+    if [ "$AEGIS_PROXMOX_OPTION_SET" = 1 ]; then
+        usage_error "The Proxmox options --vmid, --storage, --bridge, --memory, --cores and --disk apply to --target proxmox. Remove them for a Docker or cluster install."
+    fi
+}
+
+check_platform_options() {
+    case "$AEGIS_PLATFORM" in
+        proxmox)
+            check_proxmox_options
+            ;;
+        *)
+            check_no_proxmox_options
+            ;;
+    esac
+}
+
+validate_proxmox_script() {
+    if [ ! -s "$AEGIS_PROXMOX_SCRIPT" ] \
+        || [ "$(head -n 1 "$AEGIS_PROXMOX_SCRIPT")" != "#!/bin/sh" ] \
+        || ! grep -q '^# aegis-proxmox-install: ' "$AEGIS_PROXMOX_SCRIPT" \
+        || ! grep -q '^set -eu$' "$AEGIS_PROXMOX_SCRIPT" \
+        || ! grep -q '^main "\$@"$' "$AEGIS_PROXMOX_SCRIPT"; then
+        die "The downloaded Proxmox installer is incomplete or is not an Aegis release file. Check your network connection and run this command again."
+    fi
+    if ! chmod 700 "$AEGIS_PROXMOX_SCRIPT"; then
+        die "Could not set the permissions on $AEGIS_PROXMOX_SCRIPT. Check the free disk space and permissions, then run this command again."
+    fi
+}
+
+download_proxmox_script() {
+    download_dir
+    script_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/scripts/install-proxmox.sh"
+    AEGIS_PROXMOX_SCRIPT="$AEGIS_DOWNLOAD_DIR/install-proxmox.sh"
+    if ! fetch_file "$script_url" "$AEGIS_PROXMOX_SCRIPT"; then
+        die "Downloading ${script_url} failed: ${AEGIS_DOWNLOAD_REASON}."
+    fi
+    validate_proxmox_script
+}
+
+validate_guest_installer() {
+    if [ ! -s "$AEGIS_GUEST_INSTALLER" ] \
+        || [ "$(head -n 1 "$AEGIS_GUEST_INSTALLER")" != "#!/bin/sh" ] \
+        || ! grep -q '^set -eu$' "$AEGIS_GUEST_INSTALLER" \
+        || ! grep -q '^main "\$@"$' "$AEGIS_GUEST_INSTALLER" \
+        || ! grep -q 'AEGIS_REPO="nextgridit-team/Aegis-WAF"' "$AEGIS_GUEST_INSTALLER"; then
+        die "The downloaded install.sh for the container is incomplete or is not an Aegis release file. Check your network connection and run this command again."
+    fi
+    if ! chmod 700 "$AEGIS_GUEST_INSTALLER"; then
+        die "Could not set the permissions on $AEGIS_GUEST_INSTALLER. Check the free disk space and permissions, then run this command again."
+    fi
+}
+
+download_guest_installer() {
+    download_dir
+    install_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/install.sh"
+    AEGIS_GUEST_INSTALLER="$AEGIS_DOWNLOAD_DIR/guest-install.sh"
+    if ! fetch_file "$install_url" "$AEGIS_GUEST_INSTALLER"; then
+        die "Downloading ${install_url} failed: ${AEGIS_DOWNLOAD_REASON}."
+    fi
+    validate_guest_installer
+}
+
+run_proxmox_install() {
+    resolve_version
+    if [ -n "$AEGIS_RELEASE_TAG" ]; then
+        AEGIS_GUEST_VERSION=$AEGIS_RELEASE_TAG
+    else
+        AEGIS_GUEST_VERSION=$AEGIS_VERSION
+    fi
+    download_proxmox_script
+    if [ "$AEGIS_DRY_RUN" != 1 ]; then
+        download_guest_installer
+    fi
+    set -- --version "$AEGIS_GUEST_VERSION" \
+        --memory "$AEGIS_PROXMOX_MEMORY_MB" --cores "$AEGIS_PROXMOX_CORES" --disk "$AEGIS_PROXMOX_DISK_GB"
+    if [ -n "$AEGIS_PROXMOX_VMID" ]; then
+        set -- "$@" --vmid "$AEGIS_PROXMOX_VMID"
+    fi
+    if [ -n "$AEGIS_PROXMOX_STORAGE" ]; then
+        set -- "$@" --storage "$AEGIS_PROXMOX_STORAGE"
+    fi
+    if [ -n "$AEGIS_PROXMOX_BRIDGE" ]; then
+        set -- "$@" --bridge "$AEGIS_PROXMOX_BRIDGE"
+    fi
+    if [ "$AEGIS_ASSUME_YES" = 1 ]; then
+        set -- "$@" --yes
+    fi
+    if [ "$AEGIS_DRY_RUN" = 1 ]; then
+        set -- "$@" --dry-run
+    fi
+    if [ -n "$AEGIS_GUEST_INSTALLER" ]; then
+        set -- "$@" --install-sh "$AEGIS_GUEST_INSTALLER"
+    fi
+    helper_status=0
+    sh "$AEGIS_PROXMOX_SCRIPT" "$@" || helper_status=$?
+    if [ "$helper_status" != 0 ]; then
+        exit "$helper_status"
+    fi
+}
+
 has_desktop() {
     if [ "$AEGIS_OS" != "Linux" ]; then
         return 0
@@ -2056,11 +2330,15 @@ main() {
     detect_tty
     detect_platform
     select_platform
+    check_platform_options
     check_platform
     check_tools
-    resolve_install_dir
     case "$AEGIS_PLATFORM" in
+        proxmox)
+            run_proxmox_install
+            ;;
         docker)
+            resolve_install_dir
             check_disk
             inspect_existing
             if [ "$AEGIS_EXISTING" = 1 ]; then
@@ -2091,6 +2369,7 @@ main() {
             print_finish
             ;;
         kubernetes | okd)
+            resolve_install_dir
             run_cluster_install
             ;;
     esac

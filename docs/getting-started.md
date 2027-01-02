@@ -4,7 +4,7 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Install with the script
 
-The one-line installer is the standard way for Docker on Linux or macOS and for a Kubernetes, OKD or OpenShift cluster:
+The one-line installer is the standard way for Docker on Linux or macOS, for a Proxmox VE host and for a Kubernetes, OKD or OpenShift cluster:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
@@ -23,7 +23,7 @@ Installed in about 18 seconds: ten installations with the one-line command and n
 
 Measured on an AMD Ryzen 9 7950X3D with 124 GB of memory while other test work ran at the same time; installing Docker is not included, and slower computers and connections take longer. Builds e86fe71f (7 runs) and 6f01f200 (3 runs). All ten finished with Aegis and its database healthy. Afterwards a script created the administrator, added a first application and turned on blocking in 0.8 to 1.2 seconds; a person needs longer to fill in the forms.
 
-The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
+The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning: allow at least 1 GB of free memory for Aegis and PostgreSQL, because the database grows as it records requests ([Raspberry Pi measurements](deployment.md#raspberry-pi-and-64-bit-arm)). On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
 
 The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A release without automatic HTTPS, such as `v1.0.0` or a `stable` tag that points to one, installs with the dashboard on this computer only over plain HTTP and prints one sentence with the tunnel command to open it from another computer. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
 
@@ -31,13 +31,19 @@ The dashboard is published on this computer's private network address over HTTPS
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
 | `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; a release without automatic HTTPS for the dashboard installs with the dashboard on this computer only |
-| `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
-| `--yes` | off | Do not ask before installing into a cluster |
+| `--target <platform>` | Docker when available, Proxmox on a Proxmox VE host | `docker`, `proxmox`, `kubernetes`, `okd` or `openshift` |
+| `--yes` | off | Do not ask before creating a Proxmox container or installing into a cluster |
 | `--http-port <port>` | `80` | Host port for web traffic, Docker only |
 | `--https-port <port>` | `443` | Host port for secure web traffic, Docker only |
 | `--management-port <port>` | `9090` | Host port for the dashboard, Docker only |
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
+| `--vmid <id>` | next free ID | Proxmox: container ID |
+| `--storage <name>` | a storage with room (`local-lvm` when it fits) | Proxmox: storage for the container disk |
+| `--bridge <name>` | `vmbr0` | Proxmox: network bridge |
+| `--memory <MB>` | `2048` | Proxmox: guest memory |
+| `--cores <count>` | `2` | Proxmox: guest CPU cores |
+| `--disk <GB>` | `10` | Proxmox: guest disk size |
 
 `latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. A version tag, such as `v1.0.0`, stays on that version. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it downloads the images if needed, starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps the dashboard on this computer for any release, over HTTPS when the release supports automatic HTTPS; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
 
@@ -49,7 +55,7 @@ Use the same line with a cluster target. `--target kubernetes` installs `deploy/
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --target kubernetes
 ```
 
-**Docker is the standard on every platform.** When Docker is available the script uses it without asking about clusters, and ends with one line saying how to install into a cluster instead. A cluster is used only when `--target kubernetes`, `--target okd` or `--target openshift` is given; `--target docker` always means Docker. A computer without Docker but with a reachable cluster stops before changing anything and explains both ways: install Docker, or run the same command again with the target the script detected. The port options and `--local-only` apply to Docker only and are refused with a cluster target.
+**Docker is the standard on every platform.** When Docker is available the script uses it without asking about clusters, and ends with one line saying how to install into a cluster instead. On a Proxmox VE host it creates a container for Aegis instead of installing Docker on the host, unless `--target docker` is given. A cluster is used only when `--target kubernetes`, `--target okd` or `--target openshift` is given; `--target docker` always means Docker. A computer without Docker but with a reachable cluster stops before changing anything and explains both ways: install Docker, or run the same command again with the target the script detected. The port options and `--local-only` apply to Docker only and are refused with a cluster target.
 
 The script reads the current `kubectl` or `oc` context, recognizes Kubernetes and OKD or OpenShift by their API groups, and refuses a target that does not match the cluster. It prints the cluster name, the context and the namespace `aegis-waf`, and needs a `yes` answer or `--yes` before it changes anything, because the selected cluster may be someone's production system.
 
@@ -64,6 +70,12 @@ kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090
 ```
 
 and browse to `http://localhost:9090/` on the same computer. When the installer creates the namespace, `deploy/okd` removes the fixed database user and group so OKD or OpenShift assigns its own IDs. OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster. [Public address, updates and storage](kubernetes.md).
+
+### Install on a Proxmox VE host
+
+On a Proxmox VE host, run the same one-line command as `root` on the host. The script notices Proxmox VE and does not install Docker on the host: it shows a plan and asks once, then creates its own unprivileged container (next free ID, a storage with room, bridge `vmbr0`, DHCP, automatic start, 2 processor cores, 2048 MB memory and a 10 GB disk, each settable with `--vmid`, `--storage`, `--bridge`, `--memory`, `--cores` and `--disk`). Inside the container it installs Docker and runs the same `install.sh` with the same version, and the run ends with the dashboard address and setup code.
+
+Nothing is installed or changed on the host itself, and other guests are never touched. `--dry-run` shows the plan without changing anything and `--yes` skips the question. `--target proxmox` picks this way by hand, including on a Proxmox VE host that is itself a virtual machine, and `--target docker` forces Docker on the host. A second run finds the existing container and shows how to open, update and remove it. If a run fails halfway, it removes only the container it created, after checking that it is the right one, and leaves a container that already holds Aegis files in place. [Proxmox VE guide](proxmox.md).
 
 ### Update the script installation
 
@@ -105,7 +117,7 @@ For a Kubernetes, OKD or OpenShift installation, `kubectl delete namespace aegis
 
 ## Start Aegis and create an administrator
 
-Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read the setup code from `secrets/bootstrap_secret` locally (or `/config/bootstrap_secret` when `/config` is mounted), then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
+Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 5 with a 64-bit system (measured), Raspberry Pi 4 with a 64-bit system (should work, still experimental) and Macs with Apple silicon through Docker (still experimental). [Requirements and Raspberry Pi measurements](deployment.md#raspberry-pi-and-64-bit-arm). The default management address is `http://localhost:9090` on the Docker host. Read the setup code from `secrets/bootstrap_secret` locally (or `/config/bootstrap_secret` when `/config` is mounted), then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
 A new installation also starts with three cautious alert rules — **Unusual blocked requests** (4 blocked requests in 5 minutes, all applications, 15-minute cooldown), **Certificate close to expiry** (following each certificate's renewal schedule) and **Failed certificate renewals** — and no destination. Without a destination, an alert only appears in the dashboard inbox and nobody is notified; add a destination under **Alerts** and select it on the rule to be notified or to wake an agent through the signed automation webhook.
 

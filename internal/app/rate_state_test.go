@@ -60,7 +60,9 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	var status struct {
 		Revision int64 `json:"revision"`
 	}
-	json.Unmarshal(api.call("GET", "/api/rate-state", nil, 200), &status)
+	if e := json.Unmarshal(api.call("GET", "/api/rate-state", nil, 200), &status); e != nil {
+		t.Fatal(e)
+	}
 	input := rateStateInput{rateStateSettings: settings, Revision: status.Revision, Password: os.Getenv("TEST_REDIS_PASSWORD")}
 	api.call("POST", "/api/rate-state/test", input, 200)
 	api.call("PUT", "/api/rate-state", input, 200)
@@ -78,7 +80,9 @@ func TestSharedRateStateIntegration(t *testing.T) {
 		t.Fatal("backend not active")
 	}
 	var cipher []byte
-	a.db.QueryRow(context.Background(), "SELECT password_cipher FROM rate_state WHERE id").Scan(&cipher)
+	if e := a.db.QueryRow(context.Background(), "SELECT password_cipher FROM rate_state WHERE id").Scan(&cipher); e != nil {
+		t.Fatal(e)
+	}
 	if input.Password != "" && bytes.Contains(cipher, []byte(input.Password)) {
 		t.Fatal("plaintext rate-state password")
 	}
@@ -214,7 +218,9 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	p.Mode = "off"
 	p.BotChallenge.Enabled = true
 	api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), p, 200)
-	a.refresh(context.Background())
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
 	if got := request(a, "browser"); got != 503 {
 		t.Fatal("bot-frequency backend outage failed open", got)
 	}
@@ -228,7 +234,9 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	p.BotMode = "off"
 	p.BotChallenge.Enabled = false
 	api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), p, 200)
-	a.refresh(context.Background())
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
 	if got := request(a, "browser"); got != 200 {
 		t.Fatal("backend did not recover", got)
 	}
@@ -247,7 +255,9 @@ func TestSharedRateStateIntegration(t *testing.T) {
 	}
 	// Tampered stored ciphertext must preserve the last working snapshot.
 	old := a.active.Load()
-	a.db.Exec(context.Background(), "UPDATE rate_state SET password_cipher='broken'::bytea; UPDATE config_version SET version=version+1 WHERE id")
+	if _, e := a.db.Exec(context.Background(), "UPDATE rate_state SET password_cipher='broken'::bytea; UPDATE config_version SET version=version+1 WHERE id"); e != nil {
+		t.Fatal(e)
+	}
 	if e := a.refresh(context.Background()); e == nil || a.active.Load() != old {
 		t.Fatal("invalid backend config replaced working snapshot")
 	}
@@ -257,8 +267,14 @@ func TestSharedBotFrequencyAcrossReplicas(t *testing.T) {
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	stored := sharedTestStored(t, cfg, settings, token())
-	first, _ := a.compileRateState(stored)
-	second, _ := b.compileRateState(stored)
+	first, e := a.compileRateState(stored)
+	if e != nil {
+		t.Fatal(e)
+	}
+	second, e := b.compileRateState(stored)
+	if e != nil {
+		t.Fatal(e)
+	}
 	defer first.retire()
 	defer second.retire()
 	p := defaultProtection()

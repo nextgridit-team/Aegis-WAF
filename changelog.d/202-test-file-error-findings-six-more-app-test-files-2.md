@@ -1,0 +1,6 @@
+---
+category: Changed
+title: Unchecked error findings cleared in six more app test files
+---
+- **Six internal/app test files check their login, decode, database, write, close and copy errors.** The unchecked error findings in the MCP, security regression, administrator accounts hardening, rate state, headers integration and policy roundtrip tests now report the error at the call site: cookie jar creation, JSON unmarshals and encodes, response body reads and closes, database scans and execs, refresh and rate-state compilation calls, discard copies and MCP text-content assertions are checked; unchecked type assertions on login csrf tokens, MFA tickets and baseline policy maps fail the test with a message when the expected shape is absent, and a transaction rollback in cleanup tolerates an already-closed transaction. Test-only change; no production code changes.
+- **Evidence.** Measured with the strict profile and reporting caps disabled: at base `623aab7c` the six changed files carried 62 findings (errcheck 39; revive 23, all unhandled-error); at the commit carrying this change the same six files carry none, and the whole repository drops from 788 to 726 findings with no other file changed. Focused package tests pass on the changed tree, and the database-gated tests among them pass against a disposable PostgreSQL.

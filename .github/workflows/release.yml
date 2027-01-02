@@ -303,3 +303,54 @@ jobs:
           commit="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" --input "$request/commit.json" --jq .sha)"
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" -f sha="$commit" >/dev/null
           echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor and package and the changelog is assembled: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
+  chart:
+    # The Helm chart is published only from a final release, from the resolved
+    # tag commit, under the chart's own version from Chart.yaml. The chart is
+    # pushed to the registry beside the image, signed with cosign and verified
+    # under this workflow's tag identity. packages: write is needed to push
+    # the chart to ghcr.io and id-token: write for the keyless signature.
+    needs: [resolve, build]
+    if: needs.resolve.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      CHART_REGISTRY: ghcr.io/nextgridit-team/aegis-waf-chart
+      SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: Bind the workspace to the release commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD) but the release resolves to $SOURCE_SHA"
+            exit 1
+          fi
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Install Helm
+        run: |
+          go install helm.sh/helm/v3/cmd/helm@v3.22.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Package, push and sign the Helm chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          python3 scripts/publish-helm-chart.py \
+            --chart deploy/helm/aegis-waf \
+            --registry "$CHART_REGISTRY"

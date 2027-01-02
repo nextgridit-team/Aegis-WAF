@@ -121,6 +121,18 @@ func ruleAttachedToActiveEmergencyRule(ctx context.Context, q rowQuerier, ruleID
 	return attached, e
 }
 
+// ruleAttachedToForeignActiveEmergencyRule reports whether ruleID is
+// attached to an emergency rule that is still in force and was created by
+// another actor. The entry enforces the rule's current stored
+// specification, so while such an entry exists that specification is part
+// of the attaching actor's protection decision (see
+// refuseRuleChangeUnderForeignEntry).
+func ruleAttachedToForeignActiveEmergencyRule(ctx context.Context, q rowQuerier, ruleID int64, actor string) (bool, error) {
+	var attached bool
+	e := q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM emergency_rules WHERE rule_id=$1 AND created_by<>$2 AND cancelled_at IS NULL AND (permanent OR expires_at>now()))", ruleID, actor).Scan(&attached)
+	return attached, e
+}
+
 // agentActiveEmergencyRuleCount counts a key's active emergency rules under
 // the shared active-blocking-entry cap.
 func agentActiveEmergencyRuleCount(ctx context.Context, q rowQuerierAgent, actor string) (int, error) {
