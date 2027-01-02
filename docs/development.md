@@ -22,16 +22,16 @@ The dashboard bundle is generated at build time and is not stored in the reposit
 
 `python3 tests/real_applications.py --all` measures false alarms with real self-hosted applications instead of invented requests. It starts one application after another in throwaway containers on a closed-off network, with a fixed image version and made-up data, and drives a real browser through the everyday tasks: set up, sign in, write and save a page with pictures, tables and code, upload files, search, change settings, comment, and use the application's own interface for programs. Every application runs twice with fresh data: once directly, without Aegis, so a fault of the application itself is not counted, and then behind Aegis with the default policy. Every request Aegis refuses or would refuse in watch mode is reported with the application, the action, the rule and the part of the request, grouped by cause. One stack runs at a time under 4 GB, and everything is removed at the end; this is a measurement tool and not a required check on every pull request. Use `--app NAME` for one application, `--phase direct|behind` for one phase, `--artifacts DIR` to copy the browser's recorded traffic, and `--save-recorded tests/efficacy/legit/real-applications.json` to keep the false-alarm requests, without secrets, in the legitimate test set that `tests/efficacy.py` measures. The prerequisites are Docker with Compose v2, Node 22 with `npm --prefix tests ci`, and the application images pulled once.
 
-Measured at commit `ec08c1d0` in January 2027 (browser tasks that passed without Aegis out of the eight everyday tasks; false alarms counted against the control run):
+Measured in January 2027 (browser tasks that passed without Aegis out of the eight everyday tasks; false alarms counted against the control run). WordPress and Home Assistant were measured at commit `4c868705`, the other applications at `ec08c1d0`:
 
 | Application | Tasks tested | False alarms | Setting needed |
 | --- | --- | ---: | --- |
-| WordPress | 8 (4 passed without Aegis) | 0 counted (4 requests excluded because their task also failed without Aegis) | MariaDB service, generated administrator |
+| WordPress | 8 (8 passed without Aegis) | 4 (2 causes) | MariaDB service, generated administrator |
 | Nextcloud | 8 (5 passed without Aegis) | 17 (3 causes) | MariaDB service, generated administrator |
 | Gitea | 8 (8 passed without Aegis) | 1 | SQLite built in, generated administrator |
 | Vaultwarden | 8 (8 passed without Aegis) | 0 | HTTPS site certificate (self-signed, uploaded to Aegis) |
 | Grafana | 8 (7 passed without Aegis) | 0 | generated administrator environment |
-| Home Assistant | 8 (3 passed without Aegis) | 0 | trusted proxy range for `X-Forwarded-For` |
+| Home Assistant | 8 (8 passed without Aegis) | 0 | trusted proxy range for `X-Forwarded-For` |
 | Paperless-ngx | 8 (8 passed without Aegis) | 0 | Redis service, SQLite store, OCR skipped |
 | Jellyfin | 8 (8 passed without Aegis) | 4 (1 cause) | none |
 

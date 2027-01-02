@@ -327,6 +327,97 @@
       "path": "/remote.php/dav/files/example-admin/",
       "headers": {},
       "note": "use the interface for programs: matched rule(s) 911100 on TX:request_method."
+    },
+    {
+      "id": "real-wordpress-001",
+      "category": "Real applications: WordPress",
+      "method": "POST",
+      "path": "/index.php?rest_route=%2Fwp%2Fv2%2Fusers%2Fme&_locale=user",
+      "headers": {
+        "accept": "application/json, */*;q=0.1",
+        "x-http-method-override": "PUT",
+        "content-type": "application/json"
+      },
+      "note": "write and save a page with pictures, tables and code: matched rule(s) 920450 on TX:header_name_920450_x-http-method-override.",
+      "body_json": {
+        "meta": {
+          "persisted_preferences": {
+            "_modified": "2027-01-02T08:51:58.018Z",
+            "core": {
+              "isComplementaryAreaVisible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "real-wordpress-002",
+      "category": "Real applications: WordPress",
+      "method": "POST",
+      "path": "/index.php?rest_route=%2Fwp%2Fv2%2Fusers%2Fme&_locale=user",
+      "headers": {
+        "accept": "application/json, */*;q=0.1",
+        "x-http-method-override": "PUT",
+        "content-type": "application/json"
+      },
+      "note": "write and save a page with pictures, tables and code: matched rule(s) 920450 on TX:header_name_920450_x-http-method-override.",
+      "body_json": {
+        "meta": {
+          "persisted_preferences": {
+            "_modified": "2027-01-02T08:51:58.253Z",
+            "core/edit-post": {
+              "welcomeGuide": false
+            },
+            "core": {
+              "isComplementaryAreaVisible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "real-wordpress-003",
+      "category": "Real applications: WordPress",
+      "method": "POST",
+      "path": "/index.php?rest_route=%2Fwp%2Fv2%2Fusers%2Fme&_locale=user",
+      "headers": {
+        "accept": "application/json, */*;q=0.1",
+        "x-http-method-override": "PUT",
+        "content-type": "application/json"
+      },
+      "note": "write and save a page with pictures, tables and code: matched rule(s) 920450 on TX:header_name_920450_x-http-method-override.",
+      "body_json": {
+        "meta": {
+          "persisted_preferences": {
+            "_modified": "2027-01-02T08:52:01.626Z",
+            "core/edit-post": {
+              "welcomeGuide": false
+            },
+            "core": {
+              "editorMode": "text",
+              "isComplementaryAreaVisible": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "real-wordpress-004",
+      "category": "Real applications: WordPress",
+      "method": "POST",
+      "path": "/index.php?rest_route=%2Fwp%2Fv2%2Fposts%2F7&_locale=user",
+      "headers": {
+        "accept": "application/json, */*;q=0.1",
+        "x-http-method-override": "PUT",
+        "content-type": "application/json"
+      },
+      "note": "write and save a page with pictures, tables and code: matched rule(s) 920450, 941160, 941180 on ARGS:json.content, TX:header_name_920450_x-http-method-override.",
+      "body_json": {
+        "status": "publish",
+        "content": "<!-- wp:paragraph -->\n<p>Ordinary project update with a small table and a code sample.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>Ordinary project update with a small table and a code sample.. A picture, a table and a code sample live below.</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:image -->\n<figure class=\"wp-block-image\"><img src=\"http://wordpress.example.com:58405/wp-content/uploads/2027/01/photo.png\" alt=\"Example picture\"/></figure>\n<!-- /wp:image -->\n\n<!-- wp:table -->\n<figure class=\"wp-block-table\"><table><thead><tr><th>Item</th><th>Owner</th><th>Status</th></tr></thead><tbody><tr><td>First draft</td><td>Maria Garcia</td><td>Open</td></tr><tr><td>Second review</td><td>Tomas Novak</td><td>Done</td></tr></tbody></table></figure>\n<!-- /wp:table -->\n\n<!-- wp:code -->\n<pre class=\"wp-block-code\"><code>def total(prices):\n    return sum(prices)</code></pre>\n<!-- /wp:code -->\n",
+        "title": "Example notes c5ba5c",
+        "id": 7
+      }
     }
   ]
 }
