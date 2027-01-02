@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +18,7 @@ func TestUpstreamTLSProbeAndProxy(t *testing.T) {
 			t.Error("probe must use GET")
 		}
 		w.WriteHeader(200)
-		io.WriteString(w, "private backend")
+		writeTestString(t, w, "private backend")
 	}))
 	defer up.Close()
 	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: up.Certificate().Raw}))
@@ -38,7 +37,10 @@ func TestUpstreamTLSProbeAndProxy(t *testing.T) {
 		t.Fatalf("hostname mismatch accepted %+v", wrong)
 	}
 	settings.ServerName = ""
-	target, _ := url.Parse(up.URL)
+	target, e := url.Parse(up.URL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	proxy := newSiteProxy(target, Site{UpstreamTLS: settings}, HeaderSettings{}, nil)
 	rec := httptest.NewRecorder()
 	proxy.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), "GET", "http://public.test/", nil))
@@ -53,7 +55,7 @@ func TestUpstreamTLSProbeAndProxy(t *testing.T) {
 }
 func TestUpstreamProbeNoRedirectAndHTTPFailure(t *testing.T) {
 	var followed bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { followed = true }))
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed = true }))
 	defer target.Close()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
 	defer up.Close()
@@ -61,7 +63,7 @@ func TestUpstreamProbeNoRedirectAndHTTPFailure(t *testing.T) {
 	if !result.Reachable || result.Status != 302 || followed {
 		t.Fatal("redirect followed", result)
 	}
-	errorServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+	errorServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) }))
 	defer errorServer.Close()
 	result = probeUpstream(context.Background(), errorServer.URL, upstreamTLSSettings{}, "")
 	if !result.Reachable || result.Status != 401 {
@@ -72,7 +74,7 @@ func TestUpstreamProbeNoRedirectAndHTTPFailure(t *testing.T) {
 func TestUpstreamTrustIntegration(t *testing.T) {
 	t.Parallel()
 	a, b, api, id, _ := captchaFixture(t)
-	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "trusted application") }))
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeTestString(t, w, "trusted application") }))
 	defer up.Close()
 	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: up.Certificate().Raw}))
 	input := map[string]any{"name": "Private TLS", "hostnames": []string{"bot.test"}, "upstream": up.URL, "enabled": true, "upstream_tls": upstreamTLSSettings{TrustedCertsPEM: cert}}

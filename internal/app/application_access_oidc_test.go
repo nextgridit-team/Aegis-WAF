@@ -41,11 +41,18 @@ func TestApplicationOIDCAndReplicaEnforcement(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}, "authorization_response_iss_parameter_supported": true})
+			if e := json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys", "id_token_signing_alg_values_supported": []string{"RS256"}, "authorization_response_iss_parameter_supported": true}); e != nil {
+				t.Error(e)
+			}
 		case "/keys":
-			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}})
+			if e := json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}}); e != nil {
+				t.Error(e)
+			}
 		case "/token":
-			r.ParseForm()
+			if e := r.ParseForm(); e != nil {
+				http.Error(w, "token form", 400)
+				return
+			}
 			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 			client, secret, _ := r.BasicAuth()
 			if r.Form.Get("redirect_uri") != "https://bot.test/__aegis/auth/callback" || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge || client != "aegis" || secret != "test-secret" {
@@ -53,10 +60,24 @@ func TestApplicationOIDCAndReplicaEnforcement(t *testing.T) {
 				http.Error(w, "bad exchange", 400)
 				return
 			}
-			raw, _ := json.Marshal(claims)
-			signed, _ := signer.Sign(raw)
-			jwt, _ := signed.CompactSerialize()
-			json.NewEncoder(w).Encode(map[string]any{"access_token": "unused-access-token", "token_type": "Bearer", "expires_in": 600, "id_token": jwt})
+			raw, e := json.Marshal(claims)
+			if e != nil {
+				http.Error(w, "claims", 500)
+				return
+			}
+			signed, e := signer.Sign(raw)
+			if e != nil {
+				http.Error(w, "sign", 500)
+				return
+			}
+			jwt, e := signed.CompactSerialize()
+			if e != nil {
+				http.Error(w, "compact", 500)
+				return
+			}
+			if e := json.NewEncoder(w).Encode(map[string]any{"access_token": "unused-access-token", "token_type": "Bearer", "expires_in": 600, "id_token": jwt}); e != nil {
+				t.Error(e)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -172,14 +193,18 @@ func TestApplicationOIDCAndReplicaEnforcement(t *testing.T) {
 		}, 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a.db.Exec(context.Background(), "DELETE FROM login_limits")
+			if _, e := a.db.Exec(context.Background(), "DELETE FROM login_limits"); e != nil {
+				t.Fatal(e)
+			}
 			w, _, _ := login(tc.mutate)
 			if w.Code != tc.status {
 				t.Fatal(w.Code, w.Body.String())
 			}
 		})
 	}
-	a.db.Exec(context.Background(), "DELETE FROM login_limits")
+	if _, e := a.db.Exec(context.Background(), "DELETE FROM login_limits"); e != nil {
+		t.Fatal(e)
+	}
 	signedIn, _, _ = login(nil)
 	for _, c := range signedIn.Result().Cookies() {
 		if c.Name == applicationSessionCookie {
@@ -214,7 +239,7 @@ func TestApplicationCredentialBoundaries(t *testing.T) {
 			t.Fatal("unsafe return", value)
 		}
 	}
-	request := httptest.NewRequest("GET", "https://app.test/", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "https://app.test/", nil)
 	request.Header.Set("X-Aegis-Identity-User", "spoofed")
 	request.Header.Set("Cookie", "normal=keep; "+applicationSessionCookie+"=secret; "+applicationFlowCookie+"=state")
 	stripApplicationCredentials(request, nil)
