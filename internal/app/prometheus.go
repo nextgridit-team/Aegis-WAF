@@ -147,7 +147,7 @@ func (p *gatewayTelemetry) observeEvent(event accessEvent) {
 }
 func boundedAgentTool(name string) string {
 	switch name {
-	case "list_signature_sets", "get_dashboard", "get_posture", "get_action_report", "list_applications", "list_policies", "get_policy", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "block_temporary", "cancel_temporary_block", "save_policy", "edit_policy", "list_management_operations", "management_read", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact", "get_attack_summary", "get_changes", "check_protection", "explain_request", "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints", "propose_change", "list_proposals", "get_agent_identity":
+	case "list_signature_sets", "get_dashboard", "get_posture", "get_action_report", "get_attacker_view", "list_applications", "list_policies", "get_policy", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "block_temporary", "cancel_temporary_block", "save_policy", "edit_policy", "list_management_operations", "management_read", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact", "get_attack_summary", "get_changes", "check_protection", "explain_request", "get_api_contract_inventory", "get_api_contract_violations", "list_undeclared_endpoints", "propose_change", "list_proposals", "get_agent_identity":
 		return name
 	}
 	return "unknown"

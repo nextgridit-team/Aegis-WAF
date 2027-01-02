@@ -1,0 +1,5 @@
+---
+category: Added
+title: Attacker view for addresses that behave alike
+---
+- **Attacker view.** `GET /api/attackers`, the MCP tool `get_attacker_view` (Evidence permission) and the Live page group recorded requests of one period by addresses that behave alike. Each group lists what got through first (requests the application answered, not refused), blocked, observed and total requests, the addresses, applications, first and last request, tried paths, rules and methods, the shared signs, confidence and one plain reason. Members share either the keyed connection fingerprint or the matched rule set plus at least one independent sign; a browser signal, path or timing alone never forms a group, and no browser string or other new personal data is stored. The read is bounded by five seconds, 50,000 rows, 5,000 addresses in memory and ten returned groups, and reports `complete` with `incomplete_reasons` when cut; forwarding never waits for it. Application-scoped keys and administrators see only their own applications.

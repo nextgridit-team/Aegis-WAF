@@ -133,6 +133,7 @@ var adminQuerySiteRoutes = map[string]bool{
 // to every part themselves. A named site_id must still be inside the scope;
 // an absent one reads the caller's own applications only.
 var adminScopedReadRoutes = map[string]bool{
+	"GET /api/attackers":            true,
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
 	"GET /api/posture":              true,

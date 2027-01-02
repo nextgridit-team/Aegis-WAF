@@ -310,6 +310,7 @@ function createFixtures() {
     "/api/audit": auditRows,
     "/api/traffic-events": [],
     "/api/live-traffic": { events: [], application_totals: [], application_status: [] },
+    "/api/attackers": { minutes: 30, at: "2026-12-22T15:05:00Z", from: "2026-12-22T14:35:00Z", complete: true, incomplete_reasons: [], groups: [], groups_omitted: 0, addresses_considered: 0 },
   };
 
   for (const version of fixtures["/api/policies/7/history"])
