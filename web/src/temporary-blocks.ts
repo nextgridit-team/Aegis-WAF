@@ -1,6 +1,7 @@
 import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 import { confirmDialog } from "./confirm-dialog";
 import { emptyState } from "./empty-state";
+import { showActionReport } from "./action-report";
 import { temporaryBlockStatusLabel } from "./plain-labels";
 export type TemporaryBlock = {
   id: number;
@@ -75,8 +76,8 @@ export function makeTemporaryBlocks(c: C) {
           esc(b.reason),
           `<span class="badge ${active ? "danger" : "neutral"}" title="${esc(b.status)}">${esc(temporaryBlockStatusLabel(b.status))}</span><small class="domain">${ends}</small>`,
         ],
-        actions:
-          active && c.canManage()
+        actions: [
+          ...(active && c.canManage()
             ? [
                 {
                   label: "Cancel",
@@ -85,7 +86,13 @@ export function makeTemporaryBlocks(c: C) {
                   danger: true,
                 },
               ]
-            : [],
+            : []),
+          {
+            label: "Report",
+            action: "report-temporary-block",
+            id: b.id,
+          },
+        ],
       };
     });
     return drawSection(
@@ -150,6 +157,11 @@ export function makeTemporaryBlocks(c: C) {
   async function handle(action: string | undefined, id: number) {
     if (action === "new-temporary-block") {
       openCreate();
+      return true;
+    }
+    if (action === "report-temporary-block") {
+      if (!id) return true;
+      await showActionReport(c, esc, "temporary_block", id);
       return true;
     }
     if (action === "cancel-temporary-block") {

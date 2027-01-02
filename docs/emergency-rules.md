@@ -38,3 +38,7 @@ Making an emergency rule permanent clears its expiry on the per-application over
 The request path stops matching a timed entry at its `expires_at` immediately, even before a refresh. The background sweep records `emergency_rule.expired` once per entry and drops it from the next snapshot. Creating, extending, making permanent, cancelling and expiring each write their own audit event.
 
 Emergency rules match only public application traffic on the protected listeners. The separate management listener, dashboard, sign-in and management API never evaluate application overlays, so an emergency rule never affects management access.
+
+## Action report
+
+`GET /api/action-report?kind=emergency_rule&id=<id>` (MCP `get_action_report`) reads what the emergency rule refused from the retained access logs, whom it hit, which refused sources look like normal visitors, whether a source came back another way, which part of the period the logs still cover and a short keep, narrow or end result; nothing is changed. See [action report](management-api/36-action-report.md).

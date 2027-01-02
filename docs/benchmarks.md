@@ -20,6 +20,51 @@ Measured on main at commit `93deb99e` with the bundled baseline policy (CRS para
 - The legitimate corpus is synthetic. It grew from 747 to 1,247 requests since the run below, so part of the change from 5.4% comes from the new requests.
 - These same tests guide the work on detection, so real attacks can do better against Aegis than the numbers suggest. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces what is still missed or stopped by mistake.
 
+### Official OWASP CRS regression tests, 2027-01-02
+
+The official OWASP CRS regression tests are run against Aegis's real request path with the bundled v4.32.0 rules. The check runs every case once at paranoia level 1 with the default policy and once at the level the case needs, and compares the test expectation, Coraza with the unchanged rules and Aegis. Every difference is recorded with its reason in `internal/app/testdata/crs_regression_explained.json`; a new or no-longer-occurring difference fails the check.
+
+The comparison covers the rule ids a case expects and forbids, the `match_regex` and `no_match_regex` log assertions, the expected status and whether the engines block. Two corpus assertion kinds have no in-process counterpart and are not compared: the `no_match_regex` alternative that forbids a ModSecurity v2 `PCRE limits exceeded` log line for rules 942330, 942360, 942361 and 942362 (Go's regex engine has no match limit, and their `expect_ids` still requires the match), and the go-ftw runner keys `retry_once` (a retry around its own log file) and `expect_error` (a transport error its test client sees).
+
+Measured at commit `356a31d6` (this change adds the test harness, documentation and workflow and changes no product code): 337 files (one is a commented placeholder without tests), 5,478 cases and 5,484 stages.
+
+| Measure | Result |
+| --- | --- |
+| Cases | 5,478 (5,484 stages) |
+| Cases matching the expected result at the paranoia level each case needs | 5,387 of 5,478 (98.3%); 5,393 of 5,484 stages |
+| Recorded differences between test expectation, Coraza and Aegis | 244 difference records across 217 cases: 186 explained Aegis decisions and 58 known Coraza and CRS-stack limits |
+| Default paranoia level 1 run | 100 difference records; higher-paranoia rules and the same explained decisions |
+
+Differences by reason (a case can have more than one difference record):
+
+| Reason | Difference records |
+| --- | ---: |
+| text/plain and CSP bodies accepted and inspected instead of refused (#290) | 48 |
+| Unparseable form body refused before CRS evaluation (#511) | 37 |
+| Known Coraza and CRS-stack limits (missing REQUEST_PROTOCOL, unset policy limits, test-plugin rules, Go HTTP header handling, scoring and phase-5 rules) | 35 |
+| Unparseable query string refused before CRS evaluation (#641) | 29 |
+| Community detection pack rule crossed the threshold (#149) | 23 |
+| Extra argument inspection through path segments, headers or decoded values (#194, #169, #147) | 18 |
+| Prose and rule-specific confirmations in the blocking decision (#148 and sub-issues) | 18 |
+| Block stops at the request threshold before a response rule | 17 |
+| XML document confirmation (#664) | 7 |
+| Host routing refusal with 421 | 4 |
+| Response inspection status: no body or unsupported encoding | 3 |
+| CRS scoring rule 959100 is not reported as a detection (#117) | 2 |
+| Upload-name confirmation (#252) | 1 |
+| Framing guard refusal (#513) | 1 |
+| Template placeholder confirmation (#305) | 1 |
+
+### Which tests exist and where they run
+
+| Kind | Count | Where it runs |
+| --- | --- | --- |
+| Known attacks | 675 GoTestWAF attack test cases | `python3 tests/efficacy.py` (release and protection-update comparisons) |
+| Official rule tests | 5,478 OWASP CRS cases (5,484 stages) in 337 files | `.github/workflows/crs-regression.yml` on pull requests that touch inspection code, the rules or `go.mod`, in four shards; locally `go test -tags crsregression ./internal/app -run '^TestCRSRegression$'` |
+| Evasions | 7,875 generated requests in the full plan; 120 in the stored small plan | `tests/compare-generated.py` on inspection changes; the small plan is replayed by `TestGeneratedRequestsStoredDecisions` under `go test ./...` |
+| Malformed requests | 81 request-smuggling and parser-differential cases | `python3 tests/request-smuggling.py` in the image build (merge queue and main) |
+| Ordinary requests | 1,247 requests in the legitimate corpus, plus 141 GoTestWAF benign probes | `python3 tests/efficacy.py` (release and protection-update comparisons) |
+
 ### Speed, 2026-12-30
 
 | Workload                    | Requests/sec | Mean latency | p99 latency |

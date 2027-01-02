@@ -434,6 +434,10 @@ type applicationIdentityHeaderStateKey struct{}
 type applicationIdentityHeaderState struct {
 	Configured []string
 	Outgoing   map[string]string
+	// SignedIn records that the request passed the application access gate
+	// with a valid session, so the access row can carry the
+	// application_session signal the action report reads.
+	SignedIn bool
 }
 
 func withApplicationIdentityHeaderState(ctx context.Context, state *applicationIdentityHeaderState) context.Context {

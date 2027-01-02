@@ -38,7 +38,7 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/protection-check" {
 		return "read"
 	}
-	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
+	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || pattern == "GET /api/action-report" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
 		return "evidence"
 	}
 	if pattern == "POST /api/client-risk/{id}/forgive" {
@@ -139,6 +139,7 @@ func agentOperations() []agentOperation {
 		"GET /api/live-traffic/summary",
 		"GET /api/live-traffic/applications/{id}",
 		"GET /api/posture",
+		"GET /api/action-report",
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}",
