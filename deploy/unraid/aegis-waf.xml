@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>aegis-waf</Name>
-  <Repository>ghcr.io/nextgridit-team/aegis-waf:stable</Repository>
+  <Repository>ghcr.io/nextgridit-team/aegis-waf:latest</Repository>
   <Registry>https://github.com/nextgridit-team/Aegis-WAF/pkgs/container/aegis-waf</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>

@@ -30,10 +30,6 @@ type tightenFixture struct {
 func newTightenFixture(t *testing.T) tightenFixture {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	// The full parallel suite loads the database more than a single run, so
-	// the tighten-policy fixture leaves room above the product's ten-second
-	// simulation limit.
-	a.simulationTimeout = 30 * time.Second
 	// Tests share the replica's compiled engines between policy simulations so
 	// repeated saves do not recompile the same configuration.
 	a.simulationEngines = a.engines

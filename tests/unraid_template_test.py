@@ -92,9 +92,10 @@ class UnraidTemplateTest(unittest.TestCase):
         )
         self.assertTrue(any("WebUI" in problem for problem in problems), problems)
 
-    def test_rejects_latest_tag_and_bad_category(self) -> None:
-        problems = self.mutate("aegis-waf:stable", "aegis-waf:latest")
-        self.assertTrue(any("must not follow latest" in problem for problem in problems), problems)
+    def test_rejects_other_tags_and_bad_category(self) -> None:
+        for tag in ("stable", "v1.1.0"):
+            problems = self.mutate("aegis-waf:latest", f"aegis-waf:{tag}")
+            self.assertTrue(any("must follow latest" in problem for problem in problems), problems)
         problems = self.mutate("Security: Network:Proxy", "MadeUpCategory:")
         self.assertTrue(any("unknown Community Apps category" in problem for problem in problems), problems)
 

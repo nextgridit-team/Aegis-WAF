@@ -403,6 +403,9 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	// Controls: the held rule keeps its stored blocking action, and an
 	// attached rule that is not weakened still activates — an entry carries
 	// its own end, so only the rule's own activation bounds the request.
+	// The activation may not change the stored specification while another
+	// actor's entry is in force, so the control repeats the stored action
+	// and lifetime and a different lifetime is refused.
 	var heldAction string
 	if e := a.db.QueryRow(context.Background(), "SELECT spec->>'action' FROM rules WHERE id=$1", heldID).Scan(&heldAction); e != nil || heldAction != "block" {
 		t.Fatalf("held rule action = %q %v, want block", heldAction, e)
@@ -412,8 +415,9 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	heldObserve.Action = "observe"
 	heldObserveID := mustID(t, c.call("POST", "/api/rules", heldObserve, 200))
 	attachEmergencyRule(t, c, siteA, heldObserveID, 3600)
-	heldActivation := map[string]any{"action": "observe", "ttl_seconds": 300}
+	heldActivation := map[string]any{"action": "observe", "ttl_seconds": 60}
 	bc.mustCall("activate_rule", map[string]any{"id": heldObserveID, "input": heldActivation, "simulation_id": simulate("POST", fmt.Sprintf("/api/rules/%d/activate", heldObserveID), heldActivation, "/observed", "allow")})
+	activationRefusal(heldObserveID, map[string]any{"action": "observe", "ttl_seconds": 300}, "may not change a rule another actor attached")
 
 	// Writes outside the tightening allowlist are refused before handlers.
 	bc.mustRefuse("management_operation", map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/sites/%d", siteA), "input": map[string]any{"name": "Renamed app", "hostnames": []string{"tight.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}}, "tighten-only keys cannot perform this operation")

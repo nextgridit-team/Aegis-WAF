@@ -18,16 +18,23 @@ func TestHeadersAndExemptionsIntegration(t *testing.T) {
 	ctx := context.Background()
 	m := httptest.NewServer(a.Management())
 	defer m.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	c := testAPI{t, &http.Client{Jar: jar}, m.URL, ""}
 	c.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "header and exemption test password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "header and exemption test password"}, 200), &login)
+	if e := json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "header and exemption test password"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	c.csrf = login["csrf"]
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "upstream")
 		w.WriteHeader(202)
-		json.NewEncoder(w).Encode(r.Header)
+		if e := json.NewEncoder(w).Encode(r.Header); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
 	}))
 	defer upstream.Close()
 	protection := defaultProtection()
@@ -61,7 +68,9 @@ func TestHeadersAndExemptionsIntegration(t *testing.T) {
 		}
 		if want == 202 {
 			var h http.Header
-			json.Unmarshal(w.Body.Bytes(), &h)
+			if e := json.Unmarshal(w.Body.Bytes(), &h); e != nil {
+				t.Fatal(e)
+			}
 			if h.Get("X-App") != "saved" || h.Get("X-Forwarded-For") != ip {
 				t.Fatal("upstream lost headers/client IP", h)
 			}
@@ -93,7 +102,9 @@ func TestHeadersAndExemptionsIntegration(t *testing.T) {
 	var report struct {
 		Totals struct{ Requests, Exempt, Blocked int }
 	}
-	json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report)
+	if e := json.Unmarshal(c.call("GET", "/api/dashboard", nil, 200), &report); e != nil {
+		t.Fatal(e)
+	}
 	if report.Totals.Requests != 10 || report.Totals.Exempt != 8 || report.Totals.Blocked != 3 {
 		t.Fatalf("bad exemption statistics %+v", report)
 	}
