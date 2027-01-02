@@ -12,6 +12,7 @@ import {
 import { installContextHelp } from "./context-help";
 import { installFieldLayout } from "./field-layout";
 import { makeLivePage } from "./live-page";
+import { makeUnderAttack } from "./under-attack";
 import {
   makeAddressObjects,
   emptyInventory,
@@ -1057,6 +1058,7 @@ root.addEventListener("click", async (e) => {
     id = Number(b.dataset.id);
   try {
     if (await addressUI.handle(action, id)) return;
+    if (await underAttackUI.handle(action, id)) return;
     if (await cloudflarePage.handle(action, id)) return;
     if (await policyPage.handle(action, id, b)) return;
     if (await signatureSetsUI.handle(action, b.dataset.id || "")) return;
@@ -1277,6 +1279,16 @@ const applicationsUI = makeApplications({
   api,
   state: () => state,
   esc,
+  openEditor,
+  closeEditor,
+  formHandler,
+  notice,
+  refresh,
+  canManage: () => role !== "read_only",
+});
+const underAttackUI = makeUnderAttack({
+  api,
+  state: () => state,
   openEditor,
   closeEditor,
   formHandler,
@@ -1514,7 +1526,12 @@ const policyUI = makePolicyUI({
   refresh,
   notice,
 });
-const livePageUI = makeLivePage({ api, sites: () => state.sites, handleError });
+const livePageUI = makeLivePage({
+  api,
+  sites: () => state.sites,
+  handleError,
+  canManage: () => role !== "read_only",
+});
 const addressUI = makeAddressObjects({
   api,
   openEditor,

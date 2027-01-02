@@ -38,6 +38,7 @@ import { firstApplicationGuide } from "./first-application";
 import { recoveryLabel } from "./config-backup";
 import { outcomeBadge } from "./status";
 import { policyScopePanel } from "./policy-scope-panel";
+import { underAttackPanel, type UnderAttackView } from "./under-attack";
 
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -207,6 +208,17 @@ export function makeApplications(c: Context) {
         declarationsFailure = classifyFailure(error);
         logFailure("Field declarations", error);
       }
+      let underAttackView: UnderAttackView | null = null;
+      let underAttackFailure: FailureKind | null = null;
+      try {
+        const rows = await c.api<UnderAttackView[]>("/under-attack");
+        if (Array.isArray(rows))
+          underAttackView = rows.find((row) => row.site_id === id) || null;
+      } catch (error) {
+        if (error instanceof APIError && error.status === 401) throw error;
+        underAttackFailure = classifyFailure(error);
+        logFailure("Under attack", error);
+      }
       if (!view.isConnected) return;
       const tab = detailView();
       const tls = certificateStatus(site, certFor(site)),
@@ -230,6 +242,9 @@ export function makeApplications(c: Context) {
         current: item.key === tab,
       }));
       const statusStrip = `<div class="application-status-strip">${site.recovery_pending ? badge("Recovery pending", "warning") : ""}${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${protectionStatusBadge(site.protection_status)}${badge(tls.label, tls.tone)}${site.upstream_problem ? badge("Upstream problem", "danger") : ""}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>`;
+      const underAttackSection = underAttackFailure
+        ? `<section class="application-panel under-attack-panel" id="application-under-attack" aria-label="Under attack"><div class="section-notice" data-section-state="error" data-failure-kind="${underAttackFailure}" role="alert">Under attack state could not be loaded. ${failureDetail(underAttackFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div></section>`
+        : underAttackPanel(site, underAttackView, site.protection_status?.state === "watching", c.canManage());
       const activitySummary = `<div id="application-activity-summary" class="application-activity-summary" role="status">Loading recorded traffic…</div>`;
       const attentionMarkup = attention.length
         ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>`
@@ -272,6 +287,7 @@ export function makeApplications(c: Context) {
           primary: button("edit-site", "Edit application", "primary", site.id),
         }) +
         statusStrip +
+        underAttackSection +
         viewTabs("Application sections", tabs) +
         (tab === "connection"
           ? recoveryPanel + pausedNotice + attentionMarkup + routingPanels

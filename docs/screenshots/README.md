@@ -127,3 +127,9 @@ Update the source revision/date above when refreshing them. Older screenshots in
 ## Contextual help and local glossary — 2026-10-26
 
 [context-help.png](context-help.png) and [help-glossary.png](help-glossary.png) are unedited captures from the passing `tests/context-help-ui.cjs` fixture, built on base `7c07c36` with the accompanying uncommitted policy-editor and contextual-help changes. The policy, signature-set metadata and account are synthetic. No production settings, keys, certificates or request data appear. The fixture checks help in policy, proxy-host, certificate-upload and agent-key forms, Escape/focus behavior, light dismissal, unchanged values, no management writes, local documentation links, 320–1440px layouts, dark mode and an effective 200% layout using viewport/pixel-density emulation. The separate policy fixture verifies full save round trips. These captures show the real rendered interface, not a mockup.
+
+## Under attack — 2027-01-01
+
+<a id="under-attack-2027-01-01"></a>
+
+The `under-attack.png` capture is taken by `tests/doc-screenshots.cjs` against the built dashboard bundle with the same synthetic fixture data: the Customer portal application page with **Under attack is on**, started by the synthetic operator with a made-up reason and end time, and **Extend** and **End now** buttons. No real traffic, credentials or operator action are shown. Regenerate with `make doc-screenshots` after `make dashboard`.

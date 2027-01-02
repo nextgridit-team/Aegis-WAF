@@ -73,6 +73,7 @@ type snapshot struct {
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
 	temporaryBlocks   map[int64][]compiledTemporaryBlock
+	underAttack       map[int64]compiledUnderAttack
 	emergencyRules    map[int64][]compiledEmergencyRule
 	canaryCredentials map[int64][]canaryCredentialRecord
 	canaries          map[int64]*canaryShadow

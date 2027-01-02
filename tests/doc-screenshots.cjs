@@ -54,6 +54,7 @@ const SIZES = {
   "applications-overview.png": [1440, 1050, true],
   "application-detail.png": [1440, 1000, true],
   "application-dark.png": [1440, 1000, true],
+  "under-attack.png": [1440, 1000, true],
   "protection-status/applications-all-states-1440-light.png": [1440, 1050, true],
   "protection-status/applications-all-states-1440-dark.png": [1440, 1050, true],
   "protection-status/applications-all-states-820-light.png": [820, 1000, true],
@@ -1101,6 +1102,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
   const unknown = new Set();
   let firstStart = false;
   let emptySites = false;
+  let underAttackOn = false;
   let browser;
   try {
     browser = await chromium.launch({
@@ -1152,6 +1154,26 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/policies") json = policies;
       else if (/^\/api\/policies\/\d+$/.test(p)) json = policies.find((x) => x.id === Number(p.split("/").pop())) || policies[0];
       else if (/^\/api\/policies\/\d+\/history$/.test(p)) json = policies.slice(0, 2).map((x, i) => ({ revision: x.revision - i, at: NOW, actor: "operator", spec: x.spec }));
+      else if (p === "/api/under-attack") json = sites.map((site) => {
+        const isActive = underAttackOn && site.id === 1;
+        return {
+          site_id: site.id, site_name: site.name,
+          active: isActive ? { id: 1, site_id: site.id, started_by: "operator", reason: "Live attack on the login form", started_at: "2026-12-25T14:52:00Z", expires_at: "2026-12-25T16:52:00Z", remaining_seconds: 6600 } : null,
+          last: !isActive && site.id === 2 ? { started_by: "operator", reason: "Credential stuffing wave", started_at: "2026-12-25T12:00:00Z", expires_at: "2026-12-25T13:00:00Z", ended_at: "2026-12-25T13:00:00Z", status: "expired", summary: { stopped: 42, rate_limited: 30, challenged: 12 } } : null,
+          limits: { client_requests_per_second: 5, client_burst: 30, application_requests_per_second: 100, application_burst: 400, browser_check_threshold: 25, browser_check: site.id !== 2 },
+        };
+      });
+      else if (/^\/api\/sites\/\d+\/under-attack\/preview$/.test(p)) json = { site_id: 1, site_name: "Customer portal", window_seconds: 900, recent_visitors: 184, would_slow_down: 9, would_check: 14, browser_check: true };
+      else if (/^\/api\/sites\/\d+\/under-attack$/.test(p)) {
+        const sid = Number(p.split("/")[3]);
+        const site = sites.find((row) => row.id === sid) || sites[0];
+        json = {
+          site_id: site.id, site_name: site.name,
+          active: underAttackOn && site.id === 1 ? { id: 1, site_id: site.id, started_by: "operator", reason: "Live attack on the login form", started_at: "2026-12-25T14:52:00Z", expires_at: "2026-12-25T16:52:00Z", remaining_seconds: 6600 } : null,
+          last: null,
+          limits: { client_requests_per_second: 5, client_burst: 30, application_requests_per_second: 100, application_burst: 400, browser_check_threshold: 25, browser_check: site.id !== 2 },
+        };
+      }
       else if (p === "/api/emergency-rules") json = emergencyRules;
       else if (p === "/api/temporary-blocks") json = temporaryBlocks;
       else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 } };
@@ -1304,6 +1326,12 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor({ timeout: 8000 });
     await shot("application-detail.png");
     await shot("application-dark.png", "dark");
+    underAttackOn = true;
+    await go("applications/1", "#application-under-attack");
+    await page.reload();
+    await page.locator("#application-under-attack h2").filter({ hasText: "Under attack is on" }).waitFor({ timeout: 8000 });
+    await shot("under-attack.png");
+    underAttackOn = false;
 
     // Certificates, signature sets and builder.
     await go("certificates", "#certificate-list");

@@ -53,6 +53,7 @@ import {
 } from "./live-format";
 import { setText, swapHtml } from "./live-dom";
 import { esc } from "./ui";
+import { underAttackNotices, type UnderAttackView } from "./under-attack";
 
 type C = {
   api: <T>(
@@ -63,6 +64,7 @@ type C = {
   ) => Promise<T>;
   sites: () => Site[];
   handleError: (e: unknown) => Promise<void>;
+  canManage: () => boolean;
 };
 
 type State = {
@@ -83,6 +85,7 @@ type State = {
   waiting: Set<number>;
   openId: number;
   rows: number;
+  underAttack: UnderAttackView[];
 };
 
 const VIEW_KEY = "aegis-live-view";
@@ -121,6 +124,7 @@ function shellMarkup(): string {
 <button type="button" class="live-btn" id="live-wall">Wall view</button>
 </header>
 <section class="live-verdict" id="live-verdict" aria-label="Status now"><div class="live-say"><svg class="live-vicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="live-vi" d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 12l2 2 4-4"/></svg><div><h2 id="live-vh" role="status" aria-live="polite" aria-atomic="true"></h2><p id="live-vp"></p><p class="live-do" id="live-vd"></p><div class="live-acts" id="live-va"></div><div class="live-notices" id="live-notices" hidden></div></div></div><dl class="live-figs" id="live-figs"></dl></section>
+<div id="live-under-attack" class="live-under-attack"></div>
 <p class="live-conn" id="live-conn" role="status" hidden>Connection interrupted · retrying</p>
 <div class="live-tools"><input id="live-q" type="search" placeholder="Find an app, country, address or rule" aria-label="Find an app, country, address or rule" autocomplete="off">
 <div class="live-seg" id="live-range" role="group" aria-label="Time shown"><button type="button" data-range="1" aria-pressed="false">1 min</button><button type="button" data-range="5" aria-pressed="false">5 min</button><button type="button" data-range="30" aria-pressed="true">30 min</button></div>
@@ -159,6 +163,7 @@ function initialState(): State {
     waiting: new Set(),
     openId: 0,
     rows: 50,
+    underAttack: [],
   };
 }
 
@@ -224,6 +229,7 @@ export function makeLivePage(c: C) {
     });
     const reach = mountLiveReach(root.querySelector<HTMLElement>(".live-reach")!, {
       onApp: (id) => toggleFilter("app", id),
+      canManage: c.canManage,
     });
     bindChartTooltip(root);
 
@@ -378,6 +384,12 @@ export function makeLivePage(c: C) {
         activeSource: state.filters.src,
         paused: state.paused,
       });
+      const underBox = root.querySelector<HTMLElement>("#live-under-attack");
+      if (underBox)
+        swapHtml(
+          underBox,
+          underAttackNotices(state.underAttack, c.canManage(), "live-panel"),
+        );
       reach.render(windowSummary, minute, {
         activeApp: state.filters.app,
         paused: state.paused,
@@ -440,7 +452,7 @@ export function makeLivePage(c: C) {
       );
       let retryMs = 1000;
       try {
-        const [windowBody, minuteBody, feed] = await Promise.all([
+        const [windowBody, minuteBody, feed, underAttackBody] = await Promise.all([
           readLive<LiveSummary>(
             "/live-traffic/summary?" + rangeQuery.toString(),
           ),
@@ -453,11 +465,13 @@ export function makeLivePage(c: C) {
             "/live-traffic" +
               (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
           ),
+          readLive<UnderAttackView[]>("/under-attack").catch(() => null),
         ]);
         if (!active || stamp !== generation || !root.isConnected) return;
         const minute = minuteBody || windowBody;
         state.window = windowBody;
         state.minute = minute;
+        if (Array.isArray(underAttackBody)) state.underAttack = underAttackBody;
         state.connected = true;
         root.querySelector<HTMLElement>("#live-conn")!.hidden = true;
         if (pressed) {

@@ -58,9 +58,13 @@ type protectionPolicy struct {
 	endpoints        []compiledEndpointRate
 	traps            []compiledTrap
 	decoy            compiledDecoy
-	robots           *compiledRobots
-	hiddenLink       *compiledHiddenLink
-	honeypotField    *compiledHoneypotField
+	// underAttack marks the per-request effective copy while the application's
+	// Under attack switch is active. It never survives on a saved or compiled
+	// policy.
+	underAttack   bool
+	robots        *compiledRobots
+	hiddenLink    *compiledHiddenLink
+	honeypotField *compiledHoneypotField
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
@@ -402,7 +406,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 	if p == nil {
 		return signals, false, status
 	}
-	if p.Mode != "off" && (!reliable || !matchesCIDRs(p.floodExempt, ip)) {
+	if (p.Mode != "off" || p.underAttack) && (!reliable || !matchesCIDRs(p.floodExempt, ip)) {
 		budgetPrefix := ""
 		if p.budgetScope != 0 {
 			budgetPrefix = "policy:" + strconv.FormatInt(p.budgetScope, 10) + ":"
@@ -458,7 +462,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		client, total, endpoint, identified := true, true, true, true
 		if err != nil {
 			signals = append(signals, "rate_state_unavailable")
-			if p.Mode == "block" {
+			if p.Mode == "block" || p.underAttack {
 				return signals, true, http.StatusServiceUnavailable
 			}
 		} else {
@@ -488,9 +492,12 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		if !identified {
 			signals = append(signals, "fingerprint_rate")
 		}
-		if (!client || !total || !endpoint || !identified) && p.Mode == "block" {
+		if (!client || !total || !endpoint || !identified) && (p.Mode == "block" || p.underAttack) {
 			blocked = true
 			status = http.StatusTooManyRequests
+			if p.underAttack {
+				signals = append(signals, underAttackSignalRate)
+			}
 		}
 	}
 	if p.BotMode != "off" && !p.BotChallenge.Enabled && (!reliable || !matchesCIDRs(p.botExempt, ip)) {

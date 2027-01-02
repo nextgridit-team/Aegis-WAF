@@ -649,6 +649,7 @@ const fixtures = {
   "/api/policies": policies,
   "/api/temporary-blocks": [],
   "/api/emergency-rules": [],
+  "/api/under-attack": [],
   "/api/agent-proposals": [],
   "/api/rules": [],
   "/api/rule-catalog": [],

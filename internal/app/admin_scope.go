@@ -43,10 +43,15 @@ var adminSelfRoutes = map[string]bool{
 // adminPathSiteRoutes take an application id directly in the path.
 var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
-	"POST /api/sites/{id}/protection/fix": true,
-	"GET /api/sites/{id}/protection/fix":  true,
-	"POST /api/sites/{id}/recovery/waive": true,
-	"PUT /api/protection-settings/{id}":   true, "PUT /api/traffic-settings/{id}": true,
+	"POST /api/sites/{id}/protection/fix":      true,
+	"GET /api/sites/{id}/protection/fix":       true,
+	"POST /api/sites/{id}/recovery/waive":      true,
+	"GET /api/sites/{id}/under-attack":         true,
+	"POST /api/sites/{id}/under-attack":        true,
+	"POST /api/sites/{id}/under-attack/extend": true,
+	"POST /api/sites/{id}/under-attack/end":    true,
+	"GET /api/sites/{id}/under-attack/preview": true,
+	"PUT /api/protection-settings/{id}":        true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
 	"POST /api/application-access/{id}/revoke": true,
 	"GET /api/application-declarations/{id}":   true, "PUT /api/application-declarations/{id}": true,
@@ -141,6 +146,7 @@ var adminScopedReadRoutes = map[string]bool{
 	"GET /api/posture":              true,
 	"GET /api/suggestions":          true,
 	"GET /api/protection-settings":  true,
+	"GET /api/under-attack":         true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.

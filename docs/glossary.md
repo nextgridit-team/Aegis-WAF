@@ -72,6 +72,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Cloudflare edge connection](#cloudflare-edge)
 - [Client TLS fingerprinting](#client-fingerprinting)
 - [Visitor block page](#block-page)
+- [Under attack switch](#under-attack)
 
 <a id="policy"></a>
 
@@ -752,3 +753,13 @@ Visitors denied by a security policy see a small page carrying a request ID they
 Add optional plain-text contact details in the page title, contact line and reference line. The page is served on the application's own listener for website traffic; API and streaming clients receive their profile's denial response instead.
 
 [Configuration guide](applications.md)
+
+<a id="under-attack"></a>
+
+## Under attack switch
+
+The Under attack switch temporarily makes one application's protection stricter while an attack is in progress, and it ends by itself.
+
+Turn it on from the application page or next to the application on the Live page. Choose 15 minutes, 1 hour, 4 hours or a custom time from 1 minute to 24 hours, and an optional reason; it always has an end time. While it is on, the application gets lower request limits: 5 requests per second per visitor with a burst of 30, and 100 requests per second for the application with a burst of 400. A website also asks suspicious visitors to complete the existing browser check; API applications get only the lower limits because programs cannot pass a browser check. The effective limit is always the stricter of the saved value and the under-attack value. Saved policy and protection settings never change, rule matches keep their saved mode so a watching application keeps watching, and trusted addresses and existing exemptions keep working. Management pages and health checks are not affected. Before turning it on, Aegis shows how many recent visitors it would slow down or check. While it is on, the dashboard, application page and Live page show who started it, why and when it ends, with Extend and End now buttons; after it ends a short summary shows what it stopped. Starting and ending each create an alert and an activity log entry. The management API exposes the same state and changes, and agent keys are refused until a later change defines their limits.
+
+[Configuration guide](under-attack.md)

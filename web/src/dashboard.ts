@@ -17,6 +17,7 @@ import {
 import type { ReadOptions } from "./data-store";
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
 import { pageHeader } from "./page-header";
+import { underAttackNotices, type UnderAttackView } from "./under-attack";
 import { emptyState } from "./empty-state";
 import { responseStatusPanel, type ResponseStatus } from "./response-status";
 import {
@@ -369,7 +370,11 @@ export function makeDashboardUI(d: Deps) {
               ),
             )
           : Promise.resolve({ ok: true, value: null });
-      const [dashboardResult, regionsResult, costsResult] = await Promise.all([
+      const underAttackPromise: Promise<SectionResult<UnderAttackView[]>> =
+        loadSection("Under attack", () =>
+          api<UnderAttackView[]>("/under-attack", "GET", undefined, options),
+        );
+      const [dashboardResult, regionsResult, costsResult, underAttackResult] = await Promise.all([
         loadSection("Traffic overview", () =>
           api<Report>(
             `/dashboard?${query}${hideLocal ? "&map_exclude_local=true" : ""}`,
@@ -380,6 +385,7 @@ export function makeDashboardUI(d: Deps) {
         ),
         regionsPromise,
         costsPromise,
+        underAttackPromise,
       ]);
       if (stamp !== serial || !target.isConnected) return;
       if (!dashboardResult.ok) {
@@ -634,7 +640,10 @@ export function makeDashboardUI(d: Deps) {
         })),
         canManageActions,
       );
-      target.innerHTML = `${watchingNotice}${healthVerdictMarkup(verdict, esc)}${metrics}<div class="dashboard-columns dashboard-row-traffic">${trafficPanel}${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}</div><div class="dashboard-columns dashboard-row-map">${worldPanel}${originsPanel}</div>${regions?.recent || ""}<div class="dashboard-columns dashboard-row-shared">${protectionPanel}<div class="dashboard-stack">${resources}${signalsPanel}</div></div>${costSection}${recentRequestsMarkup(r.recent, sites, scope, { esc, table })}`;
+      const underAttackSection = underAttackResult.ok && Array.isArray(underAttackResult.value)
+        ? underAttackNotices(underAttackResult.value, canManageActions)
+        : "";
+      target.innerHTML = `${underAttackSection}${watchingNotice}${healthVerdictMarkup(verdict, esc)}${metrics}<div class="dashboard-columns dashboard-row-traffic">${trafficPanel}${responseStatusPanel(r.response_statuses || [], t.requests, scope ? sites.find((s) => String(s.id) === scope)?.name || "Selected application" : "All applications")}</div><div class="dashboard-columns dashboard-row-map">${worldPanel}${originsPanel}</div>${regions?.recent || ""}<div class="dashboard-columns dashboard-row-shared">${protectionPanel}<div class="dashboard-stack">${resources}${signalsPanel}</div></div>${costSection}${recentRequestsMarkup(r.recent, sites, scope, { esc, table })}`;
       const mapAction = (event: Event) => {
         if (
           event.type === "keydown" &&
