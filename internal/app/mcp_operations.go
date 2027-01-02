@@ -38,7 +38,7 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/protection-check" {
 		return "read"
 	}
-	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || pattern == "GET /api/action-report" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
+	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || pattern == "GET /api/attackers" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || pattern == "GET /api/action-report" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
 		return "evidence"
 	}
 	if pattern == "POST /api/client-risk/{id}/forgive" {
@@ -135,6 +135,7 @@ func agentOperations() []agentOperation {
 		"GET /api/geolocation/local",
 		"PUT /api/geolocation/local",
 		"POST /api/geolocation/local/detect",
+		"GET /api/attackers",
 		"GET /api/live-traffic",
 		"GET /api/live-traffic/summary",
 		"GET /api/live-traffic/applications/{id}",
@@ -195,7 +196,7 @@ func agentOperations() []agentOperation {
 		"POST /api/geolocation/update",
 		"POST /api/policies",
 		"POST /api/policies/allow-private-network",
-		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
+		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/duplicate", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
 		"POST /api/policies/{id}/canary", "POST /api/policies/{id}/canary/promote", "POST /api/policies/{id}/canary/cancel",
 		"POST /api/rule-feeds",
 		"POST /api/rule-feeds/{id}/import",

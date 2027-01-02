@@ -88,6 +88,10 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   Read-only: no upstream request, storage or counting.
   Requires `evidence` and request-details application limits.
   See [request decision explanation](24-request-explanations.md).
+- `GET /attackers` (`get_attacker_view` in MCP): group recorded requests of one period by addresses that behave alike and answer what got through, with the applications, first and last request, tried paths/rules/methods, shared signs and confidence.
+  Read-only: no storage, no forwarding work, bounded by time, rows, addresses and groups with an explicit incomplete result.
+  Requires `evidence`; a scoped key or administrator sees only its own applications.
+  See [attacker view](37-attacker-view.md).
 - `POST /protection-check` (`check_protection` in MCP): run the maintained set of harmless attack samples and ordinary requests against one application's effective policy without sending anything to it, returning `samples` counts and the `caught`, `missed` and `false_alarms` findings with each deciding layer and rule ids.
   Read-only: no upstream request, storage or counting; requires `read`.
   See [built-in protection check](34-protection-check.md).

@@ -40,11 +40,25 @@ export function filterParams(
   forSummary: boolean,
 ): URLSearchParams {
   const query = new URLSearchParams();
-  const f = state.filters;
   if (forSummary) {
     query.set("minutes", String(state.range));
     query.set("parts", SUMMARY_PARTS);
   }
+  appendLiveFilters(query, state);
+  return query;
+}
+
+// attackerParams builds the query of the attacker view: the same window and
+// filters as the summary, without the summary-only parts parameter.
+export function attackerParams(state: LiveFilterState): URLSearchParams {
+  const query = new URLSearchParams();
+  query.set("minutes", String(state.range));
+  appendLiveFilters(query, state);
+  return query;
+}
+
+function appendLiveFilters(query: URLSearchParams, state: LiveFilterState): void {
+  const f = state.filters;
   if (f.src === "LAN") query.set("source", "lan");
   else if (f.src) query.set("country", f.src);
   if (f.app !== "") query.set("site_id", f.app);
@@ -53,7 +67,6 @@ export function filterParams(
   if (f.rule) query.set("rule_id", f.rule);
   if (f.res) query.set("result", f.res);
   if (state.q.trim()) query.set("q", state.q.trim());
-  return query;
 }
 
 export type Chip = { key: string; text: string; remove: string };

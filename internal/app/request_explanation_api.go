@@ -264,6 +264,8 @@ func (a *App) explainRecordedRequest(ctx context.Context, snapshot *snapshot, id
 	}
 	if blocked {
 		explanation.SuggestedException = recordedSuggestion(managedRaw, path, pathClass)
+	} else {
+		explanation.SuggestedException = watchedSuggestion(managedRaw, path, pathClass)
 	}
 	return explanation, nil
 }
