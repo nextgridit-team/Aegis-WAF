@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -593,21 +594,15 @@ func TestOperatorGuideListsEveryRight(t *testing.T) {
 
 func TestOperatorWorkflowPinsItsActionsAndChecks(t *testing.T) {
 	text := operatorRead(t, operatorWorkflow)
-	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "uses:") {
-			continue
-		}
-		reference := strings.TrimPrefix(trimmed, "uses:")
-		if comment := strings.Index(reference, " #"); comment >= 0 {
-			reference = reference[:comment]
-		}
-		reference = strings.Trim(strings.TrimSpace(reference), `"'`)
-		if strings.HasPrefix(reference, "./") {
-			continue
-		}
-		parts := strings.Split(reference, "@")
-		if len(parts) != 2 || !operatorCommitSHA.MatchString(parts[1]) {
+	references, err := operatorActionReferences(text)
+	if err != nil {
+		t.Fatalf("parse the Operator workflow: %v", err)
+	}
+	if len(references) == 0 {
+		t.Fatal("the Operator workflow names no action references")
+	}
+	for _, reference := range references {
+		if !operatorActionPinned(reference) {
 			t.Fatalf("workflow action %q is not pinned to a commit", reference)
 		}
 	}
@@ -629,6 +624,140 @@ func TestOperatorWorkflowPinsItsActionsAndChecks(t *testing.T) {
 		t.Fatal("the Operator workflow pins setup-go to a go.mod directive; operator-sdk v1.42.3 needs go >= 1.26.3")
 	}
 	operatorCheckSDKPrerequisites(t, text)
+}
+
+// operatorActionReferences returns every `uses` value a workflow declares.
+// It parses the document instead of scanning lines so a reference is found in
+// every spelling a step can use: the list-item form, a plain mapping value, a
+// quoted scalar and a flow mapping. Comments and text inside a run script
+// carry no `uses` key and are not returned.
+func operatorActionReferences(text string) ([]string, error) {
+	var workflow any
+	if err := yaml.Unmarshal([]byte(text), &workflow); err != nil {
+		return nil, err
+	}
+	references := []string{}
+	pending := []any{workflow}
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		switch value := node.(type) {
+		case map[string]any:
+			for key, child := range value {
+				if key == "uses" {
+					if reference, ok := child.(string); ok {
+						references = append(references, reference)
+					}
+					continue
+				}
+				pending = append(pending, child)
+			}
+		case []any:
+			pending = append(pending, value...)
+		}
+	}
+	sort.Strings(references)
+	return references, nil
+}
+
+// operatorActionPinned reports whether a workflow action reference names a
+// full commit id. A local reusable workflow in the same repository (./...)
+// carries no pin and needs none.
+func operatorActionPinned(reference string) bool {
+	if strings.HasPrefix(reference, "./") {
+		return true
+	}
+	name, commit, found := strings.Cut(reference, "@")
+	return found && name != "" && operatorCommitSHA.MatchString(commit)
+}
+
+// TestOperatorActionPinCheckRefusesAnUnpinnedReference proves the pin check
+// bites on every spelling a workflow step can use. The committed workflow
+// names only pinned references, so the refusal direction needs synthetic
+// documents: a check that cannot see the list-item form must fail here.
+func TestOperatorActionPinCheckRefusesAnUnpinnedReference(t *testing.T) {
+	const pinned = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+	cases := []struct {
+		name     string
+		workflow string
+		unpinned []string
+	}{
+		{
+			name:     "pinned list item",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: " + pinned + " # v7.0.1\n",
+		},
+		{
+			name:     "pinned mapping value",
+			workflow: "jobs:\n  verify:\n    steps:\n      - name: build\n        uses: " + pinned + "\n",
+		},
+		{
+			name:     "local reusable workflow",
+			workflow: "jobs:\n  scope:\n    uses: ./.github/workflows/change-scope.yml\n",
+		},
+		{
+			name:     "commented out reference",
+			workflow: "jobs:\n  verify:\n    steps:\n      # - uses: actions/checkout@v7\n      - name: check\n        run: echo ok\n",
+		},
+		{
+			name:     "uses text inside a run script",
+			workflow: "jobs:\n  verify:\n    steps:\n      - name: check\n        run: |\n          echo \"uses: actions/checkout@v7\"\n",
+		},
+		{
+			name:     "unpinned list item",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: actions/checkout@v7\n",
+			unpinned: []string{"actions/checkout@v7"},
+		},
+		{
+			name:     "unpinned mapping value",
+			workflow: "jobs:\n  verify:\n    steps:\n      - name: build\n        uses: actions/checkout@v7\n",
+			unpinned: []string{"actions/checkout@v7"},
+		},
+		{
+			name:     "unpinned quoted list item",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: \"actions/checkout@v7\"\n",
+			unpinned: []string{"actions/checkout@v7"},
+		},
+		{
+			name:     "unpinned flow mapping",
+			workflow: "jobs:\n  verify:\n    steps:\n      - { name: build, uses: actions/checkout@v7 }\n",
+			unpinned: []string{"actions/checkout@v7"},
+		},
+		{
+			name:     "short commit",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5\n",
+			unpinned: []string{"actions/checkout@3d3c42e5aac5"},
+		},
+		{
+			name:     "no commit at all",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: actions/checkout\n",
+			unpinned: []string{"actions/checkout"},
+		},
+		{
+			name:     "pinned beside unpinned",
+			workflow: "jobs:\n  verify:\n    steps:\n      - uses: " + pinned + "\n      - uses: actions/setup-go@v7\n",
+			unpinned: []string{"actions/setup-go@v7"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			references, err := operatorActionReferences(tc.workflow)
+			if err != nil {
+				t.Fatalf("parse workflow: %v", err)
+			}
+			var unpinned []string
+			for _, reference := range references {
+				if !operatorActionPinned(reference) {
+					unpinned = append(unpinned, reference)
+				}
+			}
+			if !reflect.DeepEqual(unpinned, tc.unpinned) {
+				t.Fatalf("unpinned references = %v, want %v (all references: %v)", unpinned, tc.unpinned, references)
+			}
+		})
+	}
+	if _, err := operatorActionReferences("jobs:\n  verify: [unclosed\n"); err == nil {
+		t.Fatal("an unparseable workflow was accepted")
+	}
 }
 
 // operatorCheckSDKPrerequisites requires every job that compiles operator-sdk
