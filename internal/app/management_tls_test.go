@@ -55,8 +55,13 @@ func TestManagementTLSLoginIntegration(t *testing.T) {
 	c.call("POST", "/api/setup", credentials, 201)
 	var login map[string]string
 	c.call("POST", "/api/login", map[string]string{"username": "tls-admin", "password": credentials["password"]}, 200)
-	mustDecode(t, c.call("GET", "/api/me", nil, 200), &login)
-	c.csrf = login["csrf"]
+	// The session status carries a boolean beside its strings, so it decodes
+	// into its own shape rather than the login map.
+	var session struct {
+		CSRF string `json:"csrf"`
+	}
+	mustDecode(t, c.call("GET", "/api/me", nil, 200), &session)
+	c.csrf = session.CSRF
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"*.example.test"}, 7, now.Add(-time.Hour), now.Add(time.Hour))
 	c.call("POST", "/api/certificates", map[string]string{"name": "Management wildcard", "chain_pem": chain, "private_key_pem": key}, 200)
