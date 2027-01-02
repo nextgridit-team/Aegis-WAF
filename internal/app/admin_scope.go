@@ -252,6 +252,9 @@ func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string,
 	if pattern == "POST /api/request-explanations" {
 		return a.scopeExplainRequestTargets(ctx, r)
 	}
+	if pattern == "GET /api/action-report" {
+		return a.actionReportScopeTargets(ctx, r)
+	}
 	if adminPathSiteRoutes[pattern] {
 		return scopePathSiteTargets(r)
 	}
