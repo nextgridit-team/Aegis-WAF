@@ -458,6 +458,7 @@ func (a *App) applicationAccessGate(w http.ResponseWriter, r *http.Request, site
 		var sessionIdentity applicationIdentity
 		sessionIdentity, valid, e = a.validApplicationSession(ctx, r, access, provider)
 		if e == nil && valid {
+			identityState.SignedIn = true
 			if e = a.forwardApplicationIdentity(ctx, access, provider, sessionIdentity, identityState); e != nil {
 				writeApplicationIdentityHeaderError(rec, e)
 				return true

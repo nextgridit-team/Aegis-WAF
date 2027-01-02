@@ -78,6 +78,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/policies` | read |
 | `GET /api/policies/{id}` | read |
 | `GET /api/posture` | read |
+| `GET /api/action-report` | evidence |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
 | `GET /api/rule-catalog` | read |
@@ -141,6 +142,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/notification-channels` | configuration |
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
+| `POST /api/policies/allow-private-network` | enforce |
 | `POST /api/policies/{id}/canary` | enforce |
 | `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/canary/cancel` | enforce |

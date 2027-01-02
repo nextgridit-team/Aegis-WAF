@@ -201,6 +201,7 @@ const signalNames: Record<string, string> = {
   empty_user_agent: "Missing user agent",
   bot_challenge_required: "Bot verification required",
   bot_challenge_passed: "Bot verification passed",
+  application_session: "Signed-in session",
   bot_challenge_failed: "Bot verification failed",
   bot_would_challenge: "Bot verification recommended (Observe)",
   canary_trip: "Harvested canary credential",

@@ -4,6 +4,16 @@ Install with the same one-line command as Docker, adding `--target kubernetes`, 
 
 **Status: experimental.** The files in [`deploy/kubernetes`](../deploy/kubernetes) and [`deploy/okd`](../deploy/okd) were tested on a one-node Kubernetes 1.37 cluster with the `restricted` pod security level. The OKD variant and its installer detection are tested with OKD-style assigned user IDs, not yet on a real OKD or OpenShift cluster. Please [report](https://github.com/nextgridit-team/Aegis-WAF/issues) what you find.
 
+## Helm chart
+
+The [Helm chart](helm-chart.md) in [`deploy/helm/aegis-waf`](../deploy/helm/aegis-waf) installs the same resources with one command, keeps the generated Secret and database volume across `helm uninstall`, and offers `okd.enabled` for OKD and OpenShift:
+
+```sh
+helm install aegis-waf deploy/helm/aegis-waf --namespace aegis-waf --create-namespace
+```
+
+See the [Helm chart guide](helm-chart.md) for the published chart, values, secrets and updates.
+
 ## What gets installed
 
 | Part | Details |

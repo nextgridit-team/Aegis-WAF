@@ -38,3 +38,7 @@ A temporary block covers source-CIDR and path-prefix conditions. To attach a ful
 ## Standalone rule activation on a policy-bound application
 
 An assigned policy still replaces standalone rule activation for that application. `POST /api/rules/{id}/activate` remains available for drafting an activation state, but its response reports `in_effect`, `effective`, `effective_scope`, `effective_source`, `effective_reason` and `effective_policies` so an agent can see that the application's assigned policy owns its traffic. Use a temporary block, add the rule to the policy, or attach it as an emergency rule instead.
+
+## Action report
+
+`GET /api/action-report?kind=temporary_block&id=<id>` (MCP `get_action_report`) reads what the block refused from the retained access logs, whom it hit, which refused sources look like normal visitors, whether a source came back another way, which part of the period the logs still cover and a short keep, narrow or end result; nothing is changed. See [action report](management-api/36-action-report.md).

@@ -18,6 +18,7 @@ import {
 import { confirmDialog } from "./confirm-dialog";
 import { emptyState } from "./empty-state";
 import { icon } from "./ui";
+import { showActionReport } from "./action-report";
 import { plural, ruleActionLabel, ruleStatusLabel } from "./plain-labels";
 export type RuleSpec = {
   schema_version: number;
@@ -470,7 +471,7 @@ export function makePolicyUI(c: Context) {
       : `Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`;
     c.openEditor(
       rule.spec.name,
-      `<div class="detail-status">${ruleStatusBadge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? `<span title="${esc(h.spec.action)}">${esc(ruleActionLabel(h.spec.action))}</span>` : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
+      `<div class="detail-status">${ruleStatusBadge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}${rule.enabled || rule.expires_at ? btn("report-rule", "Report", "secondary", rule.id) : ""}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? `<span title="${esc(h.spec.action)}">${esc(ruleActionLabel(h.spec.action))}</span>` : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
     );
   }
   function captureForm(id: number) {
@@ -580,6 +581,7 @@ export function makePolicyUI(c: Context) {
       case "view-rule":
       case "edit-rule":
       case "test-rule":
+      case "report-rule":
       case "export-rule":
       case "observe-rule":
       case "block-rule":
@@ -603,6 +605,9 @@ export function makePolicyUI(c: Context) {
         break;
       case "test-rule":
         await replay(rule!);
+        break;
+      case "report-rule":
+        await showActionReport(c, esc, "activated_rule", id);
         break;
       case "export-rule": {
         const blob = new Blob([JSON.stringify(rule!.spec, null, 2) + "\n"], {

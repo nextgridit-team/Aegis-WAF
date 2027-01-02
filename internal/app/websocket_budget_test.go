@@ -33,21 +33,45 @@ var websocketOrdinaryStreams = map[string][]string{
 	},
 }
 
+// websocketOrdinaryStreamEstimate returns the full-check admission estimate
+// one second of an ordinary stream commits at the default message rate. The
+// session reserves exactly this estimate, websocketEstimateWork over the
+// message's bytes and inspected candidates, before each full check runs.
+func websocketOrdinaryStreamEstimate(stream []string, messages int) time.Duration {
+	var total time.Duration
+	for index := range messages {
+		payload := []byte(stream[index%len(stream)])
+		if websocketMessagePlain(payload) {
+			continue
+		}
+		candidates, _ := websocketMessageCandidates(payload)
+		total += websocketEstimateWork(len(payload), len(candidates))
+	}
+	return total
+}
+
 func TestWebsocketOrdinaryTrafficAtDefaultRateGetsEveryFullCheck(t *testing.T) {
 	inspector := websocketMeasureInspector(t)
 	now := time.Unix(1_700_000_000, 0)
+	const rate = 100
 	for name, stream := range websocketOrdinaryStreams {
-		// The replica allowance depends on GOMAXPROCS and the runner's speed, and
-		// race-instrumented checks on a small CI runner can outgrow its 1-second
-		// floor when four streams share one window. Pin the replica level high
-		// and give each stream its own budgets; the socket and client levels
-		// stay at the shipped defaults this test pins.
-		budgets := &websocketCheckBudgets{replicaLimit: 30 * time.Second}
+		// The shipped socket and client allowances must admit one second of an
+		// ordinary stream at the default message rate on its admission
+		// estimate, which depends only on the messages. The stream itself runs
+		// with every allowance pinned high: a full check's measured elapsed
+		// time grows with host load, and race-instrumented checks on a crowded
+		// runner took over the 2-second socket allowance partway through this
+		// stream. Host load is not check work, so it must not fail this test.
+		estimate := websocketOrdinaryStreamEstimate(stream, rate)
+		if estimate > websocketSocketCheckWork || estimate > websocketClientCheckWork {
+			t.Fatalf("%s one-second estimate %v exceeds the socket %v or client %v allowance", name, estimate, websocketSocketCheckWork, websocketClientCheckWork)
+		}
+		budgets := &websocketCheckBudgets{socketLimit: 30 * time.Second, clientLimit: 30 * time.Second, replicaLimit: 30 * time.Second}
 		client := netip.MustParseAddr("203.0.113.21")
 		work := budgets.open(connectionBucketKey{site: 1, policy: 1}, client)
-		session := &websocketSession{settings: compiledWebsocket{Mode: "block", Allow: true, MaxMessageBytes: 65536, MaxMessagesPerSecond: 100, MaxOpenPerClient: 10}, inspector: inspector, budgets: budgets, clientWork: work}
+		session := &websocketSession{settings: compiledWebsocket{Mode: "block", Allow: true, MaxMessageBytes: 65536, MaxMessagesPerSecond: rate, MaxOpenPerClient: 10}, inspector: inspector, budgets: budgets, clientWork: work}
 		expectedFull := 0
-		for index := 0; index < 100; index++ {
+		for index := range rate {
 			message := stream[index%len(stream)]
 			if !websocketMessagePlain([]byte(message)) {
 				expectedFull++

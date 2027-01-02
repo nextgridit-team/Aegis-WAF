@@ -112,21 +112,21 @@ func agentOperationRestrictions(pattern string) []string {
 // response. The response repeats this legend so a client can act on any tag
 // without another call.
 var agentRestrictionHelp = map[string]string{
-	agentRestrictionWorkspaceOnly:      "A key with application_scope is refused; use a workspace-wide key.",
-	agentRestrictionApplicationPath:    "The path application id must be inside application_scope.",
-	agentRestrictionApplicationTarget:  "Resolved applications (path id, recorded request or body) must all be inside application_scope.",
-	agentRestrictionApplicationPayload: "Applications named in the body must all be inside application_scope.",
-	agentRestrictionApplicationQuery:   "A scoped key must pass site_id inside application_scope; unfiltered reads are refused.",
-	agentRestrictionApplicationFilter:  "Results narrow to application_scope; an out-of-scope site_id is refused.",
+	agentRestrictionWorkspaceOnly:      "Application-scoped key refused; use a workspace-wide key.",
+	agentRestrictionApplicationPath:    "Path application id must be inside application_scope.",
+	agentRestrictionApplicationTarget:  "Resolved applications (path, request or body) must be inside application_scope.",
+	agentRestrictionApplicationPayload: "Body applications must be inside application_scope.",
+	agentRestrictionApplicationQuery:   "Scoped key must pass in-scope site_id; unfiltered reads are refused.",
+	agentRestrictionApplicationFilter:  "Results narrow to application_scope; out-of-scope site_id refused.",
 
-	agentRestrictionSimulationReceipt:      "Needs a fresh simulate_rule_impact receipt for this operation (428 otherwise).",
-	agentRestrictionTightenRefused:         "A tighten_only key is refused before the handler.",
-	agentRestrictionTightenOwnership:       "A tighten_only key may only change entries it created.",
-	agentRestrictionTightenNonLoosening:    "A tighten_only save must not loosen protection or exceed caps.",
-	agentRestrictionTightenApplications:    "A tighten_only key cannot remove a policy's applications.",
-	agentRestrictionTightenBounded:         "A tighten_only key's block lifetimes are bounded by its caps.",
-	agentRestrictionTightenCaps:            "A tighten_only key's active blocks count against max_active_blocks.",
-	agentRestrictionManagementReadExcluded: "Use management_operation: management_read refuses this external GET.",
+	agentRestrictionSimulationReceipt:      "Needs a fresh simulate_rule_impact receipt (428 otherwise).",
+	agentRestrictionTightenRefused:         "Tighten-only key refused before the handler.",
+	agentRestrictionTightenOwnership:       "Tighten-only key may only change entries it created.",
+	agentRestrictionTightenNonLoosening:    "Tighten-only save must not loosen protection or exceed caps.",
+	agentRestrictionTightenApplications:    "Tighten-only key cannot remove policy applications.",
+	agentRestrictionTightenBounded:         "Tighten-only block lifetimes are bounded by its caps.",
+	agentRestrictionTightenCaps:            "Tighten-only active blocks count against max_active_blocks.",
+	agentRestrictionManagementReadExcluded: "Use management_operation; management_read refuses this route.",
 }
 
 // agentRestrictionLegend returns the help entries for every tag the catalog

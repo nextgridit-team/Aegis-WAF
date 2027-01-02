@@ -293,11 +293,11 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if _, e = compileRule(spec); e != nil {
 			return refused("previous revision is not valid", refusalProblem{Code: codeInvalidValue, Field: "id", Received: id, Hint: "roll back to a valid revision or edit the rule directly"})
 		}
-		if i.TightenOnly && current.Spec.Action == "block" && spec.Action != "block" {
-			// #224: rolling a blocking rule back to a weaker action is a
+		if i.TightenOnly && ruleActionWeakens(current.Spec.Action, spec.Action) {
+			// #224/#1416: rolling a rule back to a weaker action is a
 			// loosening change.
-			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
-			return refused("tighten-only keys cannot roll a blocking rule back to a weaker action", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "roll back to a revision that keeps the blocking action"})
+			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a rule back to a weaker action")
+			return refused("tighten-only keys cannot roll a rule back to a weaker action", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "roll back to a revision that keeps the rule's action or a stronger one"})
 		}
 		if spec.Scope.SiteID != current.Spec.Scope.SiteID {
 			attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
@@ -660,15 +660,15 @@ func validateRuleEvidence(ctx context.Context, tx pgx.Tx, spec RuleSpec) error {
 	return nil
 }
 
-// tightenRuleEdit refuses a tighten-only key's rule edit that would weaken a
-// block or exceed the bounded block lifetime (#224).
+// tightenRuleEdit refuses a tighten-only key's rule edit that would weaken
+// the rule's action or exceed the bounded block lifetime (#224, #1416).
 func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleSpec) error {
 	if !i.TightenOnly {
 		return nil
 	}
-	if prior.Action == "block" && next.Action != "block" {
-		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
-		return refused("tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: next.Action, Hint: "keep action block or save this rule as a key without tighten_only"})
+	if ruleActionWeakens(prior.Action, next.Action) {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a rule into a weaker action")
+		return refused("tighten-only keys cannot turn a rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: next.Action, Hint: "keep the rule's action or a stronger one, or save this rule as a key without tighten_only"})
 	}
 	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
@@ -759,8 +759,8 @@ func (a *App) refuseActivationWeakening(ctx context.Context, tx pgx.Tx, i identi
 	if e != nil {
 		return e
 	}
-	if (ruleActivationLive(record, time.Now()) || attached) && record.Spec.Action == "block" && body.Action != "block" {
-		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot turn a blocking rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: body.Action, Hint: "keep action block or use a key without tighten_only"})
+	if (ruleActivationLive(record, time.Now()) || attached) && ruleActionWeakens(record.Spec.Action, body.Action) {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys cannot turn a rule into a weaker action", refusalProblem{Code: codeTightenOnly, Field: "action", Received: body.Action, Hint: "keep the rule's action or a stronger one, or use a key without tighten_only"})
 	}
 	return nil
 }

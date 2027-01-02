@@ -58,28 +58,39 @@ func capacityFixtureWithConfig(t *testing.T, cfg Config) (testAPI, string, int64
 	a := newTestReplica(t, cfg)
 	management := httptest.NewServer(a.Management())
 	t.Cleanup(management.Close)
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "capacity fixture password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "capacity fixture password"}, 200), &login)
+	mustDecode(t, api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "capacity fixture password"}, 200), &login)
 	api.csrf = login["csrf"]
 	set, e := bundledSignatureSet()
 	if e != nil {
 		t.Fatal(e)
 	}
 	api.call("POST", "/api/signature-sets", map[string]string{"id": set.ID}, 200)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
 	t.Cleanup(upstream.Close)
 	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Capacity app", "hostnames": []string{"capacity.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	return api, set.ID, site, a
 }
 
-func capacityPolicy(name string, setID string, site int64, threshold int, defaultAssignment bool) policyInput {
-	assignment := policyAssignment{SiteID: site, SourceCIDRs: []string{}, Priority: 10000}
-	if !defaultAssignment {
-		assignment = policyAssignment{SiteID: site, SourceCIDRs: []string{fmt.Sprintf("198.51.100.%d/32", threshold)}, Priority: threshold}
-	}
+// capacityPolicy builds a capacity test policy whose assignment covers every
+// client of the site.
+func capacityPolicy(name string, setID string, site int64, threshold int) policyInput {
+	return capacityPolicyWithAssignment(name, setID, threshold, policyAssignment{SiteID: site, SourceCIDRs: []string{}, Priority: 10000})
+}
+
+// capacityScopedPolicy builds a capacity test policy assigned only to the
+// single address derived from threshold, so it occupies its own scope.
+func capacityScopedPolicy(name string, setID string, site int64, threshold int) policyInput {
+	return capacityPolicyWithAssignment(name, setID, threshold, policyAssignment{SiteID: site, SourceCIDRs: []string{fmt.Sprintf("198.51.100.%d/32", threshold)}, Priority: threshold})
+}
+
+func capacityPolicyWithAssignment(name string, setID string, threshold int, assignment policyAssignment) policyInput {
 	return policyInput{Spec: policySpecInput{Name: name, Mode: "observe", FloodEnabled: true, RequestsPerSecond: 100000, Burst: 100000, SiteRequestsPerSecond: 100000, SiteBurst: 100000, Groups: []policyGroupInput{}, ManagedSignatures: managedSignatureOptions{SetID: setID, Mode: "observe", Threshold: threshold}}, Applications: []policyAssignment{assignment}}
 }
 
@@ -95,7 +106,7 @@ func TestPolicyCapacityReport(t *testing.T) {
 		t.Fatal(e)
 	}
 	unit := engineEstimate(&set)
-	shared := capacityPolicy("Shared posture A", setID, site, 5, true)
+	shared := capacityPolicy("Shared posture A", setID, site, 5)
 	mustID(t, api.call("POST", "/api/policies", shared, 200))
 	// A threshold difference is per-transaction tuning now: the second
 	// policy reuses the first's engine.
@@ -104,11 +115,11 @@ func TestPolicyCapacityReport(t *testing.T) {
 	shared.Applications = []policyAssignment{{SiteID: site, SourceCIDRs: []string{"198.51.100.9/32"}, Priority: 9}}
 	mustID(t, api.call("POST", "/api/policies", shared, 200))
 	// A compile-relevant difference mints a second engine.
-	distinct := capacityPolicy("Distinct posture", setID, site, 6, false)
+	distinct := capacityScopedPolicy("Distinct posture", setID, site, 6)
 	distinct.Spec.ManagedSignatures.Paranoia = 2
 	mustID(t, api.call("POST", "/api/policies", distinct, 200))
 	var report capacityReport
-	json.Unmarshal(api.call("GET", "/api/policy-capacity", nil, 200), &report)
+	mustDecode(t, api.call("GET", "/api/policy-capacity", nil, 200), &report)
 	if report.Distinct != 2 {
 		t.Fatalf("wrong usage report: %+v", report)
 	}
@@ -144,7 +155,7 @@ func TestPolicyCapacityReport(t *testing.T) {
 	if _, e := a.db.Exec(context.Background(), "UPDATE sites SET enabled=false WHERE id=$1", site); e != nil {
 		t.Fatal(e)
 	}
-	json.Unmarshal(api.call("GET", "/api/policy-capacity", nil, 200), &report)
+	mustDecode(t, api.call("GET", "/api/policy-capacity", nil, 200), &report)
 	if report.Distinct != 0 {
 		t.Fatal("disabled site still counted:", report)
 	}
@@ -157,7 +168,11 @@ func TestPolicyCapacityPreflight(t *testing.T) {
 	api, setID, site, _ := capacityFixture(t)
 	var first int64
 	for n := 0; n < 8; n++ {
-		input := capacityPolicy(fmt.Sprintf("Posture %d", n), setID, site, 5+n, n == 0)
+		name := fmt.Sprintf("Posture %d", n)
+		input := capacityScopedPolicy(name, setID, site, 5+n)
+		if n == 0 {
+			input = capacityPolicy(name, setID, site, 5+n)
+		}
 		id := mustID(t, api.call("POST", "/api/policies", input, 200))
 		if n == 0 {
 			first = id
@@ -165,12 +180,12 @@ func TestPolicyCapacityPreflight(t *testing.T) {
 	}
 	// Threshold differences never mint engines after the rework, so the
 	// ninth save succeeds: the configuration-count gate is gone.
-	ninth := capacityPolicy("Posture nine", setID, site, 99, false)
+	ninth := capacityScopedPolicy("Posture nine", setID, site, 99)
 	api.call("POST", "/api/policies", ninth, 200)
 	check := func(policyID int64, options managedSignatureOptions) capacityCheckResult {
 		t.Helper()
 		var result capacityCheckResult
-		json.Unmarshal(api.call("POST", "/api/policy-capacity/check", map[string]any{"policy_id": policyID, "mode": "observe", "options": options}, 200), &result)
+		mustDecode(t, api.call("POST", "/api/policy-capacity/check", map[string]any{"policy_id": policyID, "mode": "observe", "options": options}, 200), &result)
 		return result
 	}
 	// A new compile-relevant shape is flagged; the default budget dwarfs a
@@ -210,7 +225,7 @@ func TestPolicyCapacityPreflight(t *testing.T) {
 	// An unassigned policy mints no engine: the preflight must model the
 	// policy's actual assignments, not a hypothetical one, so an edit that
 	// would save fine is not flagged.
-	unassignedInput := capacityPolicy("Posture unassigned", setID, site, 77, false)
+	unassignedInput := capacityScopedPolicy("Posture unassigned", setID, site, 77)
 	unassignedInput.Applications = nil
 	unassigned := mustID(t, api.call("POST", "/api/policies", unassignedInput, 200))
 	if result = check(unassigned, options); result.WouldCreateNew || result.DistinctAfter != 1 {
@@ -236,7 +251,11 @@ func TestPolicyCapacityOverBudgetIsGuidance(t *testing.T) {
 	cfg.ManagedEngineMemory = minManagedEngineMemory
 	api, setID, site, _ := capacityFixtureWithConfig(t, cfg)
 	for n := 1; n <= 3; n++ {
-		input := capacityPolicy(fmt.Sprintf("Posture %d", n), setID, site, 20+n, n == 1)
+		name := fmt.Sprintf("Posture %d", n)
+		input := capacityScopedPolicy(name, setID, site, 20+n)
+		if n == 1 {
+			input = capacityPolicy(name, setID, site, 20+n)
+		}
 		input.Spec.ManagedSignatures.Paranoia = n
 		api.call("POST", "/api/policies", input, 200)
 	}
@@ -258,7 +277,7 @@ func TestPolicyCapacityOverBudgetIsGuidance(t *testing.T) {
 	}
 	// The save that would mint it still succeeds: the memory budget orders
 	// runtime eviction, it does not reject policies.
-	fourth := capacityPolicy("Posture four", setID, site, 99, false)
+	fourth := capacityScopedPolicy("Posture four", setID, site, 99)
 	fourth.Spec.ManagedSignatures.Paranoia = 4
 	api.call("POST", "/api/policies", fourth, 200)
 }

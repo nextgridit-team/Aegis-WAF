@@ -19,6 +19,13 @@ Installed in about 18 seconds: the median of ten fresh installs on a fast deskto
 
 Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/demo-clip-dark.gif">
+  <img src="docs/graphics/demo-clip-light.gif" alt="A short clip of a running Aegis. A visitor opens the Example Shop application and sees its page. A request to the same address with the test query ?test=&lt;script&gt;alert(1)&lt;/script&gt; gets the Aegis block page, Request blocked. The dashboard's Live traffic page then shows the stopped request, marked Blocked, with the reason Script injection and the rule that matched." width="100%">
+</picture>
+
+_A visitor opens the made-up Example Shop. An address with the test request `?test=<script>alert(1)</script>` gets the block page instead, and the Live traffic page shows the stopped request and why. About 12 seconds, no sound, repeats. Recorded from a fresh installation with made-up data; [still picture](docs/graphics/demo-clip-poster.png) · [how it is recorded](docs/graphics/README.md#demo-clip)._
+
 [Get started](#getting-started) · [See it](#see-it) · [How well it works](#how-well-it-works) · [Is it right for you?](#is-aegis-right-for-you) · [Guides](docs/README.md) · [Get help](#help-and-feedback)
 
 ## What is it?
@@ -26,11 +33,6 @@ Downloads the newest build into `~/aegis-waf`, creates the keys, starts Aegis an
 If you run something at home or at work that people can open in a browser, such as a photo library, a shop or a company tool, strangers will test it for weak spots. Most of them are automated programs that never stop trying.
 
 A **web application firewall** (WAF) is the guard at the door. It looks at every request before your app sees it, and turns away the ones that look like an attack.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/request-path-dark.png">
-  <img src="docs/graphics/request-path-light.png" alt="A visitor and an attacker both reach Aegis, which checks that the request is valid, that the visitor is allowed in, the request rate, known attack patterns and your own rules. The visitor reaches your application. The attacker is blocked, and the reason is logged. Both show up in the live view, for you and for your agent." width="100%">
-</picture>
 
 Aegis is free, open source and runs on your own machine. You manage it in your browser.
 
@@ -83,7 +85,7 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 > [!NOTE]
 > This page describes the newest build, `latest`, which has features that are not in the newest finished release yet. For the newest finished release, read [the newest release](https://github.com/nextgridit-team/Aegis-WAF/releases/latest).
 
-You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
+You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), a Proxmox VE host, or a Kubernetes, OKD or OpenShift cluster. Run this in a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
@@ -91,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/inst
 
 It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. Pass `--version stable` to install the newest finished release, or `--version v1.0.0` to stay on a version; a release without automatic HTTPS installs with the dashboard on this computer only. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
 
-It uses Docker whenever Docker is available. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
+It uses Docker whenever Docker is available, except on a Proxmox VE host, where it puts Aegis in its own new container instead of installing Docker on the host. To install into a cluster instead, use the same line with `--target kubernetes`, `--target okd` or `--target openshift`; the script checks the cluster, asks before changing anything and keeps the dashboard private for `port-forward`. [Cluster installation](docs/getting-started.md#install-into-a-cluster).
 
 The Docker dashboard opens from another computer on the same network, over HTTPS. It is never published on a public address; a computer with only a public address keeps it on localhost and shows how to reach it with a secure tunnel.
 
@@ -188,9 +190,22 @@ Then continue with step 3 of the manual instructions.
 </details>
 
 <details>
+<summary><b>Install with Portainer</b></summary>
+
+In Portainer, open **Settings**, find **App Templates**, and add this list address:
+
+```text
+https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/portainer-template.json
+```
+
+Click **Save application settings**, open your environment's **App Templates**, choose **Aegis WAF**, enter a database password and deploy. Aegis creates its key and setup code in its `/config` volume. [Portainer guide](docs/portainer.md).
+
+</details>
+
+<details>
 <summary><b>Use a Raspberry Pi or a Mac</b></summary>
 
-The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker. This is experimental until we have measured it ([#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708)).
+The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 5 with a 64-bit system has been measured, while Raspberry Pi 4 with a 64-bit system and Macs with Apple silicon through Docker are still experimental because they have not been tried yet. A Raspberry Pi 5 used about 210 MiB of memory for Aegis and PostgreSQL together; allow at least 1 GB of free memory. [Measured results and conditions](docs/deployment.md#raspberry-pi-and-64-bit-arm).
 
 </details>
 
@@ -198,6 +213,13 @@ The same commands work on 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with 
 <summary><b>Use Unraid instead</b></summary>
 
 On Unraid, install PostgreSQL 18 first and then Aegis from **Community Apps**. Click **WebUI** to open the dashboard over HTTPS. [Unraid template and guide](docs/unraid.md). The guide is marked beta because nobody has followed it on a real Unraid server yet.
+
+</details>
+
+<details>
+<summary><b>Use Proxmox VE instead</b></summary>
+
+On a Proxmox VE host the same line asks once and creates a new unprivileged container for Aegis, installs Docker inside it and runs the installer there. Nothing is installed on the host itself and its settings do not change. [Proxmox VE guide](docs/proxmox.md). The guide says "not yet tested on a real host" until someone has run it on a real Proxmox VE host.
 
 </details>
 
