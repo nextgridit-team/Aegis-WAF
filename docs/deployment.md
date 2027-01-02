@@ -4,7 +4,7 @@ Start with [Getting started](../README.md#getting-started). For Kubernetes, OKD 
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Setup code generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Setup code generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`. Raspberry Pi 5 with a 64-bit system has been measured; Raspberry Pi 4 with a 64-bit system should work but is still experimental, and Macs with Apple silicon through Docker are experimental too ([Raspberry Pi and 64-bit ARM](#raspberry-pi-and-64-bit-arm)). Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -24,6 +24,27 @@ For a source build instead of the published image:
 ```sh
 docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 ```
+
+### Raspberry Pi and 64-bit ARM
+
+Raspberry Pi 5 Model B (8 GB, 64-bit system) is measured and supported. Raspberry Pi 4 with a 64-bit system should work but has not been tried and is still experimental, as are Macs with Apple silicon through Docker. A 32-bit Raspberry Pi is not supported: the install script stops and asks for a 64-bit system.
+
+Aegis and PostgreSQL used about 210 MiB of memory together in this short test (106 MiB and 70 MiB idle, 127 MiB and 79 MiB under load). Allow at least 1 GB of free memory, because the database grows as it records requests; the install script warns on a Raspberry Pi with less than 2 GB of memory. When many requests are recorded, put the PostgreSQL volume on an SSD: memory cards are slow for database writes. This is general advice for memory cards, not a result of the measurement below.
+
+Measured on a Raspberry Pi 5 Model B (8 GB, 64-bit system, kernel 6.12 with 16 KB pages, system on a memory card) with the published v1.0.2 image and PostgreSQL 18:
+
+| Measure                                                             | Result                                    |
+| ------------------------------------------------------------------- | ----------------------------------------- |
+| Ordinary requests passed                                            | 3 of 3                                    |
+| Recorded attacks blocked (XSS, SQL injection, path traversal)       | 3 of 3                                    |
+| Memory of Aegis, idle and under load                                | 106 MiB, 127 MiB                          |
+| Memory of PostgreSQL, idle and under load                           | 70 MiB, 79 MiB                            |
+| Requests per second through Aegis                                   | 565, no errors                            |
+| Time per request through Aegis (half faster than, 95 % faster than) | 6.0 ms, 13.8 ms                           |
+| The same application without Aegis                                  | 0.7 ms, 1.8 ms, 4,708 requests per second |
+| Highest temperature                                                 | 49 °C                                     |
+
+Read the speed figures with care. Aegis, the database, the test application and the program that sends the requests shared two of the four processor cores, with low priority, because other services run on the device. The test used four connections, small answers, 10 seconds and the default policy, so these are careful lower values and no comparison with other products.
 
 ## Production deployment with a pinned digest
 
