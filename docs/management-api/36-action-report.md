@@ -1,9 +1,9 @@
 ## Action report
 
-`GET /action-report?kind=<kind>&id=<id>` (MCP tool `get_action_report`, required scope `read`) reads what one blocking action stopped and whom it hit from the retained access logs. Nothing is changed by a report: it is a read-only GET over one bounded database snapshot.
+`GET /action-report?kind=<kind>&id=<id>` (MCP tool `get_action_report`, required scope `evidence`) reads what one blocking action stopped and whom it hit from the retained access logs. Nothing is changed by a report: it is a read-only GET over one bounded database snapshot.
 
 `kind` is `temporary_block`, `emergency_rule` or `activated_rule`; `id` is the id from the matching list (`GET /api/temporary-blocks`, `GET /api/emergency-rules` or `GET /api/rules`). A standalone activated rule reports its latest activation; a draft rule that was never activated has no report (404). An ended action stays readable as long as the access logs exist.
-The required MCP scope is `read`, and a scoped key or limited administrator needs the action's application in its application scope (otherwise 403). Unknown or malformed parameters return 400.
+The required MCP scope is `evidence` because the report includes refused client addresses and request records; a scoped key or limited administrator needs the action's application in its application scope (otherwise 403). Unknown or malformed parameters return 400.
 
 - Response: `{action,refused,looks_like_normal_visitors,came_back,logs_coverage,result}`.
 - `action` is `{kind,id,site_id,site_name,status,started_at,ended_at,reason?,source_cidrs?,path_prefix?,rule_id?,rule_name?,rule_action?}`.

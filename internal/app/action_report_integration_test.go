@@ -303,6 +303,14 @@ func TestActionReportCoverageAndScope(t *testing.T) {
 		t.Fatalf("scoped key out-of-scope report failed=%v: %s", failed, text)
 	}
 	f.key.mustRefuse("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d", blockB)}, "outside this key's application scope")
+	text, failed = f.key.call("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d", blockA)})
+	if failed || !strings.Contains(text, `"site_id":`+fmt.Sprint(f.siteA)) {
+		t.Fatalf("scoped key in-scope management_read failed=%v: %.300s", failed, text)
+	}
+	text, failed = f.key.call("management_read", map[string]any{"method": "GET", "path": "/api/action-report?kind=unknown&id=1"})
+	if !failed || !strings.Contains(refusalSentence(text), "kind") {
+		t.Fatalf("scoped key malformed management_read failed=%v: %s", failed, text)
+	}
 	f.key.mustRefuse("get_action_report", map[string]any{"input": map[string]any{}}, "input.kind")
 	f.owner.call("GET", "/api/action-report", nil, 400)
 	f.owner.call("GET", "/api/action-report?kind=unknown&id=1", nil, 400)
@@ -314,4 +322,37 @@ func TestActionReportCoverageAndScope(t *testing.T) {
 	}
 	f.limited.call("GET", "/api/action-report", nil, 400)
 	f.limited.call("GET", fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d&x=1", blockA), nil, 400)
+}
+
+func TestActionReportRequiresEvidenceScope(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	site := f.site(t, "Report evidence app")
+	now := time.Now()
+	blockID := seedReportBlock(t, f.a, reportBlockSeed{site: site, cidrs: []string{"203.0.113.0/24"}, start: now.Add(-10 * time.Minute), end: now.Add(-5 * time.Minute)})
+	peer := mustID(t, f.api.call("POST", "/api/address-objects", map[string]string{"name": "Report peer", "value": "127.0.0.1"}, 200))
+	f.api.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
+	keyFor := func(name string, scopes []string) boundaryClient {
+		secret := boundaryKey(t, f.api, map[string]any{"name": name, "allowed_addresses": addressSelection{ObjectIDs: []int64{peer}}, "scopes": scopes, "application_scope": []int64{site}})
+		return boundaryKeySession(t, f.server, secret)
+	}
+	path := fmt.Sprintf("/api/action-report?kind=temporary_block&id=%d", blockID)
+	readOnly := keyFor("Report read key", []string{"read"})
+	tools, e := mcpListTools(readOnly.session)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "get_action_report" {
+			t.Fatal("get_action_report is offered to a key without the evidence scope")
+		}
+	}
+	readOnly.mustRefuse("management_read", map[string]any{"method": "GET", "path": path}, "requires an additional permission")
+	evidence := keyFor("Report evidence key", []string{"read", "evidence"})
+	if text, failed := evidence.call("get_action_report", map[string]any{"input": map[string]any{"kind": actionReportKindTemporaryBlock, "id": blockID}}); failed || !strings.Contains(text, "temporary_block") {
+		t.Fatalf("evidence key report failed=%v: %.300s", failed, text)
+	}
+	if text, failed := evidence.call("management_read", map[string]any{"method": "GET", "path": path}); failed || !strings.Contains(text, "temporary_block") {
+		t.Fatalf("evidence key management_read failed=%v: %.300s", failed, text)
+	}
 }

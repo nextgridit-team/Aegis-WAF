@@ -20,8 +20,11 @@ func TestActionReportToolRegistrationAndInput(t *testing.T) {
 	if tool == nil {
 		t.Fatal("get_action_report is not registered")
 	}
-	if tool.scope != "read" || tool.method != "GET" || !tool.body || tool.needsID {
+	if tool.scope != "evidence" || tool.method != "GET" || !tool.body || tool.needsID {
 		t.Fatalf("get_action_report tool = %+v", *tool)
+	}
+	if got := agentScopeFor("GET /api/action-report"); got != "evidence" {
+		t.Fatalf("agentScopeFor(GET /api/action-report) = %q, want evidence", got)
 	}
 	spec := agentToolInput("get_action_report")
 	if spec.optional || spec.schema == nil {

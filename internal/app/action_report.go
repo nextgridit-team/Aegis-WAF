@@ -235,20 +235,29 @@ func actionReportSiteLookup(ctx context.Context, q rowQuerier, kind string, id i
 	return site, true, nil
 }
 
-// actionReportAdminScopeHook keeps a limited administrator inside its
-// applications for the action report route.
-func actionReportAdminScopeHook(ctx context.Context, a *App, r *http.Request, who identity) bool {
+// actionReportScopeTargets resolves the application an action report names
+// from its kind and id, for a scoped administrator and for an agent key.
+// A malformed query targets no data: the handler re-parses it and refuses
+// with the validation problem before anything is read, so it is left to the
+// handler rather than refused as a scope violation. A missing action, or a
+// lookup failure, fails closed.
+func (a *App) actionReportScopeTargets(ctx context.Context, r *http.Request) ([]int64, bool) {
 	q, e := parseActionReportQuery(r)
 	if e != nil {
-		// The handler re-parses and refuses the malformed query before it reads
-		// any data, so leave the validation problem to the handler.
-		return true
+		return nil, true
 	}
 	site, ok, e := actionReportSiteLookup(ctx, a.db, q.Kind, q.ID)
 	if e != nil || !ok {
-		return false
+		return nil, false
 	}
-	return scopeCovers(who.ApplicationScope, []int64{site})
+	return []int64{site}, true
+}
+
+// actionReportAdminScopeHook keeps a limited administrator inside its
+// applications for the action report route.
+func actionReportAdminScopeHook(ctx context.Context, a *App, r *http.Request, who identity) bool {
+	targets, ok := a.actionReportScopeTargets(ctx, r)
+	return ok && scopeCovers(who.ApplicationScope, targets)
 }
 
 // actionReport serves GET /api/action-report and the MCP tool
