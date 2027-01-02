@@ -16,6 +16,14 @@ One person reads the README and every guide in `docs/` from start to end as one 
 
    The command serves the built dashboard bundle with made-up data (`example.com` hostnames, documentation addresses and a synthetic operator), captures the fixed filenames and viewport sizes in `tests/doc-screenshots.cjs` (`SIZES`), and reports unknown API endpoints and browser errors. Set `BROWSER_EXECUTABLE` if needed; `--out <dir>` writes elsewhere for review. Never edit a screenshot by hand or copy an older one forward without checking it still shows the interface. The [screenshot provenance](screenshots/README.md) page lists the current set and the dated evidence captures that are kept on purpose.
 
+   Record the clip at the top of the README again after a dashboard change with one command:
+
+   ```sh
+   make demo-clip              # builds the image and runs tests/demo_clip.py
+   ```
+
+   It records the real product in a throwaway installation with made-up data and writes `docs/graphics/demo-clip-light.gif`, `docs/graphics/demo-clip-dark.gif` and `docs/graphics/demo-clip-poster.png`. It needs Docker with Compose v2, Node with the browser test dependencies, ffmpeg, ffprobe, openssl and Xvfb, uses localhost ports 80, 443 and 9090, and removes its installation afterwards; see [README graphics](graphics/README.md#demo-clip). Never edit the clip or the poster by hand.
+
 3. Run the documentation checks:
 
    ```sh

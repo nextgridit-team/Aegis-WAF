@@ -79,6 +79,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/policies` | read |
 | `GET /api/policies/{id}` | read |
 | `GET /api/posture` | read |
+| `GET /api/action-report` | evidence |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
 | `GET /api/rule-catalog` | read |
