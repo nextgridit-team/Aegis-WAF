@@ -27,7 +27,7 @@ metadata:
     capabilities: Basic Install, Seamless Upgrades
     categories: Security
     containerImage: ghcr.io/nextgridit-team/aegis-waf-operator:v0.1.0
-    createdAt: "2027-01-02T03:54:14Z"
+    createdAt: "2027-01-02T04:51:02Z"
     description: Installs Aegis WAF, a reverse proxy web application firewall, with
       PostgreSQL in OKD, OpenShift and Kubernetes.
     operators.operatorframework.io/builder: operator-sdk-v1.42.3
@@ -75,7 +75,6 @@ spec:
                 app.kubernetes.io/name: aegis-waf-operator
                 control-plane: controller-manager
             spec:
-              automountServiceAccountToken: false
               containers:
               - args:
                 - --chart-path=/opt/aegis-waf/chart

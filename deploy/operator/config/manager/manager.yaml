@@ -33,7 +33,7 @@ spec:
         control-plane: controller-manager
         app.kubernetes.io/name: aegis-waf-operator
     spec:
-      automountServiceAccountToken: false
+      # The Operator reads its own ServiceAccount token to reach the API.
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true

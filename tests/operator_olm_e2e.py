@@ -330,6 +330,10 @@ spec:
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
+        # The python image runs as root by default; the restricted Pod Security
+        # Standard needs a non-root user, so the fixture picks one.
+        runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
