@@ -472,6 +472,11 @@ export function makePoliciesPage(c: C) {
                         id: p.id,
                       },
                       {
+                        label: "Duplicate",
+                        action: "duplicate-policy",
+                        id: p.id,
+                      },
+                      {
                         label: "Delete",
                         action: "delete-policy",
                         id: p.id,
@@ -909,6 +914,19 @@ export function makePoliciesPage(c: C) {
       case "policy-history":
         await history(id);
         return true;
+      case "duplicate-policy": {
+        if (!p) return true;
+        const copy = await api<{ name?: string }>(
+          `/policies/${id}/duplicate`,
+          "POST",
+          { revision: p.revision },
+        );
+        await c.refresh();
+        c.notice(
+          `Policy duplicated${copy.name ? ` as ${copy.name}` : ""}. The copy has no applications.`,
+        );
+        return true;
+      }
       case "review-rule-set-switch":
         await reviewRuleSetSwitch(id);
         return true;

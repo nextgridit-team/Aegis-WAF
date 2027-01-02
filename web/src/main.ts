@@ -898,6 +898,61 @@ type FixPolicy = {
   spec: { name: string; mode: string };
   applications: { site_id: number; source_cidrs: string[] }[];
 };
+type FixPlanScope = {
+  addresses?: string[];
+  policy_id?: number;
+  policy_name?: string;
+  outcome?: string;
+  target_id?: number;
+  target_name?: string;
+  other_applications?: string[];
+  reason?: string;
+};
+type FixPlan = { action: string; scopes?: FixPlanScope[] };
+// Shared policies in a block confirmation: say what the click will do, naming
+// the existing policy this application moves to or the new one it gets.
+function protectionFixSharedNotes(
+  plan: FixPlan | null,
+  policies: FixPolicy[],
+  siteID: number,
+  sites: { id: number; name: string }[],
+  esc: (value: unknown) => string,
+): string[] {
+  const notes: string[] = [];
+  for (const entry of plan?.scopes || []) {
+    if (!entry) continue;
+    if (entry.reason) {
+      const line = `<p>${esc(entry.reason)}</p>`;
+      if (!notes.includes(line)) notes.push(line);
+      continue;
+    }
+    if (entry.outcome !== "move" && entry.outcome !== "create") continue;
+    const full = policies.find((p) => p.id === entry.policy_id);
+    const others = entry.other_applications?.length
+      ? entry.other_applications
+      : (full?.applications || [])
+          .filter((a) => a.site_id !== siteID)
+          .map(
+            (a) =>
+              sites.find((s) => s.id === a.site_id)?.name ||
+              `Application ${a.site_id}`,
+          );
+    const scope = entry.addresses?.length
+      ? `For clients in ${esc(entry.addresses.join(", "))}: `
+      : "";
+    const otherText = others.length
+      ? ` Other applications: ${others.map(esc).join(", ")}.`
+      : "";
+    const target = esc(entry.target_name || "");
+    const shared = `<strong>${esc(entry.policy_name || "")} is shared.</strong>`;
+    const move =
+      entry.outcome === "move"
+        ? `This application moves to <strong>${target}</strong>; the shared policy is not switched to Block.`
+        : `This application moves to a new blocking policy <strong>${target}</strong>; the shared policy is not switched to Block.`;
+    notes.push(`<p>${scope}${shared} ${move}${otherText}</p>`);
+  }
+  return notes;
+}
 async function protectionFix(
   siteID: number,
   fix: string,
@@ -940,22 +995,36 @@ async function protectionFix(
     watching.some((scope) => !scope.addresses.length) || !scopedClients.length
       ? "every client"
       : `clients in ${scopedClients.join(" and ")}`;
-  const sharedNotes: string[] = [];
-  for (const scope of watching) {
-    for (const policy of scope.policies) {
-      const full = policies.find((p) => p.id === policy.id);
-      if (!full) continue;
-      const others = full.applications
-        .filter((a) => a.site_id !== siteID)
-        .map(
-          (a) =>
-            state.sites.find((s) => s.id === a.site_id)?.name ||
-            `Application ${a.site_id}`,
-        );
-      if (others.length && !sharedNotes.includes(policy.name)) {
-        sharedNotes.push(
-          `<p><strong>${esc(policy.name)} is shared.</strong> This application moves to a matching blocking policy; the shared policy is not switched to Block. Other applications: ${others.map(esc).join(", ")}.</p>`,
-        );
+  let sharedNotes: string[] = [];
+  try {
+    const plan = await api<FixPlan>(`/sites/${siteID}/protection/fix`);
+    sharedNotes = protectionFixSharedNotes(
+      plan,
+      policies,
+      siteID,
+      state.sites,
+      esc,
+    );
+  } catch {
+    sharedNotes = [];
+  }
+  if (!sharedNotes.length) {
+    for (const scope of watching) {
+      for (const policy of scope.policies) {
+        const full = policies.find((p) => p.id === policy.id);
+        if (!full) continue;
+        const others = full.applications
+          .filter((a) => a.site_id !== siteID)
+          .map(
+            (a) =>
+              state.sites.find((s) => s.id === a.site_id)?.name ||
+              `Application ${a.site_id}`,
+          );
+        if (others.length && !sharedNotes.includes(policy.name)) {
+          sharedNotes.push(
+            `<p><strong>${esc(policy.name)} is shared.</strong> This application moves to a matching blocking policy; the shared policy is not switched to Block. Other applications: ${others.map(esc).join(", ")}.</p>`,
+          );
+        }
       }
     }
   }
