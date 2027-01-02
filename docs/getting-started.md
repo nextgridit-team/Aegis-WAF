@@ -4,7 +4,7 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Install with the script
 
-The one-line installer is the standard way for Docker on Linux or macOS and for a Kubernetes, OKD or OpenShift cluster:
+The one-line installer is the standard way for Docker on Linux or macOS, for a Proxmox VE host and for a Kubernetes, OKD or OpenShift cluster:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
@@ -31,13 +31,19 @@ The dashboard is published on this computer's private network address over HTTPS
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
 | `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; a release without automatic HTTPS for the dashboard installs with the dashboard on this computer only |
-| `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
-| `--yes` | off | Do not ask before installing into a cluster |
+| `--target <platform>` | Docker when available, Proxmox on a Proxmox VE host | `docker`, `proxmox`, `kubernetes`, `okd` or `openshift` |
+| `--yes` | off | Do not ask before creating a Proxmox container or installing into a cluster |
 | `--http-port <port>` | `80` | Host port for web traffic, Docker only |
 | `--https-port <port>` | `443` | Host port for secure web traffic, Docker only |
 | `--management-port <port>` | `9090` | Host port for the dashboard, Docker only |
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
+| `--vmid <id>` | next free ID | Proxmox: container ID |
+| `--storage <name>` | a storage with room (`local-lvm` when it fits) | Proxmox: storage for the container disk |
+| `--bridge <name>` | `vmbr0` | Proxmox: network bridge |
+| `--memory <MB>` | `2048` | Proxmox: guest memory |
+| `--cores <count>` | `2` | Proxmox: guest CPU cores |
+| `--disk <GB>` | `10` | Proxmox: guest disk size |
 
 `latest` is the default and stays the default. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. A version tag, such as `v1.0.0`, stays on that version. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it downloads the images if needed, starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A release without automatic HTTPS, such as `v1.0.0`, installs without an error: the dashboard stays on `http://localhost` for this computer only and the script prints one sentence with the tunnel command to open it from another computer. `--local-only` keeps the dashboard on this computer for any release, over HTTPS when the release supports automatic HTTPS; `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run` work with it, and cluster installs work with `--target` and `--yes` and refuse the Docker-only port options and `--local-only`.
 
@@ -49,7 +55,7 @@ Use the same line with a cluster target. `--target kubernetes` installs `deploy/
 curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh -s -- --target kubernetes
 ```
 
-**Docker is the standard on every platform.** When Docker is available the script uses it without asking about clusters, and ends with one line saying how to install into a cluster instead. A cluster is used only when `--target kubernetes`, `--target okd` or `--target openshift` is given; `--target docker` always means Docker. A computer without Docker but with a reachable cluster stops before changing anything and explains both ways: install Docker, or run the same command again with the target the script detected. The port options and `--local-only` apply to Docker only and are refused with a cluster target.
+**Docker is the standard on every platform.** When Docker is available the script uses it without asking about clusters, and ends with one line saying how to install into a cluster instead. On a Proxmox VE host it creates a container for Aegis instead of installing Docker on the host, unless `--target docker` is given. A cluster is used only when `--target kubernetes`, `--target okd` or `--target openshift` is given; `--target docker` always means Docker. A computer without Docker but with a reachable cluster stops before changing anything and explains both ways: install Docker, or run the same command again with the target the script detected. The port options and `--local-only` apply to Docker only and are refused with a cluster target.
 
 The script reads the current `kubectl` or `oc` context, recognizes Kubernetes and OKD or OpenShift by their API groups, and refuses a target that does not match the cluster. It prints the cluster name, the context and the namespace `aegis-waf`, and needs a `yes` answer or `--yes` before it changes anything, because the selected cluster may be someone's production system.
 
@@ -64,6 +70,12 @@ kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090
 ```
 
 and browse to `http://localhost:9090/` on the same computer. When the installer creates the namespace, `deploy/okd` removes the fixed database user and group so OKD or OpenShift assigns its own IDs. OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster. [Public address, updates and storage](kubernetes.md).
+
+### Install on a Proxmox VE host
+
+On a Proxmox VE host, run the same one-line command as `root` on the host. The script notices Proxmox VE and does not install Docker on the host: it shows a plan and asks once, then creates its own unprivileged container (next free ID, a storage with room, bridge `vmbr0`, DHCP, automatic start, 2 processor cores, 2048 MB memory and a 10 GB disk, each settable with `--vmid`, `--storage`, `--bridge`, `--memory`, `--cores` and `--disk`). Inside the container it installs Docker and runs the same `install.sh` with the same version, and the run ends with the dashboard address and setup code.
+
+Nothing is installed or changed on the host itself, and other guests are never touched. `--dry-run` shows the plan without changing anything and `--yes` skips the question. `--target proxmox` picks this way by hand, including on a Proxmox VE host that is itself a virtual machine, and `--target docker` forces Docker on the host. A second run finds the existing container and shows how to open, update and remove it. If a run fails halfway, it removes only the container it created, after checking that it is the right one, and leaves a container that already holds Aegis files in place. [Proxmox VE guide](proxmox.md).
 
 ### Update the script installation
 
