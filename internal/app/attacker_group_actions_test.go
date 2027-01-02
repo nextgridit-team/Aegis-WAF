@@ -280,6 +280,30 @@ func TestAttackerGroupActionExpiresOnItsOwnIntegration(t *testing.T) {
 	}
 }
 
+func TestAttackerGroupActionLargestGroupActiveIntegration(t *testing.T) {
+	t.Parallel()
+	f := newTemporaryFixture(t)
+	addresses := make([]string, attackerGroupMaxAddresses)
+	for i := range addresses {
+		addresses[i] = fmt.Sprintf("203.0.113.%d", 100+i)
+	}
+	view := groupActionCreate(t, f.api, map[string]any{"action": "block", "addresses": addresses, "site_ids": []int64{f.siteA}, "reason": "largest group"})
+	if view.AddressCount != attackerGroupMaxAddresses || len(view.Addresses) != attackerGroupMaxAddresses {
+		t.Fatalf("largest group = %d addresses, want %d", view.AddressCount, attackerGroupMaxAddresses)
+	}
+	if e := f.a.refresh(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	for _, address := range addresses {
+		if w, _ := temporaryProbe(t, f.a, "bound.test", address, "/products"); w.Code != http.StatusForbidden {
+			t.Fatalf("address %s not blocked in the largest group: code=%d", address, w.Code)
+		}
+	}
+	if w, _ := temporaryProbe(t, f.a, "bound.test", "203.0.113.120", "/products"); w.Code == http.StatusForbidden {
+		t.Fatal("an address outside the largest group was blocked")
+	}
+}
+
 func TestAttackerGroupActionSlowChallengeAndMembershipIntegration(t *testing.T) {
 	t.Parallel()
 	f := newTemporaryFixture(t)
