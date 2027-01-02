@@ -3,7 +3,7 @@
 An attacker who switches addresses looks like many harmless visitors when every view works one address at a time.
 The attacker view looks across a period and groups the addresses whose requests belong together, and it puts **what got through** first: requests the application answered, not requests Aegis refused.
 
-It only shows. Acting on a group is a later step: the view creates no block, rule or temporary block and never runs on the request-forwarding path.
+The view itself only shows and never runs on the request-forwarding path. An operator can answer a whole group at once with **slow down**, **check the browser** or **block**; see [attacker-view group actions](attacker-group-actions.md).
 
 ## What it shows
 

@@ -71,7 +71,9 @@ const snapshotCacheLimit = 64 << 20
 // cannot carry the compiled route list, so it is rejected and rebuilt.
 // Format 22 added the deception honeypot_field option (#373) for the same
 // reason.
-const snapshotCacheFormat = 22
+// Format 23 added attacker-view group-action overlays (#1432): an older cache
+// cannot carry the compiled actions, so it is rejected and rebuilt.
+const snapshotCacheFormat = 23
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -220,6 +222,7 @@ type cachedSnapshot struct {
 	Protection      map[int64]ProtectionSettings
 	Bindings        map[int64][]cachedBinding
 	TemporaryBlocks map[int64][]cachedTemporaryBlock
+	GroupActions    map[int64][]cachedAttackerGroupAction
 	EmergencyRules  map[int64][]cachedEmergencyRule
 	Geo             []byte
 
@@ -303,10 +306,15 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{EdgeBlocks: map[int64]cachedEdgeBlock{}, LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]contractEnforcementSettings{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
+	cache := cachedSnapshot{EdgeBlocks: map[int64]cachedEdgeBlock{}, LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, ContractEnforcement: map[int64]contractEnforcementSettings{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, GroupActions: map[int64][]cachedAttackerGroupAction{}, EmergencyRules: map[int64][]cachedEmergencyRule{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}, RuleSetWatches: map[int64]cachedRuleSetWatch{}}
 	for site, blocks := range s.temporaryBlocks {
 		for _, block := range blocks {
 			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
+		}
+	}
+	for site, actions := range s.groupActions {
+		for _, action := range actions {
+			cache.GroupActions[site] = append(cache.GroupActions[site], cachedAttackerGroupActionJSON(action))
 		}
 	}
 	for site, entries := range s.emergencyRules {
@@ -491,7 +499,7 @@ func validateCachedFreshness(cached cachedSnapshot, configuredAge time.Duration,
 // newDecodedSnapshot creates the empty runtime snapshot that the restore steps
 // fill from the decoded cache.
 func newDecodedSnapshot(cached cachedSnapshot) *snapshot {
-	return &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, rulePool: newRuleCompilePool(), certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
+	return &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, rulePool: newRuleCompilePool(), certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, edgeBlocks: map[int64]*edgeBlockPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, groupActions: map[int64][]compiledAttackerGroupAction{}, emergencyRules: map[int64][]compiledEmergencyRule{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}, contractEnforcement: map[int64]contractEnforcementSettings{}}
 }
 
 // restoreCachedAuxiliaryRecords restores identity keys and the temporary and
@@ -501,6 +509,9 @@ func restoreCachedAuxiliaryRecords(s *snapshot, cached cachedSnapshot) error {
 		return e
 	}
 	if e := restoreTemporaryBlocks(s, cached.TemporaryBlocks); e != nil {
+		return e
+	}
+	if e := restoreAttackerGroupActions(s, cached.GroupActions); e != nil {
 		return e
 	}
 	return restoreEmergencyRules(s, cached.EmergencyRules)

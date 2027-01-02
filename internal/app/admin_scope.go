@@ -94,6 +94,10 @@ var adminObjectSiteRoutes = map[string]string{
 	"DELETE /api/rule-feeds/{id}":                               "SELECT site_id FROM rule_feeds WHERE id=$1",
 	"GET /api/access-logs/{id}":                                 "SELECT site_id FROM access_logs WHERE id=$1",
 	"POST /api/temporary-blocks/{id}/cancel":                    "SELECT site_id FROM temporary_blocks WHERE id=$1",
+	"POST /api/attacker-group-actions/{id}/extend":              "SELECT site_id FROM attacker_group_action_sites WHERE action_id=$1",
+	"POST /api/attacker-group-actions/{id}/end":                 "SELECT site_id FROM attacker_group_action_sites WHERE action_id=$1",
+	"POST /api/attacker-group-actions/{id}/members":             "SELECT site_id FROM attacker_group_action_sites WHERE action_id=$1",
+	"POST /api/attacker-group-actions/{id}/members/remove":      "SELECT site_id FROM attacker_group_action_sites WHERE action_id=$1",
 	"POST /api/suggestions/{id}/dismiss":                        "SELECT site_id FROM suggestions WHERE id=$1",
 	"POST /api/suggestions/{id}/done":                           "SELECT site_id FROM suggestions WHERE id=$1",
 	"POST /api/emergency-rules/{id}/extend":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
@@ -110,13 +114,15 @@ var adminObjectSiteRoutes = map[string]string{
 // assignments in the object map above instead.
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
-	"POST /api/protection-settings/batch":    true,
-	"POST /api/temporary-blocks":             true,
-	"POST /api/emergency-rules":              true,
-	"POST /api/protection-check":             true,
-	"POST /api/field-learning/drafts/accept": true,
-	"POST /api/field-learning/drafts/edit":   true,
-	"POST /api/field-learning/drafts/reject": true,
+	"POST /api/protection-settings/batch":      true,
+	"POST /api/temporary-blocks":               true,
+	"POST /api/attacker-group-actions":         true,
+	"POST /api/attacker-group-actions/preview": true,
+	"POST /api/emergency-rules":                true,
+	"POST /api/protection-check":               true,
+	"POST /api/field-learning/drafts/accept":   true,
+	"POST /api/field-learning/drafts/edit":     true,
+	"POST /api/field-learning/drafts/reject":   true,
 }
 
 // adminQuerySiteRoutes filter a per-application collection by site_id; with
@@ -133,12 +139,13 @@ var adminQuerySiteRoutes = map[string]bool{
 // to every part themselves. A named site_id must still be inside the scope;
 // an absent one reads the caller's own applications only.
 var adminScopedReadRoutes = map[string]bool{
-	"GET /api/attackers":            true,
-	"GET /api/live-traffic/summary": true,
-	"GET /api/changes":              true,
-	"GET /api/posture":              true,
-	"GET /api/suggestions":          true,
-	"GET /api/protection-settings":  true,
+	"GET /api/attackers":              true,
+	"GET /api/attacker-group-actions": true,
+	"GET /api/live-traffic/summary":   true,
+	"GET /api/changes":                true,
+	"GET /api/posture":                true,
+	"GET /api/suggestions":            true,
+	"GET /api/protection-settings":    true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
@@ -367,16 +374,18 @@ func scopeBodySiteTargets(r *http.Request, pattern string, scope []int64) ([]int
 // resolver that decodes its body with the handler's own request type and
 // returns the applications it names.
 var scopeBodySiteResolvers = map[string]func(*http.Request, []int64) ([]int64, bool){
-	"POST /api/rules":                        func(r *http.Request, _ []int64) ([]int64, bool) { return scopeRuleBodySite(r) },
-	"POST /api/rule-feeds":                   func(r *http.Request, _ []int64) ([]int64, bool) { return scopeFeedBodySite(r) },
-	"POST /api/policies":                     func(r *http.Request, _ []int64) ([]int64, bool) { return scopePolicyBodyTargets(r) },
-	"POST /api/protection-settings/batch":    scopeProtectionBatchBodySites,
-	"POST /api/temporary-blocks":             scopeTemporaryBlockBodyTargets,
-	"POST /api/emergency-rules":              scopeEmergencyRuleBodySite,
-	"POST /api/protection-check":             scopeProtectionCheckBodySite,
-	"POST /api/field-learning/drafts/accept": scopeFieldLearningAcceptBodySite,
-	"POST /api/field-learning/drafts/edit":   scopeFieldLearningEditBodySite,
-	"POST /api/field-learning/drafts/reject": scopeFieldLearningRejectBodySite,
+	"POST /api/rules":                          func(r *http.Request, _ []int64) ([]int64, bool) { return scopeRuleBodySite(r) },
+	"POST /api/rule-feeds":                     func(r *http.Request, _ []int64) ([]int64, bool) { return scopeFeedBodySite(r) },
+	"POST /api/policies":                       func(r *http.Request, _ []int64) ([]int64, bool) { return scopePolicyBodyTargets(r) },
+	"POST /api/protection-settings/batch":      scopeProtectionBatchBodySites,
+	"POST /api/temporary-blocks":               scopeTemporaryBlockBodyTargets,
+	"POST /api/attacker-group-actions":         scopeAttackerGroupCreateBodySites,
+	"POST /api/attacker-group-actions/preview": scopeAttackerGroupPreviewBodySites,
+	"POST /api/emergency-rules":                scopeEmergencyRuleBodySite,
+	"POST /api/protection-check":               scopeProtectionCheckBodySite,
+	"POST /api/field-learning/drafts/accept":   scopeFieldLearningAcceptBodySite,
+	"POST /api/field-learning/drafts/edit":     scopeFieldLearningEditBodySite,
+	"POST /api/field-learning/drafts/reject":   scopeFieldLearningRejectBodySite,
 }
 
 // scopePolicyBodyTargets requires a policy creation body to name at least one
@@ -396,6 +405,36 @@ func scopeTemporaryBlockBodyTargets(r *http.Request, scope []int64) ([]int64, bo
 		return nil, false
 	}
 	return temporaryBlockScopeTargets(input, scope)
+}
+
+// scopeAttackerGroupCreateBodySites resolves the applications a group-action
+// creation body names.
+func scopeAttackerGroupCreateBodySites(r *http.Request, _ []int64) ([]int64, bool) {
+	var input attackerGroupActionInput
+	if !scopeDecodeBody(r, &input) || len(input.SiteIDs) == 0 {
+		return nil, false
+	}
+	for _, id := range input.SiteIDs {
+		if id < 1 {
+			return nil, false
+		}
+	}
+	return input.SiteIDs, true
+}
+
+// scopeAttackerGroupPreviewBodySites resolves the applications a group-action
+// preview body names.
+func scopeAttackerGroupPreviewBodySites(r *http.Request, _ []int64) ([]int64, bool) {
+	var input attackerGroupPreviewInput
+	if !scopeDecodeBody(r, &input) || len(input.SiteIDs) == 0 {
+		return nil, false
+	}
+	for _, id := range input.SiteIDs {
+		if id < 1 {
+			return nil, false
+		}
+	}
+	return input.SiteIDs, true
 }
 
 // scopeProtectionBatchBodySites resolves every application a batch protection

@@ -20,6 +20,7 @@ type blockFixture struct {
 	a       *App
 	owner   testAPI
 	key     boundaryClient
+	srv     *httptest.Server
 	siteIDs []int64
 	hosts   []string
 }
@@ -79,7 +80,7 @@ func newBlockFixture(t *testing.T, siteCount int, scopeIndexes []int, keyExtra m
 		body[key] = value
 	}
 	secret := boundaryKey(t, owner, body)
-	return blockFixture{t: t, a: a, owner: owner, key: boundaryKeySession(t, srv, secret), siteIDs: sites, hosts: hosts}
+	return blockFixture{t: t, a: a, owner: owner, key: boundaryKeySession(t, srv, secret), srv: srv, siteIDs: sites, hosts: hosts}
 }
 
 // simulate runs simulate_rule_impact for one POST /api/temporary-blocks call

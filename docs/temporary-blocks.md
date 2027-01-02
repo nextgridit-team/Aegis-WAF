@@ -42,3 +42,7 @@ An assigned policy still replaces standalone rule activation for that applicatio
 ## Action report
 
 `GET /api/action-report?kind=temporary_block&id=<id>` (MCP `get_action_report`) reads what the block refused from the retained access logs, whom it hit, which refused sources look like normal visitors, whether a source came back another way, which part of the period the logs still cover and a short keep, narrow or end result; nothing is changed. See [action report](management-api/36-action-report.md).
+
+## Attacker-view group actions
+
+A whole attacker-view group can be slowed down, checked in the browser or blocked at once with an end time, through the existing overlay, flood-limiter and bot-challenge mechanisms; see [attacker-view group actions](attacker-group-actions.md) and [their API](management-api/38-attacker-group-actions.md).

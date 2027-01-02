@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -19,6 +20,8 @@ func loadActionReportTarget(ctx context.Context, q rowQuerier, query actionRepor
 		return loadActionReportEmergencyRule(ctx, q, query.ID, now)
 	case actionReportKindActivatedRule:
 		return loadActionReportRule(ctx, q, query.ID, now)
+	case actionReportKindGroupAction:
+		return loadActionReportGroupAction(ctx, q, query.ID, now)
 	}
 	return actionReportTarget{}, actionReportNotFound(query.Kind, query.ID, "action report target not found")
 }
@@ -44,6 +47,40 @@ func loadActionReportTemporaryBlock(ctx context.Context, q rowQuerier, id int64,
 		pathPrefix = normalizePathClass(matchPath(action.PathPrefix))
 	}
 	target = actionReportTarget{action: action, sourceCIDRs: action.SourceCIDRs, pathPrefix: pathPrefix, windowStart: action.StartedAt}
+	target.windowEnd = reportWindowEnd(now, end)
+	return target, nil
+}
+
+// loadActionReportGroupAction reads one attacker-view group action with its
+// target sites and active addresses.
+func loadActionReportGroupAction(ctx context.Context, q rowQuerier, id int64, now time.Time) (actionReportTarget, error) {
+	var target actionReportTarget
+	var expires time.Time
+	var cancelled *time.Time
+	var rawSites, rawAddresses []byte
+	action := actionReportAction{Kind: actionReportKindGroupAction, ID: id}
+	e := q.QueryRow(ctx, `SELECT a.id,a.reason,a.created_at,a.expires_at,a.cancelled_at,a.action,
+		COALESCE((SELECT site_id FROM attacker_group_action_sites s WHERE s.action_id=a.id ORDER BY site_id LIMIT 1),0),
+		COALESCE((SELECT coalesce(t.name,'') FROM attacker_group_action_sites s JOIN sites t ON t.id=s.site_id WHERE s.action_id=a.id ORDER BY s.site_id LIMIT 1),''),
+		COALESCE((SELECT to_json(array_agg(site_id ORDER BY site_id)) FROM attacker_group_action_sites s WHERE s.action_id=a.id),'[]'::json),
+		COALESCE((SELECT to_json(array_agg(address ORDER BY address)) FROM attacker_group_action_members m WHERE m.action_id=a.id AND m.removed_at IS NULL),'[]'::json)
+		FROM attacker_group_actions a WHERE a.id=$1`, id).
+		Scan(&action.ID, &action.Reason, &action.StartedAt, &expires, &cancelled, &action.AttackerAction, &action.SiteID, &action.SiteName, &rawSites, &rawAddresses)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return target, actionReportNotFound(actionReportKindGroupAction, id, "group action not found")
+	}
+	if e != nil {
+		return target, e
+	}
+	if e = json.Unmarshal(rawSites, &action.SiteIDs); e != nil {
+		return target, e
+	}
+	if e = json.Unmarshal(rawAddresses, &action.Addresses); e != nil {
+		return target, e
+	}
+	action.Addresses = nonNilStrings(action.Addresses)
+	end := reportTemporaryBlockEnd(now, expires, cancelled, &action)
+	target = actionReportTarget{action: action, ruleID: id, windowStart: action.StartedAt}
 	target.windowEnd = reportWindowEnd(now, end)
 	return target, nil
 }
@@ -251,8 +288,10 @@ type actionReportRead struct {
 // actionReportWhere builds the refused-request predicate. $1 site, $2 window
 // start, $3 window end, $4 source CIDRs, $5 path prefix, $6 rule id.
 func actionReportWhere(target actionReportTarget) string {
-	base := "site_id=$1 AND blocked AND at>=$2 AND at<$3"
+	base := "site_id=ANY($1::bigint[]) AND blocked AND at>=$2 AND at<$3"
 	switch target.action.Kind {
+	case actionReportKindGroupAction:
+		base += " AND signals ? ('group_action:'||$6::bigint::text)"
 	case actionReportKindTemporaryBlock:
 		base += " AND signals ? 'temporary_block'"
 		if len(target.sourceCIDRs) > 0 {
@@ -278,7 +317,15 @@ func (r actionReportRead) actionReportBaseArgs() []any {
 	if cidrs == nil {
 		cidrs = []string{}
 	}
-	return []any{r.target.action.SiteID, r.target.windowStart, r.target.windowEnd, cidrs, r.target.pathPrefix, r.target.ruleID}
+	return []any{r.target.siteIDs(), r.target.windowStart, r.target.windowEnd, cidrs, r.target.pathPrefix, r.target.ruleID}
+}
+
+// siteIDs returns every application the target action spans.
+func (t actionReportTarget) siteIDs() []int64 {
+	if len(t.action.SiteIDs) > 0 {
+		return t.action.SiteIDs
+	}
+	return []int64{t.action.SiteID}
 }
 
 // actionReportEvidenceArgs extends the base parameters with the evidence
@@ -321,8 +368,31 @@ func (r actionReportRead) refusedStats(where string, args []any) (actionReportRe
 		return out, e
 	}
 	out.FirstAt, out.LastAt = first, last
-	out.Applications = append(out.Applications, actionReportApplication{SiteID: r.target.action.SiteID, Name: r.target.action.SiteName, Refused: out.Requests})
-	return out, nil
+	if r.target.action.Kind != actionReportKindGroupAction {
+		out.Applications = append(out.Applications, actionReportApplication{SiteID: r.target.action.SiteID, Name: r.target.action.SiteName, Refused: out.Requests})
+		return out, nil
+	}
+	out.Applications, e = r.groupActionApplications(where, args)
+	return out, e
+}
+
+// groupActionApplications reports the refused volume per target application.
+func (r actionReportRead) groupActionApplications(where string, args []any) ([]actionReportApplication, error) {
+	rows, e := r.tx.Query(r.ctx, `SELECT l.site_id,coalesce(s.name,''),count(*) FROM access_logs l
+		LEFT JOIN sites s ON s.id=l.site_id WHERE `+where+` GROUP BY l.site_id,s.name ORDER BY count(*) DESC,l.site_id`, args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []actionReportApplication{}
+	for rows.Next() {
+		var item actionReportApplication
+		if e = rows.Scan(&item.SiteID, &item.Name, &item.Refused); e != nil {
+			return nil, e
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 // topPaths reads the most frequent stored path classes among the refused
@@ -363,7 +433,7 @@ func (r actionReportRead) sourceEvidence(where string, args []any) ([]actionRepo
 		coalesce(bool_or(l.at IS NOT NULL AND l.at < $3 AND (coalesce(l.bot->>'decision','')='cleared' OR l.signals ? 'bot_challenge_passed')),false),
 		coalesce(bool_or(l.at IS NOT NULL AND l.at >= r.first_at AND l.at < $3 AND NOT l.blocked AND l.status BETWEEN 200 AND 399),false),
 		coalesce(bool_or(l.at IS NOT NULL AND l.at >= $3 AND l.at <= $8 AND NOT l.blocked AND l.status BETWEEN 200 AND 399),false)
-	FROM refused r LEFT JOIN access_logs l ON l.site_id=$1 AND l.peer=r.peer AND l.at >= $7 AND l.at <= $8
+	FROM refused r LEFT JOIN access_logs l ON l.site_id=ANY($1::bigint[]) AND l.peer=r.peer AND l.at >= $7 AND l.at <= $8
 	GROUP BY r.peer,r.refused,r.signed_in ORDER BY r.refused DESC, r.peer`
 	rows, e := r.tx.Query(r.ctx, query, args...)
 	if e != nil {

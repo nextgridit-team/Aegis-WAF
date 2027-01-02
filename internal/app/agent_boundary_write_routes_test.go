@@ -18,22 +18,28 @@ import (
 func TestAgentKeyTightenWriteRoutesGuarded(t *testing.T) {
 	t.Parallel()
 	guards := map[string][]string{
-		"POST /api/rules":                               {}, // creates a disabled draft; nothing is in effect yet
-		"PUT /api/rules/{id}":                           {"agentOwnRule", "refuseRuleChangeUnderForeignEntry", "tightenRuleEdit"},
-		"DELETE /api/rules/{id}":                        {"agentOwnRule"},
-		"POST /api/rules/replay":                        {}, // read-only evaluation over retained samples
-		"POST /api/protection-check":                    {}, // read-only evaluation over maintained samples
-		"POST /api/rules/{id}/activate":                 {"tightenRuleActivation", "refuseActivationSpecChangeUnderForeignEntry", "agentCheckActivationCaps"},
-		"POST /api/rules/{id}/disable":                  {"agentOwnRule"},
-		"POST /api/rules/{id}/rollback":                 {"agentOwnRule", "refuseRuleChangeUnderForeignEntry"}, // the weaker-action refusal is inline in rollbackRule
-		"PUT /api/policies/{id}":                        {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
-		"POST /api/policies/{id}/edits":                 {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
-		"POST /api/temporary-blocks":                    {"temporaryBlockAgentPolicy"},
-		"POST /api/temporary-blocks/{id}/cancel":        {"agentOwnsRow"},
-		"POST /api/emergency-rules":                     {"emergencyRuleAgentTTLPolicy", "emergencyRuleAgentActiveCaps"},
-		"POST /api/emergency-rules/{id}/extend":         {"agentOwnsRow", "emergencyRuleAgentTTLPolicy"},
-		"POST /api/emergency-rules/{id}/make-permanent": {"agentRefuseTightenOnly"},
-		"POST /api/emergency-rules/{id}/cancel":         {"agentOwnsRow"},
+		"POST /api/rules":                                      {}, // creates a disabled draft; nothing is in effect yet
+		"PUT /api/rules/{id}":                                  {"agentOwnRule", "refuseRuleChangeUnderForeignEntry", "tightenRuleEdit"},
+		"DELETE /api/rules/{id}":                               {"agentOwnRule"},
+		"POST /api/rules/replay":                               {}, // read-only evaluation over retained samples
+		"POST /api/protection-check":                           {}, // read-only evaluation over maintained samples
+		"POST /api/rules/{id}/activate":                        {"tightenRuleActivation", "refuseActivationSpecChangeUnderForeignEntry", "agentCheckActivationCaps"},
+		"POST /api/rules/{id}/disable":                         {"agentOwnRule"},
+		"POST /api/rules/{id}/rollback":                        {"agentOwnRule", "refuseRuleChangeUnderForeignEntry"}, // the weaker-action refusal is inline in rollbackRule
+		"PUT /api/policies/{id}":                               {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
+		"POST /api/policies/{id}/edits":                        {"tightenPolicySave", "refuseRuleChangeUnderForeignEntry"},
+		"POST /api/temporary-blocks":                           {"temporaryBlockAgentPolicy"},
+		"POST /api/temporary-blocks/{id}/cancel":               {"agentOwnsRow"},
+		"POST /api/attacker-group-actions/preview":             {}, // read-only preview over retained rows
+		"POST /api/attacker-group-actions":                     {"attackerGroupAgentCaps"},
+		"POST /api/attacker-group-actions/{id}/extend":         {"agentOwnsRow", "attackerGroupAgentExtendTTL"},
+		"POST /api/attacker-group-actions/{id}/end":            {"agentOwnsRow"},
+		"POST /api/attacker-group-actions/{id}/members":        {"agentOwnsRow", "attackerGroupAgentCaps"},
+		"POST /api/attacker-group-actions/{id}/members/remove": {"agentOwnsRow"},
+		"POST /api/emergency-rules":                            {"emergencyRuleAgentTTLPolicy", "emergencyRuleAgentActiveCaps"},
+		"POST /api/emergency-rules/{id}/extend":                {"agentOwnsRow", "emergencyRuleAgentTTLPolicy"},
+		"POST /api/emergency-rules/{id}/make-permanent":        {"agentRefuseTightenOnly"},
+		"POST /api/emergency-rules/{id}/cancel":                {"agentOwnsRow"},
 	}
 	files, funcs, e := parsePackageSources()
 	if e != nil {

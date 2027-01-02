@@ -19,7 +19,7 @@ func actionReportInputSchema() map[string]any {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"kind": map[string]any{"type": "string", "enum": []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule}, "description": "Action kind: temporary_block, emergency_rule or activated_rule"},
+			"kind": map[string]any{"type": "string", "enum": []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule, actionReportKindGroupAction}, "description": "Action kind: temporary_block, emergency_rule, activated_rule or group_action"},
 			"id":   map[string]any{"type": "integer", "minimum": 1, "description": "Action id from the matching list"},
 		},
 		"required": []string{"kind", "id"},
@@ -56,7 +56,7 @@ func decodeActionReportInput(input json.RawMessage) (actionReportQuery, error) {
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.DisallowUnknownFields()
 	if e := decoder.Decode(&body); e != nil {
-		return actionReportQuery{}, refused("invalid get_action_report input: provide a JSON object with kind and integer id", refusalProblem{Code: codeInvalidType, Field: "input.kind", Hint: "provide {\"kind\": \"temporary_block\"|\"emergency_rule\"|\"activated_rule\", \"id\": <action id>}"})
+		return actionReportQuery{}, refused("invalid get_action_report input: provide a JSON object with kind and integer id", refusalProblem{Code: codeInvalidType, Field: "input.kind", Hint: "provide {\"kind\": \"temporary_block\"|\"emergency_rule\"|\"activated_rule\"|\"group_action\", \"id\": <action id>}"})
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		return actionReportQuery{}, refused("invalid get_action_report input: provide one object", refusalProblem{Code: codeInvalidValue, Field: "input", Hint: "provide one JSON object"})
@@ -73,7 +73,7 @@ func decodeActionReportInput(input json.RawMessage) (actionReportQuery, error) {
 // actionReportInputRefusal is the structured refusal for a missing or
 // unsupported kind.
 func actionReportInputRefusal() error {
-	return refused("input must name an action kind", refusalProblem{Code: codeMissingField, Field: "input.kind", Allowed: []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule}, Hint: "set input.kind to temporary_block, emergency_rule or activated_rule and input.id to its id"})
+	return refused("input must name an action kind", refusalProblem{Code: codeMissingField, Field: "input.kind", Allowed: []string{actionReportKindTemporaryBlock, actionReportKindEmergencyRule, actionReportKindActivatedRule, actionReportKindGroupAction}, Hint: "set input.kind to temporary_block, emergency_rule, activated_rule or group_action and input.id to its id"})
 }
 
 // agentCheckActionReportSite refuses a report naming an action outside the
@@ -83,14 +83,14 @@ func (a *App) agentCheckActionReportSite(ctx context.Context, p agentPrincipal, 
 	if e != nil {
 		return nil, "", e
 	}
-	site, ok, e := actionReportSiteLookup(ctx, a.db, query.Kind, query.ID)
+	sites, ok, e := actionReportSites(ctx, a.db, query.Kind, query.ID)
 	if e != nil {
 		return nil, "", e
 	}
 	if !ok {
 		return payload, "", nil // the handler answers 404
 	}
-	if !scopeCovers(p.ApplicationScope, []int64{site}) {
+	if !scopeCovers(p.ApplicationScope, sites) {
 		return a.agentRefuseScope(ctx, p, tool, "input.id", "action is outside this key's application scope")
 	}
 	return payload, "", nil
@@ -99,5 +99,5 @@ func (a *App) agentCheckActionReportSite(ctx context.Context, p agentPrincipal, 
 // actionReportToolDescription is the MCP tool description for
 // get_action_report.
 func actionReportToolDescription() string {
-	return "Read what one blocking action stopped and whom it hit, from the retained access logs: a temporary block, an emergency rule or a standalone activated rule. Input: {kind: temporary_block|emergency_rule|activated_rule, id}. Returns the action period, refused requests, distinct source addresses, applications and top stored path classes, sources that look like normal visitors (signed-in session, passed challenge, ordinary use before, with the reason; it says looks like, never is), whether a refused source came back another way while active or after the end as far as the stored logs show, which part of the period the logs no longer cover, and a short keep, narrow or end result with its numbers. Nothing is changed. Bounded to 200 analysed addresses, 10 paths, 10 samples and 8 KB, from one read-only snapshot. Requires evidence permission because it includes client addresses and request records; an application-scoped key sees only its own applications."
+	return "Read what one blocking action stopped and whom it hit, from the retained access logs: a temporary block, an emergency rule, a standalone activated rule or an attacker-view group action. Input: {kind: temporary_block|emergency_rule|activated_rule|group_action, id}. Returns the action period, refused requests, distinct source addresses, applications and top stored path classes, sources that look like normal visitors (signed-in session, passed challenge, ordinary use before, with the reason; it says looks like, never is), whether a refused source came back another way while active or after the end as far as the stored logs show, which part of the period the logs no longer cover, and a short keep, narrow or end result with its numbers. Nothing is changed. Bounded to 200 analysed addresses, 10 paths, 10 samples and 8 KB, from one read-only snapshot. Requires evidence permission because it includes client addresses and request records; an application-scoped key sees only its own applications."
 }

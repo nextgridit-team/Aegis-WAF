@@ -142,10 +142,10 @@ func liveBlockReasonSteps() []liveBlockReasonStep {
 			return "(" + a + ".signals ?| ARRAY['risk_block','risk_long_block','risk_challenge'] OR coalesce(" + a + ".bot->>'decision','') IN ('risk_block','risk_challenge') OR (" + a + ".status = 503 AND " + a + ".signals ? 'risk_state_unavailable'))"
 		}},
 		{"protection:rate", func(a string) string {
-			return "((" + a + ".status = 429 AND " + a + ".signals ?| ARRAY['client_rate','application_rate','endpoint_rate','fingerprint_rate','connection_limit_exceeded']) OR (" + a + ".status = 503 AND " + a + ".signals ? 'rate_state_unavailable'))"
+			return "((" + a + ".status = 429 AND " + a + ".signals ?| ARRAY['client_rate','application_rate','endpoint_rate','fingerprint_rate','group_slow_down','connection_limit_exceeded']) OR (" + a + ".status = 503 AND " + a + ".signals ?| ARRAY['rate_state_unavailable','group_slow_down_unavailable']))"
 		}},
 		{"protection:bot", func(a string) string {
-			return "(" + a + ".signals ?| ARRAY['bot_suspicion_blocked','bot_challenge_required','bot_challenge_failed','bot_verification_unavailable'] OR coalesce(" + a + ".bot->>'decision','') IN ('blocked','challenge','failed','state_unavailable','unavailable') OR (" + a + ".status = 403 AND " + a + ".signals ?| ARRAY['automation_user_agent','empty_user_agent']) OR (" + a + ".status = 503 AND " + a + ".signals ? 'bot_rate_state_unavailable'))"
+			return "(" + a + ".signals ?| ARRAY['bot_suspicion_blocked','bot_challenge_required','bot_challenge_failed','bot_verification_unavailable'] OR coalesce(" + a + ".bot->>'decision','') IN ('blocked','challenge','group_challenge','failed','state_unavailable','unavailable') OR (" + a + ".status = 403 AND " + a + ".signals ?| ARRAY['automation_user_agent','empty_user_agent']) OR (" + a + ".status = 503 AND " + a + ".signals ? 'bot_rate_state_unavailable'))"
 		}},
 		{"rule:custom", func(a string) string {
 			return a + ".rule_results @> '[{\"action\":\"block\",\"result\":\"matched\"}]'::jsonb"

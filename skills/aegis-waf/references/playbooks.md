@@ -151,7 +151,7 @@ To block one source or path without editing the policy, use `block_temporary` (o
 
 ## See requests from many addresses that belong together
 
-Use this flow when an attack or probe seems to come from many changing addresses. The view only shows; it creates no block, rule or temporary block.
+Use this flow when an attack or probe seems to come from many changing addresses. The view only shows; to answer a whole group at once, preview with `POST /api/attacker-group-actions/preview` (Evidence) and then create, extend, end or change one address with the group-action routes under `enforce` after a simulation receipt, or block a single source with the temporary-block routes. A group action has an end time (1 hour default, 24 hours at most), leaves out trusted, operator, own-network and proxy addresses, and is capped at 16 addresses.
 
 1. Call `get_attacker_view` (Evidence) for the application's `site_id` and a window (`minutes` 1, 5, 15, 30 or 60, default 30), optionally with `result`, `kind`, `rule_id`, `country` or `client_ip`. Read `got_through` first for each group: these are requests the application answered, not refused. Then read `blocked`, `observed`, `addresses`, `applications`, `first_seen`, `last_seen`, `tried` and the group's `signs`, `confidence` and `why`. A group always shares the connection fingerprint or the matched rules plus one more independent sign; a shared browser signal, path or timing alone never forms a group, and browser strings are not stored.
 2. Check `complete` and `incomplete_reasons`. On `row_limit`, `address_limit` or `time_limit`, narrow the window or filters or ask the operator to raise log retention before treating the group list as the whole picture. Do not retry the same wide read in a loop.

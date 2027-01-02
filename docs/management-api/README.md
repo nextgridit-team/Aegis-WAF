@@ -58,3 +58,4 @@ There is no generated single-page copy and nothing to regenerate.
 | `36-action-report.md` | Action report: what a temporary block, emergency rule or activated rule stopped and whom it hit, visitor evidence, return evidence, log coverage and the keep, narrow or end result |
 | `36-private-country-refusals.md` | Private-address refusals by a country rule, the shared reason and remedy, and the allow-network action |
 | `37-attacker-view.md` | Attacker view: bounded grouping of addresses that behave alike, what got through, signs, confidence and limits |
+| `38-attacker-group-actions.md` | Attacker-view group actions: slow down, check the browser and block a group with an end time, preview, exclusions, limits, extend, end and take out an address |

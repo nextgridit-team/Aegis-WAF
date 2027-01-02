@@ -397,7 +397,10 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-declarations/{id}" || pattern == "POST /api/field-learning/drafts/accept" || pattern == "POST /api/field-learning/drafts/edit" {
 		return true
 	}
-	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {
+	if pattern == "POST /api/attacker-group-actions/preview" {
+		return false
+	}
+	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") || strings.HasPrefix(path, "/api/attacker-group-actions") {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
@@ -1352,6 +1355,9 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 	}
 	matched, tempUncertain := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, get, time.Now())
 	if matched {
+		return "block", nil, ""
+	}
+	if attackerGroupActionBlockMatches(snapshot.groupActions[site], ip, time.Now()) {
 		return "block", nil, ""
 	}
 	policy, rules, selected := simulationPolicyFor(snapshot, site, ip)
