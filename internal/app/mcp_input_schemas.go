@@ -31,10 +31,14 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: accessLogFilterSchema(), optional: true}
 	case "get_attack_summary":
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
+	case "get_attacker_view":
+		return agentInputSpec{schema: attackerViewInputSchema(), optional: true}
 	case "get_changes":
 		return agentInputSpec{schema: changesFilterSchema(), optional: true}
 	case "get_posture":
 		return agentInputSpec{schema: postureInputSchema()}
+	case "get_action_report":
+		return agentInputSpec{schema: actionReportInputSchema()}
 	case "explain_request":
 		return agentInputSpec{schema: explainRequestInputSchema()}
 	case "check_protection":

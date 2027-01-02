@@ -29,6 +29,7 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 0. After a pause, call `get_changes` with the cursor you kept: configuration edits with actor and object, new alerts, rule and feed updates and certificate or geolocation changes since then, in time order. A refusal naming the retained window means the cursor is too old; read without a cursor and keep the new one.
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through (8 KB default; name a part in `parts` for more).
 2. Read the dashboard and latest access logs; identify the application and request ID. The summary, `list_access_logs` and event tail share filters (site, country or LAN, address, kind, rule, result, text search).
+   For an application's posture, `get_posture` (Read) returns its policy, current 15-minute counts and upstream health, trailing 4-hour baseline and deltas, top rule ids and open alerts in one bounded answer; `get_dashboard` gives workspace aggregates.
 3. With Evidence permission call `get_request_details` for that ID. Separate the recorded policy/version and matches from any current-library fallback.
 4. With Evidence permission call `explain_request` for whether that recorded request (by `{id}`) or a described request would be blocked now and by which layer/rule; review its `unknowns` (live rate state, client risk, connection limits, response, missing retained facts) instead of treating an allow as proof.
 5. Explain the rule/signature, decision, verified identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
@@ -59,7 +60,7 @@ Traffic logs and samples keep 24 hours by default on new installations (existing
 3. Path and client predicates combine; parameter targets exempt only those arguments for those IDs.
 4. For custom rules, replay suspicious and benign retained samples first; missing facts yield unknown. For CRS settings use approved isolated tests; fact replay cannot reconstruct a full CRS transaction.
 5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and current revision; for one scoped exclusion, mode, threshold, paranoia level, body limit and action, flood limits, detection pack or group rule use `edit_policy` with `{revision, edit}`, or `{revision, edits}` for 1–20 changes applied together under one revision and receipt, instead of the full save (`set_enforcement_mode` sets the policy and managed-signature modes together). When the answer carries `warnings` about another client scope on the same application leaving the same rule unexcluded after its policies compose, review whether that scope's policies need the same exception. Verify readback, observe later traffic and retain rollback information.
-6. Compare the before and after with `check_protection` (`{site_id}`): it runs the built-in protection check, evaluating maintained attack samples and ordinary requests offline against the application's effective policy and returning `caught`, `missed` and `false_alarms`; neither side sends traffic to the application.
+6. Compare the before and after with `check_protection` (`{site_id}`): it runs the built-in protection check, evaluating a maintained set of harmless attack samples and ordinary requests offline against the application's effective policy and returning `samples` counts (`attacks`, `ordinary`, `caught`, `missed`, `false_alarms`) and the `caught`, `missed` and `false_alarms` findings with each deciding layer and rule ids; neither side sends traffic to the application.
 
 ## Declare an application's content fields
 
@@ -147,6 +148,15 @@ For CIDR controls create one IP/subnet per object, group objects and reference t
 ## Temporary blocks
 
 To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id | site_ids | all_applications, source_cidrs, path_prefix, ttl_seconds, reason}` after a single simulation receipt; `site_ids` names up to 100 applications and `all_applications` covers every application the key may manage, creating one block row and id per application with the shared expiry, reason and audit. Review the per-application `applications` list in the simulation result; `cancel_temporary_block` stops one block id early. The assigned policy stays unchanged, and each created block counts against a tighten-only key's active-block cap.
+
+## See requests from many addresses that belong together
+
+Use this flow when an attack or probe seems to come from many changing addresses. The view only shows; it creates no block, rule or temporary block.
+
+1. Call `get_attacker_view` (Evidence) for the application's `site_id` and a window (`minutes` 1, 5, 15, 30 or 60, default 30), optionally with `result`, `kind`, `rule_id`, `country` or `client_ip`. Read `got_through` first for each group: these are requests the application answered, not refused. Then read `blocked`, `observed`, `addresses`, `applications`, `first_seen`, `last_seen`, `tried` and the group's `signs`, `confidence` and `why`. A group always shares the connection fingerprint or the matched rules plus one more independent sign; a shared browser signal, path or timing alone never forms a group, and browser strings are not stored.
+2. Check `complete` and `incomplete_reasons`. On `row_limit`, `address_limit` or `time_limit`, narrow the window or filters or ask the operator to raise log retention before treating the group list as the whole picture. Do not retry the same wide read in a loop.
+3. Treat a group as a lead from metadata. Open one address with `list_access_logs` (Evidence) using `client_ip` and `result=allowed` beside the blocked rows, and one request with `get_request_details` (Evidence), to separate the group's ordinary traffic from its attack attempts; explain a recorded request with `explain_request` (Evidence) when needed.
+4. To influence protection, choose the response from the account's addresses and shared traffic (see **Respond to a live attack**). A group named in the view is not by itself authorization to block a CIDR, and blocking many addresses is a larger blast radius: stop and ask a person when the response exceeds the operator's grant or could cover shared or proxy addresses.
 
 ## Investigate a client-risk record and decide whether to forgive
 

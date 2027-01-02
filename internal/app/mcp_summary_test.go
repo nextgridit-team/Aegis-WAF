@@ -3,7 +3,7 @@ package app
 // List summaries and the recommended start budget (#610). The MCP list tools
 // return compact summaries by default (policy rows carry counts instead of
 // rule snapshots), the complete forms stay available on request, and the
-// recommended start sequence stays below 40 KB on a stack with 6 policies.
+// recommended start sequence stays below 34 KB on a stack with 6 policies.
 
 import (
 	"context"

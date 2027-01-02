@@ -16,6 +16,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) · [Helm chart](helm-chart.md) |
 | Install on Unraid with Community Apps | [Unraid template and guide](unraid.md) |
+| Install on a Proxmox VE host in its own container | [Proxmox VE guide](proxmox.md) |
 | Install on Portainer from its template list | [Portainer template and guide](portainer.md) |
 | Choose a finished release or pin a signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
@@ -54,6 +55,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Scrape Prometheus and collect structured events | [Metrics and observability](observability.md)                                           |
 | Understand dashboard metrics and traffic views  | [Dashboard](dashboard.md)                                                               |
 | Inspect an individual request                   | [Request investigation](request-investigation.md)                                       |
+| See requests from many addresses that behave alike | [Attacker view](attacker-view.md)                                                     |
 | Collect structured security events              | [Logging and SIEM integration](logging.md) · [JSON Schema](security-events.schema.json) |
 | Control request-content retention and redaction | [Evidence privacy](evidence-privacy.md)                                                 |
 | Evaluate performance and review current scorecard measurements | [Benchmarks](benchmarks.md) · [Scorecard measurements](scorecard.md) · [Proxy comparison and its limits](proxy-comparison.md) |
@@ -95,6 +97,6 @@ These documents record past reviews, measurements, design decisions and proposal
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
 - [Cloudflare rule design research](cloudflare-rule-design.md).
-- [README and guide graphics](graphics/README.md): the illustrations used in the README and guides, their scope, and the earlier [overview illustration](graphics/aegis-overview.png) and [hand-authored gateway diagram](graphics/aegis-gateway.svg) kept as history.
+- [README and guide graphics](graphics/README.md): the illustrations and the recorded demo clip used in the README and guides, their scope, and the earlier [overview illustration](graphics/aegis-overview.png), [hand-authored gateway diagram](graphics/aegis-gateway.svg) and [request-path illustration](graphics/request-path-light.png) kept as history.
 - [Research notes and inventories](research/kev-20261026/README.md).
 - [Community release research (November 10, 2026)](research/community-20261110.md): the five guards added in release 9 against the then 95-rule catalogue; a dated research record, not the current catalogue.
