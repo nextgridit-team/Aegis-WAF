@@ -1,0 +1,6 @@
+---
+category: Changed
+title: Unchecked error and flag-parameter findings cleared in six more app test files
+---
+- **Six internal/app test files check their login, decode, database, cookie-jar, JSON encode, URL parse, handler write and OIDC token errors.** The unchecked findings in the application access OIDC, feed growth policy, policy capacity, baseline policy, upstream TLS and management TLS tests now report the failure at the call site: cookie jar creation, JSON unmarshals and encodes, database scans and execs, URL parsing and handler writes are checked, the OIDC test provider returns a failing response instead of an empty token when signing fails, and the one request built without a context now carries one. Unused handler parameters are renamed. The boolean parameter of the policy capacity test helper becomes two named constructors, one for a site-wide assignment and one for a scoped assignment, and its three other test callers follow the rename. Test-only change; no production code changes.
+- **Evidence.** Measured with the strict profile and reporting caps disabled: at base `5d269af5` the six changed files carried 61 findings (errcheck 36; revive 24; noctx 1); at the commit carrying this change the same six files carry none, and the whole repository drops from 724 to 663 findings with no other file's count changed.

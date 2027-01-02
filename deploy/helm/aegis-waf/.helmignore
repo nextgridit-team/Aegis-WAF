@@ -1,0 +1,5 @@
+# Files not packaged into the chart archive.
+.helmignore
+*.tmproj
+*.swp
+*.bak

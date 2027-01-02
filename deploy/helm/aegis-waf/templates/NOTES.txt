@@ -1,0 +1,40 @@
+Aegis WAF is installed in namespace {{ .Release.Namespace }}.
+
+Open the private dashboard through port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward deployment/aegis-waf 9090:9090
+  then open http://localhost:9090/ on this computer.
+
+The setup code and the other secret values are not shown here. Read the setup
+code from the Secret {{ include "aegis-waf.secretName" . }}:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "aegis-waf.secretName" . }} -o jsonpath='{.data.bootstrap_secret}' | base64 -d
+
+Give Aegis a public address:
+  kubectl -n {{ .Release.Namespace }} get service aegis-waf
+
+{{- if .Values.postgres.enabled }}
+PostgreSQL is included with a {{ .Values.postgres.storage }} volume.
+{{- else }}
+Aegis uses an existing PostgreSQL database.
+{{- end }}
+
+The image tag is "{{ .Values.image.tag }}" with pull policy {{ .Values.image.pullPolicy }}.
+{{- if eq .Values.image.tag "latest" }}
+To pull a newer latest build, restart the pod:
+  kubectl -n {{ .Release.Namespace }} rollout restart deployment/aegis-waf
+{{- end }}
+
+Uninstall and keep the data:
+  helm uninstall {{ .Release.Name }} --namespace {{ .Release.Namespace }}
+{{- if .Values.secrets.existingSecret }}
+The chart did not create the Secret {{ .Values.secrets.existingSecret }}, so it stays as it is.
+{{- else }}
+This keeps the Secret aegis-waf-secrets{{ if .Values.postgres.enabled }} and the database volume{{ end }}.
+Without the encryption key in that Secret, saved certificates and passwords
+cannot be read.
+To remove them on purpose:
+  kubectl -n {{ .Release.Namespace }} delete secret aegis-waf-secrets
+{{- if .Values.postgres.enabled }}
+  kubectl -n {{ .Release.Namespace }} delete pvc data-aegis-waf-db-0
+{{- end }}
+{{- end }}
+Deleting the namespace {{ .Release.Namespace }} removes everything in it.
