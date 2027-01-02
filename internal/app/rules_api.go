@@ -123,6 +123,9 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 					return refusedAt(409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application", refusalProblem{Code: codeConflict, Field: "scope.site_id", Received: spec.Scope.SiteID, Hint: "cancel the emergency rule or keep the rule on its current application"})
 				}
 			}
+			if e := a.refuseRuleChangeUnderForeignEntry(ctx, tx, i, id); e != nil {
+				return e
+			}
 			if e := a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
 				return e
 			}
@@ -166,6 +169,9 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 				return refused("tighten-only keys must activate blocking rules for 60–3600 seconds", refusalProblem{Code: codeTightenOnly, Field: "ttl_seconds", Received: body.TTLSeconds, Limit: rangeLimit(60, 3600), Hint: "activate the blocking rule with ttl_seconds between 60 and 3600"})
 			}
 			if e := a.tightenRuleActivation(ctx, tx, i, record, body); e != nil {
+				return e
+			}
+			if e := a.refuseActivationSpecChangeUnderForeignEntry(ctx, tx, i, record, body); e != nil {
 				return e
 			}
 			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
@@ -265,6 +271,9 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 			return e
 		}
 		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
+		if e := a.refuseRuleChangeUnderForeignEntry(ctx, tx, i, id); e != nil {
 			return e
 		}
 		var data []byte
@@ -668,6 +677,53 @@ func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleS
 	return nil
 }
 
+// refuseRuleChangeUnderForeignEntry refuses a tighten-only key changing a
+// rule another actor attached as an active or permanent emergency entry:
+// the entry enforces the rule's stored specification, so the protection in
+// force is not the key's to rewrite. A key that created the entry itself
+// keeps its editing freedom, and so do keys without the boundary and
+// administrators.
+func (a *App) refuseRuleChangeUnderForeignEntry(ctx context.Context, tx pgx.Tx, i identity, ruleID int64) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	attached, e := ruleAttachedToForeignActiveEmergencyRule(ctx, tx, ruleID, i.Username)
+	if e != nil {
+		return e
+	}
+	if attached {
+		return a.agentRefuseTightenOnly(ctx, i, "tighten-only keys may not change a rule another actor attached as an emergency entry", refusalProblem{Code: codeTightenOnly, Field: "id", Received: ruleID, Hint: "create a rule of your own instead"})
+	}
+	return nil
+}
+
+// refuseActivationSpecChangeUnderForeignEntry refuses a tighten-only key's
+// activation that would change the stored specification of a rule another
+// actor attached as an active or permanent emergency entry: the entry
+// enforces that specification. An activation that leaves the stored
+// specification unchanged only tends the rule's own activation and stays
+// allowed.
+func (a *App) refuseActivationSpecChangeUnderForeignEntry(ctx context.Context, tx pgx.Tx, i identity, record ruleRecord, body ruleActivationInput) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	next := record.Spec
+	next.Action = body.Action
+	next.TTLSeconds = body.TTLSeconds
+	priorJSON, e := json.Marshal(record.Spec)
+	if e != nil {
+		return e
+	}
+	nextJSON, e := json.Marshal(next)
+	if e != nil {
+		return e
+	}
+	if bytes.Equal(priorJSON, nextJSON) {
+		return nil
+	}
+	return a.refuseRuleChangeUnderForeignEntry(ctx, tx, i, record.ID)
+}
+
 // tightenRuleActivation refuses a tighten-only key's activation that would
 // weaken a rule protecting traffic now (#224): a weaker action than the
 // stored one always — the rule protects through its own live activation or
@@ -755,6 +811,9 @@ func (a *App) updateRuleTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSp
 	}
 	if spec.Scope.SiteID != prior.Spec.Scope.SiteID {
 		return prior, refused("rule_updates cannot move a rule to another application; scope.site_id must stay "+strconv.FormatInt(prior.Spec.Scope.SiteID, 10), refusalProblem{Code: codeInvalidValue, Field: "rule_updates", Received: spec.Scope.SiteID, Hint: "keep scope.site_id on the rule's current application"})
+	}
+	if e = a.refuseRuleChangeUnderForeignEntry(ctx, tx, i, id); e != nil {
+		return prior, e
 	}
 	if e = a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
 		return prior, e
